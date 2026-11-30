@@ -99,6 +99,7 @@ No case is `PASS` in phase 1. The authoritative ledger is `docs/features/archite
 - **Out-of-allowlist security repair remains unratified.** `tests/conftest.py`, `tests/test_domain_matching.py` and six guards in `tests/test_pipeline_misc.py` are outside the phase-1 "Exact paths". They are test-only and prevent project `.env` reads; reverting them would reopen the Gate 5 finding. An owner amendment or explicit exception is required before phase 2.
 - **Independence.** The Codex dispatcher under `tools/agents/` is available and was used: each gate ran in a fresh `--ephemeral` read-only session with no shared context, so the reviews are independent. The earlier inline review remains recorded as `NOT INDEPENDENT`. Gates 4–5 are still BLOCKED, on the conditions the reviewers named rather than on availability.
 - **Unrelated working-tree change.** `docs/features/architecture-migration/research.md` was rewritten during this session by a process outside it: neither reviewer log mentions the file and no write tool ran in either dispatch. It is preserved and intentionally left uncommitted. It is not part of phase 1 and does not affect any pinned hash.
+- **Concurrent authority-doc revision (open).** `docs/features/architecture-migration/architecture.md` was rewritten at 10:12 on 2026-11-30, after both verdicts, by that same outside process. It now self-declares `Status: REVISED DESIGN — Gate 1 approval pending` and cites this session's commits and verdict files. It is preserved and uncommitted. The gate verdicts were rendered against the approved `8f89ed8c…` version pinned in the handoffs, so **the current working tree no longer matches that pin**: no verdict here covers the revised design, and re-pinning needs the owner to say which architecture is authoritative.
 - **Pinned hashes re-pinned.** Both handoff packets and both agent packets now pin the current tree against post-hoc baseline `69ecef5`; the pre-repair pins are superseded. Git now exists (`main`, no remote), so rollback and a staged-path audit are possible, but the baseline was created after implementation and cannot show the original phase-1 diff.
 
 ### Current hashes of changed files
@@ -107,8 +108,8 @@ No case is `PASS` in phase 1. The authoritative ledger is `docs/features/archite
 8b3c96db24e0e45edf7e23727089b0b146d880b65032f23c1dc7fe08db668c41  tests/test_architecture_target.py
 fec14b83ed63dfb0cd6fce71abb5125ac7b7621ab4d64950b560fcb25bb33f6b  tests/conftest.py
 df9061689d0a5a04dae48a16c4ab00de43f1cba6c94e953dd7baa3020e0cec69  docs/project/acceptance-matrix.md
-f6ebc647b427774235401d0886c74e0e0e2146c032e2a3179540d12b390c5566  docs/features/architecture-migration/plan/phase-01-baseline.md
-405aafe46794b7ff01d031dfded5db1c9f6bf308bf85ee5b5be262a1415b5a1f  INSTRUCTIONS.md
+23b03eaac9bd4dc980af66b3d1555ceb1ed88029a6c427413011b0b76b9ae993  docs/features/architecture-migration/plan/phase-01-baseline.md
+c3c33a82701754c6c945d1901acecc869e9fcda4d9fbe7bbfac2673ef52c528a  INSTRUCTIONS.md
 ```
 
 Unchanged approved pins: `.gitignore` `a0f5214f...1e2dc68`, `pyproject.toml` `31689fa8...19f3fc`, `src/job_automation/__init__.py` `c6600d4b...f6429`, `tests/test_architecture_boundaries.py` `f0c85956...6056ed`, `tests/test_pipeline_misc.py` `bb8ccbda...93cf9b`, `tests/test_domain_matching.py` `3bd6b8cb...79ddb1`.
