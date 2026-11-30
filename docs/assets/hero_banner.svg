@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="title desc">
+  <title id="title">MCP Job Automation — Clean Architecture Local AI Agent</title>
+  <desc id="desc">A local-first AI job automation system built with 5-layer Clean Architecture. Ollama structured outputs extract typed records, Python enforces contextual factual verification, and LangGraph + FastMCP + Playwright assist ATS applications with human-in-the-loop review.</desc>
+  <rect width="1200" height="520" fill="#e9eee8"/>
+  <g fill="#173c32">
+    <text x="44" y="124" font-family="Georgia,serif" font-size="96" letter-spacing="-4">MCP Job</text>
+    <text x="41" y="214" font-family="Georgia,serif" font-size="96" letter-spacing="-4">Automation</text>
+    <g font-family="Arial,sans-serif" font-size="25">
+      <text x="49" y="274">Local-first AI engineering in 5-layer Clean Architecture.</text>
+      <text x="49" y="311">Evidence-grounded résumés, cover letters &amp; ATS form assist.</text>
+    </g>
+  </g>
+  <!-- Back cover, two staggered sheets, and the folded front of the application file. -->
+  <g transform="translate(909 184) scale(.82) rotate(-9)">
+    <path d="M-187-99h99l19 20h211q12 0 12 12v208h-341z" fill="#356254"/>
+    <g transform="rotate(13 80 110)">
+      <path d="M-103-179H151v294h-254z" fill="#ced8ca"/>
+      <text x="-80" y="-139" fill="#173c32" font-family="Georgia,serif" font-size="27">Cover letter</text>
+    </g>
+    <path d="M-151-129H110v277h-261z" fill="#fffef5"/>
+    <text x="-123" y="-82" fill="#173c32" font-family="Georgia,serif" font-size="36">Résumé</text>
+    <path d="M-123-59H77m-200 16H42m-165 16H67" fill="none" stroke="#9cafa0" stroke-width="5"/>
+    <path d="M-209-8h132l18 18h248l-15 154h-363z" fill="#173c32"/>
+    <text x="-164" y="94" fill="#e3f68c" font-family="Arial,sans-serif" font-size="33" font-weight="bold">Verified Packet</text>
+    <text x="-163" y="128" fill="#fffef5" font-family="Arial,sans-serif" font-size="21">Zero hallucinated metrics.</text>
+  </g>
+  <rect y="367" width="1200" height="153" fill="#173c32"/>
+  <g font-family="Arial,sans-serif">
+    <g fill="#e3f68c" font-size="30" font-weight="bold">
+      <text x="48" y="420">Clean Architecture</text>
+      <text x="435" y="420">Factual Guardrails</text>
+      <text x="807" y="420">LangGraph + FastMCP</text>
+    </g>
+    <g fill="#fffef5" font-size="21">
+      <text x="49" y="458">Strict inward dependencies &amp;</text>
+      <text x="49" y="486">grammar-bound Ollama JSON.</text>
+      <text x="436" y="458">Unit/direction metric checks &amp;</text>
+      <text x="436" y="486">1-page ATS PDF verification.</text>
+      <text x="808" y="458">Playwright ATS form assist with</text>
+      <text x="808" y="486">human-in-the-loop pause.</text>
+    </g>
+  </g>
+</svg>

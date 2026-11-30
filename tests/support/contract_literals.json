@@ -1,0 +1,38 @@
+{
+  "metrics": [
+    "truthfulness",
+    "evidence_coverage",
+    "metric_density",
+    "jd_term_coverage",
+    "term_discipline",
+    "ats_text_ratio",
+    "cliche_free",
+    "section_completeness"
+  ],
+  "stages": [
+    "configure_email_mcp",
+    "approve_review_job",
+    "collect_single_field",
+    "review_submission"
+  ],
+  "artifact_kinds": ["resume", "cover_letter"],
+  "event_kinds": ["progress", "quality", "interrupt", "error", "done", "snapshot"],
+  "snapshot_defaults": {
+    "status": "idle",
+    "stage": "",
+    "queue_total": 0,
+    "processed_count": 0,
+    "quota": 5,
+    "retry_attempt": 0,
+    "retry_exhausted": false,
+    "test_lane": false,
+    "current": null,
+    "queue": [],
+    "pending": null,
+    "quality": null,
+    "usage": {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0},
+    "lost_events": 0,
+    "job_summaries": [],
+    "error_message": ""
+  }
+}

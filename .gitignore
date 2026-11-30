@@ -1,0 +1,41 @@
+# Virtual environments & caches
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.cache/
+.taste-skill/
+
+# Browser profiles & MCP runtime state
+.browser_profile/
+.playwright-mcp/
+cookies.json
+
+# Environment & IDE
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+
+# Local candidate data & generated artifacts (never commit PII)
+/data/
+applications/
+resumes/
+cover_letters/
+output/
+runs/
+
+# Local databases & credentials
+credentials/
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.p12
+*.pfx
