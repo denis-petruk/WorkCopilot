@@ -139,7 +139,7 @@ Explicitly **not** phase 1: per-module dependency rules, cycle detection, compon
 | C7 | Phase 1 does not claim per-module/cycle rules. | Phase plan item 6; `phase-02-candidate-skills.md:35,80-82` | Four guards only; additions scheduled phase 2 and 3/5–8. |
 | C8 | No legacy production file changed or deleted. | Phase plan "Exact paths"; receipt | Only listed paths touched; see limitation L-1. |
 | C9 | Repair delta touches no production code and no architecture assertion. | `tests/conftest.py`; guard lines | Test-only environment isolation. |
-| C10 | Phase-1 paperwork from plan steps 7–8 exists. | `docs/features/architecture-migration/acceptance-receipt.md`; `docs/project/acceptance-matrix.md:3,12` | Currently **missing/unsynced** — confirm and record (K-6). |
+| C10 | Phase-1 paperwork from plan steps 7–8 exists. | `docs/features/architecture-migration/acceptance-receipt.md`; `docs/project/acceptance-matrix.md:3,12` | **Exists** — 49 rows, AC43/AC48 `PENDING`; matrix phase column synced per the receipt. Verify both; do not assume missing (K-6). |
 
 ---
 
@@ -201,7 +201,7 @@ Static checks the reviewer should perform directly:
 
 **K-2 — LOW, design wording.** `architecture.md` §13 phase 1 mentions "add synthetic fixtures", but `phase-01-baseline.md` lists no fixture deliverable; fixtures are introduced per phase and the phase-1 tests are synthetic. Confirm this is a wording overlap, not an omitted approved deliverable.
 
-**K-3 — HIGH-IMPACT EVIDENCE, AC43.** The receipt records `AC43 PASS (baseline preserved)` citing `test_single_zero_argument_entry_point` (`tests/test_architecture_boundaries.py:108-112`). That test asserts only the `[project.scripts]` line; it does not observe a single composition root, constructor injection, absence of a service locator, or resource shutdown. Phase 1 has no `bootstrap.py`, so AC43 behavior cannot be observed yet. Decide whether the phase-1 claim must be `BLOCKED`/deferred rather than `PASS`, and record the exact wording for the acceptance receipt.
+**K-3 — EVIDENCE DEPTH, AC43 (premise updated).** An earlier receipt draft recorded `AC43 PASS (baseline preserved)`. The current receipt (§"Acceptance coverage") and `acceptance-receipt.md:75` record **`PENDING`**, so the false `PASS` is already withdrawn; the live question is whether `PENDING` is the right verdict or the case must read `BLOCKED`/`DEFERRED`. `test_single_zero_argument_entry_point` (`tests/test_architecture_boundaries.py:108-112`) asserts only the `[project.scripts]` line. It does not observe a single composition root, constructor injection, absence of a service locator, or resource shutdown, and phase 1 has no `bootstrap.py`. Decide the correct phase-1 verdict and record the exact wording.
 
 **K-4 — MEDIUM EVIDENCE, AC01.** The receipt maps AC01 to `test_declared_stack_matches_manifest` ("no cloud/auth dependency"). The test checks declared dependencies, not "single active Candidate, no signup/cloud backend runtime". The dependency check is legitimate phase-1 evidence for the stack slice, but not for the AC's observable behavior. Judge and record the correct phase-1 verdict.
 

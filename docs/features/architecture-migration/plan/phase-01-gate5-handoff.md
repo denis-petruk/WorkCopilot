@@ -204,10 +204,7 @@ recorded exception (`receipts/phase-01.md`, "Next permitted action") is required
 before phase 2. Reverting the repair instead would re-open the `.env` reads and
 fail S1, so the amendment is the intended path.
 
-**R-3 — PROCESS, phase-1 paperwork.** `acceptance-receipt.md` and the
-`docs/project/acceptance-matrix.md` phase-column sync (phase plan steps 7–8) are
-still missing, so AC48 cannot be marked `PASS` even on a clean Gate 5. This is
-not a security finding; note it in the verdict so it is not lost.
+**R-3 — PROCESS, phase-1 paperwork (premise updated).** `acceptance-receipt.md` now exists (49 rows; AC43 and AC48 `PENDING`) and the receipt claims the matrix phase column is synced with 0 mismatches. Verify both rather than trusting the claim: a missing row or a stale phase cell blocks AC48 even on a clean Gate 5. This is not a security finding; note it in the verdict so it is not lost.
 
 **R-4 — LOW, vacuous guards.** `tests/test_architecture_target.py` lines 75 and 99
 pass vacuously while the allowlist and target package are empty. By design, but

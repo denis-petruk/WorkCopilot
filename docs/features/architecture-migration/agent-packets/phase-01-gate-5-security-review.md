@@ -1,7 +1,7 @@
 # Agent task packet — Phase 1 Gate 5 security/privacy review
 
 - Feature slug / phase / role: `architecture-migration` / phase 1 (`phase-01-baseline`) / `security-reviewer` (independent, read-only)
-- Checkout: `job_automation/`, branch `main` at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (post-hoc baseline: created after phase 1 implemented, so a Git diff cannot show the phase-1 change itself; it records the delivered tree, 235 tracked files, no remote). Verify the gate hashes in `plan/phase-01-gate5-handoff.md` §3 before reviewing; a mismatch is `BLOCKED — TREE CHANGED`.
+- Checkout: `job_automation/`, branch `main`, no remote. **The pin is the SHA-256 table in `plan/phase-01-gate5-handoff.md` §3, not the commit id.** The baseline commit `69ecef5` was created after phase 1 was implemented and is followed by docs-only commits, so `HEAD` is expected to be later than it; a differing `HEAD` is not a tree change. Verify all 8 hashes first — a code/config hash mismatch is `BLOCKED — TREE CHANGED`. A Git diff cannot show the original phase-1 change.
 - Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file. You may run the read-only gate commands below; their only writes are Git-ignored caches, and `git status --porcelain` must be empty when you finish.
 - Desired outcome: a fresh independent `GATE_5_SECURITY_VERDICT` on the phase-1 change set, including the post-review dotenv repair, plus an explicit `PHASE_CLOSE: YES | NO` and the exact conditions that remain.
 
@@ -34,7 +34,7 @@ Modified:
 
 Recorded evidence and known exposure: `docs/features/architecture-migration/receipts/phase-01.md` §“Post-review security repair”. It records three reads of the project `.env` during `test_icloud_command_expansion_read_only_env_and_url_security` and one import-time read through `fastmcp` before the repair; no values were printed. The earlier “`.env` was not opened” statement is withdrawn. The repair is outside the phase-1 approved change set; an owner amendment is required.
 
-Known missing phase-1 documents: `docs/features/architecture-migration/acceptance-receipt.md` (required by PD-08) and the phase-column sync in `docs/project/acceptance-matrix.md`. Flag whether they block phase closure; do not edit them.
+Phase-1 paperwork exists and must be verified, not assumed missing: `docs/features/architecture-migration/acceptance-receipt.md` (49 rows; AC43 and AC48 `PENDING`) and the `Phase` column in `docs/project/acceptance-matrix.md` (the receipt claims 0 mismatches). Confirm the row count and the matrix sync; a missing row or stale cell blocks AC48. Do not edit them.
 
 ## Review questions — answer each with `path:line`
 
@@ -52,9 +52,21 @@ Known missing phase-1 documents: `docs/features/architecture-migration/acceptanc
 
 ## Commands and evidence
 
-Reproduce the gates yourself and record the real exit code for each: `.venv/bin/python -m compileall -q src tests`, `.venv/bin/python -m pytest -q --tb=short` (392 passed, 4 deselected on the pinned tree), `.venv/bin/ruff check src tests`, and the two focused files. Also run the two probes from `plan/phase-01-gate5-handoff.md` §6: the `env -u PYTHON_DOTENV_DISABLED -u FASTMCP_ENV_FILE` rerun and the audit-hook `.env`-open probe, which must report exactly one hit and that hit must be a `pytest-of-*/…/.env` temp control. A project-root `.env` hit is a `FAIL` for S1; a zero-hit run is inconclusive, not a pass.
+**Do not run `pytest`, `compileall` or `ruff`, and do not run the audit-hook probe yourself.** This dispatch runs in a read-only sandbox with no writable temporary directory, so pytest aborts before collection (observed: exit 1, "no usable temporary directory"). A pytest result from this sandbox measures the sandbox, not the tree — do not report any gate exit code as your own execution.
 
-These commands write only Git-ignored paths (`__pycache__/`, `.pytest_cache/`, `.ruff_cache/`); confirm `git status --porcelain` is empty afterwards. Forbidden: reading, printing, copying or grepping the content of `.env` or `.env.*`, using the Keychain, mail, ATS sessions, browser profiles or résumés, installing a package, modifying a tracked file, staging or committing. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
+Execution and probe evidence is supplied below by the coordinator from the same checkout, captured 2026-11-30 at `HEAD 93805a4` (docs-only commits followed; the pinned hashes are unchanged).
+
+| Command / probe | Exit | Observed |
+|---|---:|---|
+| `.venv/bin/python -m compileall -q src tests` | 0 | no output |
+| `.venv/bin/python -m pytest -q --tb=short` | 0 | `392 passed, 4 deselected` |
+| `.venv/bin/ruff check src tests` | 0 | `All checks passed!` |
+| audit-hook `.env` probe, default environment | 0 | `392 passed, 4 deselected`; `ENV_OPEN_HITS 1` |
+| same probe with `PYTHON_DOTENV_DISABLED=0` exported | 0 | `392 passed, 4 deselected`; `ENV_OPEN_HITS 1` |
+
+The single hit in both probe runs was `…/pytest-of-…/pytest-858/test_phase3_mcp_browser_driver0/.env` and `…/pytest-859/…/.env` respectively — the synthetic temp positive control written by `tests/test_pipeline_misc.py:2472`. No project-root `.env` was opened, and no file content was printed. The second run answers R-1: an inherited falsey `PYTHON_DOTENV_DISABLED=0` does not re-enable loading, because `tests/conftest.py:10` assigns unconditionally.
+
+Adjudicate this evidence against the code; do not re-derive it by execution. Pure-read inspection (`rg`, `sed`, `nl`, AST reading, `git ls-files`, `git status`) is allowed. Forbidden: reading, printing, copying or grepping the content of `.env` or `.env.*`, using the Keychain, mail, ATS sessions, browser profiles or résumés, installing a package, modifying a tracked file, staging or committing. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
 
 ## Deliverable
 

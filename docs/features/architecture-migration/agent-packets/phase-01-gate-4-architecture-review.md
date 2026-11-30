@@ -1,7 +1,7 @@
 # Agent task packet — Phase 1 Gate 4 architecture review
 
 - Feature slug / phase / role: `architecture-migration` / phase 1 (`phase-01-baseline`) / `arch-reviewer` (independent, read-only)
-- Checkout: `job_automation/`, branch `main` at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (post-hoc baseline: created after phase 1 implemented, so `git diff` cannot show the phase-1 change itself; it records the delivered tree, 235 tracked files, no remote). Verify the gate hashes in `plan/phase-01-gate4-handoff.md` §3 before reviewing; a mismatch is `BLOCKED — TREE CHANGED`.
+- Checkout: `job_automation/`, branch `main`, no remote. **The pin is the SHA-256 table in `plan/phase-01-gate4-handoff.md` §3, not the commit id.** The baseline commit `69ecef5` was created after phase 1 was implemented and is followed by docs-only commits, so `HEAD` is expected to be later than it; a differing `HEAD` is not a tree change. Verify all 14 hashes first — a code/config hash mismatch is `BLOCKED — TREE CHANGED`. `git diff` cannot show the original phase-1 change.
 - Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file. You may run the read-only gate commands below; their only writes are Git-ignored caches, and `git status --porcelain` must be empty when you finish.
 - Desired outcome: an independent `GATE_4_ARCH_VERDICT` on the phase-1 change set, plus an explicit `PHASE_CLOSE: YES | NO` and the exact conditions that remain.
 
@@ -39,7 +39,7 @@ Post-review security repair, added **outside** the phase-1 allowlist:
 
 Recorded evidence: `docs/features/architecture-migration/receipts/phase-01.md` (Gates 1–3 pass; Gates 4–5 blocked; post-review security repair and the withdrawn `.env` claim).
 
-Known missing phase-1 documents: `docs/features/architecture-migration/acceptance-receipt.md` (required by PD-08) and the phase-column sync in `docs/project/acceptance-matrix.md`. Flag whether they block phase closure; do not edit them.
+Phase-1 paperwork exists and must be verified, not assumed missing: `docs/features/architecture-migration/acceptance-receipt.md` (49 rows; AC43 and AC48 `PENDING`) and the `Phase` column in `docs/project/acceptance-matrix.md` (the receipt claims 0 mismatches against the approved phase files). Confirm the row count, the AC43 verdict and the matrix sync; a missing row or stale cell blocks AC48. Do not edit them.
 
 ## Review questions — answer each with `path:line`
 
@@ -53,9 +53,21 @@ Known missing phase-1 documents: `docs/features/architecture-migration/acceptanc
 
 ## Commands and evidence
 
-Reproduce the gates yourself and record the real exit code for each: `.venv/bin/python -m compileall -q src tests`, `.venv/bin/python -m pytest -q --tb=short` (392 passed, 4 deselected on the pinned tree), `.venv/bin/ruff check src tests`, and the two focused files `tests/test_architecture_target.py` (4 passed) and `tests/test_architecture_boundaries.py` (6 passed). Compare against the recorded numbers in `receipts/phase-01.md` and report any difference. These commands write only Git-ignored paths (`__pycache__/`, `.pytest_cache/`, `.ruff_cache/`); confirm `git status --porcelain` is empty afterwards.
+**Do not run `pytest`, `compileall` or `ruff`.** This dispatch runs in a read-only sandbox with no writable temporary directory, so pytest aborts before collection (observed: exit 1, "no usable temporary directory"). A pytest result from this sandbox measures the sandbox, not the tree — do not report any gate exit code as your own execution.
 
-Forbidden: modifying a tracked file, staging, committing, installing a package, and any command that reads `.env`, `credentials/`, `data/`, `resumes/`, `output/`, `runs/`, a browser profile or a mailbox. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed and expected. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
+Execution evidence is supplied below by the coordinator from the same checkout. It was captured 2026-11-30 at `HEAD 93805a4`; docs-only commits followed, and the pinned code/config hashes are unchanged. Adjudicate these numbers against the receipt and the code.
+
+| Command | Exit | Output |
+|---|---:|---|
+| `.venv/bin/python -m compileall -q src tests` | 0 | no output |
+| `.venv/bin/python -m pytest -q --tb=short` | 0 | `392 passed, 4 deselected` |
+| `.venv/bin/ruff check src tests` | 0 | `All checks passed!` |
+| `.venv/bin/python -m pytest -q tests/test_architecture_target.py` | 0 | `4 passed` |
+| `.venv/bin/python -m pytest -q tests/test_architecture_boundaries.py` | 0 | `6 passed` |
+
+The guard mutation probes in `plan/phase-01-gate4-handoff.md` §7.4 need a temporary writable tree; they were not run. Mark them `NOT VERIFIED` rather than assuming they fail closed.
+
+Pure-read inspection (`rg`, `sed`, `nl`, AST reading, `git ls-files`, `git status`) is allowed and expected. Forbidden: any write, install, stage or commit, and reading `.env`, `credentials/`, `data/`, `resumes/`, `output/`, `runs/`, a browser profile or a mailbox. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
 
 ## Deliverable
 
