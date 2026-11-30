@@ -3,7 +3,7 @@
 **Task:** `phase-01-baseline` (scoped dispatch) · **Role:** phase coder, inline · **Mode:** IMPLEMENT (approved paths plus recorded repair delta)
 **Date:** 2026-11-29; Gate 4 repair pass 2026-11-30 · **Base SHA:** unavailable — `job_automation/` has no Git metadata (`git rev-parse HEAD` exits 128); no commit, branch or staged-path audit is claimed.
 **Authority:** Gate 2 approval recorded 2026-11-29 in `plan/readme.md` §8; `phase-01-baseline.md`; PD-04, PD-05, PD-08.
-**Final status:** **BLOCKED** at Gates 4–5. Gates 1–3 PASS on the repaired tree; the Gate 4 findings are closed, but no independently dispatched architecture or security/privacy reviewer is available in this harness.
+**Final status:** **BLOCKED** at Gates 4–5. Gates 1–3 PASS on the repaired tree. Both gates were independently dispatched through the Codex roles (`tools/agents/arch-reviewer`, `tools/agents/security-reviewer`) on 2026-11-30 and both returned `BLOCKED`; the verdicts are stored verbatim in `receipts/gate-4-verdict.md` and `receipts/gate-5-verdict.md`. The blocking condition is the unratified test-isolation delta, not reviewer availability.
 
 ## Scope executed
 
@@ -67,8 +67,8 @@ The audit probe recorded exactly one `.env` open, at `.../pytest-of-*/pytest-*/t
 | 1 Compile | PASS | exit 0 |
 | 2 Offline pytest | PASS | 392 passed, 0 failed, 4 deselected |
 | 3 Ruff | PASS | exit 0 |
-| 4 Architecture review | **BLOCKED** | No independently dispatched `arch-reviewer`. The prior inline review returned FAIL on the findings below; that review was `NOT INDEPENDENT` and does not satisfy the gate. |
-| 5 Security/privacy review | **BLOCKED** | Same independence limitation. The out-of-allowlist repair delta also still needs the owner amendment required by R-2/L-2. |
+| 4 Architecture review | **BLOCKED** | Independently dispatched `arch-reviewer` (read-only Codex session) returned `BLOCKED`; 14/14 hashes matched. Blocking: unratified repair delta, no pre-phase diff, mutation probes unrunnable in a read-only sandbox. Verdict: `receipts/gate-4-verdict.md`. |
+| 5 Security/privacy review | **BLOCKED** | Independently dispatched `security-reviewer` returned `BLOCKED`; 8/8 hashes matched, 49 ledger rows, 0 matrix mismatches. Blocking: unratified repair delta and unresolved evidence for the prior `.env` reads. Verdict: `receipts/gate-5-verdict.md`. |
 
 ## Gate 4 findings and disposition
 
@@ -97,8 +97,9 @@ No case is `PASS` in phase 1. The authoritative ledger is `docs/features/archite
 
 - **No Git.** Base SHA, branch, diff and staged-path audit are unavailable. The receipt and hash table are the only pin.
 - **Out-of-allowlist security repair remains unratified.** `tests/conftest.py`, `tests/test_domain_matching.py` and six guards in `tests/test_pipeline_misc.py` are outside the phase-1 "Exact paths". They are test-only and prevent project `.env` reads; reverting them would reopen the Gate 5 finding. An owner amendment or explicit exception is required before phase 2.
-- **Independence.** No repository `.agents/*.ts` role can be spawned in this harness (documented in `AGENTS.md`). Inline review is recorded as `NOT INDEPENDENT`; Gates 4–5 remain BLOCKED.
-- **Pinned hashes are stale.** `plan/phase-01-gate4-handoff.md` and `plan/phase-01-gate5-handoff.md` pin the pre-repair tree. A fresh reviewer must re-pin the current tree, not reuse those hashes.
+- **Independence.** The Codex dispatcher under `tools/agents/` is available and was used: each gate ran in a fresh `--ephemeral` read-only session with no shared context, so the reviews are independent. The earlier inline review remains recorded as `NOT INDEPENDENT`. Gates 4–5 are still BLOCKED, on the conditions the reviewers named rather than on availability.
+- **Unrelated working-tree change.** `docs/features/architecture-migration/research.md` was rewritten during this session by a process outside it: neither reviewer log mentions the file and no write tool ran in either dispatch. It is preserved and intentionally left uncommitted. It is not part of phase 1 and does not affect any pinned hash.
+- **Pinned hashes re-pinned.** Both handoff packets and both agent packets now pin the current tree against post-hoc baseline `69ecef5`; the pre-repair pins are superseded. Git now exists (`main`, no remote), so rollback and a staged-path audit are possible, but the baseline was created after implementation and cannot show the original phase-1 diff.
 
 ### Current hashes of changed files
 
@@ -112,6 +113,39 @@ f6ebc647b427774235401d0886c74e0e0e2146c032e2a3179540d12b390c5566  docs/features/
 
 Unchanged approved pins: `.gitignore` `a0f5214f...1e2dc68`, `pyproject.toml` `31689fa8...19f3fc`, `src/job_automation/__init__.py` `c6600d4b...f6429`, `tests/test_architecture_boundaries.py` `f0c85956...6056ed`, `tests/test_pipeline_misc.py` `bb8ccbda...93cf9b`, `tests/test_domain_matching.py` `3bd6b8cb...79ddb1`.
 
+## Independently dispatched gate verdicts — 2026-11-30
+
+Dispatched through `tools/agents/_invoke.py` into fresh read-only Codex sessions (`sandbox_mode = "read-only"`, `model_reasoning_effort = "high"`, `--ephemeral`, no shared context). Two attempts were made. The first pair returned `BLOCKED` on packet defects — the packets pinned `HEAD`, described the phase-1 paperwork as missing, and asked a read-only sandbox to run pytest; those were corrected in commit `e2072b4` before the second pair ran. Full verdict text is stored verbatim in `receipts/gate-4-verdict.md` and `receipts/gate-5-verdict.md`.
+
+| Gate | Role | Verdict |
+|---|---|---|
+| 4 | `arch-reviewer` (`--standard standards/clean-architecture.md --standard standards/testing-standards.md`) | `GATE_4_ARCH_VERDICT: BLOCKED` / `PHASE_CLOSE: NO` |
+| 5 | `security-reviewer` (`--standard standards/security-rules.md --standard standards/testing-standards.md`) | `GATE_5_SECURITY_VERDICT: BLOCKED` / `PHASE_CLOSE: NO` |
+
+### What the reviewers confirmed
+
+- 14/14 architecture hashes and 8/8 security hashes match the handoff tables; no pin drift.
+- The target package is an import-free marker; the legacy entry point and package includes are intact; the inward-import and no-submit assertions remain.
+- `acceptance-receipt.md` exists with 49 rows and the matrix phase column has 0 mismatches against it. Missing paperwork is no longer a blocker, and the AC43/AC48 `PENDING` wording is judged appropriate.
+- The coordinator-supplied gates (compile 0, pytest 0 with 392 passed / 4 deselected, Ruff 0, target 4 passed, boundaries 6 passed) agree with this receipt. Neither reviewer executed them: the read-only sandbox has no writable temporary directory, and both reported that limitation instead of claiming a run.
+
+### Blocking conditions
+
+1. **Unratified test-isolation delta (both gates).** The repair is in the tree but outside the approved allowlist. Fix: ratify `plan/phase-01-amendment-01.md` or record an explicit exception. Reverting reopens the `.env` reads, so ratification is the intended path.
+2. **Gate 5 — prior `.env` exposure evidence.** Whether the values read before the repair reached logs, caches, assertion output or a subprocess environment cannot be established from the tree alone; `src/infrastructure/icloud_mcp_client.py:178` copies the process environment into server parameters. Needs a bounded statement of what can and cannot be established, not content.
+3. **No pre-phase diff (both gates).** The baseline commit is post-hoc, so "only the recorded files changed" stays unverifiable. Both reviewers recorded this as a limitation, not a defect.
+
+### Findings to carry into later phases
+
+| ID | Severity | Finding |
+|---|---|---|
+| G4-F1 | MAJOR | `tests/test_architecture_target.py:44` detects absolute imports including aliases, but not relative or dynamic imports; the empty allowlist does not scan legacy code for target imports. |
+| G4-F2 | MAJOR | The submit scan at `tests/test_architecture_target.py:104` can miss indirect registration, dynamically built routes and innocuously named capabilities. |
+| G4-F3 | MINOR | The manifest guard checks four dependencies and a finite denylist, without versions or full package-name normalization. |
+| G4-F4 | MINOR | `architecture.md:314` still names `tests/test_architecture_boundaries.py` as the bridge location (same defect as K-1). |
+
+These are extension work for phases 2 and 5–8, not phase-1 defects: the target marker has no capability to expose today.
+
 ## Handoff receipt
 
-`phase-01-baseline | phase coder (inline) | base_sha unavailable | tests/test_architecture_target.py, tests/conftest.py, tests/test_pipeline_misc.py, tests/test_domain_matching.py, pyproject.toml, .gitignore, src/job_automation/__init__.py, docs/features/architecture-migration/acceptance-receipt.md, docs/project/acceptance-matrix.md, docs/features/architecture-migration/plan/phase-01-baseline.md, INSTRUCTIONS.md | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this receipt + acceptance-receipt.md | compileall=0, pytest=0 (392 passed/4 deselected), ruff=0, target=0 (4 passed), boundaries=0 (6 passed), clean-install=0, pip-check=0, matrix-drift=0, env-probe=1 temp control | PHASE BLOCKED at gates 4–5 | independent arch-reviewer and security-reviewer required; owner amendment for the test-only `.env` repair delta | dispatch both reviewers on the current hashes; do not start phase 2 until PASS or a recorded owner exception`
+`phase-01-baseline | phase coder (inline) | base_sha unavailable | tests/test_architecture_target.py, tests/conftest.py, tests/test_pipeline_misc.py, tests/test_domain_matching.py, pyproject.toml, .gitignore, src/job_automation/__init__.py, docs/features/architecture-migration/acceptance-receipt.md, docs/project/acceptance-matrix.md, docs/features/architecture-migration/plan/phase-01-baseline.md, INSTRUCTIONS.md | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this receipt + acceptance-receipt.md | compileall=0, pytest=0 (392 passed/4 deselected), ruff=0, target=0 (4 passed), boundaries=0 (6 passed), clean-install=0, pip-check=0, matrix-drift=0, env-probe=1 temp control | PHASE BLOCKED at gates 4–5 | both gates independently dispatched and returned BLOCKED | owner ratification of amendment 01 for the test-isolation delta, Gate 5 exposure statement, post-hoc baseline | ratify or reject `plan/phase-01-amendment-01.md`, then re-dispatch; do not start phase 2 until PASS or a recorded owner exception`

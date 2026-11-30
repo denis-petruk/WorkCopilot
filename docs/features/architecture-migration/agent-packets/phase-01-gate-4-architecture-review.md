@@ -2,7 +2,7 @@
 
 - Feature slug / phase / role: `architecture-migration` / phase 1 (`phase-01-baseline`) / `arch-reviewer` (independent, read-only)
 - Checkout: `job_automation/`, branch `main`, no remote. **The pin is the SHA-256 table in `plan/phase-01-gate4-handoff.md` §3, not the commit id.** The baseline commit `69ecef5` was created after phase 1 was implemented and is followed by docs-only commits, so `HEAD` is expected to be later than it; a differing `HEAD` is not a tree change. Verify all 14 hashes first — a code/config hash mismatch is `BLOCKED — TREE CHANGED`. `git diff` cannot show the original phase-1 change.
-- Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file. You may run the read-only gate commands below; their only writes are Git-ignored caches, and `git status --porcelain` must be empty when you finish.
+- Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file, and `git status --porcelain` must show no change you made. **One unrelated modification is expected and is not part of this gate:** `docs/features/architecture-migration/research.md` was changed by a process outside this review and is deliberately left uncommitted by the coordinator. Treat it as out of scope — do not review, revert or commit it, and do not count it as a tree change. Any other unexpected modification is a finding.
 - Desired outcome: an independent `GATE_4_ARCH_VERDICT` on the phase-1 change set, plus an explicit `PHASE_CLOSE: YES | NO` and the exact conditions that remain.
 
 ## Authority and scope
