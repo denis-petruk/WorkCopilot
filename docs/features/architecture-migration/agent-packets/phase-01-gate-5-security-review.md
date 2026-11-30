@@ -1,8 +1,8 @@
 # Agent task packet — Phase 1 Gate 5 security/privacy review
 
 - Feature slug / phase / role: `architecture-migration` / phase 1 (`phase-01-baseline`) / `security-reviewer` (independent, read-only)
-- Checkout: the current working directory is `job_automation/`. There is no `.git` metadata: `git rev-parse HEAD`, `git status` and `git branch` fail. Base SHA, a Git diff and a Git-based privacy audit are unavailable.
-- Task mode: VERIFY (read-only source). Do not edit, create or delete any file. Do not run commands that write caches, coverage or artifacts.
+- Checkout: `job_automation/`, branch `main` at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (post-hoc baseline: created after phase 1 implemented, so a Git diff cannot show the phase-1 change itself; it records the delivered tree, 235 tracked files, no remote). Verify the gate hashes in `plan/phase-01-gate5-handoff.md` §3 before reviewing; a mismatch is `BLOCKED — TREE CHANGED`.
+- Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file. You may run the read-only gate commands below; their only writes are Git-ignored caches, and `git status --porcelain` must be empty when you finish.
 - Desired outcome: a fresh independent `GATE_5_SECURITY_VERDICT` on the phase-1 change set, including the post-review dotenv repair, plus an explicit `PHASE_CLOSE: YES | NO` and the exact conditions that remain.
 
 This is a **fresh** review. The earlier Gate 5 verdict was invalidated by the security repair recorded in `receipts/phase-01.md`. Do not rely on the earlier inline review.
@@ -22,7 +22,7 @@ Created:
 
 - `src/job_automation/__init__.py` — import-free namespace marker; docstring and `__version__ = "0.1.0"` only.
 - `tests/test_architecture_target.py` — four guards, including `test_no_submit_capability_surface` (line 99).
-- `tests/conftest.py` — test isolation: `PYTHON_DOTENV_DISABLED` via `setdefault` at line 10; `FASTMCP_ENV_FILE` forced to a nonexistent sentinel at lines 11–14.
+- `tests/conftest.py` — test isolation: `PYTHON_DOTENV_DISABLED` assigned unconditionally at line 10 (the `setdefault` form was replaced after R-1); `FASTMCP_ENV_FILE` forced to a nonexistent sentinel at lines 11–14.
 
 Modified:
 
@@ -39,7 +39,7 @@ Known missing phase-1 documents: `docs/features/architecture-migration/acceptanc
 ## Review questions — answer each with `path:line`
 
 1. **Dotenv containment.** Does `tests/conftest.py` reliably prevent `.env` reads across collection and the full suite? Evaluate:
-   - `PYTHON_DOTENV_DISABLED` is set with `setdefault`, so an ambient `PYTHON_DOTENV_DISABLED=0` or another falsey value would re-enable loading. Is that a real bypass for the test suite?
+   - Line 10 was `setdefault`, which let an ambient `PYTHON_DOTENV_DISABLED=0` or another falsey value re-enable loading. It now assigns unconditionally. Confirm that the assignment is unconditional, runs before collection, and that an exported falsey value cannot re-enable loading; if it can, that is a blocker, not a low finding.
    - `FASTMCP_ENV_FILE` points at a nonexistent sentinel; does fastmcp read it before conftest runs?
    - Is every test-side `load_dotenv()` path covered, including `src/infrastructure/ollama_client.py:66` and `src/infrastructure/icloud_mcp_client.py:157,167`, and every constructor site?
 2. **Residual exposure.** The receipt records prior `.env` reads. Assess whether values could have reached logs, `__pycache__`, `.pytest_cache`, assertion output, coverage files, test artifacts or subprocesses. Do not open `.env`; state what can and cannot be determined without it.
@@ -52,7 +52,9 @@ Known missing phase-1 documents: `docs/features/architecture-migration/acceptanc
 
 ## Commands and evidence
 
-Do not run `pytest`, `compileall`, `ruff` or any command that writes (`__pycache__`, `.pytest_cache`, coverage, build output). Cite the recorded gate results in `receipts/phase-01.md` as recorded evidence, not as your own execution. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed. Mark any claim you cannot verify without execution as `NOT VERIFIED`.
+Reproduce the gates yourself and record the real exit code for each: `.venv/bin/python -m compileall -q src tests`, `.venv/bin/python -m pytest -q --tb=short` (392 passed, 4 deselected on the pinned tree), `.venv/bin/ruff check src tests`, and the two focused files. Also run the two probes from `plan/phase-01-gate5-handoff.md` §6: the `env -u PYTHON_DOTENV_DISABLED -u FASTMCP_ENV_FILE` rerun and the audit-hook `.env`-open probe, which must report exactly one hit and that hit must be a `pytest-of-*/…/.env` temp control. A project-root `.env` hit is a `FAIL` for S1; a zero-hit run is inconclusive, not a pass.
+
+These commands write only Git-ignored paths (`__pycache__/`, `.pytest_cache/`, `.ruff_cache/`); confirm `git status --porcelain` is empty afterwards. Forbidden: reading, printing, copying or grepping the content of `.env` or `.env.*`, using the Keychain, mail, ATS sessions, browser profiles or résumés, installing a package, modifying a tracked file, staging or committing. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
 
 ## Deliverable
 

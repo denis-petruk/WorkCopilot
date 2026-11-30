@@ -1,6 +1,7 @@
 # Gate 5 security/privacy review handoff — `phase-01-baseline`
 
 **Status:** awaiting an independently dispatched reviewer. **Prepared:** 2026-11-30.
+**Re-pinned:** 2026-11-30 against baseline commit `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (`main`, clean worktree, 235 tracked files). These hashes supersede every earlier pin, including the `setdefault` form of `tests/conftest.py`.
 **Gate:** 5 of 5 (`plan/readme.md` §4). **Scope:** AC01, AC02, AC03, AC43, AC48 (phase-1 slice only).
 **Why this file exists:** the phase-1 receipt claims a Gate 5 pass was unavailable, a repair was applied after the first review, and the repair author cannot certify their own delta (`plan/readme.md` §3 item 9). This handoff gives a fresh reviewer everything needed to return a real verdict without re-deriving the phase.
 
@@ -65,18 +66,24 @@ Run from `job_automation/`: `shasum -a 256 <path>` (or `sha256sum`).
 
 | Path | Role | SHA-256 |
 |---|---|---|
-| `.gitignore` | approved | `a0f5214f7b0c3b3a4e9f008a1137d6894f426f8e5017066bee4be7f1d1e2dc68` |
+| `.gitignore` | approved + ignore rules | `23a0ddc056dd183771f9ce1d8b6478a5a09c5d8b6b697d0b3a54d51cf413e638` |
 | `pyproject.toml` | approved | `31689fa81955455b652a8054b323cb1703c18e5274c7819448a7cf7a5e19f3fc` |
 | `src/job_automation/__init__.py` | approved | `c6600d4b486cee493dff3d4b7a2a3b202dc7bcc0838e3a07baebd3cd2f9f6429` |
-| `tests/test_architecture_target.py` | approved | `b007940c2a19e6e562ffbf4d3007f196dc8be13708a0e104d48955683aede809` |
+| `tests/test_architecture_target.py` | approved | `8b3c96db24e0e45edf7e23727089b0b146d880b65032f23c1dc7fe08db668c41` |
 | `tests/test_architecture_boundaries.py` | approved | `f0c859568833a0dca09a71056caf89447217f170d1d3c5190d55536a186056ed` |
 | `tests/test_pipeline_misc.py` | approved + repair guards | `bb8ccbda842b8114d6ca458345ae46b9e7946df9bd753e215e40c79cc193cf9b` |
-| `tests/conftest.py` | **repair delta** (new) | `04955a2cac51ecaacbf0fb7292fd7e5efc040d9ca3ca883b9002de130c5de718` |
+| `tests/conftest.py` | **repair delta** (new) | `fec14b83ed63dfb0cd6fce71abb5125ac7b7621ab4d64950b560fcb25bb33f6b` |
 | `tests/test_domain_matching.py` | **repair delta** (modified) | `3bd6b8cba712585631a2497aee833cf8c4b31717c599c7f692c98be0bb79ddb1` |
 
 All other files are unchanged by phase 1 and are out of review scope except as
-read-only context. Git metadata is absent (`git rev-parse HEAD` exits 128), so no
-SHA, branch or staged-path claim is possible; the hash table is the only pin.
+read-only context.
+
+Version control now exists: `main` at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db`, 235
+tracked files, clean worktree, no remote. The commit was created *after* phase 1
+implemented, so it is a post-hoc baseline: it supports a staged-path and
+clean-tree audit and rollback, not a phase-1 diff. `.gitignore` gained
+`.taste-skill/` and `!.env.example` there, so the working tree contains no
+untracked runtime data.
 
 ---
 
@@ -93,7 +100,7 @@ SHA, branch or staged-path claim is possible; the hash table is the only pin.
 
 **Repair delta (not in the approved path list):**
 
-- `tests/conftest.py` — new file; line 10 `os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")`; lines 11–14 point `FASTMCP_ENV_FILE` at a nonexistent sentinel.
+- `tests/conftest.py` — new file; line 10 `os.environ["PYTHON_DOTENV_DISABLED"] = "1"` (unconditional: the `setdefault` form that R-1 flagged was replaced); lines 11–14 point `FASTMCP_ENV_FILE` at a nonexistent sentinel.
 - `tests/test_pipeline_misc.py` — six `monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")` guards at 173, 365, 1234, 2169, 2735, 2787.
 - `tests/test_domain_matching.py` — one guard at 125 before `OllamaLLMClient()` at 193.
 - `tests/test_pipeline_misc.py:2472` writes a synthetic temp `.env` containing `SECRET=1`; that temp file is the positive control for the `.env` probe, not a project read.
@@ -180,13 +187,15 @@ Optional, only if it needs no install: import-only probe under the same hook
 
 ## 7. Known residual findings (verify independently)
 
-**R-1 — LOW, `tests/conftest.py:10`.** `setdefault("PYTHON_DOTENV_DISABLED", "1")`
-leaves dotenv enabled if the caller exports `PYTHON_DOTENV_DISABLED=0`, `no` or
-an empty string, because python-dotenv treats only `1/true/t/yes/y` as disabled
-(`.venv/lib/python3.12/site-packages/dotenv/main.py:26-29`). The isolated rerun in
-§6 passes only because the flag is unset, not because the guard is unconditional.
-One-line remediation: `os.environ["PYTHON_DOTENV_DISABLED"] = "1"`.
-If applied, every hash changes and the delta needs a re-review.
+**R-1 — ADDRESSED IN TREE; verify independently.** The original finding: with
+`setdefault("PYTHON_DOTENV_DISABLED", "1")`, an exported `PYTHON_DOTENV_DISABLED=0`,
+`no` or empty string left dotenv enabled, because python-dotenv treats only
+`1/true/t/yes/y` as disabled (`.venv/lib/python3.12/site-packages/dotenv/main.py:26-29`).
+`tests/conftest.py:10` now assigns `os.environ["PYTHON_DOTENV_DISABLED"] = "1"`
+unconditionally (hash `fec14b83…`). The reviewer must confirm the file content at
+line 10, that the assignment runs before collection, and that an ambient falsey
+value cannot re-enable loading — e.g. `PYTHON_DOTENV_DISABLED=0 .venv/bin/python -m pytest -q`
+must still record no project `.env` open. Anything less reopens this finding.
 
 **R-2 — PROCESS, repair scope.** `tests/conftest.py` and
 `tests/test_domain_matching.py` are outside the phase-1 "Exact paths" list, and the
@@ -252,4 +261,4 @@ cannot be attested. Never return `PASS` with an unresolved HIGH/MEDIUM finding.
 
 ## Handoff receipt
 
-`phase-01-baseline | Gate 5 handoff | base_sha unavailable | 8 pinned files | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this file + receipts/phase-01.md | pending | BLOCKED — NOT INDEPENDENT (repair author) | R-1 LOW conftest setdefault, R-2 repair outside allowlist, R-3 paperwork missing, R-4 vacuous guards | dispatch an independent security/privacy reviewer on the §3 hashes; then Gate 4 and the owner amendment`
+`phase-01-baseline | Gate 5 handoff | base_sha 69ecef5 (post-hoc baseline) | 8 pinned files | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this file + receipts/phase-01.md | pending | BLOCKED — NOT INDEPENDENT (repair author) | R-1 LOW conftest setdefault, R-2 repair outside allowlist, R-3 paperwork missing, R-4 vacuous guards | dispatch an independent security/privacy reviewer on the §3 hashes; then Gate 4 and the owner amendment`

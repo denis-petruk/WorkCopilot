@@ -1,6 +1,7 @@
 # Gate 4 architecture review handoff — `phase-01-baseline`
 
 **Status:** awaiting an independently dispatched reviewer. **Prepared:** 2026-11-30.
+**Re-pinned:** 2026-11-30 against baseline commit `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (`main`, clean worktree, 235 tracked files). These hashes supersede every earlier pin.
 **Gate:** 4 of 5 (`plan/readme.md` §4). **Scope:** AC01, AC02, AC03, AC43, AC48 (phase-1 slice only).
 **Why this file exists:** the phase-1 receipt records Gate 4 as `BLOCKED` because no independent architecture reviewer was available, and the inline review was `NOT INDEPENDENT` (`plan/readme.md` §3 item 9). This packet makes the review reproducible against a pinned tree and names every claim, deviation and known weakness that a fresh reviewer must adjudicate.
 
@@ -64,13 +65,13 @@ Run from `job_automation/`: `shasum -a 256 <path>` (or `sha256sum`).
 
 | Path | Role | SHA-256 |
 |---|---|---|
-| `.gitignore` | approved | `a0f5214f7b0c3b3a4e9f008a1137d6894f426f8e5017066bee4be7f1d1e2dc68` |
+| `.gitignore` | approved + ignore rules | `23a0ddc056dd183771f9ce1d8b6478a5a09c5d8b6b697d0b3a54d51cf413e638` |
 | `pyproject.toml` | approved | `31689fa81955455b652a8054b323cb1703c18e5274c7819448a7cf7a5e19f3fc` |
 | `src/job_automation/__init__.py` | approved | `c6600d4b486cee493dff3d4b7a2a3b202dc7bcc0838e3a07baebd3cd2f9f6429` |
-| `tests/test_architecture_target.py` | approved | `b007940c2a19e6e562ffbf4d3007f196dc8be13708a0e104d48955683aede809` |
+| `tests/test_architecture_target.py` | approved | `8b3c96db24e0e45edf7e23727089b0b146d880b65032f23c1dc7fe08db668c41` |
 | `tests/test_architecture_boundaries.py` | approved | `f0c859568833a0dca09a71056caf89447217f170d1d3c5190d55536a186056ed` |
 | `tests/test_pipeline_misc.py` | approved + repair guards | `bb8ccbda842b8114d6ca458345ae46b9e7946df9bd753e215e40c79cc193cf9b` |
-| `tests/conftest.py` | **repair delta** (new) | `04955a2cac51ecaacbf0fb7292fd7e5efc040d9ca3ca883b9002de130c5de718` |
+| `tests/conftest.py` | **repair delta** (new) | `fec14b83ed63dfb0cd6fce71abb5125ac7b7621ab4d64950b560fcb25bb33f6b` |
 | `tests/test_domain_matching.py` | **repair delta** (modified) | `3bd6b8cba712585631a2497aee833cf8c4b31717c599c7f692c98be0bb79ddb1` |
 
 ### 3.2 Authority snapshot
@@ -80,13 +81,15 @@ These are the documents the review judges against. If one differs from this tabl
 | Document | SHA-256 |
 |---|---|
 | `architecture.md` | `8f89ed8cdad1336f6a06391f93f693423876cfe93a440ecee9aa87bf99370958` |
-| `plan/readme.md` | `e2b382b6120e9fc90d0eab40d07e5d9515144448b0e8ead2a08c85ca383c15d1` |
-| `plan/phase-01-baseline.md` | `c624bcc4ac2143b85f59190d8835ee46f65992b026ec9d8dee47c14c637a67c3` |
-| `receipts/phase-01.md` | `634e67e2a3cf61b18bae882efe512d063717808db2382bf0ebb0c8c0c124fb41` |
-| `docs/project/acceptance-matrix.md` | `0c8edcc13305623745619d1a7ad4547b2c6c93a3fcbeadc0ac3d702b24087e1b` |
+| `plan/readme.md` | `fd2d81bd29830c805aff2b6373c9493aa3a0d3de40c86f591d93737e66edb5cd` |
+| `plan/phase-01-baseline.md` | `23b03eaac9bd4dc980af66b3d1555ceb1ed88029a6c427413011b0b76b9ae993` |
+| `receipts/phase-01.md` | `bd23348fcd052ae91363556731c9955e196a00f9ac3579a30b676d9fb58f8f6f` |
+| `docs/project/acceptance-matrix.md` | `df9061689d0a5a04dae48a16c4ab00de43f1cba6c94e953dd7baa3020e0cec69` |
 | `docs/project/decision-register.md` | `850c1a92a46d3e50bb1d7ffd74465c5dc3056d8ebf02ad605a9bc3d3ac3a3ed1` |
 
-`receipts/phase-01.md` and `acceptance-matrix.md` are expected to change at close-out, after the verdict. Git metadata is absent (`git rev-parse HEAD` exits 128), so no branch, SHA or staged-path audit exists; these hashes are the only pin.
+`receipts/phase-01.md` and `acceptance-matrix.md` are expected to change at close-out, after the verdict: re-verify these two hashes only at dispatch, then accept close-out edits.
+
+Version control now exists. Branch `main` is at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (short `69ecef5`), 235 tracked files, clean worktree, no remote. That commit was created **after** phase 1 was implemented, so it records the delivered tree rather than a pre-phase base: `git diff` still cannot show what phase 1 changed. It does give a clean-tree reference, a staged-path audit and rollback. `.gitignore` gained `.taste-skill/` and `!.env.example` in that commit; no other ignore content changed.
 
 ---
 
@@ -116,7 +119,7 @@ Explicitly **not** phase 1: per-module dependency rules, cycle detection, compon
 | A4 | The manifest change is exactly PD-04: `mcp` bound plus package include; entry point untouched. | `pyproject.toml:41,53,73-81`; phase plan contract items 3 and 5. |
 | A5 | The boundary test lost only the wall-clock bound; all import/config assertions remain. | `tests/test_architecture_boundaries.py:1-42`; PD-05. |
 | A6 | The target guards match phase plan contract item 6 and nothing more. | Phase plan lines 39–47; test definitions at 65, 75, 82, 99. |
-| A7 | No unapproved production or legacy file changed. | Phase plan "Exact paths"; receipt; hash table; Git-unavailable limitation (§8). |
+| A7 | No unapproved production or legacy file changed. | Phase plan "Exact paths"; receipt; §3 hash table; post-hoc-baseline limitation L-1. |
 | A8 | The post-review repair is test-only and architecturally inert. | `tests/conftest.py:1-14`; seven `PYTHON_DOTENV_DISABLED` guards; no production import. |
 | A9 | Phase-1 AC claims are supported by phase-1 evidence. | Receipt AC table; acceptance matrix rows AC01/AC02/AC03/AC43/AC48; §8 K-3…K-5. |
 | A10 | The architecture guard is scheduled to grow, not abandoned. | `phase-02-candidate-skills.md:35,80-82,104`; later phase plans list additions. |
@@ -210,7 +213,7 @@ Static checks the reviewer should perform directly:
 
 **K-8 — LOW, traceability defect.** `phase-01-baseline.md:99` cites `tests/test_web_entry.py::test_single_zero_argument_entry_point`, but that test exists only in `tests/test_architecture_boundaries.py:108`. `tests/test_web_entry.py` has seven `web_main` tests and no such name. The AC03 evidence row and any receipt copy of it must cite the real path. This is a citation defect, not a missing test.
 
-**L-1 — LIMITATION, no Git.** There is no repository metadata, so "no legacy file changed" can be checked only against the phase receipt and this pin, not against a base commit. The reviewer must state this limitation, not infer a clean tree.
+**L-1 — LIMITATION, post-hoc baseline.** Version control now exists (`main` at `69ecef5`, clean worktree), but that commit was created after phase 1 implemented. It records the delivered tree, not a pre-phase base, so "no legacy production file changed" is still checkable only against the receipt and the §3 pin. A clean `git status` proves nothing about the phase-1 delta; the reviewer must say so rather than infer a clean diff.
 
 **L-2 — LIMITATION, repair delta.** `tests/conftest.py` and `tests/test_domain_matching.py` are outside the phase-1 approved path list; the six `test_pipeline_misc.py` guards are unapproved test edits. Architecturally inert, but an owner amendment or recorded exception is required before phase 2 (same finding as Gate 5 R-2). Gate 4 should not silently normalize it.
 
@@ -263,4 +266,4 @@ Reviewer/session: <id> <date>
 
 ## Handoff receipt
 
-`phase-01-baseline | Gate 4 handoff | base_sha unavailable | 8 pinned code files + 6 authority docs | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this file + receipts/phase-01.md | pending | BLOCKED — NOT INDEPENDENT (inline review) | K-1 stale §4.4 path, K-3 AC43 evidence, K-6 missing paperwork, L-1 no Git, L-2 repair outside allowlist | dispatch an independent architecture reviewer on the §3 hashes; then Gate 5 and the owner amendment`
+`phase-01-baseline | Gate 4 handoff | base_sha 69ecef5 (post-hoc baseline) | 8 pinned code files + 6 authority docs | PD-04, PD-05, PD-08 | AC01, AC02, AC03, AC43, AC48 | this file + receipts/phase-01.md | pending | BLOCKED — NOT INDEPENDENT (inline review) | K-1 stale §4.4 path, K-3 AC43 evidence, K-6 missing paperwork, L-1 no Git, L-2 repair outside allowlist | dispatch an independent architecture reviewer on the §3 hashes; then Gate 5 and the owner amendment`

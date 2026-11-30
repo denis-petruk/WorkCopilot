@@ -1,8 +1,8 @@
 # Agent task packet — Phase 1 Gate 4 architecture review
 
 - Feature slug / phase / role: `architecture-migration` / phase 1 (`phase-01-baseline`) / `arch-reviewer` (independent, read-only)
-- Checkout: the current working directory is `job_automation/`. There is no `.git` metadata: `git rev-parse HEAD`, `git status` and `git branch` fail. Base SHA and a Git diff are unavailable. Review the final tree against the recorded change set and the phase contract; do not claim a diff you cannot derive.
-- Task mode: VERIFY (read-only source). Do not edit, create or delete any file. Do not run commands that write caches, coverage or artifacts.
+- Checkout: `job_automation/`, branch `main` at `69ecef56c6812c1612dcaa1ca3a04dce8a6573db` (post-hoc baseline: created after phase 1 implemented, so `git diff` cannot show the phase-1 change itself; it records the delivered tree, 235 tracked files, no remote). Verify the gate hashes in `plan/phase-01-gate4-handoff.md` §3 before reviewing; a mismatch is `BLOCKED — TREE CHANGED`.
+- Task mode: VERIFY (read-only source). Do not edit, create, delete or commit any repository file. You may run the read-only gate commands below; their only writes are Git-ignored caches, and `git status --porcelain` must be empty when you finish.
 - Desired outcome: an independent `GATE_4_ARCH_VERDICT` on the phase-1 change set, plus an explicit `PHASE_CLOSE: YES | NO` and the exact conditions that remain.
 
 ## Authority and scope
@@ -53,7 +53,9 @@ Known missing phase-1 documents: `docs/features/architecture-migration/acceptanc
 
 ## Commands and evidence
 
-Do not run `pytest`, `compileall`, `ruff` or any command that writes (`__pycache__`, `.pytest_cache`, coverage, build output). Cite the recorded gate results in `receipts/phase-01.md` as recorded evidence, not as your own execution. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed. Mark any claim you cannot verify without execution as `NOT VERIFIED`.
+Reproduce the gates yourself and record the real exit code for each: `.venv/bin/python -m compileall -q src tests`, `.venv/bin/python -m pytest -q --tb=short` (392 passed, 4 deselected on the pinned tree), `.venv/bin/ruff check src tests`, and the two focused files `tests/test_architecture_target.py` (4 passed) and `tests/test_architecture_boundaries.py` (6 passed). Compare against the recorded numbers in `receipts/phase-01.md` and report any difference. These commands write only Git-ignored paths (`__pycache__/`, `.pytest_cache/`, `.ruff_cache/`); confirm `git status --porcelain` is empty afterwards.
+
+Forbidden: modifying a tracked file, staging, committing, installing a package, and any command that reads `.env`, `credentials/`, `data/`, `resumes/`, `output/`, `runs/`, a browser profile or a mailbox. Read-only inspection (`rg`, `sed`, `nl`, AST reading) is allowed and expected. Mark any claim you cannot verify as `NOT VERIFIED` rather than inferring a pass.
 
 ## Deliverable
 
