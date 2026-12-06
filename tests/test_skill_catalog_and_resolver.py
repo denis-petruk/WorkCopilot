@@ -1,0 +1,281 @@
+"""Design-parity checks for qualification resolution (§4.7/§4.8)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from job_automation.candidate.models import (
+    Candidate,
+    Education,
+    Employment,
+    PersonalInfo,
+    Position,
+    Project,
+)
+from job_automation.shared.errors import SkillCatalogInvariantError
+from job_automation.skills.models import CandidateSkill, CanonicalSkill, SkillCatalog, SkillRelation
+from job_automation.skills.resolver import resolve_skill_qualification, resolve_skill_qualifications
+from job_automation.skills.seed import build_seed_catalog
+
+REFERENCE = date(2026, 12, 6)
+
+
+def _catalog() -> SkillCatalog:
+    """The §4.8 catalog: seed plus the LLM-validated FastAPI → Backend Web APIs edge."""
+    seed = build_seed_catalog()
+    return SkillCatalog(
+        skills=seed.skills,
+        relations=(
+            *seed.relations,
+            SkillRelation(
+                source_skill_id="sk-fastapi",
+                target_skill_id="sk-web-api",
+                relation_type="implies",
+                source="llm_validated",
+            ),
+        ),
+    )
+
+
+def _candidate() -> Candidate:
+    return Candidate(
+        candidate_id="cand-design",
+        personal_info=PersonalInfo(first_name="Mina", last_name="Example"),
+        employment=[
+            Employment(
+                employment_id="emp-harbor",
+                company="Harbor Tools",
+                positions=[
+                    Position(
+                        position_id="pos-api",
+                        title="Backend Developer",
+                        start_date="2022-01",
+                        end_date="2023-11",
+                        is_current=False,
+                        highlights=["Built the synthetic API."],
+                    )
+                ],
+            )
+        ],
+        projects=[Project(project_id="proj-verifier", name="Intake Verifier", highlights=["Synthetic fixture."])],
+        education=[Education(education_id="edu-harbor", institution="Harbor College", start_date="2023-09")],
+        skills=[
+            CandidateSkill(candidate_skill_id="csk-sql", name="SQL", position_ids=["pos-api"]),
+            CandidateSkill(candidate_skill_id="csk-ml", name="Machine Learning", education_ids=["edu-harbor"]),
+            CandidateSkill(candidate_skill_id="csk-fastapi", name="FastAPI", project_ids=["proj-verifier"]),
+            CandidateSkill(candidate_skill_id="csk-sqlite", name="SQLite", education_ids=["edu-harbor"]),
+        ],
+    )
+
+
+def test_sql_qualification_counts_exact_elapsed_months() -> None:
+    result = resolve_skill_qualification(_candidate(), _catalog(), "SQL", reference_date=REFERENCE)
+    assert result.status == "confirmed_direct"
+    assert result.canonical_skill_name == "SQL"
+    assert (result.experience.min_months, result.experience.max_months) == (22, 22)
+    assert result.experience.exact_months == 22  # §4.8 parity target
+    assert result.unknown_years is False
+    assert result.supporting_position_ids == ("pos-api",)
+    assert result.direct_skill_ids == ("csk-sql",)
+
+
+def test_machine_learning_alias_resolves_through_education_evidence() -> None:
+    result = resolve_skill_qualification(_candidate(), _catalog(), "ML", reference_date=REFERENCE)
+    assert result.status == "confirmed_direct"
+    assert result.canonical_skill_name == "Machine Learning"
+    assert (result.experience.min_months, result.experience.max_months) == (0, 0)
+    assert result.unknown_years is False
+    assert result.supporting_education_ids == ("edu-harbor",)
+
+
+def test_backend_web_apis_is_inherited_from_fastapi_with_unknown_years() -> None:
+    result = resolve_skill_qualification(
+        _candidate(), _catalog(), "Backend Web APIs", reference_date=REFERENCE
+    )
+    assert result.status == "confirmed_inherited"
+    assert result.inherited_from == ("FastAPI",)
+    assert result.direct_skill_ids == ()
+    assert result.unknown_years is True
+    assert result.experience.has_unknown is True
+    assert result.experience.min_months is None
+
+
+def test_postgresql_is_transferable_from_sqlite() -> None:
+    result = resolve_skill_qualification(_candidate(), _catalog(), "PostgreSQL", reference_date=REFERENCE)
+    assert result.status == "transferable_only"
+    assert result.transferable_skills == ("SQLite",)
+    assert result.experience.exact_months == 0
+    assert result.direct_skill_ids == ()
+
+
+def test_unknown_skill_is_missing() -> None:
+    result = resolve_skill_qualification(_candidate(), _catalog(), "Rust", reference_date=REFERENCE)
+    assert result.status == "missing"
+    assert result.transferable_skills == ()
+    assert result.canonical_skill_name is None
+
+
+def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
+    candidate = _candidate().model_copy(
+        update={"skills": [CandidateSkill(candidate_skill_id="csk-rust", name="Rust")]},
+    )
+    catalog = _catalog()
+    result = resolve_skill_qualification(candidate, catalog, "  RUST ", reference_date=REFERENCE)
+    assert result.status == "confirmed_direct"
+    assert result.canonical_skill_name is None
+    assert result.unknown_years is True
+
+
+def test_undated_skill_evidence_is_unknown_not_zero() -> None:
+    candidate = _candidate().model_copy(
+        update={
+            "projects": [Project(project_id="proj-verifier", name="Intake Verifier")],
+            "skills": [CandidateSkill(candidate_skill_id="csk-pg", name="PostgreSQL", project_ids=["proj-verifier"])],
+        },
+    )
+    result = resolve_skill_qualification(candidate, _catalog(), "PostgreSQL", reference_date=REFERENCE)
+    assert result.status == "confirmed_direct"
+    assert result.unknown_years is True
+    assert result.experience.has_unknown is True
+
+
+def test_ongoing_position_uses_reference_date() -> None:
+    candidate = _candidate().model_copy(
+        update={
+            "employment": [
+                Employment(
+                    employment_id="emp-harbor",
+                    company="Harbor Tools",
+                    positions=[
+                        Position(
+                            position_id="pos-api",
+                            title="Backend Developer",
+                            start_date="2025-12",
+                            is_current=True,
+                        )
+                    ],
+                )
+            ]
+        },
+    )
+    result = resolve_skill_qualification(candidate, _catalog(), "SQL", reference_date=REFERENCE)
+    assert result.experience.exact_months == 12
+
+
+def test_overlapping_position_and_project_intervals_are_unioned() -> None:
+    candidate = Candidate(
+        candidate_id="cand-union",
+        employment=[
+            Employment(
+                employment_id="emp-union",
+                company="Harbor Tools",
+                positions=[
+                    Position(
+                        position_id="pos-a",
+                        title="Developer",
+                        start_date="2022-01",
+                        end_date="2023-01",
+                        is_current=False,
+                    ),
+                    Position(
+                        position_id="pos-b",
+                        title="Senior Developer",
+                        start_date="2023-01",
+                        end_date="2023-11",
+                        is_current=False,
+                    ),
+                ],
+            )
+        ],
+        projects=[
+            Project(
+                project_id="proj-overlap",
+                name="Query Bench",
+                start_date="2023-03",
+                end_date="2023-08",
+                is_current=False,
+                position_id="pos-b",
+            )
+        ],
+        skills=[
+            CandidateSkill(
+                candidate_skill_id="csk-sql",
+                name="SQL",
+                position_ids=["pos-a", "pos-b"],
+                project_ids=["proj-overlap"],
+            )
+        ],
+    )
+    result = resolve_skill_qualification(candidate, _catalog(), "SQL", reference_date=REFERENCE)
+    assert (result.experience.min_months, result.experience.max_months) == (22, 22)
+    assert result.unknown_years is False
+    assert result.supporting_position_ids == ("pos-a", "pos-b")
+    assert result.supporting_project_ids == ("proj-overlap",)
+
+
+def test_blank_requested_skill_is_rejected() -> None:
+    with pytest.raises(SkillCatalogInvariantError, match="blank_requested_skill"):
+        resolve_skill_qualification(_candidate(), _catalog(), "  ", reference_date=REFERENCE)
+
+
+def test_multiple_requests_keep_input_order() -> None:
+    results = resolve_skill_qualifications(
+        _candidate(), _catalog(), ["Rust", "SQL", "ML"], reference_date=REFERENCE
+    )
+    assert [result.requested_skill for result in results] == ["Rust", "SQL", "ML"]
+    assert [result.status for result in results] == ["missing", "confirmed_direct", "confirmed_direct"]
+
+
+def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union() -> None:
+    seed = build_seed_catalog()
+    catalog = SkillCatalog(
+        skills=(*seed.skills, CanonicalSkill(skill_id="sk-k8s", canonical_name="Kubernetes")),
+        relations=(
+            *seed.relations,
+            SkillRelation(
+                source_skill_id="sk-k8s",
+                target_skill_id="sk-docker",
+                relation_type="equivalent_to",
+                source="human",
+            ),
+        ),
+    )
+    candidate = Candidate(
+        candidate_id="cand-eq",
+        employment=[
+            Employment(
+                employment_id="emp-1",
+                company="Harbor Tools",
+                positions=[
+                    Position(
+                        position_id="pos-1",
+                        title="Platform Dev",
+                        start_date="2023-01",
+                        end_date="2023-07",
+                        is_current=False,
+                    )
+                ],
+            )
+        ],
+        projects=[
+            Project(
+                project_id="proj-1",
+                name="Cluster Sync",
+                start_date="2023-05",
+                end_date="2023-10",
+                is_current=False,
+            )
+        ],
+        skills=[
+            CandidateSkill(candidate_skill_id="csk-k8s", name="Kubernetes", position_ids=["pos-1"]),
+            CandidateSkill(candidate_skill_id="csk-docker", name="Docker", project_ids=["proj-1"]),
+        ],
+    )
+    result = resolve_skill_qualification(candidate, catalog, "Docker", reference_date=REFERENCE)
+    assert result.status == "confirmed_direct"
+    assert result.canonical_skill_name == "Docker"
+    assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
+    assert (result.experience.min_months, result.experience.max_months, result.experience.exact_months) == (9, 9, 9)
+    assert result.unknown_years is False

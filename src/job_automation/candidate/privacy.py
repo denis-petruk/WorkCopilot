@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import NoReturn, cast, overload
 
+import pycountry
+
 from job_automation.shared.errors import HardPIIBlockedError
 
 HARD_PII_CATEGORIES = frozenset({
@@ -92,6 +94,7 @@ def resume_heading(line: str) -> re.Match[str] | None:
     return _HEADING.fullmatch(normalized)
 
 
+_URL = re.compile(r"https?://[^\s<>\"'|;]+", re.IGNORECASE)
 _UNCERTAIN_IDENTIFIER = re.compile(r"(?<![\w.])[0-9]{9}(?![\w.]|[%])")
 _EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(
@@ -128,6 +131,21 @@ _LOCALITY_LINE = re.compile(
     rf"(?:[ \t,]+(?P<province>[A-Z]{{2}}))?[ \t,]+(?P<postal>{_CA_POSTAL}|{_US_POSTAL})"
     r"(?:[ \t,]+(?P<country>(?i:Canada|USA|United States)))?[ \t]*$",
 )
+
+
+def _country_name(value: str) -> str | None:
+    """Recognize a full country name or alpha-3 code, never a bare state code."""
+    candidate = value.strip()
+    if not 3 <= len(candidate) <= 64:
+        return None
+    try:
+        country = pycountry.countries.lookup(candidate)
+    except LookupError:
+        return None
+    name: object = getattr(country, "name", None)
+    return name if isinstance(name, str) else None
+
+
 _CONTACT_ALIASES = {
     "e-mail": "email", "email": "email", "phone": "phone_number", "mobile": "phone_number",
     "telephone": "phone_number", "street address": "address", "mailing address": "address",
@@ -141,16 +159,51 @@ _CONTACT_HEADINGS = frozenset({"contact", "contact information", "contact & prof
 class LocalPIIExtraction:
     email: str | None = None
     phone_number: str | None = None
+    street: str | None = None
+    unit: str | None = None
     city: str | None = None
-    province: str | None = None
-    country: str | None = None
+    region: str | None = None
     postal_code: str | None = None
-    address: str | None = None
-    street_number: int | None = None
-    street_name: str | None = None
-    apartment: str | None = None
+    country: str | None = None
     llm_safe_text: str = ""
     sensitivity_flags: tuple[str, ...] = ()
+
+
+def _url_spans(text: str) -> list[tuple[int, int]]:
+    """Return HTTP(S) URL spans so digit suffixes inside a URL are not treated as PII."""
+    spans: list[tuple[int, int]] = []
+    for match in _URL.finditer(text):
+        end = match.end()
+        while end > match.start() and text[end - 1] in ".,;:)":
+            end -= 1
+        spans.append((match.start(), end))
+    return spans
+
+
+def _sub_outside_urls(pattern: re.Pattern[str], value: str, replacement: str) -> tuple[str, int]:
+    spans = _url_spans(value)
+    if not spans:
+        return pattern.subn(replacement, value)
+    parts: list[str] = []
+    count = 0
+    cursor = 0
+    for start, end in spans:
+        segment, replaced = pattern.subn(replacement, value[cursor:start])
+        count += replaced
+        parts.extend((segment, value[start:end]))
+        cursor = end
+    segment, replaced = pattern.subn(replacement, value[cursor:])
+    count += replaced
+    parts.append(segment)
+    return "".join(parts), count
+
+
+def _search_outside_urls(pattern: re.Pattern[str], value: str) -> re.Match[str] | None:
+    spans = _url_spans(value)
+    for match in pattern.finditer(value):
+        if not any(start <= match.start() < end for start, end in spans):
+            return match
+    return None
 
 
 def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
@@ -208,7 +261,7 @@ def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
     if value != text:
         flags.append("hard_pii_redacted")
-    value, count = _UNCERTAIN_IDENTIFIER.subn(PLACEHOLDER_HARD_PII, value)
+    value, count = _sub_outside_urls(_UNCERTAIN_IDENTIFIER, value, PLACEHOLDER_HARD_PII)
     if count or uncertain:
         flags.append("uncertain_sensitive_content_redacted")
     return value, tuple(flags)
@@ -242,8 +295,11 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
         if PLACEHOLDER_HARD_PII in value or PLACEHOLDER_CONTACT in value:
             return
         if field in ("email", "phone_number"):
-            pattern = _EMAIL if field == "email" else _PHONE
-            if found := pattern.search(value):
+            if field == "email":
+                found = _EMAIL.search(value)
+            else:
+                found = _search_outside_urls(_PHONE, value)
+            if found:
                 contacts.setdefault(field, found[0])
         else:
             contacts.setdefault(field, value)
@@ -282,10 +338,13 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
 
     def scrub_email_phone(text_value: str) -> str:
         result = text_value
-        for field, pattern in (("email", _EMAIL), ("phone_number", _PHONE)):
-            if match := pattern.search(result):
-                contacts.setdefault(field, match[0])
-                result = pattern.sub(PLACEHOLDER_CONTACT, result)
+        if match := _EMAIL.search(result):
+            contacts.setdefault("email", match[0])
+            result = _EMAIL.sub(PLACEHOLDER_CONTACT, result)
+        result, count = _sub_outside_urls(_PHONE, result, PLACEHOLDER_CONTACT)
+        if count and "phone_number" not in contacts:
+            if match := _search_outside_urls(_PHONE, text_value):
+                contacts.setdefault("phone_number", match[0])
         return result
 
     def scrubbed_line(had_hard_pii: bool) -> str:
@@ -377,6 +436,9 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
                 return scrubbed_line(had_hard_pii), True
             if postal := _POSTAL_ONLY_LINE.fullmatch(clean_probe):
                 contacts.setdefault("postal_code", postal["postal"])
+                return scrubbed_line(had_hard_pii), True
+            if country_name := _country_name(clean_probe):
+                contacts.setdefault("country", country_name)
                 return scrubbed_line(had_hard_pii), True
 
         if allow_split and ("|" in working or ";" in working):
@@ -542,17 +604,17 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
             if len(parts) == 3:
                 contacts.setdefault("country", parts[2])
     street_number = contacts.get("street_number", address_parts["number"] if address_parts else "")
+    street_name = contacts.get("street_name", address_parts["street"] if address_parts else None)
+    street = " ".join(part for part in (street_number, street_name) if part) or address
     return LocalPIIExtraction(
         email=contacts.get("email"),
         phone_number=contacts.get("phone_number"),
+        street=street,
+        unit=contacts.get("apartment", address_parts["unit"] if address_parts else None),
         city=contacts.get("city"),
-        province=contacts.get("province"),
-        country=contacts.get("country"),
+        region=contacts.get("province"),
         postal_code=contacts.get("postal_code"),
-        address=address,
-        street_number=int(street_number) if re.fullmatch(r"[0-9]{1,12}", street_number) else None,
-        street_name=contacts.get("street_name", address_parts["street"] if address_parts else None),
-        apartment=contacts.get("apartment", address_parts["unit"] if address_parts else None),
+        country=contacts.get("country"),
         llm_safe_text=text,
         sensitivity_flags=flags,
     )

@@ -33,7 +33,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-RESUME_EXTRACTION_VERSION = "resume-extraction-v7"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v8"
 _RESUME_TAG = "untrusted_resume_data"
 _UNTRUSTED_RESUME_TAG_RE = re.compile(r"<\s*((?:/\s*)?untrusted_resume_data)\b[^<>]*>", re.IGNORECASE)
 _FEW_SHOT_PATH = Path(__file__).with_name("resume_few_shot.json")
@@ -43,13 +43,15 @@ Use the entire document through the last line. Explicitly include each top-level
 scalar facts and empty collections for absent sections. Put complete=true after extracting every section.
 Copy names, summary and professional links as stated. Omit all contact/address data, demographics, date of birth,
 work authorization, compensation, government IDs, criminal history, credit, drug tests and security clearance.
-Extract every role and project separately, preserving original titles and date precision. Put the normalized title
-and specializations in separate fields only when professionally supported. Keep responsibilities separate from
-achievements, and preserve quantified outcomes under their achievement. List skills individually. Link skills within
-their respective role or project only where supported, and use a stated company/title/date to link a project
-to its position. Never infer experience years from a role's length. Keep education tiers and degree names distinct.
-Only record an earned date for completed credentials, retain stated in-progress status in the description.
-List explicitly stated human languages, proficiency, and interests. Keep original prose and meaningful facts.
+Extract every role and project separately, preserving original titles and stated date precision. Write dates as
+YYYY, YYYY-MM or YYYY-MM-DD, and write "Present" as the end date of a current role. Never invent or extend a date
+and never output is_current. Put each entry's ordered bullet points in highlights, keeping the action, outcome and
+measurements together. List skills individually: section skills are plain strings and only the top-level skills
+carry a source category. Use a stated company, title and start date to link a project to its position only when
+unambiguous. Keep institution, program and an explicitly stated credential separate; mark a completion stated as
+expected with end_date_status="expected" and never infer a credential from the program name. Only record an issued
+date for a completed credential. List explicitly stated human languages, proficiency and interests. Include a link
+only when its exact URL appears in the text. Keep original prose and meaningful facts.
 """
 
 
@@ -117,23 +119,15 @@ class LLMResumeParser:
         self.trace_publisher = trace_publisher
         self.model_name = model_name
 
-    async def extract(self, text: str, *, reference_year: int | None = None) -> ExtractedResume:
+    async def extract(self, text: str) -> ExtractedResume:
         if not text.strip():
             raise EmptyDocumentError("resume:empty")
         if len(text) > self.max_chars:
             raise LLMContextOverflow("resume:character_limit")
         safe = extract_and_scrub_local_pii(text).llm_safe_text
         escaped = _UNTRUSTED_RESUME_TAG_RE.sub(r"[\1]", safe)
-        rules = _FULL_RULES
-        if reference_year is not None:
-            if type(reference_year) is not int or not 1900 <= reference_year <= 2100:
-                raise ValueError("resume:invalid_reference_year")
-            rules += (
-                f" The reference year is {reference_year}. Use it only to distinguish planned dates "
-                "from explicitly earned credentials. Preserve source precision and never infer missing dates."
-            )
         messages = (
-            LLMMessage(role="system", content=rules, cacheable=True),
+            LLMMessage(role="system", content=_FULL_RULES, cacheable=True),
             *_few_shot_messages(),
             LLMMessage(role="user", content=_wrap_resume_data(escaped)),
         )
@@ -145,7 +139,7 @@ class LLMResumeParser:
             raise LLMContextOverflow("resume:context_budget_insufficient")
         source_id = hashlib.sha256(safe.encode("utf-8")).hexdigest()
         request = LLMRequest(
-            request_id=RequestId(stable_id("resume-intake", source_id, RESUME_EXTRACTION_VERSION, str(reference_year))),
+            request_id=RequestId(stable_id("resume-intake", source_id, RESUME_EXTRACTION_VERSION)),
             messages=messages,
             cache_key=RESUME_EXTRACTION_VERSION,
             schema_name="ResumeExtraction",

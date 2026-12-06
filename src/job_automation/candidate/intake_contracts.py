@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, model_validator
 
+from job_automation.candidate.dates import EducationEndStatus
 from job_automation.candidate.models import (
     AmbiguityResolution,
     AmbiguousEntity,
@@ -22,6 +23,7 @@ from job_automation.candidate.models import (
     MergeConflict,
     NonBlank,
     PersonalInfo,
+    hide_unknown_fields,
 )
 
 
@@ -31,52 +33,29 @@ class _ExtractionDTO(BaseModel):
     @model_validator(mode="wrap")
     @classmethod
     def _hide_unknown_fields(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        try:
-            return handler(data)
-        except ValidationError as exc:
-            if any(error["type"] == "extra_forbidden" for error in exc.errors(include_input=False)):
-                raise ValueError("candidate:invalid_fields") from None
-            raise
-
-
-class ExtractedOutcome(_ExtractionDTO):
-    numeric: int | float
-    change_type: str
-    skill: NonBlank
-    evaluation_type: str | None = None
-    process: NonBlank
-
-
-class ExtractedAchievement(_ExtractionDTO):
-    summary: NonBlank
-    outcomes: list[ExtractedOutcome] | None = None
+        return hide_unknown_fields(data, handler)
 
 
 class ExtractedSkill(_ExtractionDTO):
     name: NonBlank
-    category: str | None = None
-    years_of_experience: float | None = None
+    source_category: str | None = None
 
 
 class ExtractedLink(_ExtractionDTO):
-    platform: NonBlank
+    type: NonBlank
     url: NonBlank
-    purpose: str | None = None
 
 
 class _ExtractedEntry(_ExtractionDTO):
-    start: str | None = None
-    end: str | None = None
-    skills: list[ExtractedSkill] | None = None
-    responsibilities: list[str] | None = None
-    achievements: list[ExtractedAchievement] | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    skills: list[NonBlank] | None = None
+    highlights: list[str] | None = None
 
 
 class ExtractedExperience(_ExtractedEntry):
     company: NonBlank
     title: NonBlank
-    normalized_title: str | None = None
-    specializations: list[str] | None = None
     location: str | None = None
     employment_type: str | None = None
 
@@ -84,31 +63,34 @@ class ExtractedExperience(_ExtractedEntry):
 class ExtractedPositionLink(_ExtractionDTO):
     company: NonBlank
     title: NonBlank
-    start: str | None = None
+    start_date: str | None = None
 
 
 class ExtractedProject(_ExtractedEntry):
     name: NonBlank
     description: str | None = None
-    role: str | None = None
-    project_type: str | None = None
     position: ExtractedPositionLink | None = None
     links: list[ExtractedLink] | None = None
 
 
 class ExtractedEducation(_ExtractionDTO):
-    school: NonBlank
-    level: str | None = None
-    degree: str | None = None
-    field_of_study: str | None = None
-    start: str | None = None
-    end: str | None = None
+    institution: NonBlank
+    program: str | None = None
+    credential: str | None = None
+    location: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    end_date_status: EducationEndStatus | None = None
+    coursework: list[str] | None = None
+    skills: list[NonBlank] | None = None
 
 
 class ExtractedCredential(_ExtractionDTO):
     name: NonBlank
-    date_achieved: str | None = None
+    issuer: str | None = None
+    date: str | None = None
     description: str | None = None
+    skills: list[NonBlank] | None = None
 
 
 class ExtractedLanguage(_ExtractionDTO):
@@ -148,11 +130,13 @@ class ReviewPatchCommand(CandidateModel):
     personal_info: PersonalInfo | None = None
     application_profile: ApplicationProfile | None = None
     professional_summary: str | None = None
+    interests: list[str] | None = None
     upsert_entities: tuple[UpsertEntity, ...] = ()
     delete_entity_ids: tuple[NonBlank, ...] = ()
     clear_fields: tuple[NonBlank, ...] = ()
     conflict_resolutions: tuple[ConflictResolution, ...] = ()
     ambiguity_resolutions: tuple[AmbiguityResolution, ...] = ()
+    acknowledge_gap_ids: tuple[NonBlank, ...] = ()
 
 
 class ConfirmReadyCommand(CandidateModel):
@@ -189,8 +173,9 @@ class IntakeReviewState(CandidateModel):
 
     @property
     def has_pending_items(self) -> bool:
+        """Informational gaps do not block re-ingestion; unresolved review items do."""
         return bool(
-            self.gaps
+            any(gap.blocking for gap in self.gaps)
             or any(item.resolution_status == "pending" for item in self.ambiguities)
             or any(item.resolution_status == "pending" for item in self.conflicts)
         )
@@ -218,9 +203,7 @@ class ArtifactStorePort(Protocol):
 
 
 class ResumeExtractionPort(Protocol):
-    async def extract(
-        self, text: str, *, reference_year: int | None = None
-    ) -> ExtractedResume: ...
+    async def extract(self, text: str) -> ExtractedResume: ...
 
 
 class CandidateRepository(Protocol):

@@ -6,13 +6,22 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 from job_automation.shared.errors import CandidateInvariantError
 
 PartialDateKind = Literal["year", "year_month", "full_date", "ongoing", "unknown"]
+EducationEndStatus = Literal["completed", "expected"]
 _MONTH_NAMES = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NAMED_DATE = re.compile(
     r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
@@ -20,6 +29,7 @@ _NAMED_DATE = re.compile(
     re.IGNORECASE,
 )
 _NUMERIC_DATE = re.compile(r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?")
+_EXPECTED_PREFIX = re.compile(r"expected\b[\s:,-]*", re.IGNORECASE)
 
 
 class PartialDate(BaseModel):
@@ -46,12 +56,7 @@ class PartialDate(BaseModel):
     def normalized_key(self) -> str:
         if self.year is None:
             return self.kind
-        key = f"{self.year:04d}"
-        if self.month is not None:
-            key += f"-{self.month:02d}"
-        if self.day is not None:
-            key += f"-{self.day:02d}"
-        return key
+        return format_partial_date(self) or self.kind
 
     def month_range(self, reference_date: date) -> tuple[tuple[int, int], tuple[int, int]] | None:
         if self.kind == "ongoing":
@@ -91,6 +96,65 @@ def parse_partial_date(raw: str | None) -> PartialDate:
             return PartialDate(kind="year_month", year=year, month=int(match[2]))
         return PartialDate(kind="year", year=year)
     return PartialDate()
+
+
+def format_partial_date(value: PartialDate) -> str | None:
+    """Render a known partial date as the owner-facing ISO string (``ongoing`` has no ISO form)."""
+    if value.kind in {"ongoing", "unknown"} or value.year is None:
+        return None
+    key = f"{value.year:04d}"
+    if value.month is not None:
+        key += f"-{value.month:02d}"
+    if value.day is not None:
+        key += f"-{value.day:02d}"
+    return key
+
+
+def parse_iso_partial_date(value: str | None) -> PartialDate:
+    """Parse a stored ISO partial date; an absent or unknown value stays unknown."""
+    raw = (value or "").strip()
+    if not raw:
+        return PartialDate()
+    parsed = parse_partial_date(raw)
+    if parsed.year is None:
+        raise CandidateInvariantError("partial_date:invalid_iso_date")
+    return parsed
+
+
+def _valid_partial_date(value: str) -> str:
+    try:
+        parsed = parse_partial_date(value)
+    except ValidationError:
+        raise CandidateInvariantError("partial_date:invalid_iso_date") from None
+    formatted = format_partial_date(parsed)
+    if formatted is None:
+        raise CandidateInvariantError("partial_date:invalid_iso_date")
+    return formatted
+
+
+PartialDateStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=4),
+    AfterValidator(_valid_partial_date),
+]
+
+
+def parse_education_end_date(raw: str | None) -> tuple[str | None, EducationEndStatus | None]:
+    """Parse an education end date, recognizing an explicitly expected completion."""
+    value = raw.strip() if raw else ""
+    if not value:
+        return None, None
+    expected_match = _EXPECTED_PREFIX.match(value)
+    expected = expected_match is not None
+    if expected_match is not None:
+        value = value[expected_match.end():].strip()
+    if value.casefold() in {"present", "current"}:
+        return None, None
+    parsed = parse_partial_date(value)
+    formatted = format_partial_date(parsed)
+    if formatted is None:
+        return None, None
+    return formatted, "expected" if expected else "completed"
 
 
 @dataclass(frozen=True, slots=True)

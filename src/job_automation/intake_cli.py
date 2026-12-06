@@ -11,12 +11,13 @@ import stat
 import sys
 import warnings
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 from typing import NoReturn, TypeVar, cast
 
 from pydantic import ValidationError
 
-from job_automation.bootstrap import build_intake_container
+from job_automation.bootstrap import IntakeContainer, build_intake_container
 from job_automation.candidate.intake_contracts import (
     ConfirmReadyCommand,
     IntakeReviewState,
@@ -26,10 +27,11 @@ from job_automation.candidate.intake_contracts import (
 from job_automation.candidate.models import Candidate, CandidateModel
 from job_automation.config import AppSettings
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotFoundError, DomainError
+from job_automation.skills.models import SkillCatalog
 
 _Command = TypeVar("_Command", bound=CandidateModel)
 _CONTACT_FIELDS = {"email", "phone_number", "date_of_birth"}
-_ADDRESS_FIELDS = {"address", "apartment", "postal_code", "street_number", "street_name"}
+_ADDRESS_FIELDS = {"street", "unit", "postal_code"}
 _PRIVATE_REVIEW_FIELDS = {
     *(f"personal_info.{field}" for field in _CONTACT_FIELDS),
     *(f"personal_info.location.{field}" for field in _ADDRESS_FIELDS),
@@ -70,6 +72,12 @@ def build_parser() -> argparse.ArgumentParser:
     confirm = actions.add_parser("confirm", allow_abbrev=False)
     confirm.add_argument("--expected-revision", type=_revision, required=True)
     actions.add_parser("status", allow_abbrev=False)
+    resolve = actions.add_parser("resolve-skill", allow_abbrev=False)
+    resolve.add_argument("skill_names", nargs="+")
+    resolve.add_argument("--reference-date", type=date.fromisoformat)
+    actions.add_parser("catalog-list", allow_abbrev=False)
+    enrich = actions.add_parser("enrich-skills", allow_abbrev=False)
+    enrich.add_argument("skill_names", nargs="+")
     return parser
 
 
@@ -136,7 +144,12 @@ def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> Non
         review_data = {
             "base_revision": review.base_revision,
             "upfront_facts_reviewed": review.upfront_facts_reviewed,
-            "gaps": [gap.model_dump(mode="json") for gap in review.gaps],
+            "gaps": [
+                gap.model_dump(
+                    mode="json", exclude={"detail"} if gap.field_key in _PRIVATE_REVIEW_FIELDS else None,
+                )
+                for gap in review.gaps
+            ],
             "ambiguities": [
                 item.model_dump(mode="json") for item in review.ambiguities if item.resolution_status == "pending"
             ],
@@ -151,11 +164,47 @@ def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> Non
     print(json.dumps({"candidate": facts, "review": review_data}))
 
 
+def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
+    return {
+        "skills": [skill.model_dump(mode="json") for skill in catalog.skills],
+        "relations": [relation.model_dump(mode="json") for relation in catalog.relations],
+        "enrichment_note": (
+            "llm_validated relations (for example FastAPI implies Backend Web APIs) are added by enrich-skills"
+        ),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         settings = AppSettings()
-        service = build_intake_container(settings).service
+        container: IntakeContainer = build_intake_container(settings)
+        service = container.service
+        if args.action == "catalog-list":
+            print(json.dumps(_catalog_json(container.skill_service.catalog())))
+            return 0
+        if args.action == "resolve-skill":
+            state = service.get_active_state()
+            if state is None:
+                raise CandidateNotFoundError("candidate:not_found")
+            reference_date: date = args.reference_date or date.today()
+            results = container.skill_service.resolve(
+                state[0], args.skill_names, reference_date=reference_date,
+            )
+            print(
+                json.dumps(
+                    {
+                        "candidate_id": state[0].candidate_id,
+                        "reference_date": reference_date.isoformat(),
+                        "results": [result.model_dump(mode="json") for result in results],
+                    }
+                )
+            )
+            return 0
+        if args.action == "enrich-skills":
+            asyncio.run(container.skill_service.enrich(args.skill_names))
+            print(json.dumps(_catalog_json(container.skill_service.catalog())))
+            return 0
         if args.action == "upfront":
             service.submit_upfront_facts(_read_command(args, UpfrontPersonalFactsCommand, settings.max_resume_bytes))
         elif args.action == "review":

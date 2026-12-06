@@ -11,15 +11,12 @@
           {
             "company": "Example Lab",
             "title": "Builder",
-            "start": "2022-01",
-            "end": "2023-04",
-            "skills": [{"name": "Python"}],
-            "achievements": [
-              {
-                "summary": "Used Python to cut report processing by 20%.",
-                "outcomes": [{"numeric": 20, "change_type": "decrease", "skill": "Python", "evaluation_type": "%", "process": "report processing"}]
-              }
-            ]
+            "location": null,
+            "employment_type": null,
+            "start_date": "2022-01",
+            "end_date": "2023-04",
+            "skills": ["Python"],
+            "highlights": ["Used Python to cut report processing by 20%."]
           }
         ],
         "projects": [],
@@ -29,6 +26,61 @@
         "languages": [{"name": "French", "proficiency": "conversational"}],
         "interests": [],
         "links": [],
+        "complete": true
+      }
+    },
+    {
+      "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs, 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench, 2024-04 to 2024-06\n- Benchmarked parameterized SQL joins.\nEducation\nHarbor College, Computing Systems, 2023-09 to Expected 2027-09\nSkills\nPython, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
+      "output": {
+        "first_name": "Maya",
+        "middle_name": null,
+        "last_name": "Lin",
+        "professional_summary": "Software developer building local tooling.",
+        "experience": [
+          {
+            "company": "Northbeam Labs",
+            "title": "Junior Backend Developer",
+            "location": null,
+            "employment_type": null,
+            "start_date": "2025-06",
+            "end_date": "Present",
+            "skills": ["SQLite"],
+            "highlights": ["Reduced API response latency by 35% by batching SQLite reads."]
+          }
+        ],
+        "projects": [
+          {
+            "name": "Query Bench",
+            "description": null,
+            "start_date": "2024-04",
+            "end_date": "2024-06",
+            "skills": ["SQL"],
+            "highlights": ["Benchmarked parameterized SQL joins."],
+            "position": null,
+            "links": []
+          }
+        ],
+        "skills": [
+          {"name": "Python", "source_category": "Languages"},
+          {"name": "SQL", "source_category": "Databases"}
+        ],
+        "education": [
+          {
+            "institution": "Harbor College",
+            "program": "Computing Systems",
+            "credential": null,
+            "location": null,
+            "start_date": "2023-09",
+            "end_date": "2027-09",
+            "end_date_status": "expected",
+            "coursework": null,
+            "skills": ["SQL"]
+          }
+        ],
+        "credentials": [],
+        "languages": [],
+        "interests": [],
+        "links": [{"type": "Portfolio", "url": "https://maya-lin.example.invalid/work"}],
         "complete": true
       }
     }

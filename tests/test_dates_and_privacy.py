@@ -1,4 +1,6 @@
-"""Synthetic offline coverage for RI-D04, AC34, RI-D13, and AC11."""
+"""Synthetic date-precision and local privacy guarantees."""
+
+from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
@@ -6,7 +8,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from job_automation.candidate.dates import PartialDate, calculate_experience_bounds, parse_partial_date
+from job_automation.candidate.dates import (
+    PartialDate,
+    calculate_experience_bounds,
+    format_partial_date,
+    parse_education_end_date,
+    parse_iso_partial_date,
+    parse_partial_date,
+)
 from job_automation.candidate.privacy import (
     PLACEHOLDER_CONTACT,
     PLACEHOLDER_HARD_PII,
@@ -17,6 +26,201 @@ from job_automation.candidate.privacy import (
 )
 from job_automation.config import AppSettings, ConfigurationError
 from job_automation.shared.errors import CandidateInvariantError, HardPIIBlockedError
+
+
+@pytest.mark.parametrize(
+    ("raw", "kind", "year", "month", "day"),
+    [
+        ("2024", "year", 2024, None, None),
+        ("2024-02", "year_month", 2024, 2, None),
+        ("2024-02-29", "full_date", 2024, 2, 29),
+        ("Sep 2027", "year_month", 2027, 9, None),
+        ("present", "ongoing", None, None, None),
+        ("Current", "ongoing", None, None, None),
+        ("sometime", "unknown", None, None, None),
+        (None, "unknown", None, None, None),
+    ],
+)
+def test_parse_partial_date_preserves_precision(
+    raw: str | None, kind: str, year: int | None, month: int | None, day: int | None
+) -> None:
+    parsed = parse_partial_date(raw)
+    assert (parsed.kind, parsed.year, parsed.month, parsed.day) == (kind, year, month, day)
+
+
+def test_partial_date_rejects_inconsistent_precision_and_invalid_calendar_date() -> None:
+    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_precision"):
+        PartialDate(kind="year", year=2024, month=2)
+    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_calendar_date"):
+        PartialDate(kind="full_date", year=2024, month=2, day=31)
+    with pytest.raises(ValidationError):
+        PartialDate(kind="year", year=1800)
+
+
+def test_format_and_parse_iso_partial_date_round_trip() -> None:
+    assert format_partial_date(PartialDate(kind="year", year=2024)) == "2024"
+    assert format_partial_date(PartialDate(kind="year_month", year=2024, month=2)) == "2024-02"
+    assert format_partial_date(PartialDate(kind="ongoing")) is None
+    assert format_partial_date(PartialDate()) is None
+    assert parse_iso_partial_date("2024-02").normalized_key() == "2024-02"
+    assert parse_iso_partial_date(None).kind == "unknown"
+    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_iso_date"):
+        parse_iso_partial_date("not-a-date")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Expected Sep 2027", ("2027-09", "expected")),
+        ("expected 2027", ("2027", "expected")),
+        ("Sep 2027", ("2027-09", "completed")),
+        ("2027-09", ("2027-09", "completed")),
+        ("Present", (None, None)),
+        ("", (None, None)),
+        ("graduating soon", (None, None)),
+        (None, (None, None)),
+    ],
+)
+def test_parse_education_end_date(raw: str | None, expected: tuple[str | None, str | None]) -> None:
+    assert parse_education_end_date(raw) == expected
+
+
+def test_experience_bounds_union_overlaps_without_double_counting() -> None:
+    bounds = calculate_experience_bounds(
+        [
+            (parse_partial_date("2024-02"), parse_partial_date("2024-05")),
+            (parse_partial_date("2024-04"), parse_partial_date("2024-06")),
+        ],
+        reference_date=date(2026, 12, 6),
+    )
+    assert (bounds.min_months, bounds.max_months, bounds.has_unknown) == (4, 4, False)
+    assert bounds.exact_months == 4
+
+
+def test_experience_bounds_keep_conservative_lower_bound_when_unknown() -> None:
+    bounds = calculate_experience_bounds(
+        [
+            (parse_partial_date("2025-06"), PartialDate(kind="ongoing")),
+            (PartialDate(), PartialDate()),
+        ],
+        reference_date=date(2026, 12, 6),
+    )
+    assert bounds.min_months == 18
+    assert bounds.max_months is None
+    assert bounds.has_unknown is True
+    assert bounds.exact_months is None
+
+
+def test_experience_bounds_mark_coarse_years() -> None:
+    bounds = calculate_experience_bounds(
+        [(parse_partial_date("2024"), parse_partial_date("2025"))], reference_date=date(2026, 12, 6)
+    )
+    assert bounds.has_coarse_year_only is True
+    assert bounds.exact_months is None
+
+
+def test_experience_bounds_reject_reversed_interval() -> None:
+    with pytest.raises(CandidateInvariantError, match="partial_date:reversed_interval"):
+        calculate_experience_bounds(
+            [(parse_partial_date("2025-01"), parse_partial_date("2024-01"))], reference_date=date(2026, 12, 6)
+        )
+
+
+def _contact_block() -> str:
+    return (
+        "Maya Lin\n"
+        "42 Harbor Street\n"
+        "Toronto, ON\n"
+        "maya.lin@example.invalid\n"
+        "+1 (416) 555-0199\n"
+        "Experience\n"
+        "- Built local tooling in Python.\n"
+    )
+
+
+def test_local_contact_extraction_uses_six_field_location() -> None:
+    local = extract_and_scrub_local_pii(_contact_block())
+    assert local.email == "maya.lin@example.invalid"
+    assert local.phone_number is not None and "555-0199" in local.phone_number
+    assert local.street == "42 Harbor Street"
+    assert local.unit is None
+    assert local.city == "Toronto"
+    assert local.region == "ON"
+    assert local.country is None
+    assert local.postal_code is None
+    assert "maya.lin@example.invalid" not in local.llm_safe_text
+    assert "416" not in local.llm_safe_text.replace(PLACEHOLDER_CONTACT, "")
+    assert local.sensitivity_flags == ()
+
+
+def test_six_field_location_reads_a_full_address_block() -> None:
+    local = extract_and_scrub_local_pii(
+        "Maya Lin\n42 Harbor Street\nUnit 3B\nToronto, ON M5V 1A1\nCanada\nSkills\nPython\n"
+    )
+    assert local.street == "42 Harbor Street"
+    assert local.unit == "3B"
+    assert local.city == "Toronto"
+    assert local.region == "ON"
+    assert local.postal_code == "M5V 1A1"
+    assert local.country == "Canada"
+
+
+@pytest.mark.parametrize("suffix", ["123456789", "4165550199", "123456789012"])
+def test_url_digit_suffix_is_not_redacted_as_pii(suffix: str) -> None:
+    url = f"https://forge.example.invalid/demo-{suffix}"
+    local = extract_and_scrub_local_pii(f"Maya Lin\nPortfolio: {url}\nSkills\nPython\n")
+    assert url in local.llm_safe_text
+    assert PLACEHOLDER_HARD_PII not in local.llm_safe_text
+    assert PLACEHOLDER_CONTACT not in local.llm_safe_text
+
+
+def test_non_url_nine_digit_identifier_stays_redacted() -> None:
+    text, flags = redact_hard_pii("Maya Lin\nReference 123456789\nSkills\nPython\n")
+    assert PLACEHOLDER_HARD_PII in text
+    assert "123456789" not in text
+    assert "uncertain_sensitive_content_redacted" in flags
+
+
+def test_phone_outside_url_stays_redacted_and_recorded() -> None:
+    local = extract_and_scrub_local_pii("Maya Lin\nPhone: (416) 555-0199\nSkills\nPython\n")
+    assert local.phone_number == "(416) 555-0199"
+    assert PLACEHOLDER_CONTACT in local.llm_safe_text
+
+
+def test_hard_pii_patterns_and_labels_are_redacted() -> None:
+    for text in (
+        "Maya Lin\nSSN: 123-45-6789\nSkills\nPython\n",
+        "Maya Lin\nSIN: 123 456 789\nSkills\nPython\n",
+        "Maya Lin\nDate of birth: 1996-05-14\nSkills\nPython\n",
+        "Maya Lin\nPassport number: X1234567\nSkills\nPython\n",
+        "Maya Lin\nCriminal record: none\nSkills\nPython\n",
+    ):
+        scrubbed, flags = redact_hard_pii(text)
+        assert "hard_pii_redacted" in flags
+        assert PLACEHOLDER_HARD_PII in scrubbed
+        assert "Maya Lin" in scrubbed
+
+
+def test_sanitize_redacted_values_cleans_nested_wire_data() -> None:
+    cleaned = sanitize_redacted_values(
+        {
+            "highlights": ["Call 416-555-0199 for details", "Plain fact"],
+            "email": "maya.lin@example.invalid",
+            "empty": None,
+        }
+    )
+    assert isinstance(cleaned, dict)
+    assert cleaned["empty"] is None
+    highlights = cleaned["highlights"]
+    assert isinstance(highlights, list)
+    assert "Plain fact" in highlights
+    assert all("416" not in str(item) for item in highlights)
+
+
+def test_two_letter_state_code_is_not_recorded_as_a_country() -> None:
+    local = extract_and_scrub_local_pii("Maya Lin\n42 Harbor Street\nToronto, ON M5V 1A1\nIL\nIN\n")
+    assert local.country is None
+    assert (local.city, local.region, local.postal_code) == ("Toronto", "ON", "M5V 1A1")
 
 
 def test_partial_dates_preserve_precision_and_compare_only_known_fields() -> None:
@@ -30,8 +234,6 @@ def test_partial_dates_preserve_precision_and_compare_only_known_fields() -> Non
         parse_partial_date("Current").precedes_or_equals(parse_partial_date("2024"))
     with pytest.raises(CandidateInvariantError, match="invalid_calendar_date"):
         parse_partial_date("2023-02-29")
-    with pytest.raises(CandidateInvariantError, match="invalid_precision"):
-        PartialDate(kind="year", year=2024, month=2)
     with pytest.raises(ValidationError):
         PartialDate(kind="year", year=1899)
 
@@ -55,10 +257,6 @@ def test_typed_experience_bounds_preserve_uncertainty_and_union_overlap() -> Non
     assert (unknown.min_months, unknown.max_months, unknown.exact_months) == (None, None, None)
     assert unknown.has_unknown
     assert calculate_experience_bounds([], reference_date=reference).exact_months == 0
-    with pytest.raises(CandidateInvariantError, match="reversed_interval"):
-        calculate_experience_bounds(
-            [(parse_partial_date("2024"), parse_partial_date("2023"))], reference_date=reference,
-        )
 
 
 def test_contacts_are_collected_locally_and_sensitive_blocks_are_scrubbed() -> None:
@@ -80,9 +278,8 @@ def test_contacts_are_collected_locally_and_sensitive_blocks_are_scrubbed() -> N
     collected = extract_and_scrub_local_pii(text)
     assert collected.email == private[0]
     assert collected.phone_number == private[1]
-    assert collected.address == private[2]
-    assert (collected.street_number, collected.street_name, collected.apartment) == (123, "Sample Street", "5")
-    assert (collected.city, collected.province, collected.postal_code, collected.country) == (
+    assert (collected.street, collected.unit) == ("123 Sample Street", "5")
+    assert (collected.city, collected.region, collected.postal_code, collected.country) == (
         "Faketown", "ON", "A1A 1A1", "Canada",
     )
     assert all(value not in collected.llm_safe_text for value in private)
@@ -123,6 +320,17 @@ def test_settings_reject_checkout_paths_without_echoing_input(tmp_path: Path) ->
         AppSettings(max_resume_pages=0)
 
 
+def test_settings_reject_direct_and_ancestor_symlinks(tmp_path: Path) -> None:
+    normal = tmp_path / "normal"
+    normal.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(normal, target_is_directory=True)
+    assert AppSettings(app_data_root=normal / "new-directory").app_data_root == normal / "new-directory"
+    for path in (alias, alias / "new-directory", alias / ".." / "normal"):
+        with pytest.raises(ConfigurationError, match="app_data_root") as error:
+            AppSettings(app_data_root=path)
+        assert str(alias) not in str(error.value)
+
 
 def test_incomplete_sensitive_heading_values_are_never_sent_onward() -> None:
     text = "DOB:\n1990\nPassport\nABCDEFG\nEducation: Synthetic Institute, 2020-09 to 2024-05"
@@ -152,9 +360,8 @@ def test_wrapped_sensitive_and_contact_values_stay_local() -> None:
     for address in ("Address: 123 Sample Street", "Address:\n123 Sample Street", "123 Sample Street"):
         contact = f"{address}\nUnit 5\nFixture City ON A1A 1A1 Canada\n{phone}\n"
         scrubbed = extract_and_scrub_local_pii(f"Test Example\n{contact}{heading}")
-        assert scrubbed.address == "123 Sample Street"
-        assert scrubbed.apartment == "5"
-        assert (scrubbed.city, scrubbed.province, scrubbed.postal_code, scrubbed.country) == (
+        assert (scrubbed.street, scrubbed.unit) == ("123 Sample Street", "5")
+        assert (scrubbed.city, scrubbed.region, scrubbed.postal_code, scrubbed.country) == (
             "Fixture City", "ON", "A1A 1A1", "Canada",
         )
         assert scrubbed.phone_number == phone
@@ -178,7 +385,7 @@ def test_inline_hard_pii_lines_still_scrub_contact_and_address_pii() -> None:
     assert "123456789" not in street_result.llm_safe_text
     assert PLACEHOLDER_HARD_PII in street_result.llm_safe_text
     assert PLACEHOLDER_CONTACT in street_result.llm_safe_text
-    assert street_result.address == "123 Sample Street"
+    assert street_result.street == "123 Sample Street"
     assert "Experience\nEngineer" in street_result.llm_safe_text
 
     assert sanitize_redacted_values(f"{PLACEHOLDER_HARD_PII} a@example.invalid") is None
@@ -200,18 +407,6 @@ def test_midline_colon_sensitive_labels_redact_wrapped_next_line_values() -> Non
     assert "Skills\nPython" in passport_scrubbed.llm_safe_text
     assert PLACEHOLDER_HARD_PII in passport_scrubbed.llm_safe_text
     assert "hard_pii_redacted" in passport_scrubbed.sensitivity_flags
-
-
-def test_settings_reject_direct_and_ancestor_symlinks(tmp_path: Path) -> None:
-    normal = tmp_path / "normal"
-    normal.mkdir()
-    alias = tmp_path / "alias"
-    alias.symlink_to(normal, target_is_directory=True)
-    assert AppSettings(app_data_root=normal / "new-directory").app_data_root == normal / "new-directory"
-    for path in (alias, alias / "new-directory", alias / ".." / "normal"):
-        with pytest.raises(ConfigurationError, match="app_data_root") as error:
-            AppSettings(app_data_root=path)
-        assert str(alias) not in str(error.value)
 
 
 def test_inline_resume_headings_scrub_pii_while_preserving_legitimate_text() -> None:
@@ -250,7 +445,7 @@ def test_inline_resume_headings_scrub_pii_while_preserving_legitimate_text() -> 
     assert "123 Sample Street" not in mixed.llm_safe_text
     assert "a@example.invalid" not in mixed.llm_safe_text
     assert "Jane Example" in mixed.llm_safe_text
-    assert mixed.address == "123 Sample Street"
+    assert mixed.street == "123 Sample Street"
     assert mixed.email == "a@example.invalid"
     sanitized_mixed = sanitize_redacted_values("Contact: Jane Example | 123 Sample Street | a@example.invalid")
     assert isinstance(sanitized_mixed, str)
@@ -261,9 +456,9 @@ def test_inline_resume_headings_scrub_pii_while_preserving_legitimate_text() -> 
     wrapped_heading = extract_and_scrub_local_pii(
         "Contact: 123 Sample Street\nUnit 5\nFaketown, ON\nExperience: Built APIs"
     )
-    assert wrapped_heading.address == "123 Sample Street"
-    assert wrapped_heading.apartment == "5"
-    assert (wrapped_heading.city, wrapped_heading.province) == ("Faketown", "ON")
+    assert wrapped_heading.street == "123 Sample Street"
+    assert wrapped_heading.unit == "5"
+    assert (wrapped_heading.city, wrapped_heading.region) == ("Faketown", "ON")
     assert "Unit 5" not in wrapped_heading.llm_safe_text
     assert "Faketown, ON" not in wrapped_heading.llm_safe_text
     assert "Experience: Built APIs" in wrapped_heading.llm_safe_text
@@ -271,16 +466,15 @@ def test_inline_resume_headings_scrub_pii_while_preserving_legitimate_text() -> 
     labeled_wrapped = extract_and_scrub_local_pii(
         "Contact: Address:\n123 Sample Street\nUnit 5\nFaketown, ON\nExperience: Built APIs"
     )
-    assert labeled_wrapped.address == "123 Sample Street"
-    assert labeled_wrapped.apartment == "5"
-    assert (labeled_wrapped.city, labeled_wrapped.province) == ("Faketown", "ON")
+    assert labeled_wrapped.street == "123 Sample Street"
+    assert labeled_wrapped.unit == "5"
+    assert (labeled_wrapped.city, labeled_wrapped.region) == ("Faketown", "ON")
     assert "123 Sample Street" not in labeled_wrapped.llm_safe_text
     assert "Faketown, ON" not in labeled_wrapped.llm_safe_text
     assert "Experience: Built APIs" in labeled_wrapped.llm_safe_text
 
 
 def test_hard_pii_placeholders_and_midline_labels_do_not_bypass_address_or_contact_scrubbing() -> None:
-    # 1. Standalone PLACEHOLDER_HARD_PII lines preserve in_address_block while blank lines reset it
     block_with_hard = extract_and_scrub_local_pii(
         "123 Sample Street\n987-65-4321\nFaketown, ON\nA1A 1A1\n\nFaketown, ON\n"
     )
@@ -295,17 +489,16 @@ def test_hard_pii_placeholders_and_midline_labels_do_not_bypass_address_or_conta
     assert "Suite B" not in indented_block.llm_safe_text
     assert "Experience\nEngineer" in indented_block.llm_safe_text
 
-    # 2. 2-line _CONTACT_LINE continuations across PLACEHOLDER_HARD_PII
     two_line_cases = (
         (
             "Address:\n123 Sample Street | 987-65-4321",
             {"123 Sample Street", "987-65-4321"},
-            "address",
+            "street",
             "123 Sample Street",
         ),
         ("Location:\nFaketown, ON | 987-65-4321", {"Faketown, ON", "987-65-4321"}, "city", "Faketown"),
         ("987-65-4321 | City:\nFaketown", {"987-65-4321", "Faketown"}, "city", "Faketown"),
-        ("Address:\n987-65-4321\nFaketown, ON", {"987-65-4321", "Faketown, ON"}, "address", "Faketown, ON"),
+        ("Address:\n987-65-4321\nFaketown, ON", {"987-65-4321", "Faketown, ON"}, "street", "Faketown, ON"),
     )
     for raw, secrets, field, expected in two_line_cases:
         extracted = extract_and_scrub_local_pii(raw)
@@ -315,7 +508,6 @@ def test_hard_pii_placeholders_and_midline_labels_do_not_bypass_address_or_conta
         assert PLACEHOLDER_CONTACT in extracted.llm_safe_text
         assert getattr(extracted, field) == expected
 
-    # 3. Post-regex probe strips both PLACEHOLDER_HARD_PII and PLACEHOLDER_CONTACT
     combined_cases = (
         ("a@example.invalid | 123 Sample Street", {"a@example.invalid", "123 Sample Street"}),
         ("a@example.invalid | Address: 123 Sample Street", {"a@example.invalid", "123 Sample Street"}),
@@ -329,7 +521,6 @@ def test_hard_pii_placeholders_and_midline_labels_do_not_bypass_address_or_conta
             assert secret not in extracted.llm_safe_text
         assert sanitize_redacted_values(raw) is None
 
-    # 4. Mid-line sensitive label at EOL without trailing colon still redacts wrapped next-line value
     midline_eol = extract_and_scrub_local_pii("Candidate facts | Date of Birth\nJuly 14, 1992\nExperience\nEngineer")
     assert "July 14, 1992" not in midline_eol.llm_safe_text
     assert PLACEHOLDER_HARD_PII in midline_eol.llm_safe_text
@@ -361,26 +552,26 @@ def test_wrapped_midline_hard_pii_lookahead_redacts_following_value_lines() -> N
 def test_bulleted_separated_and_embedded_contact_headings_scrub_pii() -> None:
     bullet_street = extract_and_scrub_local_pii("- Contact: 123 Sample Street")
     assert "123 Sample Street" not in bullet_street.llm_safe_text
-    assert bullet_street.address == "123 Sample Street"
+    assert bullet_street.street == "123 Sample Street"
     assert sanitize_redacted_values("- Contact: 123 Sample Street") is None
 
     bullet_locality = extract_and_scrub_local_pii("• Contact: Faketown, ON A1A 1A1, Canada")
     assert "Faketown" not in bullet_locality.llm_safe_text
     assert "A1A 1A1" not in bullet_locality.llm_safe_text
-    assert (bullet_locality.city, bullet_locality.province, bullet_locality.postal_code, bullet_locality.country) == (
+    assert (bullet_locality.city, bullet_locality.region, bullet_locality.postal_code, bullet_locality.country) == (
         "Faketown", "ON", "A1A 1A1", "Canada",
     )
     assert sanitize_redacted_values("• Contact: Faketown, ON A1A 1A1, Canada") is None
 
     dash_street = extract_and_scrub_local_pii("Contact: - 123 Sample Street")
     assert "123 Sample Street" not in dash_street.llm_safe_text
-    assert dash_street.address == "123 Sample Street"
+    assert dash_street.street == "123 Sample Street"
     assert sanitize_redacted_values("Contact: - 123 Sample Street") is None
 
     embedded = extract_and_scrub_local_pii("Jane Example | Contact: 123 Sample Street")
     assert "123 Sample Street" not in embedded.llm_safe_text
     assert "Jane Example" in embedded.llm_safe_text
-    assert embedded.address == "123 Sample Street"
+    assert embedded.street == "123 Sample Street"
     sanitized_embedded = sanitize_redacted_values("Jane Example | Contact: 123 Sample Street")
     assert isinstance(sanitized_embedded, str)
     assert "Jane Example" in sanitized_embedded
@@ -400,7 +591,7 @@ def test_two_line_contact_continuations_with_inline_email_or_phone_scrub_next_li
     assert "a@example.invalid" not in addr.llm_safe_text
     assert "Faketown, ON" not in addr.llm_safe_text
     assert addr.email == "a@example.invalid"
-    assert addr.address == "Faketown, ON"
+    assert addr.street == "Faketown, ON"
     assert sanitize_redacted_values("a@example.invalid | Address:\nFaketown, ON") is None
 
     city = extract_and_scrub_local_pii("+1 (416) 555-0100 | City:\nFaketown")
@@ -414,7 +605,7 @@ def test_two_line_contact_continuations_with_inline_email_or_phone_scrub_next_li
     assert "a@example.invalid" not in heading_loc.llm_safe_text
     assert "Faketown, ON" not in heading_loc.llm_safe_text
     assert heading_loc.email == "a@example.invalid"
-    assert (heading_loc.city, heading_loc.province) == ("Faketown", "ON")
+    assert (heading_loc.city, heading_loc.region) == ("Faketown", "ON")
     assert sanitize_redacted_values("Contact: a@example.invalid | Location:\nFaketown, ON") is None
 
     with_prefix = extract_and_scrub_local_pii("Jane Example | a@example.invalid | City:\nFaketown")
@@ -479,7 +670,7 @@ def test_two_line_contact_continuations_with_trailing_inline_contact_scrub_next_
     assert PLACEHOLDER_CONTACT in addr.llm_safe_text
     assert addr.email == "a@example.invalid"
     assert addr.phone_number == "+1 (416) 555-0100"
-    assert addr.address == "Faketown, ON"
+    assert addr.street == "Faketown, ON"
     assert sanitize_redacted_values("a@example.invalid | Address: | +1 (416) 555-0100\nFaketown, ON") is None
 
     prefixed = extract_and_scrub_local_pii("Jane Example | Address: | a@example.invalid\nFaketown, ON")
@@ -488,7 +679,7 @@ def test_two_line_contact_continuations_with_trailing_inline_contact_scrub_next_
     assert "Jane Example" in prefixed.llm_safe_text
     assert PLACEHOLDER_CONTACT in prefixed.llm_safe_text
     assert prefixed.email == "a@example.invalid"
-    assert prefixed.address == "Faketown, ON"
+    assert prefixed.street == "Faketown, ON"
     sanitized_prefixed = sanitize_redacted_values("Jane Example | Address: | a@example.invalid\nFaketown, ON")
     assert isinstance(sanitized_prefixed, str)
     assert "Jane Example" in sanitized_prefixed
@@ -502,7 +693,7 @@ def test_two_line_contact_continuations_with_trailing_inline_contact_scrub_next_
     assert PLACEHOLDER_CONTACT in loc.llm_safe_text
     assert loc.email == "a@example.invalid"
     assert loc.phone_number == "+1 (416) 555-0100"
-    assert (loc.city, loc.province) == ("Faketown", "ON")
+    assert (loc.city, loc.region) == ("Faketown", "ON")
     assert sanitize_redacted_values("Contact: a@example.invalid | Location: | +1 (416) 555-0100\nFaketown, ON") is None
 
 
@@ -510,14 +701,14 @@ def test_contact_heading_scopes_scrub_city_region_and_postal_without_leaking_pro
     for raw in ("Contact: Faketown, ON", "- Contact: Faketown, ON"):
         extracted = extract_and_scrub_local_pii(raw)
         assert "Faketown, ON" not in extracted.llm_safe_text
-        assert (extracted.city, extracted.province) == ("Faketown", "ON")
+        assert (extracted.city, extracted.region) == ("Faketown", "ON")
         assert sanitize_redacted_values(raw) is None
 
     for raw in ("Jane Example | Contact: Faketown, ON", "Contact: Jane Example | Faketown, ON"):
         extracted = extract_and_scrub_local_pii(raw)
         assert "Faketown, ON" not in extracted.llm_safe_text
         assert "Jane Example" in extracted.llm_safe_text
-        assert (extracted.city, extracted.province) == ("Faketown", "ON")
+        assert (extracted.city, extracted.region) == ("Faketown", "ON")
         sanitized = sanitize_redacted_values(raw)
         assert isinstance(sanitized, str)
         assert "Jane Example" in sanitized
@@ -537,16 +728,15 @@ def test_markdown_emphasis_contact_and_address_values_are_scrubbed() -> None:
     for raw in ("- Contact: **123 Sample Street**", "**123 Sample Street**"):
         extracted = extract_and_scrub_local_pii(raw)
         assert "123 Sample Street" not in extracted.llm_safe_text
-        assert extracted.address == "123 Sample Street"
+        assert extracted.street == "123 Sample Street"
         assert sanitize_redacted_values(raw) is None
 
     block = "__123 Sample Street__\n*Unit 5*\n**Faketown, ON**\n_A1A 1A1_"
     block_extracted = extract_and_scrub_local_pii(block)
     for secret in ("123 Sample Street", "Unit 5", "Faketown, ON", "A1A 1A1"):
         assert secret not in block_extracted.llm_safe_text
-    assert block_extracted.address == "123 Sample Street"
-    assert block_extracted.apartment == "5"
-    assert (block_extracted.city, block_extracted.province, block_extracted.postal_code) == (
+    assert (block_extracted.street, block_extracted.unit) == ("123 Sample Street", "5")
+    assert (block_extracted.city, block_extracted.region, block_extracted.postal_code) == (
         "Faketown", "ON", "A1A 1A1",
     )
     assert sanitize_redacted_values(block) is None

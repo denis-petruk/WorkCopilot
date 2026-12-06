@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from contextvars import Context, ContextVar, copy_context
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -35,8 +35,8 @@ from job_automation.shared.llm import (
     ModelRole,
 )
 
-WorkflowName = Literal["inference", "candidate_intake"]
-NodeName = Literal["invoke", "decode_resume", "extract_resume", "recover_sections"]
+WorkflowName = Literal["inference", "candidate_intake", "skill_catalog"]
+NodeName = Literal["invoke", "decode_resume", "extract_resume", "recover_sections", "propose_skill_relations"]
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]
 ErrorCode = Literal[
     "transport", "timeout", "model_unavailable", "malformed_response", "schema_validation",
@@ -45,8 +45,8 @@ ErrorCode = Literal[
 ArtifactKind = Literal["request", "raw_response", "parsed_output", "transformation", "validation", "persisted_result"]
 AggregateType = Literal["candidate"]
 PersistenceStatus = Literal["committed", "rejected", "not_attempted"]
-SchemaId = Literal["unregistered", "ResumeExtraction", "ResumeSectionRecovery"]
-PromptId = Literal["unregistered", "candidate.extract", "candidate.recover"]
+SchemaId = Literal["unregistered", "ResumeExtraction", "ResumeSectionRecovery", "SkillRelationProposal"]
+PromptId = Literal["unregistered", "candidate.extract", "candidate.recover", "skills.propose_relations"]
 
 Positive = Annotated[int, Field(gt=0)]
 Nonnegative = Annotated[int, Field(ge=0)]
@@ -63,6 +63,7 @@ _MODEL_TAG_PATTERN = re.compile(
 _SCHEMA_PROMPTS: dict[str, tuple[SchemaId, PromptId]] = {
     "ResumeExtraction": ("ResumeExtraction", "candidate.extract"),
     "ResumeSectionRecovery": ("ResumeSectionRecovery", "candidate.recover"),
+    "SkillRelationProposal": ("SkillRelationProposal", "skills.propose_relations"),
 }
 
 
@@ -359,16 +360,6 @@ class TracePayloadSink(TraceSink, Protocol):
     def append(self, event: TraceEvent, payloads: Sequence[Any] = ()) -> None: ...
 
 
-@dataclass(frozen=True, slots=True)
-class TraceDiagnostics:
-    """Privacy-safe aggregate counters for trace publication."""
-
-    enabled: bool
-    emitted: int
-    sink_errors: int
-    preparation_errors: int
-
-
 @dataclass
 class _Trace:
     trace_id: UUID4 = field(default_factory=uuid4)
@@ -393,14 +384,6 @@ class _Trace:
 
 _current_scope: ContextVar[TraceScope | None] = ContextVar("llm_trace_scope", default=None)
 _current_attempt: ContextVar[InferenceAttempt | None] = ContextVar("llm_trace_attempt", default=None)
-
-
-def detached_trace_context() -> Context:
-    """Copy task context without retaining a caller's trace in a background worker."""
-    context = copy_context()
-    context.run(_current_scope.set, None)
-    context.run(_current_attempt.set, None)
-    return context
 
 
 @dataclass
@@ -446,7 +429,7 @@ class TraceScope:
             self._emit("persistence.outcome", status=status, commit=commit)
         except (Exception, asyncio.CancelledError):
             # Failure to prepare a reference cannot undo a confirmed repository outcome.
-            self.publisher._record_error("preparation")
+            pass
 
     def _emit(
         self,
@@ -461,31 +444,8 @@ class TraceScope:
 class TracePublisher:
     """One optional sink. Scope, sequence and delivery are independent of app state."""
 
-    def __init__(self, sink: TraceSink | None = None) -> None:
+    def __init__(self, sink: TraceSink | TracePayloadSink | None = None) -> None:
         self._sink = sink
-        self._diag_lock = Lock()
-        self._emitted = 0
-        self._sink_errors = 0
-        self._preparation_errors = 0
-
-    def diagnostics(self) -> TraceDiagnostics:
-        """Return an atomic snapshot of trace publication counters."""
-        with self._diag_lock:
-            return TraceDiagnostics(
-                enabled=self._sink is not None,
-                emitted=self._emitted,
-                sink_errors=self._sink_errors,
-                preparation_errors=self._preparation_errors,
-            )
-
-    def _record_error(self, kind: Literal["preparation", "sink"]) -> None:
-        if kind == "preparation" and self._sink is None:
-            return
-        with self._diag_lock:
-            if kind == "preparation":
-                self._preparation_errors += 1
-            else:
-                self._sink_errors += 1
 
     def capture_stage(self) -> TraceScope | None:
         scope = _current_scope.get()
@@ -516,7 +476,7 @@ class TracePublisher:
                 )
                 active = TraceScope(self, trace, context)
             except Exception:
-                self._record_error("preparation")
+                pass
         if active is None:
             yield None
             return
@@ -553,7 +513,7 @@ class TracePublisher:
                 ref = CallRef(call_id=uuid4(), logical_call_id=logical_call_id or uuid4(), attempt=number)
                 attempt = InferenceAttempt(scope, context, ref)
             except Exception:
-                self._record_error("preparation")
+                pass
         token = _current_attempt.set(attempt)
         try:
             yield attempt
@@ -577,7 +537,6 @@ class TracePublisher:
                 "occurred_at_utc": datetime.now(UTC), "context": context, **fields,
             })
         except (Exception, asyncio.CancelledError):
-            self._record_error("preparation")
             return
         try:
             append_fn = getattr(self._sink, "append", None) if payloads else None
@@ -587,10 +546,7 @@ class TracePublisher:
                 self._sink(event)
         except (Exception, asyncio.CancelledError):
             # A sink cannot turn valid inference or persistence into an application failure.
-            self._record_error("sink")
             return
-        with self._diag_lock:
-            self._emitted += 1
 
 
 def _stage_error_code(error: Exception) -> ErrorCode:
@@ -612,17 +568,6 @@ class InferenceAttempt:
     ref: CallRef
     _identity: Identity | None = None
     _terminal: bool = False
-    _pending_payloads: list[Any] = field(default_factory=list)
-
-    def attach_payloads(self, payloads: Sequence[Any]) -> None:
-        """Buffer optional trace payload items for the next terminal call event."""
-        if not self._terminal and payloads:
-            self._pending_payloads.extend(payloads)
-
-    def _drain_payloads(self, payloads: Sequence[Any]) -> tuple[Any, ...]:
-        merged = (*self._pending_payloads, *payloads)
-        self._pending_payloads.clear()
-        return merged
 
     def start(
         self,
@@ -659,7 +604,7 @@ class InferenceAttempt:
             )
             self._emit("call.started", payloads=payloads, identity=self._identity)
         except Exception:
-            self.parent.publisher._record_error("preparation")
+            pass
 
     def complete(
         self,
@@ -697,10 +642,10 @@ class InferenceAttempt:
                 try:
                     identity = Identity.model_validate({**identity.model_dump(), **updates})
                 except Exception:
-                    self.parent.publisher._record_error("preparation")
+                    pass
             self._emit(
                 "call.completed",
-                payloads=self._drain_payloads(payloads),
+                payloads=tuple(payloads),
                 identity=identity,
                 metrics=dict(metrics),
             )
@@ -714,7 +659,7 @@ class InferenceAttempt:
     ) -> None:
         if self._identity is not None and not self._terminal:
             self._terminal = True
-            merged_payloads = self._drain_payloads(payloads)
+            merged_payloads = tuple(payloads)
             if code == "cancelled":
                 self._emit("call.cancelled", error={"code": code})
             else:

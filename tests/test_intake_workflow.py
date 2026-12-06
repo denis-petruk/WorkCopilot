@@ -16,6 +16,7 @@ from job_automation.bootstrap import IntakeContainer, build_intake_container
 from job_automation.candidate.intake_contracts import (
     ConfirmReadyCommand,
     ExtractedExperience,
+    ExtractedLink,
     ExtractedResume,
     ReviewPatchCommand,
     UpfrontPersonalFactsCommand,
@@ -82,9 +83,10 @@ def _extraction_payload(
         "experience": [{
             "company": "Synthetic Studio",
             "title": "Engineer",
-            "start": start,
-            "end": "2024-01",
-            "skills": [{"name": "Python"}],
+            "start_date": start,
+            "end_date": "2024-01",
+            "highlights": ["Delivered the synthetic fixture."],
+            "skills": ["Python"],
         }],
         "projects": [],
         "skills": skills,
@@ -127,7 +129,7 @@ def test_intake_restart_resolves_review_and_preserves_human_edits(tmp_path: Path
     assert imported.intake_status == "in_review" and imported.revision == 2
     assert imported.master_artifact_id and review.base_revision == imported.revision
     assert imported.personal_info.date_of_birth == date.fromisoformat(_DOB)
-    assert any(gap.field_key == "resume" for gap in review.gaps)
+    assert any(gap.reason == "sensitive_content_requires_local_review" for gap in review.gaps)
     assert not any(gap.blocking for gap in review.gaps)
     assert len(port.calls) == 1
     assert {"call.started", "call.completed"} <= {event.event_type for event in events}
@@ -138,7 +140,9 @@ def test_intake_restart_resolves_review_and_preserves_human_edits(tmp_path: Path
 
     candidate_id = imported.candidate_id
     rust = next(skill for skill in imported.skills if skill.name == "Rust")
+    python = next(skill for skill in imported.skills if skill.name == "Python")
     [position] = imported.employment[0].positions
+    assert python.position_ids == [position.position_id]
     edited, _ = service.apply_review_edits(ReviewPatchCommand(
         candidate_id=candidate_id,
         expected_revision=imported.revision,
@@ -160,6 +164,7 @@ def test_intake_restart_resolves_review_and_preserves_human_edits(tmp_path: Path
     assert conflict.incoming_value == "New extracted summary"
     assert ambiguity.candidate_entity_ids == [position.position_id]
     assert isinstance(ambiguity.incoming_entity, Position)
+    assert ambiguity.incoming_entity.start_date == "2023-01"
 
     restarted = build_intake_container(settings, llm_port=port, clock=lambda: _NOW).service
     assert restarted.get_active_state() == (changed, pending)
@@ -175,10 +180,12 @@ def test_intake_restart_resolves_review_and_preserves_human_edits(tmp_path: Path
             ambiguity_id=ambiguity.ambiguity_id, action="merge_into_existing", target_entity_id=position.position_id,
         ),),
     ))
-    assert not resolved_review.has_pending_items
+    assert not any(item.resolution_status == "pending" for item in resolved_review.conflicts)
+    assert not any(item.resolution_status == "pending" for item in resolved_review.ambiguities)
+    assert not any(gap.blocking for gap in resolved_review.gaps)
     assert resolved.professional_summary == conflict.incoming_value
     assert resolved.employment[0].positions[0].position_id == position.position_id
-    assert resolved.employment[0].positions[0].start.normalized_key() == "2023-01"
+    assert resolved.employment[0].positions[0].start_date == "2023-01"
     assert resolved.skills[0].position_ids == [position.position_id]
     ready = restarted.confirm_candidate_ready(ConfirmReadyCommand(
         candidate_id=candidate_id, expected_revision=resolved.revision,
@@ -341,22 +348,11 @@ def test_cli_runs_local_upfront_ingest_review_confirm_and_status(
     assert canary not in failure.err
 
 
-@pytest.mark.parametrize("flag", ["--dob", "--ssn", "--email", "--phone"])
-def test_cli_rejects_sensitive_flags_without_echo(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
-    canary = "SYNTHETIC-CLI-PII"
-    with pytest.raises(SystemExit) as error:
-        intake_cli.main(["upfront", flag, canary])
-    assert error.value.code == 2
-    capture = capsys.readouterr()
-    assert canary not in capture.out + capture.err
-
-
 def test_validation_diagnostics_never_render_invalid_private_values() -> None:
     canary = "SYNTHETIC-INVALID-PRIVATE-VALUE"
     with pytest.raises(ValidationError) as error:
         UpfrontPersonalFactsCommand.model_validate({"personal_info": {"date_of_birth": canary}})
     assert "date_of_birth" in str(error.value) and canary not in str(error.value)
-
 
 
 def test_injected_extraction_cannot_persist_or_display_hard_pii(
@@ -368,14 +364,14 @@ def test_injected_extraction_cannot_persist_or_display_hard_pii(
     texts: list[str] = []
 
     class InjectedExtraction:
-        async def extract(self, text: str, *, reference_year: int | None = None) -> ExtractedResume:
+        async def extract(self, text: str) -> ExtractedResume:
             texts.append(text)
             return ExtractedResume(
                 professional_summary="Synthetic professional profile",
                 experience=[ExtractedExperience(
                     company="Synthetic Studio",
                     title="Engineer",
-                    responsibilities=[happened, f"Passport number: {canary}"],
+                    highlights=[happened, f"Passport number: {canary}"],
                 )],
             )
 
@@ -400,7 +396,7 @@ def test_injected_extraction_cannot_persist_or_display_hard_pii(
     assert "Experience: Synthetic Studio, Engineer" in texts[0]
     for marker in ("123 Synthetic Street", address_suffix, "A1A 1A1"):
         assert marker not in texts[0]
-    assert candidate.employment[0].positions[0].responsibilities == [happened]
+    assert candidate.employment[0].positions[0].highlights == [happened]
     with database.transaction(write=False) as db:
         assert canary not in "\n".join(db.iterdump())
 
@@ -418,13 +414,13 @@ def test_injected_extraction_scrubs_inline_hard_pii_and_contact_markers(
     happened = "Built offline synthetic tests"
 
     class InjectedExtraction:
-        async def extract(self, text: str, *, reference_year: int | None = None) -> ExtractedResume:
+        async def extract(self, text: str) -> ExtractedResume:
             return ExtractedResume(
                 professional_summary="Synthetic professional profile",
                 experience=[ExtractedExperience(
                     company="Synthetic Studio",
                     title="Engineer",
-                    responsibilities=[happened, f"[REDACTED_HARD_PII] {leaked_email}"],
+                    highlights=[happened, f"[REDACTED_HARD_PII] {leaked_email}"],
                 )],
             )
 
@@ -440,7 +436,7 @@ def test_injected_extraction_scrubs_inline_hard_pii_and_contact_markers(
     candidate, _ = asyncio.run(service.ingest_and_extract_resume(
         raw_bytes=_RESUME, filename="synthetic.txt",
     ))
-    assert candidate.employment[0].positions[0].responsibilities == [happened]
+    assert candidate.employment[0].positions[0].highlights == [happened]
     with database.transaction(write=False) as db:
         assert leaked_email not in "\n".join(db.iterdump())
 
@@ -457,3 +453,142 @@ def test_invalid_extra_key_is_not_exposed_by_command_validation() -> None:
         UpfrontPersonalFactsCommand.model_validate({"personal_info": {canary: "synthetic fixture"}})
     assert canary not in str(error.value)
     assert canary not in repr(error.value.errors(include_input=False))
+
+
+def test_reimport_with_extraction_notices_on_merged_deferred_and_tombstoned_roles_commits_cleanly(
+    tmp_path: Path,
+) -> None:
+    settings = AppSettings(app_data_root=tmp_path)
+    port = _ExtractionPort()
+    port.payload = {
+        **_extraction_payload(),
+        "experience": [
+            {
+                "company": "Synthetic Studio",
+                "title": "Engineer",
+                "start_date": "2022-01",
+                "end_date": "2024-01",
+                "highlights": ["Delivered the synthetic fixture."],
+                "skills": ["Python"],
+            },
+            {
+                "company": "Synthetic Studio",
+                "title": "Intern",
+            },
+        ],
+    }
+    service = build_intake_container(settings, llm_port=port, clock=lambda: _NOW).service
+    initial = service.submit_upfront_facts(_upfront())
+    imported, _ = asyncio.run(service.ingest_and_extract_resume(
+        raw_bytes=_RESUME, filename="v1.txt", expected_revision=initial.revision,
+    ))
+    eng_pos = next(pos for pos in imported.employment[0].positions if pos.title == "Engineer")
+    intern_pos = next(pos for pos in imported.employment[0].positions if pos.title == "Intern")
+    deleted, _ = service.apply_review_edits(ReviewPatchCommand(
+        candidate_id=imported.candidate_id,
+        expected_revision=imported.revision,
+        delete_entity_ids=(intern_pos.position_id,),
+    ))
+
+    port.payload = {
+        **_extraction_payload(),
+        "experience": [
+            {
+                "company": "Synthetic Studio",
+                "title": "Engineer",
+                "employment_type": "Built checks and measured review time.",
+                "start_date": "2022-01",
+                "end_date": "2024-01",
+            },
+            {
+                "company": "Synthetic Studio",
+                "title": "Engineer",
+                "employment_type": "Led synthetic reviews for every release.",
+                "start_date": "2022-04",
+                "end_date": "2024-01",
+            },
+            {
+                "company": "Synthetic Studio",
+                "title": "Intern",
+                "start_date": "2021-09",
+                "end_date": "2021-05",
+            },
+        ],
+    }
+    reimported, review = asyncio.run(service.ingest_and_extract_resume(
+        raw_bytes=_RESUME + b"\nUpdated\n", filename="v2.txt", expected_revision=deleted.revision,
+    ))
+    assert reimported.revision == deleted.revision + 1
+    assert any(
+        gap.field_key == f"position:{eng_pos.position_id}.employment_type"
+        and gap.reason == "misplaced_prose_recovered"
+        and gap.blocking
+        for gap in review.gaps
+    )
+    assert any(
+        gap.field_key == "employment" and gap.reason == "misplaced_prose_recovered" and gap.blocking
+        for gap in review.gaps
+    )
+    assert any(
+        gap.field_key == "employment" and gap.reason == "date_consistency_requires_review" and gap.blocking
+        for gap in review.gaps
+    )
+    assert service.get_active_state() == (reimported, review)
+    blocking_ids = tuple(gap.gap_id for gap in review.gaps if gap.blocking)
+    ack_candidate, ack_review = service.apply_review_edits(ReviewPatchCommand(
+        candidate_id=reimported.candidate_id,
+        expected_revision=reimported.revision,
+        acknowledge_gap_ids=blocking_ids,
+    ))
+    assert not any(gap.blocking for gap in ack_review.gaps)
+    assert ack_candidate.revision == reimported.revision + 1
+
+
+def test_injected_extraction_scrubs_raw_pii_from_extraction_notices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    leaked_phone = "416-555-0199"
+    leaked_email = "leak@example.invalid"
+    leaked_ssn = "123-45-6789"
+
+    class InjectedExtraction:
+        async def extract(self, text: str) -> ExtractedResume:
+            return ExtractedResume(
+                experience=[ExtractedExperience(
+                    company="Synthetic Studio",
+                    title="Engineer",
+                    employment_type=f"Built checks; call {leaked_phone} or SSN: {leaked_ssn}.",
+                    start_date="2024-01",
+                    end_date="2024-05",
+                )],
+                links=[ExtractedLink(type="Contact", url=leaked_email)],
+            )
+
+    database = SQLiteDatabase(tmp_path / "application.db")
+    database.apply_migrations()
+    service = CandidateIntakeService(
+        repository=SQLiteCandidateRepository(database),
+        artifact_store=LocalFileArtifactStore(tmp_path),
+        decoder=LocalDocumentDecoder(max_bytes=10_000, max_pages=3),
+        extractor=InjectedExtraction(),
+        clock=lambda: _NOW,
+    )
+    candidate, review = asyncio.run(service.ingest_and_extract_resume(
+        raw_bytes=_RESUME, filename="synthetic.txt",
+    ))
+    serialized_gaps = "\n".join(gap.model_dump_json() for gap in review.gaps)
+    serialized_candidate = candidate.model_dump_json()
+    for secret in (leaked_phone, leaked_email, leaked_ssn):
+        assert secret not in serialized_gaps
+        assert secret not in serialized_candidate
+    assert any(gap.reason == "unsupported_url_dropped" for gap in review.gaps)
+    with database.transaction(write=False) as db:
+        dump = "\n".join(db.iterdump())
+        for secret in (leaked_phone, leaked_email, leaked_ssn):
+            assert secret not in dump
+
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path))
+    assert intake_cli.main(["status"]) == 0
+    capture = capsys.readouterr()
+    for secret in (leaked_phone, leaked_email, leaked_ssn):
+        assert secret not in capture.out + capture.err

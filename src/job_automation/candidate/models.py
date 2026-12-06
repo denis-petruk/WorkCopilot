@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Annotated, ClassVar, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self, TypeVar
+from urllib.parse import urlparse
 
 import pycountry
 from pydantic import (
@@ -20,40 +21,62 @@ from pydantic import (
     model_validator,
 )
 
-from job_automation.candidate.dates import PartialDate, calculate_experience_bounds
+from job_automation.candidate.dates import (
+    EducationEndStatus,
+    PartialDate,
+    PartialDateStr,
+    calculate_experience_bounds,
+    parse_iso_partial_date,
+)
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
 from job_automation.skills.models import CandidateSkill
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-ProjectType = Literal["work", "personal", "academic", "open_source", "freelance", "other"]
 IntakeStatus = Literal["draft", "in_review", "ready"]
 EntityKind = Literal["employment", "position", "project", "skill", "education", "credential", "language", "link"]
+_PROSE_MARKERS = ".!?;"
+
+
+def is_prose_employment_type(value: str) -> bool:
+    """Detect a sentence that a model placed in the short employment-type label."""
+    stripped = value.strip()
+    return len(stripped) > 40 or len(stripped.split()) > 4 or any(char in stripped for char in _PROSE_MARKERS)
+
+
+def is_http_url(value: str) -> bool:
+    """Require an absolute HTTP(S) URL for every stored link."""
+    parsed = urlparse(value.strip())
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+def hide_unknown_fields(data: object, handler: ModelWrapValidatorHandler[_ModelT]) -> _ModelT:
+    try:
+        return handler(data)
+    except ValidationError as exc:
+        if any(error["type"] == "extra_forbidden" for error in exc.errors(include_input=False)):
+            raise ValueError("candidate:invalid_fields") from None
+        raise
 
 
 class CandidateModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-
     @model_validator(mode="wrap")
     @classmethod
     def _hide_unknown_fields(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        try:
-            return handler(data)
-        except ValidationError as exc:
-            if any(error["type"] == "extra_forbidden" for error in exc.errors(include_input=False)):
-                raise ValueError("candidate:invalid_fields") from None
-            raise
+        return hide_unknown_fields(data, handler)
 
 
 class Location(CandidateModel):
-    street_number: int | None = Field(default=None, ge=1)
-    street_name: str | None = None
-    apartment: str | None = None
+    street: str | None = None
+    unit: str | None = None
     city: str | None = None
-    province: str | None = None
-    country: NonBlank | None = None
+    region: str | None = None
     postal_code: str | None = None
-    address: str | None = None
+    country: NonBlank | None = None
 
 
 class PersonalInfo(CandidateModel):
@@ -101,7 +124,7 @@ class WorkAuthorization(CandidateModel):
     authorized: bool
     requires_sponsorship: bool | None = None
     authorization_type: str | None = None
-    valid_until: PartialDate | None = None
+    valid_until: PartialDateStr | None = None
     source: Literal["human_confirmed"] = "human_confirmed"
     confirmed_at: datetime
 
@@ -117,14 +140,7 @@ class WorkAuthorization(CandidateModel):
 class ApplicationProfile(CandidateModel):
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
     notice_period_days: int = Field(default=0, ge=0)
-    available_from: PartialDate | None = None
-
-    @field_validator("available_from")
-    @classmethod
-    def _known_date(cls, value: PartialDate | None) -> PartialDate | None:
-        if value is not None and value.kind in ("unknown", "ongoing"):
-            raise CandidateInvariantError("application_profile.available_from:invalid_date")
-        return value
+    available_from: PartialDateStr | None = None
 
     @field_validator("work_authorizations")
     @classmethod
@@ -140,53 +156,50 @@ class ApplicationProfile(CandidateModel):
         return "notice_period" if self.notice_period_days else "immediate"
 
 
-class SocialLink(CandidateModel):
+class Link(CandidateModel):
     link_id: NonBlank
-    platform: NonBlank
+    type: NonBlank
     url: NonBlank
-    purpose: Literal["Portfolio", "Profile", "Social"] | None = None
 
-
-class Outcome(CandidateModel):
-    numeric: int | float = Field()
-    change_type: Literal["rise", "decrease", "achieved"]
-    skill: NonBlank
-    evaluation_type: str | None = None
-    process: NonBlank
-
-    @field_validator("numeric", mode="before")
+    @field_validator("url")
     @classmethod
-    def _finite_numeric(cls, value: object) -> object:
-        if type(value) not in (int, float) or (isinstance(value, float) and not -float("inf") < value < float("inf")):
-            raise CandidateInvariantError("outcome.numeric:invalid_number")
-        return value
+    def _http_url(cls, value: str) -> str:
+        if not is_http_url(value):
+            raise CandidateInvariantError("link.url:invalid_scheme")
+        return value.strip()
 
 
-class NestedAchievement(CandidateModel):
-    summary: NonBlank
-    outcomes: list[Outcome] = Field(default_factory=list)
-
-
-class DatedEntry(CandidateModel):
-    start: PartialDate = Field(default_factory=PartialDate)
-    end: PartialDate = Field(default_factory=PartialDate)
+class _DatedRange(CandidateModel):
+    start_date: PartialDateStr | None = None
+    end_date: PartialDateStr | None = None
 
     @model_validator(mode="after")
     def _chronological(self) -> Self:
-        if not self.start.precedes_or_equals(self.end):
+        if not parse_iso_partial_date(self.start_date).precedes_or_equals(parse_iso_partial_date(self.end_date)):
             raise CandidateInvariantError("date_range:invalid_order")
         return self
 
 
-class Position(DatedEntry):
+class Position(_DatedRange):
     position_id: NonBlank
     title: NonBlank
-    normalized_title: str | None = None
-    specializations: list[str] = Field(default_factory=list)
     employment_type: str | None = None
     location: str = ""
-    responsibilities: list[str] = Field(default_factory=list)
-    achievements: list[NestedAchievement] = Field(default_factory=list)
+    is_current: bool | None = None
+    highlights: list[str] = Field(default_factory=list)
+
+    @field_validator("employment_type")
+    @classmethod
+    def _concise_employment_type(cls, value: str | None) -> str | None:
+        if value is not None and is_prose_employment_type(value):
+            raise CandidateInvariantError("position.employment_type:invalid_prose")
+        return value
+
+    @model_validator(mode="after")
+    def _current_has_no_end(self) -> Self:
+        if self.end_date is not None and self.is_current is not False:
+            raise CandidateInvariantError("position.is_current:end_date_conflict")
+        return self
 
 
 class Employment(CandidateModel):
@@ -195,31 +208,38 @@ class Employment(CandidateModel):
     positions: list[Position] = Field(default_factory=list)
 
 
-class Project(DatedEntry):
+class Project(_DatedRange):
     project_id: NonBlank
     name: NonBlank
     description: str | None = None
-    role: str | None = None
-    project_type: ProjectType | None = None
+    is_current: bool | None = None
     position_id: NonBlank | None = None
-    links: list[SocialLink] = Field(default_factory=list)
-    responsibilities: list[str] = Field(default_factory=list)
-    achievements: list[NestedAchievement] = Field(default_factory=list)
+    highlights: list[str] = Field(default_factory=list)
+    links: list[Link] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _current_has_no_end(self) -> Self:
+        if self.end_date is not None and self.is_current is not False:
+            raise CandidateInvariantError("project.is_current:end_date_conflict")
+        return self
 
 
-class Education(DatedEntry):
+class Education(_DatedRange):
     education_id: NonBlank
-    school: NonBlank
-    level: str | None = None
-    degree: str = ""
-    field_of_study: str = ""
+    institution: NonBlank
+    program: str | None = None
+    credential: str | None = None
+    location: str | None = None
+    end_date_status: EducationEndStatus | None = None
+    coursework: list[str] = Field(default_factory=list)
 
 
 class Credential(CandidateModel):
     credential_id: NonBlank
     name: NonBlank
-    date_achieved: PartialDate = Field(default_factory=PartialDate)
-    description: str = ""
+    issuer: str | None = None
+    date: PartialDateStr | None = None
+    description: str | None = None
 
 
 class Language(CandidateModel):
@@ -228,13 +248,9 @@ class Language(CandidateModel):
     proficiency: str | None = None
 
 
-class Interests(CandidateModel):
-    items: list[str] = Field(default_factory=list)
-
-
-AmbiguousEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | SocialLink
-ConflictValue = str | int | float | bool | PartialDate | Location | list[str] | list[NestedAchievement] | None
-ValueType = Literal["string", "number", "boolean", "partial_date", "string_list", "achievements", "location"]
+AmbiguousEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | Link
+ConflictValue = str | int | float | bool | Location | list[str] | None
+ValueType = Literal["string", "number", "boolean", "string_list", "location"]
 EntityRef = tuple[EntityKind, str | None, AmbiguousEntity]
 ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
     Employment: "employment_id",
@@ -244,7 +260,7 @@ ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
     Education: "education_id",
     Credential: "credential_id",
     Language: "language_id",
-    SocialLink: "link_id",
+    Link: "link_id",
 }
 ENTITY_KINDS: dict[type[AmbiguousEntity], EntityKind] = {
     Employment: "employment",
@@ -254,7 +270,7 @@ ENTITY_KINDS: dict[type[AmbiguousEntity], EntityKind] = {
     Education: "education",
     Credential: "credential",
     Language: "language",
-    SocialLink: "link",
+    Link: "link",
 }
 ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
     "employment": Employment,
@@ -264,7 +280,7 @@ ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
     "education": Education,
     "credential": Credential,
     "language": Language,
-    "link": SocialLink,
+    "link": Link,
 }
 ENTITY_COLLECTIONS: dict[EntityKind, str] = {
     "employment": "employment",
@@ -275,6 +291,7 @@ ENTITY_COLLECTIONS: dict[EntityKind, str] = {
     "language": "languages",
     "link": "links",
 }
+SKILL_REF_FIELDS: tuple[str, ...] = ("position_ids", "project_ids", "education_ids", "credential_ids")
 
 
 def entity_id(entity: AmbiguousEntity) -> str:
@@ -288,6 +305,7 @@ class IntakeGap(CandidateModel):
     field_key: NonBlank
     reason: NonBlank
     blocking: bool
+    detail: str | None = None
 
 
 class MergeAmbiguity(CandidateModel):
@@ -338,10 +356,8 @@ class MergeConflict(CandidateModel):
         "string": (str,),
         "number": (int, float),
         "boolean": (bool,),
-        "partial_date": (PartialDate,),
         "location": (Location,),
         "string_list": (list,),
-        "achievements": (list,),
     }
 
     @model_validator(mode="after")
@@ -355,8 +371,7 @@ class MergeConflict(CandidateModel):
                 continue
             right_type = type(value) in self._value_classes[self.value_type]
             if isinstance(value, list):
-                entry_type = NestedAchievement if self.value_type == "achievements" else str
-                right_type = right_type and all(isinstance(entry, entry_type) for entry in value)
+                right_type = right_type and all(isinstance(entry, str) for entry in value)
             if not right_type:
                 raise CandidateInvariantError("merge_conflict:value_type_mismatch")
         return self
@@ -396,21 +411,21 @@ class ReviewReadinessSnapshot(CandidateModel):
 
 class Candidate(CandidateModel):
     candidate_id: NonBlank
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     revision: int = Field(default=0, ge=0)
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
     professional_summary: str | None = None
-    links: list[SocialLink] = Field(default_factory=list)
+    links: list[Link] = Field(default_factory=list)
     employment: list[Employment] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
     skills: list[CandidateSkill] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     credentials: list[Credential] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
-    interests: Interests = Field(default_factory=Interests)
+    interests: list[str] = Field(default_factory=list)
     confirmed_fields: frozenset[str] = frozenset()
     cleared_fields: frozenset[str] = frozenset()
     deleted_entity_keys: frozenset[str] = frozenset()
@@ -433,6 +448,8 @@ class Candidate(CandidateModel):
         ids: set[str] = set()
         position_ids: set[str] = set()
         project_ids: set[str] = set()
+        education_ids: set[str] = set()
+        credential_ids: set[str] = set()
         for kind, _, row in self.entities():
             row_id = entity_id(row)
             if row_id in ids:
@@ -442,9 +459,20 @@ class Candidate(CandidateModel):
                 position_ids.add(row_id)
             elif kind == "project":
                 project_ids.add(row_id)
+            elif kind == "education":
+                education_ids.add(row_id)
+            elif kind == "credential":
+                credential_ids.add(row_id)
+        valid = {
+            "position_ids": position_ids,
+            "project_ids": project_ids,
+            "education_ids": education_ids,
+            "credential_ids": credential_ids,
+        }
         for skill in self.skills:
-            for linked, valid in ((skill.position_ids, position_ids), (skill.project_ids, project_ids)):
-                if len(set(linked)) != len(linked) or not set(linked) <= valid:
+            for field in SKILL_REF_FIELDS:
+                linked: list[str] = getattr(skill, field)
+                if len(set(linked)) != len(linked) or not set(linked) <= valid[field]:
                     raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
         for project in self.projects:
             if project.position_id is not None and project.position_id not in position_ids:
@@ -471,7 +499,16 @@ class Candidate(CandidateModel):
         if not self.employment and "employment" not in self.confirmed_fields:
             return None
         bounds = calculate_experience_bounds(
-            [(position.start, position.end) for employer in self.employment for position in employer.positions],
+            [
+                (
+                    parse_iso_partial_date(position.start_date),
+                    PartialDate(kind="ongoing")
+                    if position.is_current
+                    else parse_iso_partial_date(position.end_date),
+                )
+                for employer in self.employment
+                for position in employer.positions
+            ],
             reference_date=reference_date,
         )
         return None if bounds.exact_months is None else bounds.exact_months / 12
@@ -506,12 +543,10 @@ class Candidate(CandidateModel):
         ):
             raise CandidateNotReadyError("candidate:review_incomplete")
         fields = set(self.confirmed_fields)
-        for prefix, model in (
-            ("personal_info", self.personal_info),
-            ("application_profile", self.application_profile),
-            ("interests", self.interests),
-        ):
+        for prefix, model in (("personal_info", self.personal_info), ("application_profile", self.application_profile)):
             fields.update(populated_paths(model, prefix))
+        if self.interests:
+            fields.add("interests")
         if self.professional_summary:
             fields.add("professional_summary")
         for kind, _, row in self.entities():
@@ -546,7 +581,7 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
     where = parts[0]
     if ":" in where:
         kind, row_id = where.split(":", maxsplit=1)
-        model_cls = next((cls for entity_kind, cls in ENTITY_TYPES.items() if entity_kind == kind), None)
+        model_cls = ENTITY_TYPES.get(kind) if kind in ENTITY_TYPES else None
         if not row_id or model_cls is None:
             return False
         if row_id != target_entity_id:
@@ -558,7 +593,7 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
         )
     if target_entity_id is not None:
         return False
-    if field_key == "professional_summary":
+    if field_key in {"professional_summary", "interests"}:
         return True
     if where == "personal_info":
         if len(parts) == 2:
@@ -568,6 +603,4 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
         return False
     if where == "application_profile" and len(parts) == 2:
         return parts[1] in ApplicationProfile.model_fields
-    if where == "interests" and len(parts) == 2:
-        return parts[1] in Interests.model_fields
     return False

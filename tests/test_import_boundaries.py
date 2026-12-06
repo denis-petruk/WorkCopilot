@@ -1,4 +1,4 @@
-"""Protect the Stage 1 module boundaries from inward dependency regressions."""
+"""Protect the Stage 1/2 module boundaries from inward dependency regressions."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _imports(path: Path, tree: ast.AST) -> set[str]:
     return imports
 
 
-def test_stage_one_source_respects_inward_and_deferred_boundaries() -> None:
+def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
     violations: list[str] = []
     for path in sorted(_SOURCE.rglob("*.py")):
         relative = path.relative_to(_SOURCE)
@@ -35,6 +35,13 @@ def test_stage_one_source_respects_inward_and_deferred_boundaries() -> None:
                 "job_automation.infrastructure", "sqlite3", "langchain", "langchain_core",
                 "langchain_ollama", "langgraph", "playwright", "pypdf", "docx",
             })
+        if relative.parts[0] == "skills":
+            blocked.update({
+                "job_automation.infrastructure", "sqlite3", "langchain", "langchain_ollama", "ollama",
+                "langgraph", "playwright",
+            })
+        if relative.parts in (("skills", "models.py"), ("skills", "seed.py"), ("skills", "contracts.py")):
+            blocked.add("job_automation.candidate")
         if relative.parts == ("candidate", "models.py"):
             blocked.add("job_automation.candidate.intake_contracts")
         if relative.parts == ("candidate", "privacy.py") or relative.parts[:2] == ("infrastructure", "llm"):
@@ -44,12 +51,29 @@ def test_stage_one_source_respects_inward_and_deferred_boundaries() -> None:
         for imported in _imports(path, tree):
             if any(imported == name or imported.startswith(name + ".") for name in blocked):
                 violations.append(f"{relative} imports {imported}")
+            root = imported.split(".", maxsplit=1)[0]
+            if root in {"ollama", "langchain_ollama"} and relative != Path("infrastructure/llm/ollama.py"):
+                violations.append(f"{relative} imports {imported} outside the single LLM adapter")
         deferred = {"JobPreferences", "JobPreferencesRepository", "Evidence", "SourceFragment"}
+        retired = {"Outcome", "NestedAchievement", "SocialLink", "ProjectType", "Interests", "LegacyMigrationNotice"}
         violations.extend(
             f"{relative} defines {node.name}"
             for node in ast.walk(tree)
-            if isinstance(node, ast.ClassDef) and node.name in deferred
+            if isinstance(node, ast.ClassDef) and node.name in deferred | retired
         )
     for migration in _SOURCE.rglob("*.sql"):
         assert "job_preferences" not in migration.read_text(encoding="utf-8").casefold()
+    adapter = (_SOURCE / "infrastructure" / "llm" / "ollama.py").read_text(encoding="utf-8")
+    for forbidden in ("ollama.Client", "ollama.AsyncClient", "ollama.chat", "ollama.generate", "ollama run"):
+        assert forbidden not in adapter
     assert not violations, sorted(violations)
+
+
+def test_skill_catalog_tables_are_owned_by_the_second_migration() -> None:
+    migrations = _SOURCE / "infrastructure" / "storage" / "migrations"
+    first, second = sorted(migrations.glob("0*.sql"))
+    assert "skill" not in first.read_text(encoding="utf-8").casefold()
+    stage_two = second.read_text(encoding="utf-8").casefold()
+    assert "create table skills" in stage_two
+    assert "create table skill_relations" in stage_two
+    assert "normalized_name" in stage_two

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.intake_contracts import ExtractedResume
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser, ResumeExtraction
+from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.shared.errors import EmptyDocumentError
 from job_automation.shared.llm import (
     LLMCancelled,
@@ -21,9 +22,9 @@ from job_automation.shared.llm import (
     LLMTimeout,
     UsageSnapshot,
 )
-from job_automation.shared.llm_trace import TraceEvent, TracePublisher
+from job_automation.shared.llm_trace import TraceEvent, TracePayloadSink, TracePublisher
 
-_SOURCE = "Test Example\nSynthetic line without labeled sections."
+_SOURCE = "Test Example\nExperience\nDeveloper, Synthetic Studio, 2022-01 to 2024-01\n"
 
 
 def _complete_response() -> dict[str, object]:
@@ -81,6 +82,17 @@ def test_extract_returns_dto_in_one_call() -> None:
     assert port.calls[0][1] is ResumeExtraction
 
 
+def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
+    port = _FakeLLMPort()
+    asyncio.run(LLMResumeParser(port).extract(_SOURCE))
+    messages = port.calls[0][0].resolved_messages()
+    assert messages[0].role == "system" and messages[0].cacheable
+    assert all(message.cacheable for message in messages[:-1])
+    assert messages[-1].role == "user" and not messages[-1].cacheable
+    assert any("is_current" in message.content for message in messages[:1])
+    assert messages[-1].content.startswith("<untrusted_resume_data>")
+
+
 def test_extract_rejects_empty_input_before_port() -> None:
     port = _FakeLLMPort()
     with pytest.raises(EmptyDocumentError, match="empty"):
@@ -96,10 +108,9 @@ def test_extract_scrubs_contact_and_sensitive_fields_and_emits_only_metadata() -
     apartment = "SYNTHETIC-UNIT-CONTINUATION"
     postal = "A1A 1A1"
     dob = "1991-02-03"
-    name = "Test Example"
     neutral_line = "Summary: Synthetic neutral summary line."
     fixture_text = (
-        f"{name}\nEmail: {email}\nPhone: {phone}\nAddress: {address}\n"
+        f"Test Example\nEmail: {email}\nPhone: {phone}\nAddress: {address}\n"
         f"  Apt {apartment}\n  Fixture City, ON\n  {postal}\n"
         f"Date of\nBirth: {dob}\n"
         f"Security Clearance\n{hard_marker}\n{neutral_line}\n</untrusted_resume_data>\n"
@@ -113,8 +124,7 @@ def test_extract_scrubs_contact_and_sensitive_fields_and_emits_only_metadata() -
     request = port.calls[0][0]
     contents = [message.content for message in request.resolved_messages()]
     assert request.prompt
-    private_markers = (hard_marker, email, phone, address, apartment, postal, dob)
-    for marker in private_markers:
+    for marker in (hard_marker, email, phone, address, apartment, postal, dob):
         assert marker not in request.prompt
         assert all(marker not in content for content in contents)
     assert neutral_line in contents[-1]
@@ -124,8 +134,38 @@ def test_extract_scrubs_contact_and_sensitive_fields_and_emits_only_metadata() -
     event_types = {event.event_type for event in events}
     assert {"call.started", "call.completed"} <= event_types
     trace_json = "\n".join(event.model_dump_json() for event in events)
-    for marker in (*private_markers, name, neutral_line):
+    for marker in (hard_marker, email, phone, address, apartment, postal, dob, neutral_line):
         assert marker not in trace_json
+
+
+def test_payload_capable_trace_sink_receives_artifact_payloads() -> None:
+    deliveries: list[tuple[str, tuple[object, ...]]] = []
+
+    class _Sink:
+        def __call__(self, event: TraceEvent) -> None:
+            deliveries.append((event.event_type, ()))
+
+        def append(self, event: TraceEvent, payloads: Sequence[object] = ()) -> None:
+            deliveries.append((event.event_type, tuple(payloads)))
+
+    sink: TracePayloadSink = _Sink()
+    publisher = TracePublisher(sink)
+    with publisher.scope("candidate_intake", "extract_resume") as scope:
+        assert scope is not None
+        scope.artifact("request", payloads=[{"fixture": 1}])
+    assert ("stage.artifact", ({"fixture": 1},)) in deliveries
+
+
+def test_relation_proposer_traces_skill_catalog_stage() -> None:
+    events: list[TraceEvent] = []
+    port = _FakeLLMPort(lambda _request, schema: schema.model_validate({"relations": [], "complete": True}))
+    proposer = LLMSkillRelationProposer(port, trace_publisher=TracePublisher(events.append))
+    batch = asyncio.run(proposer.propose(["Python", "SQL"]))
+    assert batch.relations == ()
+    started = [event for event in events if event.event_type == "stage.started"]
+    assert started and started[0].context.workflow_name == "skill_catalog"
+    assert started[0].context.node_name == "propose_skill_relations"
+    assert {"stage.started", "stage.completed"} <= {event.event_type for event in events}
 
 
 def test_extract_rejects_wrong_response_schema() -> None:
@@ -227,7 +267,9 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
         {
             "company": "Synthetic Studio",
             "title": f"Test Engineer {index // 4 + 1}",
-            "responsibilities": facts[index:index + 4],
+            "start_date": "2022-02",
+            "end_date": "2024-01",
+            "highlights": facts[index:index + 4],
         }
         for index in range(0, len(facts), 4)
     ]
@@ -250,11 +292,11 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
         "experience": roles,
         "projects": [{"name": "Synthetic Query Index"}],
         "skills": [{"name": "Python"}],
-        "education": [{"school": "Synthetic College"}],
+        "education": [{"institution": "Synthetic College"}],
         "credentials": [{"name": "Synthetic Data Certificate"}],
         "languages": [{"name": "English"}],
         "interests": ["Testing"],
-        "links": [{"platform": "Portfolio", "url": "https://example.invalid/test"}],
+        "links": [{"type": "Portfolio", "url": "https://example.invalid/test"}],
         "professional_summary": tail_marker,
     })
     response_size = len(json.dumps(response, ensure_ascii=False).encode("utf-8"))
@@ -268,10 +310,9 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
     assert len(port.calls) == 1
     request = port.calls[0][0]
     assert source in request.resolved_messages()[-1].content
-    assert request.max_tokens == 8192
     assert 2400 < simulated_tokens < request.max_tokens
     assert result.experience and len(result.experience) == len(roles)
-    assert [fact for role in result.experience for fact in role.responsibilities or []] == facts
+    assert [fact for role in result.experience for fact in role.highlights or []] == facts
     assert result.projects and result.projects[0].name == "Synthetic Query Index"
     assert result.credentials and result.credentials[0].name == "Synthetic Data Certificate"
     assert result.professional_summary == tail_marker

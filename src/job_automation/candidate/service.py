@@ -6,7 +6,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from job_automation.candidate.extraction import map_extracted_resume
+from job_automation.candidate.extraction import (
+    bind_extraction_notices,
+    map_extracted_resume_indexed,
+    validate_and_normalize_extraction,
+)
 from job_automation.candidate.intake_contracts import (
     ArtifactStorePort,
     CandidateRepository,
@@ -142,12 +146,19 @@ class CandidateIntakeService:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
                 local = extract_and_scrub_local_pii(document.text)
-                extracted = await self._extractor.extract(local.llm_safe_text, reference_year=now.year)
-                incoming = map_extracted_resume(
-                    extracted, local, candidate_id=candidate.candidate_id if candidate else None,
+                extracted = await self._extractor.extract(local.llm_safe_text)
+                normalized = validate_and_normalize_extraction(extracted, source_text=document.text)
+                incoming, position_ids = map_extracted_resume_indexed(
+                    normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
                 )
                 merged = merge_candidate(
-                    candidate, incoming, sensitivity_flags=local.sensitivity_flags, existing_review=review,
+                    candidate,
+                    incoming,
+                    sensitivity_flags=local.sensitivity_flags,
+                    existing_review=review,
+                    extraction_gaps=bind_extraction_notices(
+                        incoming, normalized.notices, position_ids=position_ids,
+                    ),
                 )
                 saved = self._repository.commit_intake_result(
                     candidate=merged.candidate,

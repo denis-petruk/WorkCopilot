@@ -15,6 +15,7 @@ from job_automation.candidate.models import (
     ENTITY_COLLECTIONS,
     ENTITY_ID_FIELDS,
     ENTITY_KINDS,
+    SKILL_REF_FIELDS,
     AmbiguousEntity,
     Candidate,
     ConflictValue,
@@ -23,14 +24,13 @@ from job_automation.candidate.models import (
     EntityKind,
     EntityRef,
     IntakeGap,
+    Link,
     Location,
     MergeAmbiguity,
     MergeConflict,
-    NestedAchievement,
     Position,
     Project,
     ReviewReadinessSnapshot,
-    SocialLink,
     ValueType,
     entity_id,
     is_valid_editable_field_key,
@@ -40,10 +40,27 @@ from job_automation.shared.ids import stable_id
 from job_automation.skills.models import CandidateSkill
 
 _Model = TypeVar("_Model", bound=BaseModel)
+_PRESERVED_GAP_REASONS = frozenset({
+    "misplaced_prose_recovered",
+    "date_consistency_requires_review",
+    "unsupported_url_dropped",
+    "sensitive_content_requires_local_review",
+})
 
 
-def _gap(field: str, reason: str, *, blocking: bool = False) -> IntakeGap:
-    return IntakeGap(gap_id=stable_id("gap", field, reason), field_key=field, reason=reason, blocking=blocking)
+def _gap(field: str, reason: str, *, blocking: bool = False, detail: str | None = None) -> IntakeGap:
+    return IntakeGap(
+        gap_id=stable_id("gap", field, reason),
+        field_key=field,
+        reason=reason,
+        blocking=blocking,
+        detail=detail,
+    )
+
+
+def is_preserved_gap(gap: IntakeGap) -> bool:
+    """A gap produced by extraction recovery or v1 retirement is not recomputed from facts."""
+    return gap.reason.startswith("legacy_field_retired:") or gap.reason in _PRESERVED_GAP_REASONS
 
 
 def compute_intake_gaps(
@@ -51,6 +68,7 @@ def compute_intake_gaps(
     *,
     sensitivity_flags: tuple[str, ...] = (),
     empty_collection_notices: Sequence[str] = (),
+    extra_gaps: Sequence[IntakeGap] = (),
 ) -> list[IntakeGap]:
     result = [_gap(field, "required_fact_missing", blocking=True) for field in candidate.missing_required_fields()]
     facts = candidate.personal_info
@@ -58,14 +76,23 @@ def compute_intake_gaps(
         if getattr(facts, key) is None and f"personal_info.{key}" not in candidate.confirmed_fields:
             result.append(_gap(f"personal_info.{key}", "local_fact_missing"))
     for kind, _, row in candidate.entities():
-        if isinstance(row, (Position, Project, Education)):
-            for key, value in (("start", row.start), ("end", row.end)):
-                if value.kind == "unknown":
-                    result.append(_gap(f"{kind}:{entity_id(row)}.{key}", "date_precision_unknown"))
+        if isinstance(row, Position | Project):
+            if row.start_date is None:
+                result.append(_gap(f"{kind}:{entity_id(row)}.start_date", "date_precision_unknown"))
+            if row.end_date is None and row.is_current is not True:
+                result.append(_gap(f"{kind}:{entity_id(row)}.end_date", "date_precision_unknown"))
+        elif isinstance(row, Education):
+            if row.start_date is None:
+                result.append(_gap(f"{kind}:{entity_id(row)}.start_date", "date_precision_unknown"))
+            if row.end_date is None:
+                result.append(_gap(f"{kind}:{entity_id(row)}.end_date", "date_precision_unknown"))
     if sensitivity_flags:
         result.append(_gap("resume", "sensitive_content_requires_local_review"))
     result.extend(_gap(field, "explicit_empty_kept_existing") for field in sorted(set(empty_collection_notices)))
-    return result
+    gaps: dict[str, IntakeGap] = {}
+    for gap in (*result, *extra_gaps):
+        gaps.setdefault(gap.gap_id, gap)
+    return list(gaps.values())
 
 
 def build_review_readiness_snapshot(candidate: Candidate, review: IntakeReviewState | None) -> ReviewReadinessSnapshot:
@@ -84,23 +111,19 @@ def _match_key(row: AmbiguousEntity) -> tuple[str, ...]:
     if isinstance(row, Employment):
         return (match_text(row.company),)
     if isinstance(row, Position):
-        return match_text(row.title), row.start.normalized_key()
+        return match_text(row.title), row.start_date or "unknown"
     if isinstance(row, Project):
-        return match_text(row.name), row.start.normalized_key()
+        return match_text(row.name), row.start_date or "unknown"
     if isinstance(row, Education):
-        return match_text(row.school), match_text(row.degree), match_text(row.field_of_study)
-    if isinstance(row, SocialLink):
+        return match_text(row.institution), match_text(row.credential or ""), match_text(row.program or "")
+    if isinstance(row, Link):
         return (row.url.strip(),)
     return (match_text(row.name),)
 
 
 def _possibly_same(old: AmbiguousEntity, new: AmbiguousEntity) -> bool:
     if isinstance(old, Position) and isinstance(new, Position):
-        return match_text(old.title) == match_text(new.title) or bool(
-            old.normalized_title
-            and new.normalized_title
-            and match_text(old.normalized_title) == match_text(new.normalized_title)
-        )
+        return match_text(old.title) == match_text(new.title)
     return isinstance(old, Project) and isinstance(new, Project) and match_text(old.name) == match_text(new.name)
 
 
@@ -116,17 +139,26 @@ def _type_of(value: object) -> ValueType:
         return "boolean"
     if isinstance(value, (int, float)):
         return "number"
-    if isinstance(value, PartialDate):
-        return "partial_date"
     if isinstance(value, Location):
         return "location"
     if isinstance(value, list):
-        return "achievements" if value and isinstance(value[0], NestedAchievement) else "string_list"
+        return "string_list"
     raise CandidateInvariantError("review:unsupported_conflict_type")
 
 
+def _normalize_current_pair(model: BaseModel, updates: dict[str, object]) -> dict[str, object]:
+    """Derive the paired flag so an explicit ``end_date``/``is_current`` edit stays consistent."""
+    if not isinstance(model, Position | Project):
+        return updates
+    if updates.get("is_current") is True:
+        updates["end_date"] = None
+    elif "end_date" in updates and "is_current" not in updates:
+        updates["is_current"] = updates["end_date"] is None
+    return updates
+
+
 def _entity_snapshot(row: AmbiguousEntity) -> dict[str, object]:
-    excluded = {ENTITY_ID_FIELDS[type(row)], "position_id", "position_ids", "project_ids"}
+    excluded = {ENTITY_ID_FIELDS[type(row)], "position_id", *SKILL_REF_FIELDS}
     data = cast(dict[str, object], row.model_dump(exclude_unset=True, exclude=excluded))
     if isinstance(row, Employment) and "positions" in data:
         data["positions"] = [_entity_snapshot(position) for position in row.positions]
@@ -201,7 +233,7 @@ class _Editor:
             if len(parts) != 2 or parts[1] in {ENTITY_ID_FIELDS[type(row)], "positions", "links"}:
                 raise CandidateInvariantError("review:unsupported_field")
             self.put(kind, parent_id, self._set_field(row, parts[1], value, clear=clear))
-        elif where in ("personal_info", "application_profile", "interests") and len(parts) == 2:
+        elif where in ("personal_info", "application_profile") and len(parts) == 2:
             model: BaseModel = getattr(self.candidate, where)
             if where == "personal_info" and parts[1] == "date_of_birth" and not clear:
                 raise CandidateInvariantError("review:birth_date_requires_upfront")
@@ -216,6 +248,16 @@ class _Editor:
             self.candidate = self.candidate.model_copy(update={"personal_info": info})
             if not clear:
                 self.cleared.discard("personal_info.location")
+        elif key == "interests":
+            raw_items: object = [] if clear or value is None else value
+            if not isinstance(raw_items, list):
+                raise CandidateInvariantError("review:invalid_field_value")
+            candidates = cast(list[object], raw_items)
+            if not all(isinstance(item, str) for item in candidates):
+                raise CandidateInvariantError("review:invalid_field_value")
+            self.candidate = self.candidate.model_copy(
+                update={"interests": [item.strip() for item in candidates if isinstance(item, str) and item.strip()]}
+            )
         elif key == "professional_summary" and (isinstance(value, str) or value is None):
             self.candidate = self.candidate.model_copy(update={key: value})
         else:
@@ -234,10 +276,10 @@ class _Editor:
         if clear and isinstance(getattr(model, field), list):
             value = []
         data = {name: getattr(model, name) for name in fields}
-        data[field] = value
+        data.update(_normalize_current_pair(model, {field: value}))
         try:
             return type(model).model_validate(data)
-        except ValidationError:
+        except (ValidationError, CandidateInvariantError):
             raise CandidateInvariantError("review:invalid_field_value") from None
 
     def merge_model(
@@ -270,32 +312,78 @@ class _Editor:
                     self.notices.add(key)
                 continue
             if key in self.confirmed and previous is not None:
-                conflict_id = stable_id("conflict", key)
-                item = MergeConflict(
-                    conflict_id=conflict_id,
-                    target_entity_id=row_id,
-                    field_key=key,
-                    value_type=_type_of(value),
-                    existing_value=cast(ConflictValue, previous),
-                    incoming_value=cast(ConflictValue, value),
-                )
-                existing = self.conflicts.get(conflict_id)
-                if (
-                    existing is None
-                    or existing.resolution_status == "pending"
-                    or existing.incoming_value != item.incoming_value
-                    or existing.existing_value != item.existing_value
-                ):
-                    self.conflicts[conflict_id] = item
+                self._record_conflict(key, previous, value, row_id)
                 continue
             updates[field] = value
+        updates = self._reconcile_current(old, prefix, updates, row_id)
         if not updates:
             return old
         data = {name: getattr(old, name) for name in type(old).model_fields}
         try:
             return type(old).model_validate({**data, **updates})
-        except ValidationError:
+        except (ValidationError, CandidateInvariantError):
             raise CandidateInvariantError("candidate:invalid_merge") from None
+
+    def _record_conflict(
+        self, key: str, previous: object, value: object, row_id: str | None,
+    ) -> None:
+        conflict_id = stable_id("conflict", key)
+        sample = previous if value is None else value
+        item = MergeConflict(
+            conflict_id=conflict_id,
+            target_entity_id=row_id,
+            field_key=key,
+            value_type="string" if sample is None else _type_of(sample),
+            existing_value=cast(ConflictValue, previous),
+            incoming_value=cast(ConflictValue, value),
+        )
+        existing = self.conflicts.get(conflict_id)
+        if (
+            existing is None
+            or existing.resolution_status == "pending"
+            or existing.incoming_value != item.incoming_value
+            or existing.existing_value != item.existing_value
+        ):
+            self.conflicts[conflict_id] = item
+
+    def _reconcile_current(
+        self, old: BaseModel, prefix: str, updates: dict[str, object], row_id: str | None,
+    ) -> dict[str, object]:
+        """Keep ``end_date`` and ``is_current`` consistent when only one side moves."""
+        if not isinstance(old, Position | Project):
+            return updates
+        end_key, current_key = f"{prefix}.end_date", f"{prefix}.is_current"
+        if updates.get("is_current") is True and updates.get("end_date", old.end_date) is not None:
+            if end_key in self.confirmed:
+                updates.pop("is_current")
+                self._record_conflict(end_key, old.end_date, None, row_id)
+                return updates
+        elif updates.get("end_date") is not None and old.is_current is True and current_key in self.confirmed:
+            incoming_end = updates.pop("end_date")
+            if not any(
+                item.field_key == current_key and item.resolution_status == "pending"
+                for item in self.conflicts.values()
+            ):
+                self._record_conflict(current_key, old.is_current, False, row_id)
+            self._record_conflict(end_key, old.end_date, incoming_end, row_id)
+            return updates
+        return _normalize_current_pair(old, updates)
+
+    def merge_interests(self, incoming: Candidate) -> None:
+        if "interests" not in incoming.model_fields_set:
+            return
+        proposed = list(incoming.interests)
+        current = list(self.candidate.interests)
+        if not proposed:
+            if current and "interests" in self.confirmed:
+                self.notices.add("interests")
+            return
+        if proposed == current or "interests" in self.cleared:
+            return
+        if "interests" in self.confirmed:
+            self._record_conflict("interests", current, proposed, None)
+            return
+        self.candidate = self.candidate.model_copy(update={"interests": proposed})
 
     def reconcile(
         self,
@@ -324,7 +412,7 @@ class _Editor:
                         if (resolved := self.reconciled_ids.get(key_id))
                     )
                 )
-                for field in ("position_ids", "project_ids")
+                for field in SKILL_REF_FIELDS
                 if field in row.model_fields_set
             }
             if skill_updates:
@@ -345,7 +433,7 @@ class _Editor:
             skills = tuple(
                 skill.name
                 for skill in incoming.skills
-                if incoming_id in skill.position_ids or incoming_id in skill.project_ids
+                if any(incoming_id in getattr(skill, field) for field in SKILL_REF_FIELDS)
             )
             candidate_ids = [entity_id(item) for item in (matches or possible)]
             existing_amb = self.ambiguities.get(ambiguity_id)
@@ -404,10 +492,10 @@ class _Editor:
         else:
             children, child_kind, child_field = (), "link", ""
         if isinstance(row, CandidateSkill) and matches:
-            previous = matches[0]
+            previous_skill = matches[0]
             updates = {
-                field: list(dict.fromkeys((*getattr(previous, field), *getattr(row, field))))
-                for field in ("position_ids", "project_ids")
+                field: list(dict.fromkeys((*getattr(previous_skill, field), *getattr(row, field))))
+                for field in SKILL_REF_FIELDS
                 if field in row.model_fields_set
             }
             if updates:
@@ -467,8 +555,8 @@ class _Editor:
         for skill in self.candidate.skills:
             updated = skill.model_copy(
                 update={
-                    "position_ids": [item for item in skill.position_ids if item not in removed_ids],
-                    "project_ids": [item for item in skill.project_ids if item not in removed_ids],
+                    field: [item for item in getattr(skill, field) if item not in removed_ids]
+                    for field in SKILL_REF_FIELDS
                 }
             )
             self.put("skill", None, updated)
@@ -502,7 +590,7 @@ class _Editor:
                 elif isinstance(incoming_entity, CandidateSkill):
                     skill_updates = {
                         field: [ref for ref in getattr(incoming_entity, field) if ref not in removed_ids]
-                        for field in ("position_ids", "project_ids")
+                        for field in SKILL_REF_FIELDS
                         if field in incoming_entity.model_fields_set
                         and any(ref in removed_ids for ref in getattr(incoming_entity, field))
                     }
@@ -546,21 +634,18 @@ class _Editor:
                 value: object = getattr(row, field)
                 if keep_unknown and (value is None or (isinstance(value, PartialDate) and value.kind == "unknown")):
                     continue
-                if (
-                    keep_unknown
-                    and isinstance(existing_row, CandidateSkill)
-                    and field in ("position_ids", "project_ids")
-                ):
+                if keep_unknown and isinstance(existing_row, CandidateSkill) and field in SKILL_REF_FIELDS:
                     incoming_ids = cast(list[str], value)
                     if not incoming_ids:
                         continue
                     value = list(dict.fromkeys((*getattr(existing_row, field), *incoming_ids)))
                 updates[field] = value
+            updates = _normalize_current_pair(existing_row, updates)
             if updates:
                 data = {name: getattr(existing_row, name) for name in type(existing_row).model_fields}
                 try:
                     updated_row = type(existing_row).model_validate({**data, **updates})
-                except ValidationError:
+                except (ValidationError, CandidateInvariantError):
                     raise CandidateInvariantError("review:invalid_field_value") from None
                 self.put(kind, parent_id, updated_row)
             else:
@@ -613,21 +698,60 @@ class _Editor:
         return Candidate.model_validate(data)
 
 
+def _reconcile_extraction_gaps(
+    extraction_gaps: Sequence[IntakeGap],
+    editor: _Editor,
+    candidate: Candidate,
+) -> tuple[IntakeGap, ...]:
+    live_entities = {entity_id(row): (kind, row) for kind, _, row in candidate.entities()}
+    reconciled: list[IntakeGap] = []
+    for gap in extraction_gaps:
+        if ":" not in gap.field_key:
+            reconciled.append(gap)
+            continue
+        where, _, field = gap.field_key.partition(".")
+        kind, _, incoming_id = where.partition(":")
+        target_id = editor.reconciled_ids.get(incoming_id)
+        entry = live_entities.get(target_id) if target_id is not None else None
+        if entry is not None and entry[0] == kind and field in type(entry[1]).model_fields:
+            if target_id == incoming_id:
+                reconciled.append(gap)
+            else:
+                new_key = f"{kind}:{target_id}.{field}"
+                reconciled.append(
+                    gap.model_copy(
+                        update={"field_key": new_key, "gap_id": stable_id("gap", new_key, gap.reason)}
+                    )
+                )
+            continue
+        scoped_key = ENTITY_COLLECTIONS.get(cast(EntityKind, kind), "employment" if kind == "position" else "resume")
+        reconciled.append(
+            gap.model_copy(
+                update={
+                    "field_key": scoped_key,
+                    "gap_id": stable_id("gap", scoped_key, field, gap.reason, gap.detail or ""),
+                }
+            )
+        )
+    return tuple(reconciled)
+
+
 def merge_candidate(
     existing: Candidate | None,
     incoming: Candidate,
     *,
     sensitivity_flags: tuple[str, ...] = (),
     existing_review: IntakeReviewState | None = None,
+    extraction_gaps: Sequence[IntakeGap] = (),
 ) -> MergeResult:
     baseline = existing or Candidate(candidate_id=incoming.candidate_id)
     editor = _Editor(baseline, existing_review)
-    for field in ("personal_info", "interests"):
-        if field in incoming.model_fields_set:
-            current: BaseModel = getattr(editor.candidate, field)
-            proposed: BaseModel = getattr(incoming, field)
-            merged = editor.merge_model(current, proposed, field)
-            editor.candidate = editor.candidate.model_copy(update={field: merged})
+    if "personal_info" in incoming.model_fields_set:
+        current: BaseModel = editor.candidate.personal_info
+        proposed: BaseModel = incoming.personal_info
+        merged = editor.merge_model(current, proposed, "personal_info")
+        editor.candidate = editor.candidate.model_copy(update={"personal_info": merged})
+    editor.merge_interests(incoming)
     if "professional_summary" in incoming.model_fields_set:
         editor.candidate = cast(
             Candidate,
@@ -651,9 +775,14 @@ def merge_candidate(
             editor.reconcile(kind, row, None, incoming=incoming)
 
     candidate = editor.finish()
+    preserved = tuple(gap for gap in existing_review.gaps if is_preserved_gap(gap)) if existing_review else ()
+    reconciled_gaps = _reconcile_extraction_gaps(extraction_gaps, editor, candidate)
     gaps = tuple(
         compute_intake_gaps(
-            candidate, sensitivity_flags=sensitivity_flags, empty_collection_notices=tuple(editor.notices)
+            candidate,
+            sensitivity_flags=sensitivity_flags,
+            empty_collection_notices=tuple(editor.notices),
+            extra_gaps=(*preserved, *reconciled_gaps),
         )
     )
     prior_gaps = {gap.gap_id for gap in existing_review.gaps} if existing_review else set()
@@ -685,6 +814,12 @@ def apply_human_review_patch(
 ) -> tuple[Candidate, IntakeReviewState]:
     if candidate.candidate_id != patch.candidate_id or candidate.revision != patch.expected_revision:
         raise StaleRevisionError("candidate:stale_review_patch")
+    acknowledged = set(patch.acknowledge_gap_ids)
+    unknown = acknowledged - {gap.gap_id for gap in review.gaps}
+    if unknown:
+        raise CandidateInvariantError("review:unknown_gap_id")
+    if any(gap.reason == "required_fact_missing" for gap in review.gaps if gap.gap_id in acknowledged):
+        raise CandidateInvariantError("review:cannot_acknowledge_required_gap")
     editor = _Editor(candidate, review)
     for field in ("personal_info", "application_profile"):
         model: BaseModel | None = getattr(patch, field)
@@ -699,6 +834,8 @@ def apply_human_review_patch(
                 editor.set_path(f"{field}.{name}", value)
     if "professional_summary" in patch.model_fields_set:
         editor.set_path("professional_summary", patch.professional_summary)
+    if "interests" in patch.model_fields_set:
+        editor.set_path("interests", patch.interests)
     for item in patch.upsert_entities:
         editor.human_upsert(item.entity, item.parent_entity_id)
     for row_id in patch.delete_entity_ids:
@@ -797,9 +934,23 @@ def apply_human_review_patch(
         )
 
     result = editor.finish()
+    live_ids = {entity_id(row) for _, _, row in result.entities()}
+    preserved = tuple(
+        gap
+        for gap in review.gaps
+        if is_preserved_gap(gap)
+        and gap.gap_id not in acknowledged
+        and (
+            ":" not in gap.field_key
+            or gap.field_key.split(".", maxsplit=1)[0].split(":", maxsplit=1)[1] in live_ids
+        )
+    )
+    gaps = tuple(
+        gap for gap in compute_intake_gaps(result, extra_gaps=preserved) if gap.gap_id not in acknowledged
+    )
     updated = review.model_copy(
         update={
-            "gaps": tuple(compute_intake_gaps(result)),
+            "gaps": gaps,
             "conflicts": tuple(editor.conflicts.values()),
             "ambiguities": tuple(editor.ambiguities.values()),
         }
@@ -853,6 +1004,8 @@ def validate_review_state(candidate: Candidate, review: IntakeReviewState) -> No
                 for expected_kind, refs in (
                     ("position", ambiguity.incoming_entity.position_ids),
                     ("project", ambiguity.incoming_entity.project_ids),
+                    ("education", ambiguity.incoming_entity.education_ids),
+                    ("credential", ambiguity.incoming_entity.credential_ids),
                 ):
                     if len(set(refs)) != len(refs) or any(
                         (entry := entities.get(ref_id)) is None or entry[0] != expected_kind for ref_id in refs

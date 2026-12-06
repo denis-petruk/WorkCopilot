@@ -1,17 +1,20 @@
-"""Synthetic on-disk SQLite and artifact tests with no inference or network."""
+"""Synthetic on-disk SQLite, v1 upgrade and artifact tests with no inference or network."""
 
+from __future__ import annotations
+
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from job_automation.candidate.dates import parse_partial_date
 from job_automation.candidate.intake_contracts import IntakeReviewState, PendingArtifact, ReviewPatchCommand
 from job_automation.candidate.merge import apply_human_review_patch, build_review_readiness_snapshot
+from job_automation.candidate.migration import upgrade_v1_to_v2
 from job_automation.candidate.models import (
     Candidate,
     Employment,
@@ -52,10 +55,26 @@ def _artifact(*, created_at: datetime = _NOW) -> PendingArtifact:
     )
 
 
+def _draft() -> Candidate:
+    return Candidate(
+        candidate_id="candidate-fixture",
+        personal_info=PersonalInfo(
+            first_name="Mina", last_name="Example", location=Location(country="Canada"),
+        ),
+        employment=[
+            Employment(
+                employment_id="emp-fixture",
+                company="Synthetic Studio",
+                positions=[Position(position_id="pos-old", title="Builder", start_date="2023")],
+            ),
+        ],
+    )
+
+
 @pytest.fixture
 def storage(tmp_path: Path) -> tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore]:
     db = SQLiteDatabase(tmp_path / "application.db")
-    assert db.apply_migrations() == (1,)
+    assert db.apply_migrations() == (1, 2)
     return db, SQLiteCandidateRepository(db), LocalFileArtifactStore(tmp_path)
 
 
@@ -64,12 +83,16 @@ def test_migration_is_atomic_idempotent_and_configures_each_connection(tmp_path:
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(database.apply_migrations)
         second = pool.submit(database.apply_migrations)
-        assert sorted((first.result(), second.result())) == [(), (1,)]
+        assert sorted((first.result(), second.result())) == [(), (1, 2)]
     with database.transaction(write=False) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 4000
-        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 2
+        tables = {
+            row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert {"candidates", "intake_reviews", "artifacts", "skills", "skill_relations"} <= tables
     assert database.path.stat().st_mode & 0o777 == 0o600
 
 
@@ -77,33 +100,13 @@ def test_cas_promotion_and_typed_review_survive_restart(
     storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
 ) -> None:
     db, repo, store = storage
-    draft = Candidate(
-        candidate_id="candidate-fixture",
-        personal_info=PersonalInfo(
-            first_name="Mina", last_name="Example", date_of_birth=date(1995, 4, 12),
-            location=Location(country="Canada"),
-        ),
-        employment=[
-            Employment(
-                employment_id="emp-fixture",
-                company="Synthetic Studio",
-                positions=[
-                    Position(
-                        position_id="pos-old",
-                        title="Builder",
-                        start=parse_partial_date("2023"),
-                    ),
-                ],
-            ),
-        ],
-    )
     draft = repo.upsert_upfront_candidate(
-        draft, IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
+        _draft(), IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
     )
     assert draft.revision == 1
     with pytest.raises(SingleActiveCandidateError):
         repo.upsert_upfront_candidate(
-            Candidate(candidate_id="second"), IntakeReviewState(base_revision=0), expected_revision=None
+            Candidate(candidate_id="second"), IntakeReviewState(base_revision=0), expected_revision=None,
         )
 
     ambiguity = MergeAmbiguity(
@@ -111,18 +114,16 @@ def test_cas_promotion_and_typed_review_survive_restart(
         entity_kind="position",
         parent_entity_id="emp-fixture",
         candidate_entity_ids=["pos-old"],
-        incoming_entity=Position(
-            position_id="pos-new", title="Builder", normalized_title=None, start=parse_partial_date("2024"),
-        ),
+        incoming_entity=Position(position_id="pos-new", title="Builder", start_date="2024"),
         linked_skill_names=("Python",),
     )
     conflict = MergeConflict(
         conflict_id="conflict-fixture",
         target_entity_id="pos-old",
-        field_key="position:pos-old.start",
-        value_type="partial_date",
-        existing_value=parse_partial_date("2023"),
-        incoming_value=parse_partial_date("2024"),
+        field_key="position:pos-old.start_date",
+        value_type="string",
+        existing_value="2023",
+        incoming_value="2024",
     )
     review = IntakeReviewState(
         base_revision=1, upfront_facts_reviewed=True, ambiguities=(ambiguity,), conflicts=(conflict,),
@@ -194,11 +195,7 @@ def test_ready_requires_import_and_confirmation_of_saved_review(
 ) -> None:
     _, repo, store = storage
     review = IntakeReviewState(base_revision=0, upfront_facts_reviewed=True)
-    candidate = Candidate(
-        candidate_id="candidate-fixture",
-        intake_status="in_review",
-        personal_info=PersonalInfo(first_name="Mina", last_name="Example", location=Location(country="Canada")),
-    )
+    candidate = _draft().model_copy(update={"intake_status": "in_review"})
     ready = candidate.confirm_ready(_NOW, review_state=build_review_readiness_snapshot(candidate, review))
     with pytest.raises(CandidateNotReadyError):
         repo.upsert_upfront_candidate(ready, review, expected_revision=None)
@@ -225,12 +222,260 @@ def test_ready_requires_import_and_confirmation_of_saved_review(
     assert saved.intake_status == "ready" and saved.revision == 2
 
 
+def test_loads_and_upgrades_a_v1_record_with_legacy_gaps(tmp_path: Path) -> None:
+    database = SQLiteDatabase(tmp_path / "application.db")
+    database.apply_migrations()
+    legacy = {
+        "candidate_id": "cand-legacy",
+        "personal_info": {
+            "first_name": "Maya",
+            "last_name": "Lin",
+            "location": {
+                "street_number": 42,
+                "street_name": "Harbor Street",
+                "apartment": "3B",
+                "city": "Toronto",
+                "province": "ON",
+                "country": "Canada",
+                "postal_code": "M5V 1A1",
+            },
+        },
+        "application_profile": {
+            "notice_period_days": 0,
+            "available_from": {"kind": "year_month", "year": 2026, "month": 7, "day": None},
+        },
+        "links": [
+            {
+                "link_id": "lnk-1",
+                "platform": "GitHub",
+                "url": "https://forge.example.invalid/maya",
+                "purpose": "Portfolio",
+            }
+        ],
+        "employment": [
+            {
+                "employment_id": "emp-1",
+                "company": "Harbor Tools",
+                "positions": [
+                    {
+                        "position_id": "pos-1",
+                        "title": "Developer",
+                        "normalized_title": "Software Developer",
+                        "specializations": ["Backend"],
+                        "start": {"kind": "year_month", "year": 2024, "month": 2, "day": None},
+                        "end": {"kind": "year_month", "year": 2024, "month": 5, "day": None},
+                        "responsibilities": ["Maintained intake scripts."],
+                        "achievements": [
+                            {
+                                "summary": "Cut review time in half.",
+                                "outcomes": [
+                                    {
+                                        "numeric": 50,
+                                        "change_type": "decrease",
+                                        "skill": "Python",
+                                        "evaluation_type": "%",
+                                        "process": "weekly review time",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        "projects": [
+            {
+                "project_id": "proj-1",
+                "name": "Verifier",
+                "role": "Author",
+                "project_type": "open_source",
+                "start": {"kind": "unknown", "year": None, "month": None, "day": None},
+                "end": {"kind": "unknown", "year": None, "month": None, "day": None},
+                "position_id": "pos-1",
+                "links": [],
+                "responsibilities": [],
+                "achievements": [],
+            }
+        ],
+        "skills": [
+            {
+                "candidate_skill_id": "csk-1",
+                "name": "Python",
+                "category": "Languages",
+                "years_of_experience": 2.0,
+                "position_ids": ["pos-1"],
+                "project_ids": ["proj-1"],
+            }
+        ],
+        "education": [
+            {
+                "education_id": "edu-1",
+                "school": "Harbor College",
+                "level": "Diploma",
+                "degree": "",
+                "field_of_study": "Computing Systems",
+                "start": {"kind": "unknown", "year": None, "month": None, "day": None},
+                "end": {"kind": "year_month", "year": 2027, "month": 9, "day": None},
+            }
+        ],
+        "credentials": [
+            {
+                "credential_id": "cred-1",
+                "name": "Data Workshop",
+                "date_achieved": {"kind": "year_month", "year": 2025, "month": 11, "day": None},
+                "description": "Practised SQL joins.",
+            }
+        ],
+        "interests": {"items": ["Automated testing"]},
+        "confirmed_fields": [
+            "interests.items",
+            "position:pos-1.achievements",
+            "position:pos-1.normalized_title",
+            "position:pos-1.start",
+            "skill:csk-1.years_of_experience",
+            "personal_info.location.province",
+            "personal_info.location.country",
+        ],
+        "cleared_fields": ["professional_summary"],
+        "deleted_entity_keys": ["skill:legacy-tool"],
+    }
+    legacy_review = {
+        "base_revision": 4,
+        "upfront_facts_reviewed": True,
+        "gaps": [],
+        "ambiguities": [],
+        "conflicts": [
+            {
+                "conflict_id": "conflict-ach-1",
+                "target_entity_id": "pos-1",
+                "field_key": "position:pos-1.achievements",
+                "value_type": "achievements",
+                "existing_value": [
+                    {
+                        "summary": "Cut review time in half.",
+                        "outcomes": [
+                            {
+                                "numeric": 50,
+                                "change_type": "decrease",
+                                "skill": "Python",
+                                "evaluation_type": "%",
+                                "process": "weekly review time",
+                            }
+                        ],
+                    }
+                ],
+                "incoming_value": [
+                    {
+                        "summary": "Cut review time from 4 hours to 2.",
+                        "outcomes": [
+                            {
+                                "numeric": 2,
+                                "change_type": "decrease",
+                                "skill": "Python",
+                                "evaluation_type": "hours",
+                                "process": "weekly review time",
+                            }
+                        ],
+                    }
+                ],
+                "resolution_status": "pending",
+                "resolved_at": None,
+            }
+        ],
+    }
+    stamp = _NOW.isoformat()
+    with database.transaction() as connection:
+        connection.execute(
+            "INSERT INTO candidates (schema_version, intake_status, master_artifact_id, payload_json, "
+            "updated_at, confirmed_at, revision, candidate_id, created_at) "
+            "VALUES (1, 'in_review', NULL, ?, ?, ?, 4, ?, ?)",
+            (json.dumps(legacy), stamp, None, "cand-legacy", stamp),
+        )
+        connection.execute(
+            "INSERT INTO intake_reviews (candidate_id, base_revision, artifact_id, upfront_facts_reviewed, "
+            "gaps_json, ambiguities_json, conflicts_json, updated_at) VALUES (?, 4, NULL, 1, '[]', '[]', ?, ?)",
+            ("cand-legacy", json.dumps(legacy_review["conflicts"]), stamp),
+        )
+
+    state = SQLiteCandidateRepository(database).get_active_candidate()
+    assert state is not None and state[1] is not None
+    candidate, review = state
+    assert review is not None
+    assert candidate.schema_version == 2
+    position = candidate.employment[0].positions[0]
+    assert (position.start_date, position.end_date, position.is_current) == ("2024-02", "2024-05", False)
+    assert position.highlights == [
+        "Maintained intake scripts.",
+        "Cut review time in half. [outcome: decrease 50% in weekly review time using Python]",
+    ]
+    location = candidate.personal_info.location
+    assert location is not None
+    assert (location.street, location.unit, location.city, location.region) == (
+        "42 Harbor Street",
+        "3B",
+        "Toronto",
+        "ON",
+    )
+    assert location.postal_code == "M5V 1A1" and location.country == "Canada"
+    assert candidate.application_profile.available_from == "2026-07"
+    assert [link.type for link in candidate.links] == ["GitHub (Portfolio)"]
+    project = candidate.projects[0]
+    assert (project.start_date, project.end_date, project.is_current) == (None, None, None)
+    assert project.position_id == "pos-1" and project.highlights == []
+    skill = candidate.skills[0]
+    assert (skill.name, skill.source_category) == ("Python", "Languages")
+    assert (skill.position_ids, skill.project_ids) == (["pos-1"], ["proj-1"])
+    education = candidate.education[0]
+    assert (education.institution, education.program, education.credential) == (
+        "Harbor College",
+        "Computing Systems",
+        "Diploma",
+    )
+    assert (education.start_date, education.end_date, education.end_date_status) == (None, "2027-09", None)
+    assert candidate.credentials[0].date == "2025-11"
+    assert candidate.interests == ["Automated testing"]
+    assert candidate.confirmed_fields == frozenset({
+        "interests",
+        "position:pos-1.highlights",
+        "position:pos-1.start_date",
+        "personal_info.location.region",
+        "personal_info.location.country",
+    })
+    assert candidate.cleared_fields == frozenset({"professional_summary"})
+    assert candidate.deleted_entity_keys == frozenset({"skill:legacy-tool"})
+    gaps = {(gap.field_key, gap.reason, gap.detail) for gap in review.gaps}
+    assert gaps == {
+        ("position:pos-1.title", "legacy_field_retired:normalized_title", "Software Developer"),
+        ("position:pos-1.title", "legacy_field_retired:specializations", "Backend"),
+        (
+            "position:pos-1.highlights",
+            "legacy_field_retired:achievements.outcomes",
+            "Structured Outcome metadata flattened to highlights and conflict string_list",
+        ),
+        ("project:proj-1.name", "legacy_field_retired:role,project_type", "role=Author; project_type=open_source"),
+        ("skill:csk-1.name", "legacy_field_retired:years_of_experience", "2.0"),
+        (
+            "education:edu-1.credential",
+            "legacy_field_retired:level",
+            "Promoted v1 level 'Diploma' into credential because v1 degree was empty",
+        ),
+    }
+    conflict = review.conflicts[0]
+    assert conflict.field_key == "position:pos-1.highlights"
+    assert conflict.value_type == "string_list"
+    assert conflict.existing_value == position.highlights
+    assert conflict.incoming_value == [
+        "Maintained intake scripts.",
+        "Cut review time from 4 hours to 2. [outcome: decrease 2 hours in weekly review time using Python]",
+    ]
+    assert review.base_revision == 4 and review.upfront_facts_reviewed is True
+
+
 def test_rejects_future_candidate_schema_and_invalid_review_payload(
     storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
 ) -> None:
     db, repo, _ = storage
-    candidate = Candidate(candidate_id="candidate-fixture")
-    repo.upsert_upfront_candidate(candidate, IntakeReviewState(base_revision=0), expected_revision=None)
+    repo.upsert_upfront_candidate(_draft(), IntakeReviewState(base_revision=0), expected_revision=None)
     with db.transaction() as connection:
         connection.execute("UPDATE intake_reviews SET ambiguities_json = ?", ('["SYNTHETIC_INVALID"]',))
     with pytest.raises(PersistenceError, match="invalid_persisted_review") as invalid:
@@ -240,6 +485,7 @@ def test_rejects_future_candidate_schema_and_invalid_review_payload(
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(candidates)")}
         assert not {"first_name", "last_name", "country"} & columns
     with db.transaction() as connection:
+        connection.execute("UPDATE intake_reviews SET ambiguities_json = '[]'")
         connection.execute(
             "UPDATE intake_reviews SET conflicts_json = ?",
             (
@@ -248,10 +494,10 @@ def test_rejects_future_candidate_schema_and_invalid_review_payload(
                 '"existing_value":"A","incoming_value":"B"}]',
             ),
         )
-    with pytest.raises(PersistenceError, match="invalid_persisted_review"):
+    with pytest.raises(PersistenceError, match="invalid_persisted_payload"):
         repo.get_active_candidate()
     with db.transaction() as connection:
-        connection.execute("UPDATE candidates SET schema_version = ?", (2,))
+        connection.execute("UPDATE candidates SET schema_version = ?", (3,))
     with pytest.raises(SchemaVersionMismatchError):
         repo.get_active_candidate()
 
@@ -327,30 +573,19 @@ def test_artifact_paths_and_bytes_are_validated(
     assert not target.exists()
 
 
-def test_deleting_merged_ambiguity_target_reloads_cleanly_from_sqlite(
+def test_deleting_position_target_reloads_cleanly_from_sqlite(
     storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
 ) -> None:
     db, repo, store = storage
-    draft = Candidate(
-        candidate_id="candidate-fixture",
-        personal_info=PersonalInfo(first_name="Mina", last_name="Example", location=Location(country="Canada")),
-        employment=[
-            Employment(
-                employment_id="emp-fixture",
-                company="Synthetic Studio",
-                positions=[Position(position_id="pos-old", title="Builder", start=parse_partial_date("2023"))],
-            ),
-        ],
-    )
     draft = repo.upsert_upfront_candidate(
-        draft, IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
+        _draft(), IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
     )
     resolved_ambiguity = MergeAmbiguity(
         ambiguity_id="ambiguity-merged",
         entity_kind="position",
         parent_entity_id="emp-fixture",
         candidate_entity_ids=["pos-old"],
-        incoming_entity=Position(position_id="pos-new", title="Builder", start=parse_partial_date("2024")),
+        incoming_entity=Position(position_id="pos-new", title="Builder", start_date="2024"),
         resolution_status="merged_into_existing",
         resolved_target_id="pos-old",
         resolved_at=_NOW,
@@ -400,49 +635,46 @@ def test_database_rejects_unsafe_sidecar(tmp_path: Path) -> None:
     assert target.read_bytes() == b"untouched"
 
 
-def test_deleting_project_linked_to_pending_ambiguities_reloads_cleanly_from_sqlite(
+def test_deleting_project_unlinks_pending_ambiguities_from_sqlite(
     storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
 ) -> None:
     db, repo, store = storage
-    draft = Candidate(
-        candidate_id="candidate-fixture",
-        personal_info=PersonalInfo(first_name="Mina", last_name="Example", location=Location(country="Canada")),
-        employment=[
-            Employment(
-                employment_id="emp-fixture",
-                company="Synthetic Studio",
-                positions=[Position(position_id="pos-old", title="Builder", start=parse_partial_date("2023"))],
-            ),
-        ],
-        projects=[Project(project_id="proj-old", name="Sample", start=parse_partial_date("2023"))],
-        skills=[
-            CandidateSkill(
-                candidate_skill_id="csk-1",
-                name="Python",
-                position_ids=["pos-old"],
-                project_ids=["proj-old"],
-            ),
-            CandidateSkill(candidate_skill_id="csk-2", name="Python "),
-        ],
+    draft = _draft()
+    draft = draft.model_copy(
+        update={
+            "projects": [
+                Project(project_id="proj-old", name="Sample", start_date="2023"),
+                Project(project_id="proj-new", name="Sample", start_date="2024"),
+            ],
+            "skills": [
+                CandidateSkill(
+                    candidate_skill_id="csk-1",
+                    name="Python",
+                    position_ids=["pos-old"],
+                    project_ids=["proj-old"],
+                ),
+                CandidateSkill(candidate_skill_id="csk-2", name="Python"),
+            ],
+        }
     )
     draft = repo.upsert_upfront_candidate(
         draft, IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
     )
-    pos_amb = MergeAmbiguity(
+    pos_ambiguity = MergeAmbiguity(
         ambiguity_id="amb-pos",
         entity_kind="position",
         parent_entity_id="emp-fixture",
         candidate_entity_ids=["pos-old"],
-        incoming_entity=Position(position_id="pos-new", title="Builder", start=parse_partial_date("2024")),
+        incoming_entity=Position(position_id="pos-new", title="Builder", start_date="2024"),
         linked_project_ids=("proj-new",),
     )
-    proj_amb = MergeAmbiguity(
+    project_ambiguity = MergeAmbiguity(
         ambiguity_id="amb-proj",
         entity_kind="project",
         candidate_entity_ids=["proj-old"],
-        incoming_entity=Project(project_id="proj-new", name="Sample", start=parse_partial_date("2024")),
+        incoming_entity=Project(project_id="proj-new", name="Sample", start_date="2024"),
     )
-    skill_amb = MergeAmbiguity(
+    skill_ambiguity = MergeAmbiguity(
         ambiguity_id="amb-skill",
         entity_kind="skill",
         candidate_entity_ids=["csk-1", "csk-2"],
@@ -463,7 +695,7 @@ def test_deleting_project_linked_to_pending_ambiguities_reloads_cleanly_from_sql
             review=IntakeReviewState(
                 base_revision=1,
                 upfront_facts_reviewed=True,
-                ambiguities=(pos_amb, proj_amb, skill_amb),
+                ambiguities=(pos_ambiguity, project_ambiguity, skill_ambiguity),
             ),
             promote_artifact_id=artifact.artifact_id,
             expected_revision=1,
@@ -487,9 +719,80 @@ def test_deleting_project_linked_to_pending_ambiguities_reloads_cleanly_from_sql
 
     reloaded = SQLiteCandidateRepository(SQLiteDatabase(db.path)).get_active_candidate()
     assert reloaded is not None and reloaded[1] is not None
-    reloaded_pos_amb = next(item for item in reloaded[1].ambiguities if item.entity_kind == "position")
-    reloaded_skill_amb = next(item for item in reloaded[1].ambiguities if item.entity_kind == "skill")
-    assert reloaded_pos_amb.linked_project_ids == ()
-    assert isinstance(reloaded_skill_amb.incoming_entity, CandidateSkill)
-    assert reloaded_skill_amb.incoming_entity.position_ids == ["pos-old"]
-    assert reloaded_skill_amb.incoming_entity.project_ids == []
+    positions = [item for item in reloaded[1].ambiguities if item.entity_kind == "position"]
+    skills = [item for item in reloaded[1].ambiguities if item.entity_kind == "skill"]
+    assert positions[0].linked_project_ids == ()
+    assert isinstance(skills[0].incoming_entity, CandidateSkill)
+    assert skills[0].incoming_entity.position_ids == ["pos-old"]
+    assert skills[0].incoming_entity.project_ids == []
+
+
+def test_upfront_candidate_location_round_trips_on_disk(
+    storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
+) -> None:
+    db, repo, _ = storage
+    candidate = _draft().model_copy(
+        update={
+            "personal_info": PersonalInfo(
+                first_name="Mina",
+                last_name="Example",
+                email="mina@example.invalid",
+                location=Location(street="42 Harbor Street", unit="3B", city="Toronto", region="ON", country="Canada"),
+            )
+        }
+    )
+    repo.upsert_upfront_candidate(candidate, IntakeReviewState(base_revision=0), expected_revision=None)
+    state = SQLiteCandidateRepository(SQLiteDatabase(db.path)).get_active_candidate()
+    assert state is not None
+    location = state[0].personal_info.location
+    assert location is not None
+    assert (location.street, location.unit, location.city, location.region, location.country) == (
+        "42 Harbor Street",
+        "3B",
+        "Toronto",
+        "ON",
+        "Canada",
+    )
+    assert state[0].personal_info.email == "mina@example.invalid"
+
+
+def test_v1_outcome_float_renders_like_the_design_example() -> None:
+    candidate, review = upgrade_v1_to_v2(
+        {
+            "candidate_id": "cand-float",
+            "personal_info": {"first_name": "Maya", "last_name": "Lin", "location": {"country": "Canada"}},
+            "employment": [
+                {
+                    "employment_id": "emp-1",
+                    "company": "Harbor Tools",
+                    "positions": [
+                        {
+                            "position_id": "pos-1",
+                            "title": "Developer",
+                            "start": {"kind": "year_month", "year": 2024, "month": 2},
+                            "end": {"kind": "year_month", "year": 2024, "month": 5},
+                            "achievements": [
+                                {
+                                    "summary": "Cut review time in half.",
+                                    "outcomes": [
+                                        {
+                                            "numeric": 50.0,
+                                            "change_type": "decrease",
+                                            "skill": "Python",
+                                            "evaluation_type": "%",
+                                            "process": "weekly review time",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+        None,
+    )
+    assert review is None
+    assert candidate.employment[0].positions[0].highlights == [
+        "Cut review time in half. [outcome: decrease 50% in weekly review time using Python]"
+    ]

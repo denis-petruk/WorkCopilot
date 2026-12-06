@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from job_automation.candidate.intake_contracts import ArtifactStorePort, IntakeReviewState, PendingArtifact
 from job_automation.candidate.merge import build_review_readiness_snapshot, validate_review_state
+from job_automation.candidate.migration import upgrade_v1_to_v2
 from job_automation.candidate.models import Candidate, IntakeGap, MergeAmbiguity, MergeConflict
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
@@ -35,41 +36,71 @@ _UNREFERENCED_PENDING = """
 """
 
 
-def _read_candidate(row: sqlite3.Row) -> Candidate:
-    if row["schema_version"] != 1:
-        raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
+def _payload(row: sqlite3.Row) -> dict[str, object]:
     try:
         payload: object = json.loads(row["payload_json"])
-        if not isinstance(payload, dict):
-            raise PersistenceError("candidate:invalid_persisted_payload")
-        return Candidate.model_validate({
-            **cast(dict[str, object], payload),
-            **{column: row[column] for column in _CANDIDATE_COLUMNS},
-        })
-    except (CandidateInvariantError, ValidationError, ValueError, TypeError):
+    except (TypeError, ValueError):
         raise PersistenceError("candidate:invalid_persisted_payload") from None
+    if not isinstance(payload, dict):
+        raise PersistenceError("candidate:invalid_persisted_payload")
+    return cast(dict[str, object], payload)
 
 
-def _read_review(connection: sqlite3.Connection, candidate: Candidate) -> IntakeReviewState | None:
-    row = connection.execute(
-        "SELECT * FROM intake_reviews WHERE candidate_id = ?", (candidate.candidate_id,)
-    ).fetchone()
+def _review_payload(row: sqlite3.Row | None) -> dict[str, object] | None:
     if row is None:
         return None
-    if row["base_revision"] != candidate.revision or row["artifact_id"] != candidate.master_artifact_id:
-        raise PersistenceError("candidate:persisted_review_mismatch")
     try:
-        review = IntakeReviewState(
+        return {
+            "base_revision": row["base_revision"],
+            "upfront_facts_reviewed": bool(row["upfront_facts_reviewed"]),
+            "gaps": json.loads(row["gaps_json"]),
+            "ambiguities": json.loads(row["ambiguities_json"]),
+            "conflicts": json.loads(row["conflicts_json"]),
+        }
+    except (TypeError, ValueError):
+        raise PersistenceError("candidate:invalid_persisted_review") from None
+
+
+def _review_from_payload(row: sqlite3.Row, payload: dict[str, object]) -> IntakeReviewState:
+    try:
+        return IntakeReviewState(
             base_revision=row["base_revision"],
             upfront_facts_reviewed=bool(row["upfront_facts_reviewed"]),
-            gaps=_GAPS.validate_json(row["gaps_json"]),
-            ambiguities=_AMBIGUITIES.validate_json(row["ambiguities_json"]),
-            conflicts=_CONFLICTS.validate_json(row["conflicts_json"]),
+            gaps=_GAPS.validate_python(payload["gaps"]),
+            ambiguities=_AMBIGUITIES.validate_python(payload["ambiguities"]),
+            conflicts=_CONFLICTS.validate_python(payload["conflicts"]),
         )
-        validate_review_state(candidate, review)
-        return review
-    except (CandidateInvariantError, ValidationError, ValueError, TypeError):
+    except (CandidateInvariantError, ValidationError, ValueError, TypeError, KeyError):
         raise PersistenceError("candidate:invalid_persisted_review") from None
+
+
+def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candidate, IntakeReviewState | None]:
+    version = row["schema_version"]
+    if version not in (1, 2):
+        raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
+    review_row = connection.execute(
+        "SELECT * FROM intake_reviews WHERE candidate_id = ?", (row["candidate_id"],)
+    ).fetchone()
+    if review_row is not None and (
+        review_row["base_revision"] != row["revision"] or review_row["artifact_id"] != row["master_artifact_id"]
+    ):
+        raise PersistenceError("candidate:persisted_review_mismatch")
+    payload: dict[str, object] = {
+        **_payload(row),
+        **{column: row[column] for column in _CANDIDATE_COLUMNS},
+    }
+    try:
+        if version == 1:
+            candidate, review = upgrade_v1_to_v2(payload, _review_payload(review_row))
+        else:
+            candidate = Candidate.model_validate(payload)
+            raw = _review_payload(review_row)
+            review = None if review_row is None or raw is None else _review_from_payload(review_row, raw)
+        if review is not None:
+            validate_review_state(candidate, review)
+        return candidate, review
+    except (CandidateInvariantError, ValidationError, ValueError, TypeError):
+        raise PersistenceError("candidate:invalid_persisted_payload") from None
 
 
 class SQLiteCandidateRepository:
@@ -80,10 +111,7 @@ class SQLiteCandidateRepository:
     def get_active_candidate(self) -> tuple[Candidate, IntakeReviewState | None] | None:
         with self._database.transaction(write=False) as connection:
             row = connection.execute("SELECT * FROM candidates WHERE is_active = 1").fetchone()
-            if row is None:
-                return None
-            candidate = _read_candidate(row)
-            return candidate, _read_review(connection, candidate)
+            return None if row is None else _load_state(connection, row)
 
     def get_artifact_sha256(self, artifact_id: str) -> str | None:
         with self._database.transaction(write=False) as connection:
@@ -156,7 +184,7 @@ class SQLiteCandidateRepository:
     ) -> Candidate:
         with self._database.transaction() as connection:
             old = connection.execute("SELECT * FROM candidates WHERE is_active = 1").fetchone()
-            if old is not None and old["schema_version"] != 1:
+            if old is not None and old["schema_version"] not in (1, 2):
                 raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
             if expected_revision is None:
                 if old is not None:
@@ -185,8 +213,7 @@ class SQLiteCandidateRepository:
                 if old["intake_status"] == "in_review":
                     if not allow_confirm or candidate.confirmed_at is None:
                         raise CandidateNotReadyError("candidate:explicit_confirmation_required")
-                    prior = _read_candidate(old)
-                    prior_review = _read_review(connection, prior)
+                    prior, prior_review = _load_state(connection, old)
                     confirmed = prior.confirm_ready(
                         candidate.confirmed_at, review_state=build_review_readiness_snapshot(prior, prior_review)
                     )

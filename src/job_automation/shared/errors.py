@@ -21,6 +21,10 @@ class HardPIIBlockedError(DomainError):
     needs_human = True
 
 
+class SkillCatalogInvariantError(DomainError):
+    """The documented skill catalog violates an alias, relation or cycle invariant."""
+
+
 class StaleRevisionError(DomainError):
     """The caller's Candidate revision is no longer current."""
 
