@@ -1,3 +1,6 @@
+# Backlog (parked stages)
+/backlog/
+
 # Virtual environments & caches
 .venv/
 .venv-*/
@@ -7,12 +10,6 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .cache/
-.taste-skill/
-
-# Browser profiles & MCP runtime state
-.browser_profile/
-.playwright-mcp/
-cookies.json
 
 # Environment & IDE
 .env
@@ -24,14 +21,10 @@ cookies.json
 
 # Local candidate data & generated artifacts (never commit PII)
 /data/
-applications/
-resumes/
-cover_letters/
-output/
-runs/
+/resumes/
+/output/
 
-# Local databases & credentials
-credentials/
+# Local databases & keys
 *.db
 *.sqlite
 *.sqlite3

@@ -1,0 +1,207 @@
+{
+  "full": [
+    {
+      "resume": "Maya Lin\nToronto, ON, Canada | maya@example.org\ngithub.example/mayalin | mayalin.example\n\nSUMMARY\nBackend engineer focused on distributed systems and developer tooling.\n\nEXPERIENCE\nNorthstar Labs — Backend Engineer (Full-time) | Toronto, ON | May 2022 - Present\n- Built FastAPI and PostgreSQL ingestion pipeline, cutting p95 latency by 42%.\n- Scaled Redis job queue to process 150000 events per hour with Docker.\nCloudGrid Inc. — Software Developer Intern | Waterloo, ON | Jan 2021 - Apr 2021\n- Automated pytest regression suite, raising test coverage by 18%.\n\nPROJECTS\nLogPulse (github.example/mayalin/logpulse) | 2023 - 2024\n- Created Rust CLI log analyzer that reduced triage time by 3 hours per week.\n\nSKILLS\nLanguages & Tools: Python, Rust, FastAPI, PostgreSQL, Redis, Docker, pytest\n\nEDUCATION\nUniversity of Waterloo — B.Sc. in Computer Science | 2018 - 2022\n\nCERTIFICATIONS\n- Cloud Developer Associate (Earned March 2024)\n- Kubernetes Administrator (Exam scheduled November 2026)\n\nLANGUAGES\nEnglish (Native), French (Conversational)\nINTERESTS\nOpen-source observability, trail running",
+      "output": {
+        "first_name": "Maya",
+        "middle_name": null,
+        "last_name": "Lin",
+        "document_language": "English",
+        "location": {
+          "city": "Toronto",
+          "province": "ON",
+          "country_code": "CA"
+        },
+        "phone_number": null,
+        "email": "maya@example.org",
+        "links": [
+          {
+            "link": "github.example/mayalin",
+            "website_name": "GitHub",
+            "purpose": "Profile"
+          },
+          {
+            "link": "mayalin.example",
+            "website_name": "mayalin.example",
+            "purpose": "Portfolio"
+          }
+        ],
+        "experience": [
+          {
+            "company": "Northstar Labs",
+            "title": "Backend Engineer",
+            "location": "Toronto, ON",
+            "employment_type": "Full-time",
+            "start": "May 2022",
+            "end": "Present",
+            "skills": ["FastAPI", "PostgreSQL", "Redis", "Docker"],
+            "key_takeaways": [
+              "Built FastAPI and PostgreSQL ingestion pipeline, cutting p95 latency by 42%.",
+              "Scaled Redis job queue to process 150000 events per hour with Docker."
+            ],
+            "outcomes": [
+              {
+                "numeric": 42,
+                "change_type": "decrease",
+                "skill": "FastAPI",
+                "evaluation_type": "%",
+                "process": "p95 ingestion pipeline latency"
+              },
+              {
+                "numeric": 150000,
+                "change_type": "achieved",
+                "skill": "Redis",
+                "evaluation_type": "events/hour",
+                "process": "job queue throughput"
+              }
+            ]
+          },
+          {
+            "company": "CloudGrid Inc.",
+            "title": "Software Developer Intern",
+            "location": "Waterloo, ON",
+            "employment_type": "Internship",
+            "start": "Jan 2021",
+            "end": "Apr 2021",
+            "skills": ["pytest"],
+            "key_takeaways": [
+              "Automated pytest regression suite, raising test coverage by 18%."
+            ],
+            "outcomes": [
+              {
+                "numeric": 18,
+                "change_type": "rise",
+                "skill": "pytest",
+                "evaluation_type": "%",
+                "process": "test coverage"
+              }
+            ]
+          }
+        ],
+        "projects": [
+          {
+            "name": "LogPulse",
+            "link": "github.example/mayalin/logpulse",
+            "start": "2023",
+            "end": "2024",
+            "skills": ["Rust"],
+            "key_takeaways": [
+              "Created Rust CLI log analyzer that reduced triage time by 3 hours per week."
+            ],
+            "outcomes": [
+              {
+                "numeric": 3,
+                "change_type": "decrease",
+                "skill": "Rust",
+                "evaluation_type": "hours/week",
+                "process": "log triage time"
+              }
+            ]
+          }
+        ],
+        "skills": ["Python", "Rust", "FastAPI", "PostgreSQL", "Redis", "Docker", "pytest"],
+        "education": [
+          {
+            "school": "University of Waterloo",
+            "level": "Bachelor",
+            "degree": "B.Sc.",
+            "field_of_study": "Computer Science",
+            "start": "2018",
+            "end": "2022"
+          }
+        ],
+        "credentials": [
+          {
+            "name": "Cloud Developer Associate",
+            "date_achieved": "March 2024",
+            "description": ""
+          },
+          {
+            "name": "Kubernetes Administrator",
+            "date_achieved": "",
+            "description": "In progress — exam scheduled November 2026"
+          }
+        ],
+        "languages": ["English (Native)", "French (Conversational)"],
+        "interests": ["Distributed systems", "Developer tooling", "Open-source observability", "Trail running"]
+      }
+    },
+    {
+      "resume": "Omar Haddad\nOttawa, ON | omar@example.org\n\nEDUCATION\nAlgonquin College — Ontario College Diploma, Computer Programming | 2021 - 2023\n\nSKILLS\nSQL, Linux, Git",
+      "output": {
+        "first_name": "Omar",
+        "middle_name": null,
+        "last_name": "Haddad",
+        "document_language": "English",
+        "location": {
+          "city": "Ottawa",
+          "province": "ON"
+        },
+        "phone_number": null,
+        "email": "omar@example.org",
+        "links": [],
+        "experience": [],
+        "projects": [],
+        "skills": ["SQL", "Linux", "Git"],
+        "education": [
+          {
+            "school": "Algonquin College",
+            "level": "Diploma",
+            "degree": "Ontario College Diploma",
+            "field_of_study": "Computer Programming",
+            "start": "2021",
+            "end": "2023"
+          }
+        ],
+        "credentials": [],
+        "languages": ["English"],
+        "interests": []
+      }
+    }
+  ],
+  "recovery": [
+    {
+      "resume": "PROJECTS\nMetricBoard (metricboard.example) | 2024\n- Built TypeScript dashboard used by 500 weekly users.\n\nCERTIFICATIONS\n- Security Practitioner (May 2024)\n- Cloud Architect (Expected Dec 2026)",
+      "output": {
+        "experience": [],
+        "projects": [
+          {
+            "name": "MetricBoard",
+            "link": "metricboard.example",
+            "start": "2024",
+            "end": "",
+            "skills": ["TypeScript"],
+            "key_takeaways": [
+              "Built TypeScript dashboard used by 500 weekly users."
+            ],
+            "outcomes": [
+              {
+                "numeric": 500,
+                "change_type": "achieved",
+                "skill": "TypeScript",
+                "evaluation_type": "users",
+                "process": "weekly dashboard adoption"
+              }
+            ]
+          }
+        ],
+        "skills": [],
+        "education": [],
+        "credentials": [
+          {
+            "name": "Security Practitioner",
+            "date_achieved": "May 2024",
+            "description": ""
+          },
+          {
+            "name": "Cloud Architect",
+            "date_achieved": "",
+            "description": "In progress — expected Dec 2026"
+          }
+        ],
+        "languages": [],
+        "interests": []
+      }
+    }
+  ]
+}

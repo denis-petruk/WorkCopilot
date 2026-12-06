@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="title desc">
   <title id="title">MCP Job Automation — Clean Architecture Local AI Agent</title>
-  <desc id="desc">A local-first AI job automation system built with 5-layer Clean Architecture. Ollama structured outputs extract typed records, Python enforces contextual factual verification, and LangGraph + FastMCP + Playwright assist ATS applications with human-in-the-loop review.</desc>
+  <desc id="desc">A local-first AI job automation system built with a domain-first modular monolith. Ollama structured outputs extract typed records, Python enforces contextual factual verification, and LangGraph + FastMCP + Playwright assist ATS applications with human-in-the-loop review.</desc>
   <rect width="1200" height="520" fill="#e9eee8"/>
   <g fill="#173c32">
     <text x="44" y="124" font-family="Georgia,serif" font-size="96" letter-spacing="-4">MCP Job</text>
     <text x="41" y="214" font-family="Georgia,serif" font-size="96" letter-spacing="-4">Automation</text>
     <g font-family="Arial,sans-serif" font-size="25">
-      <text x="49" y="274">Local-first AI engineering in 5-layer Clean Architecture.</text>
+      <text x="49" y="274">Local-first AI engineering in a domain-first modular monolith.</text>
       <text x="49" y="311">Evidence-grounded résumés, cover letters &amp; ATS form assist.</text>
     </g>
   </g>
