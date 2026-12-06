@@ -1,0 +1,141 @@
+"""One private SQLite database with explicit transactional migrations."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import stat
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from importlib.resources import files
+from pathlib import Path
+
+from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
+
+_MIGRATIONS = ("0001_stage1_candidate_intake.sql",)
+
+
+def private_directory(path: Path) -> None:
+    """Create a directory owned by the current user without following symlinks."""
+    try:
+        if path.absolute() != path.resolve():
+            raise PathTraversalError("storage:unsafe_directory")
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise PathTraversalError("storage:unsafe_directory")
+    except (OSError, RuntimeError, ValueError):
+        raise PathTraversalError("storage:invalid_directory") from None
+
+
+def require_private_file(info: os.stat_result) -> None:
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_nlink != 1
+        or info.st_mode & 0o077
+    ):
+        raise PathTraversalError("storage:unsafe_private_file")
+
+
+class SQLiteDatabase:
+    def __init__(self, db_path: Path, *, busy_timeout_ms: int = 5000) -> None:
+        if busy_timeout_ms < 1:
+            raise ValueError("sqlite:invalid_busy_timeout")
+        self.path = db_path.absolute()
+        self.busy_timeout_ms = busy_timeout_ms
+
+    def connect(self) -> sqlite3.Connection:
+        private_directory(self.path.parent)
+        try:
+            descriptor = os.open(
+                self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
+            )
+        except OSError:
+            raise PathTraversalError("sqlite:unsafe_database_file") from None
+        try:
+            require_private_file(os.fstat(descriptor))
+        finally:
+            os.close(descriptor)
+        # SQLite can open these names implicitly. Verify any existing sidecar without following its final component.
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            try:
+                require_private_file(sidecar.lstat())
+            except FileNotFoundError:
+                continue
+            except OSError:
+                raise PathTraversalError("sqlite:unsafe_sidecar") from None
+
+        connection = sqlite3.connect(
+            self.path,
+            timeout=self.busy_timeout_ms / 1000,
+            isolation_level=None,
+        )
+        try:
+            connection.row_factory = sqlite3.Row
+            # A concurrent first-open can make the WAL transition return BUSY before SQLite waits.
+            deadline = time.monotonic() + self.busy_timeout_ms / 1000
+            while True:
+                try:
+                    mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                except sqlite3.OperationalError as exc:
+                    if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+                else:
+                    break
+            if mode != "wal":
+                raise PersistenceError("sqlite:wal_unavailable")
+            connection.execute("PRAGMA foreign_keys = ON")
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    @contextmanager
+    def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
+        try:
+            connection = self.connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield connection
+                connection.commit()
+            finally:
+                # Closing any still-active transaction rolls it back.
+                connection.close()
+        except sqlite3.Error:
+            raise PersistenceError("sqlite:transaction_failed") from None
+
+    def apply_migrations(self) -> tuple[int, ...]:
+        with self.transaction() as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+            )
+            existing = {
+                row["version"]: row["name"]
+                for row in connection.execute("SELECT version, name FROM schema_migrations")
+            }
+            expected = tuple(enumerate(_MIGRATIONS, start=1))
+            if existing != dict(expected[:len(existing)]):
+                raise SchemaVersionMismatchError("sqlite:unsupported_migration_history")
+            applied = []
+            for version, name in expected[len(existing):]:
+                sql = files(__package__).joinpath("migrations", name).read_text(encoding="utf-8")
+                statement = ""
+                for line in sql.splitlines(keepends=True):
+                    statement += line
+                    if sqlite3.complete_statement(statement):
+                        connection.execute(statement)
+                        statement = ""
+                if statement.strip():
+                    raise PersistenceError("sqlite:incomplete_migration")
+                connection.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                    (version, name, datetime.now(UTC).isoformat()),
+                )
+                applied.append(version)
+            return tuple(applied)

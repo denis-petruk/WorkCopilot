@@ -1,68 +1,50 @@
 # WorkCopilot (`job_automation`)
 
-Local-first, single-user job discovery, factual résumé and cover-letter tailoring, and application assistance — built for individual job seekers and engineers who want full local ownership over their career data without uploading personal histories to hosted trackers.
-
-The repository is currently in **Stage 0 — Engineering Foundation**, with the active implementation scoped to the **résumé extraction slice** (`src/job_automation/`) while downstream pipeline stages and the desktop/web UI remain on the roadmap.
+WorkCopilot is a local-first tool for individual job seekers who want to organize their career history and reuse verified facts in future applications. The current prototype covers **Stage 1 — Resume Intake & Candidate**.
 
 ## What Works Today
 
-The active slice implements an end-to-end **text → validated `Candidate` model** extraction flow verified on synthetic inputs:
+The intake workflow turns a résumé file into a local candidate record that you can review, edit, and confirm. The [synthetic workflow test](tests/test_intake_workflow.py) exercises the full path with a fake model and a temporary database:
 
-1. **Pre-port input sanitization (`LLMResumeParser`, `resume-extraction-v6`):** [`LLMResumeParser.parse`](src/job_automation/infrastructure/llm/resume_parser.py) rejects blank input, enforces character bounds, redacts hard PII (`[REDACTED_HARD_PII]`) before any model call, and escapes/wraps source text inside `<untrusted_resume_data>` tags.
-2. **Typed `LLMPort` invocation:** Prompts and Pydantic schemas flow through the [`LLMPort`](src/job_automation/shared/llm.py) protocol (`LLMRequest`, `LLMResult`, and typed error contracts such as `LLMSchemaError`, `LLMTimeout`, and `LLMContextOverflow`). Runtime calls target local Ollama via `OllamaLLMAdapter`, while offline tests inject a typed fake `LLMPort`.
-3. **Structured validation & targeted recovery:** Model output is validated against `ResumeExtraction` (with at most one targeted recovery pass via `ResumeSectionRecovery` if visibly labeled sections are missing) and normalized.
-4. **Deterministic `Candidate` mapping:** [`map_candidate`](src/job_automation/candidate/extraction.py) maps extracted fields into the Pydantic [`Candidate`](src/job_automation/candidate/models.py) domain model with deterministic IDs (`stable_id`) and explicit-vs-omitted provenance preservation, covered by [`tests/test_candidate_extraction.py`](tests/test_candidate_extraction.py) and [`tests/test_llm_resume_parser.py`](tests/test_llm_resume_parser.py).
+1. The [document decoder](src/job_automation/infrastructure/documents/decoder.py) reads TXT, Markdown, PDF, or DOCX within size and page limits. Scanned PDFs need OCR before intake.
+2. The [intake service](src/job_automation/candidate/service.py) separates private contact details and sensitive fields from the text sent to the model. Date of birth is supplied separately and stays local. [The parser](src/job_automation/infrastructure/llm/resume_parser.py) uses `resume-extraction-v7` and makes one primary semantic extraction call, with a bounded technical retry for eligible failures.
+3. The [domain mapper](src/job_automation/candidate/extraction.py) validates extracted facts as a structured candidate. The original file stays in private local storage and the structured candidate is saved in [SQLite](src/job_automation/infrastructure/storage/candidate_repo.py). A revised résumé merges into the same candidate while preserving stable identities and confirmed edits.
+4. The [intake CLI](src/job_automation/intake_cli.py) exposes review and confirmation. Missing or ambiguous facts surface for human review, and a candidate becomes ready after explicit confirmation of the saved revision.
 
-**Current prototype limits:** The active slice covers résumé extraction and domain mapping only. SQLite persistence, FastAPI/SSE endpoints, LangGraph workflow workers, Playwright browser automation, an installed `job-agent` CLI, and the React/Electron frontend UI are **not** present in the active tree yet.
+The prototype supports one local candidate. The intake CLI runs as a Python module. Live extraction uses local Ollama, while the offline suite uses a fake model. Job search, document tailoring, browser automation, and the desktop UI remain on the roadmap.
 
 ## Engineering Highlights
 
-- **Strict static typing & schema enforcement:** Configured in [`pyproject.toml`](pyproject.toml) with strict `mypy --no-incremental` and the `pydantic.mypy` plugin (`init_typed`, `init_forbid_extra`, `warn_required_dynamic_aliases`), alongside Ruff linting (`E`, `F`, `I`, `UP`, `B`).
-- **Offline synthetic characterization suite:** [`tests/test_llm_resume_parser.py`](tests/test_llm_resume_parser.py) and [`tests/test_candidate_extraction.py`](tests/test_candidate_extraction.py) exercise the parser and mapper with an in-memory typed fake `LLMPort` — zero network calls or running model server required.
-- **Prompt-injection & hard-PII guardrails:** Hard PII is stripped before crossing the `LLMPort` boundary (and from model output), and untrusted résumé text is escaped and isolated in `<untrusted_resume_data>` blocks with explicit grounding rules.
-- **Locked `uv` CI with fail-closed UI guard:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) checks `uv.lock` (`uv lock --check`), syncs locked test dependencies on Python `3.11` and `3.12`, runs compile, test, lint, and typecheck gates, and enforces a fail-closed `FRONTEND_EXPECTED` check while the UI is parked.
+- **Typed boundaries:** Extraction data is validated separately from [candidate domain rules](src/job_automation/candidate/models.py). The [composition root](src/job_automation/bootstrap.py) connects the service to concrete adapters, and [import tests](tests/test_import_boundaries.py) enforce the dependency direction.
+- **Local persistence:** [Storage tests](tests/test_intake_storage.py) exercise migrations, file containment, recovery, and revision checks that reject stale edits. SQLite uses WAL and foreign keys.
+- **Offline verification:** [CI](.github/workflows/ci.yml) checks the dependency lock and runs tests, Ruff, and strict mypy with the Pydantic plugin on Python 3.11 and 3.12. The [privacy tests](tests/test_dates_and_privacy.py) use synthetic inputs.
 
 ## Try It / Verification
 
-**Supported Python:** `>=3.11` (verified on Python `3.11`, `3.12`, and `3.13`).
-
-Install the locked test environment from the repository root:
+Use Python 3.11 or later. From the repository root, install the locked test environment:
 
 ```bash
 uv sync --locked --extra test
 ```
 
-Run the reproducible offline verification suite (no running Ollama instance or network access required):
+Run the offline checks. The tests need no running Ollama instance and are expected to report `87 passed`.
 
 ```bash
 uv run --no-sync python -m compileall -q src tests
-uv run --no-sync pytest -q --tb=short
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-sync python -m pytest -q --tb=short -p no:cacheprovider
 uv run --no-sync ruff check src tests
 uv run --no-sync mypy --config-file pyproject.toml --no-incremental src tests
+uv run --no-sync python -m job_automation.intake_cli --help
 ```
-
-Or using the synced `.venv` directly:
-
-```bash
-.venv/bin/python -m compileall -q src tests
-.venv/bin/pytest -q --tb=short
-.venv/bin/ruff check src tests
-.venv/bin/mypy --config-file pyproject.toml --no-incremental src tests
-```
-
-Expected test result: `9 passed`.
 
 ## Future Additions
 
-Following Stage 0 (`Engineering Foundation`), the approved roadmap expands the modular monolith across sequential stages:
-
-- **Stage 1 — Resume Intake & Candidate:** Separate extraction DTOs from domain mapping, introduce `PersonalInfo` and `ApplicationProfile`, and add non-erasing candidate merge workflows.
-- **Persistence & Skill Catalog:** Native `sqlite3` storage (WAL mode, versioned migrations) and canonical skill catalog with qualification resolution.
-- **Job Discovery & Matching:** Cross-provider job search normalization, deduplication, and deterministic compatibility scoring and gap analysis.
-- **Factual Tailoring:** Evidence-grounded résumé and cover-letter tailoring with strict anti-fabrication guarantees.
-- **Application Workers & Playwright:** Browser form automation with deterministic blocker policies and fail-closed human submission controls.
-- **Workflow Orchestration, API & UI:** LangGraph run coordination, FastAPI REST/SSE presentation, `job-agent` CLI, and a React/TypeScript/Electron desktop shell.
+- **Skill catalog and qualification resolution:** Canonical skills, aliases, and relationships.
+- **Job discovery and matching:** Search preferences, posting extraction, deduplication, and compatibility scoring.
+- **Factual tailoring:** Résumé and cover-letter tailoring grounded in confirmed candidate facts.
+- **Application assistance:** Browser form automation with human verification and submission controls.
+- **Workflow, API, and desktop UI:** Workflow coordination, a local FastAPI backend, an installed `job-agent` command, and a React/TypeScript desktop shell.
 
 ## License
 
-MIT License — see [`LICENSE`](LICENSE).
+MIT License. See [LICENSE](LICENSE).

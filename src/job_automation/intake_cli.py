@@ -1,0 +1,189 @@
+"""Run local résumé intake with private inputs and actionable review output."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import json
+import os
+import stat
+import sys
+import warnings
+from collections.abc import Sequence
+from pathlib import Path
+from typing import NoReturn, TypeVar, cast
+
+from pydantic import ValidationError
+
+from job_automation.bootstrap import build_intake_container
+from job_automation.candidate.intake_contracts import (
+    ConfirmReadyCommand,
+    IntakeReviewState,
+    ReviewPatchCommand,
+    UpfrontPersonalFactsCommand,
+)
+from job_automation.candidate.models import Candidate, CandidateModel
+from job_automation.config import AppSettings
+from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotFoundError, DomainError
+
+_Command = TypeVar("_Command", bound=CandidateModel)
+_CONTACT_FIELDS = {"email", "phone_number", "date_of_birth"}
+_ADDRESS_FIELDS = {"address", "apartment", "postal_code", "street_number", "street_name"}
+_PRIVATE_REVIEW_FIELDS = {
+    *(f"personal_info.{field}" for field in _CONTACT_FIELDS),
+    *(f"personal_info.location.{field}" for field in _ADDRESS_FIELDS),
+    "personal_info.location",
+    "application_profile.work_authorizations",
+}
+
+
+class _PrivateInputParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # argparse can embed private values from rejected arguments in its error text.
+        self.print_usage(sys.stderr)
+        self.exit(2, "intake: invalid_arguments\n")
+
+
+def _revision(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative revision")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _PrivateInputParser(
+        prog="python -m job_automation.intake_cli", description="Import and review a local résumé.", allow_abbrev=False,
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    for action in ("upfront", "review"):
+        entry = actions.add_parser(action, allow_abbrev=False)
+        source = entry.add_mutually_exclusive_group(required=True)
+        source.add_argument("--input-file", type=Path, help="Read a private local JSON file.")
+        source.add_argument("--json-stdin", action="store_true", help="Read JSON from stdin.")
+        source.add_argument("--prompt", action="store_true", help="Enter JSON with terminal echo disabled.")
+        entry.add_argument("--expected-revision", type=_revision)
+    ingest = actions.add_parser("ingest", allow_abbrev=False)
+    ingest.add_argument("--resume-file", type=Path, required=True)
+    ingest.add_argument("--expected-revision", type=_revision)
+    confirm = actions.add_parser("confirm", allow_abbrev=False)
+    confirm.add_argument("--expected-revision", type=_revision, required=True)
+    actions.add_parser("status", allow_abbrev=False)
+    return parser
+
+
+def _read_file(path: Path, limit: int, *, private: bool) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if private:
+        flags |= os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or (private and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+            raise OSError("intake:invalid_source_file")
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ArtifactSizeLimitError("intake:input_byte_limit")
+    return data
+
+
+def _read_command(args: argparse.Namespace, model: type[_Command], limit: int) -> _Command:
+    path: Path | None = args.input_file
+    data: str | bytes
+    if path is not None:
+        data = _read_file(path, limit, private=True)
+    elif args.prompt:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            data = getpass.getpass("JSON: ")
+        if len(data.encode("utf-8")) > limit:
+            raise ArtifactSizeLimitError("intake:input_byte_limit")
+    else:
+        data = sys.stdin.buffer.read(limit + 1)
+        if len(data) > limit:
+            raise ArtifactSizeLimitError("intake:input_byte_limit")
+    expected_revision: int | None = args.expected_revision
+    if expected_revision is not None:
+        raw = json.loads(data)
+        if not isinstance(raw, dict):
+            raise ValueError("intake:expected_json_object")
+        fields = cast(dict[str, object], raw)
+        supplied = fields.get("expected_revision", expected_revision)
+        if type(supplied) is not int or supplied != expected_revision:
+            raise ValueError("intake:revision_argument_conflict")
+        fields["expected_revision"] = expected_revision
+        data = json.dumps(fields)
+    return model.model_validate_json(data)
+
+
+def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> None:
+    if state is None:
+        print(json.dumps({"candidate": None, "review": None}))
+        return
+    candidate, review = state
+    facts = candidate.model_dump(
+        mode="json",
+        exclude={
+            "personal_info": {**dict.fromkeys(_CONTACT_FIELDS, True), "location": _ADDRESS_FIELDS},
+            "application_profile": {"work_authorizations"},
+            "confirmed_fields": True,
+            "cleared_fields": True,
+            "deleted_entity_keys": True,
+        },
+    )
+    review_data = None
+    if review is not None:
+        review_data = {
+            "base_revision": review.base_revision,
+            "upfront_facts_reviewed": review.upfront_facts_reviewed,
+            "gaps": [gap.model_dump(mode="json") for gap in review.gaps],
+            "ambiguities": [
+                item.model_dump(mode="json") for item in review.ambiguities if item.resolution_status == "pending"
+            ],
+            "conflicts": [
+                item.model_dump(
+                    mode="json",
+                    exclude={"existing_value", "incoming_value"} if item.field_key in _PRIVATE_REVIEW_FIELDS else None,
+                )
+                for item in review.conflicts if item.resolution_status == "pending"
+            ],
+        }
+    print(json.dumps({"candidate": facts, "review": review_data}))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        settings = AppSettings()
+        service = build_intake_container(settings).service
+        if args.action == "upfront":
+            service.submit_upfront_facts(_read_command(args, UpfrontPersonalFactsCommand, settings.max_resume_bytes))
+        elif args.action == "review":
+            service.apply_review_edits(_read_command(args, ReviewPatchCommand, settings.max_resume_bytes))
+        elif args.action == "ingest":
+            path: Path = args.resume_file
+            raw_bytes = _read_file(path, settings.max_resume_bytes, private=False)
+            asyncio.run(
+                service.ingest_and_extract_resume(
+                    raw_bytes=raw_bytes, filename=path.name, expected_revision=args.expected_revision,
+                ),
+            )
+        elif args.action == "confirm":
+            state = service.get_active_state()
+            if state is None:
+                raise CandidateNotFoundError("candidate:not_found")
+            service.confirm_candidate_ready(
+                ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=args.expected_revision),
+            )
+        _show_state(service.get_active_state())
+    except DomainError as error:
+        print(f"intake: {type(error).__name__}", file=sys.stderr)
+        return 1
+    except (EOFError, getpass.GetPassWarning, OSError, ValidationError, ValueError):
+        print("intake: invalid_input", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

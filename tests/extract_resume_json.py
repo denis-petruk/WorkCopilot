@@ -1,86 +1,53 @@
-"""Zero-argument entry point for uncapped résumé extraction returning full Candidate JSON."""
+"""Manual, explicitly scoped résumé extraction using the production decoder."""
 
-from __future__ import annotations
-
+import argparse
 import asyncio
-import io
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
-from dotenv import load_dotenv
-
+from job_automation.candidate.extraction import map_extracted_resume
+from job_automation.candidate.privacy import extract_and_scrub_local_pii
 from job_automation.config import AppSettings
+from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
-
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RESUME_FILE = Path(
-    "/Users/denispetruk/WorkCopilot/job_automation/docs/Petruk_Denis_Resume_original.pdf"
-)
+from job_automation.shared.errors import DomainError
 
 
-
-def _decode_resume_uncapped(path: Path) -> str:
-    """Decode a local résumé file (.txt, .md, .pdf, .docx) with no size, page, or char caps."""
-    data = path.read_bytes()
-    if not data:
-        raise ValueError(f"Resume file is empty: {path}")
-
-    suffix = path.suffix.casefold()
-    if suffix in {".txt", ".md"}:
-        return data.decode("utf-8-sig")
-    if suffix == ".pdf":
-        from pypdf import PdfReader
-
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            raise ValueError(f"Encrypted PDF is not supported: {path}")
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
-    if suffix == ".docx":
-        from docx import Document
-
-        doc = Document(io.BytesIO(data))
-        return "\n".join(p.text for p in doc.paragraphs if p.text)
-    raise ValueError(f"Unsupported résumé format '{suffix}': {path}")
-
-
-def extract_resume_to_json(
-    resume_file: str | Path = DEFAULT_RESUME_FILE,
-    *,
-    model_extract: str | None = None,
-) -> str:
-    """Run the full résumé extraction step without caps and return Candidate JSON."""
-    load_dotenv(_PROJECT_ROOT / ".env", override=False)
-
-    path = Path(resume_file).expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"Resume file not found: {path}")
-
-    text = _decode_resume_uncapped(path)
-    settings = AppSettings(model_extract=model_extract) if model_extract else AppSettings()
-    if not settings.model_extract.strip():
-        raise ValueError(
-            "MODEL_EXTRACT is not configured. Set MODEL_EXTRACT (or JOB_AGENT_MODEL_EXTRACT) "
-            "in job_automation/.env, export it in your shell, or pass model_extract='...'."
-        )
-
-    adapter = OllamaLLMAdapter(settings, "MODEL_EXTRACT")
+async def _extract(path: Path) -> None:
+    settings = AppSettings()
+    decoder = LocalDocumentDecoder(max_bytes=settings.max_resume_bytes, max_pages=settings.max_resume_pages)
+    with path.open("rb") as handle:
+        decoded = decoder.decode(handle.read(settings.max_resume_bytes + 1), filename=path.name)
     parser = LLMResumeParser(
-        adapter,
-        max_chars=sys.maxsize,
-        max_tokens=1_000_000,
-        timeout_s=86_400.0,
+        OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
+        max_chars=settings.max_extract_chars,
+        max_tokens=settings.ollama_num_predict,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
+        max_retries=settings.max_extract_retries,
     )
-
-    async def _run() -> str:
-        candidate = await parser.parse(text, filename=path.name)
-        return candidate.model_dump_json(indent=2)
-
-    return asyncio.run(_run())
+    local = extract_and_scrub_local_pii(decoded.text)
+    payload = await parser.extract(local.llm_safe_text)
+    print(map_extracted_resume(payload, local).model_dump_json(indent=2))
 
 
-def main() -> None:
-    print(extract_resume_to_json(DEFAULT_RESUME_FILE))
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, "Invalid extraction arguments. Supply one résumé path.\n")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    cli = _ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("resume_file", type=Path)
+    args = cli.parse_args(argv)
+    try:
+        asyncio.run(_extract(args.resume_file))
+    except (OSError, DomainError, ValueError):
+        cli.exit(1, "Résumé extraction failed. Check the file, configured model, and extraction limits.\n")
 
 
 if __name__ == "__main__":

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import stat
+from pathlib import Path
 from typing import Any
 
-from pydantic import AliasChoices, Field, ValidationError
+from pydantic import AliasChoices, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
@@ -21,7 +23,16 @@ class AppSettings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
         env_ignore_empty=True,
+        hide_input_in_errors=True,
+        validate_default=True,
     )
+
+    app_data_root: Path = Field(default_factory=lambda: Path.home() / ".local/share/job-automation")
+    max_resume_bytes: int = Field(default=10_485_760, ge=1)
+    max_resume_pages: int = Field(default=20, ge=1)
+    max_extract_chars: int = Field(default=20_000, ge=1)
+    max_extract_retries: int = Field(default=1, ge=0)
+    artifact_pending_grace_seconds: int = Field(default=3600, ge=0)
 
     llm_num_ctx: int = Field(
         default=8192,
@@ -71,8 +82,36 @@ class AppSettings(BaseSettings):
         validation_alias=AliasChoices("JOB_AGENT_MODEL_FORM", "MODEL_FORM"),
     )
 
+    @field_validator("app_data_root")
+    @classmethod
+    def _validate_data_root(cls, path: Path) -> Path:
+        try:
+            root = path.expanduser().absolute()
+            if ".." in root.parts:
+                raise ValueError("app_data_root_parent_traversal")
+            for ancestor in (*reversed(root.parents), root):
+                try:
+                    mode = ancestor.lstat().st_mode
+                except FileNotFoundError:
+                    break
+                if stat.S_ISLNK(mode):
+                    raise ValueError("app_data_root_symlink")
+                if not stat.S_ISDIR(mode):
+                    raise ValueError("app_data_root_not_directory")
+                if (ancestor / ".git").exists() and (ancestor / "src/job_automation/config.py").is_file():
+                    raise ValueError("app_data_root_inside_checkout")
+        except (OSError, RuntimeError):
+            raise ValueError("invalid_app_data_root") from None
+        return root
+
     def __init__(self, **values: Any) -> None:
         try:
             super().__init__(**values)
         except (ValidationError, SettingsError) as exc:
-            raise ConfigurationError(f"invalid JOB_AGENT configuration: {exc}") from exc
+            if isinstance(exc, ValidationError):
+                errors = ", ".join(
+                    f"{'.'.join(map(str, item['loc']))}:{item['type']}"
+                    for item in exc.errors(include_url=False, include_input=False, include_context=False)
+                )
+                raise ConfigurationError(f"invalid JOB_AGENT configuration: {errors}") from None
+            raise ConfigurationError("invalid JOB_AGENT settings source") from None

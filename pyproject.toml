@@ -82,6 +82,7 @@ include = ["job_automation*"]
 
 [tool.setuptools.package-data]
 "job_automation.infrastructure.llm" = ["resume_few_shot.json"]
+"job_automation.infrastructure.storage" = ["migrations/*.sql"]
 
 
 [tool.pytest.ini_options]
