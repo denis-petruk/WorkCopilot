@@ -86,6 +86,7 @@ def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
     port = _FakeLLMPort()
     asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     messages = port.calls[0][0].resolved_messages()
+    assert port.calls[0][0].cache_key == "resume-extraction-v9"
     assert messages[0].role == "system" and messages[0].cacheable
     assert all(message.cacheable for message in messages[:-1])
     assert messages[-1].role == "user" and not messages[-1].cacheable
@@ -331,3 +332,128 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
     with pytest.raises(LLMSchemaError):
         asyncio.run(LLMResumeParser(hit_output_cap, max_tokens=2400, context_limit=32_768).extract(source))
     assert len(hit_output_cap.calls) == 2
+
+
+def test_nested_schema_requires_all_properties() -> None:
+    schema = ResumeExtraction.model_json_schema()
+    for name, definition in schema["$defs"].items():
+        if definition.get("type") == "object":
+            assert set(definition["required"]) == set(definition["properties"]), name
+
+
+def test_few_shot_demonstrates_all_section_skill_references() -> None:
+    from itertools import count
+
+    from job_automation.candidate.extraction import map_extracted_resume
+    from job_automation.infrastructure.llm.resume_parser import _few_shot_messages
+
+    outputs = [json.loads(message.content) for message in _few_shot_messages() if message.role == "assistant"]
+    sample = next(output for output in outputs if output["projects"] and output["education"] and output["credentials"])
+    sample.pop("complete")
+    ids = count()
+    candidate = map_extracted_resume(
+        ExtractedResume.model_validate(sample), id_factory=lambda prefix: f"{prefix}-{next(ids)}"
+    )
+    assert any(skill.position_ids for skill in candidate.skills)
+    assert any(skill.project_ids for skill in candidate.skills)
+    assert any(skill.education_ids for skill in candidate.skills)
+    assert any(skill.credential_ids for skill in candidate.skills)
+    assert candidate.education[0].credential is None
+
+
+def test_extract_scrubs_numeric_url_components_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("Test Example\nReference.No/123456789\nexample.org?ref=4165550199\n"
+              "linkedin.com/in/example-name-987\n")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "123456789" not in prompt
+    assert "4165550199" not in prompt
+    assert "linkedin.com/in/example-name-987" in prompt
+
+
+def test_extract_scrubs_embedded_and_encoded_url_identifiers_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("https://example.org/ref-123456789\nhttps://example.org/call-4165550199\n"
+              "https://example.org/ref-123%2D45%2D6789\nlinkedin.com/in/example-name-987")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "ref-123456789" not in prompt
+    assert "call-4165550199" not in prompt
+    assert "123%2D45%2D6789" not in prompt
+    assert "linkedin.com/in/example-name-987" in prompt
+
+
+def test_extract_scrubs_sensitive_numbers_in_recognized_profiles_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("linkedin.com/in/john-doe-123456789\ngithub.com/user-4165550199\n"
+              "linkedin.com/in/example-name-123\ngithub.com/example-416")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "123456789" not in prompt
+    assert "4165550199" not in prompt
+    assert "linkedin.com/in/example-name-123" in prompt
+    assert "github.com/example-416" in prompt
+
+
+def test_extract_scrubs_decoded_url_pii_and_phone_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("example.org/call-+12345678\nexample.org/ref-123%E2%80%9045%E2%80%906789\n"
+              "example.org?%64%6F%62=1990-01-01\nlinkedin.com/in/example-name-123")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "call-+12345678" not in prompt
+    assert "123%E2%80%9045%E2%80%906789" not in prompt
+    assert "%64%6F%62=1990-01-01" not in prompt
+    assert "linkedin.com/in/example-name-123" in prompt
+
+
+def test_extract_scrubs_form_labels_and_encoded_email_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("example.org?date+of+birth=1990-01-01\n"
+              "example.org/contact/fixture%40example.invalid\n"
+              "example.org/call-+12345678\nexample.org?view=software+engineer")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "date+of+birth" not in prompt
+    assert "fixture%40example.invalid" not in prompt
+    assert "+12345678" not in prompt
+    assert "example.org?view=software+engineer" in prompt
+
+
+def test_extract_scrubs_form_encoded_url_numbers_before_fake_port() -> None:
+    port = _FakeLLMPort()
+    source = ("example.org?ref=123+45+6789\nexample.org?call=416+555+0199\n"
+              "example.org/call-+12345678\nexample.org?view=software+engineer")
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "123+45+6789" not in prompt
+    assert "416+555+0199" not in prompt
+    assert "+12345678" not in prompt
+    assert "example.org?view=software+engineer" in prompt
+
+
+@pytest.mark.parametrize("label", ["date-of-birth", "date%20of%20birth", "date+of+birth"])
+def test_extract_scrubs_url_label_and_wrapped_value_before_fake_port(label: str) -> None:
+    port = _FakeLLMPort()
+    source = f"https://example.org/{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert "date-of-birth" not in prompt
+    assert "1990-01-02" not in prompt
+    assert "[REDACTED_HARD_PII]" in prompt
+    assert "Skills\nPython" in prompt
+    assert "example.org/profile" in prompt
+
+
+@pytest.mark.parametrize("label", ["date%20of%20birth=", "date+of+birth="])
+def test_extract_scrubs_url_query_assignment_label_and_wrapped_value_before_fake_port(label: str) -> None:
+    port = _FakeLLMPort()
+    source = f"https://example.org/?{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
+    asyncio.run(LLMResumeParser(port).extract(source))
+    prompt = port.calls[0][0].resolved_messages()[-1].content
+    assert label not in prompt
+    assert "1990-01-02" not in prompt
+    assert "[REDACTED_HARD_PII]" in prompt
+    assert "Skills\nPython" in prompt
+    assert "example.org/profile" in prompt

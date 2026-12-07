@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import NoReturn, cast, overload
+from urllib.parse import unquote, unquote_plus
 
 import pycountry
 
@@ -94,14 +95,18 @@ def resume_heading(line: str) -> re.Match[str] | None:
     return _HEADING.fullmatch(normalized)
 
 
-_URL = re.compile(r"https?://[^\s<>\"'|;]+", re.IGNORECASE)
-_UNCERTAIN_IDENTIFIER = re.compile(r"(?<![\w.])[0-9]{9}(?![\w.]|[%])")
+_URL = re.compile(
+    r"https?://[^\s<>\"'|]+|(?<![\w@./-])(?![^\s<>\"'|/?#;]*@)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"[a-z]{2,}[^\s<>\"'|/?#;:]*(?::[^\s<>\"'|/?#;]*)?(?:[/?#;][^\s<>\"'|]*)?",
+    re.IGNORECASE,
+)
+_UNCERTAIN_IDENTIFIER = re.compile(r"(?<![\w.])[0-9]{9}(?!\w|%|\.\w)")
 _EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(
     r"(?<![\w.])(?:"
     r"(?:\+|00)[ .(-]*[0-9](?:[ .()\-]*[0-9]){6,14}|"
     r"(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4})"
-    r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?![\w.])",
+    r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?!\w|\.\w)",
     re.IGNORECASE,
 )
 _CONTACT_LINE = re.compile(
@@ -169,41 +174,104 @@ class LocalPIIExtraction:
     sensitivity_flags: tuple[str, ...] = ()
 
 
+_EXPLICIT_URL_DELIMITERS = {"<": ">", '"': '"', "'": "'"}
+
+
+def _markdown_link_end(token: str) -> int | None:
+    depth = 1
+    for idx, ch in enumerate(token):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return None
+
+
+def _trim_url_punctuation(token: str) -> str:
+    while token and (token[-1] in ",;:" or
+                     (token[-1] == "." and not token.endswith("..")) or
+                     (token[-1] == ")" and token.count(")") > token.count("("))):
+        token = token[:-1]
+    return token
+
+
 def _url_spans(text: str) -> list[tuple[int, int]]:
-    """Return HTTP(S) URL spans so digit suffixes inside a URL are not treated as PII."""
+    """Return URL spans so digit suffixes inside a URL are not treated as PII."""
     spans: list[tuple[int, int]] = []
     for match in _URL.finditer(text):
-        end = match.end()
-        while end > match.start() and text[end - 1] in ".,;:)":
-            end -= 1
-        spans.append((match.start(), end))
+        start, end = match.start(), match.end()
+        token = match.group()
+        if start > 0 and end < len(text) and _EXPLICIT_URL_DELIMITERS.get(text[start - 1]) == text[end]:
+            spans.append((start, end))
+        elif start >= 2 and text[start - 2 : start] == "](" and (close := _markdown_link_end(token)) is not None:
+            spans.append((start, start + close))
+        else:
+            spans.append((start, start + len(_trim_url_punctuation(token))))
     return spans
+
+
+def _protected_url_match(match: re.Match[str], value: str, spans: list[tuple[int, int]]) -> bool:
+    for start, end in spans:
+        if start <= match.start() and match.end() <= end:
+            token = value[start:end]
+            offset = match.start() - start
+            # Query and fragment values may be identifiers, even on a recognized URL.
+            if any(char in token[:offset] for char in "?#"):
+                return False
+            left = max((token.rfind(char, 0, offset) for char in "/?#=&"), default=-1) + 1
+            right = min((pos for char in "/?#=&" if (pos := token.find(char, offset)) >= 0),
+                        default=len(token))
+            # Protect profile slugs only; an all-numeric path component is sensitive.
+            return any(char.isalpha() for char in token[left:right])
+    return False
 
 
 def _sub_outside_urls(pattern: re.Pattern[str], value: str, replacement: str) -> tuple[str, int]:
     spans = _url_spans(value)
-    if not spans:
-        return pattern.subn(replacement, value)
-    parts: list[str] = []
     count = 0
-    cursor = 0
-    for start, end in spans:
-        segment, replaced = pattern.subn(replacement, value[cursor:start])
-        count += replaced
-        parts.extend((segment, value[start:end]))
-        cursor = end
-    segment, replaced = pattern.subn(replacement, value[cursor:])
-    count += replaced
-    parts.append(segment)
-    return "".join(parts), count
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal count
+        if _protected_url_match(match, value, spans):
+            return match.group()
+        count += 1
+        return replacement
+
+    return pattern.sub(replace, value), count
 
 
 def _search_outside_urls(pattern: re.Pattern[str], value: str) -> re.Match[str] | None:
     spans = _url_spans(value)
-    for match in pattern.finditer(value):
-        if not any(start <= match.start() < end for start, end in spans):
-            return match
-    return None
+    return next((match for match in pattern.finditer(value) if not _protected_url_match(match, value, spans)), None)
+
+
+def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
+    """Remove URLs carrying sensitive numeric sequences, including encoded forms."""
+    pieces: list[str] = []
+    previous = 0
+    changed = False
+    for start, end in _url_spans(text):
+        token = text[start:end]
+        decoded = token
+        while (unquoted := unquote(decoded)) != decoded:
+            decoded = unquoted
+        views = (decoded, unquote_plus(decoded))
+        pieces.append(text[previous:start])
+        if any(
+            re.search(r"(?<![0-9])(?:[0-9][ .()\-]*){9,}(?![0-9])", view)
+            or _PRIVATE_LABEL.search(view) or _EMAIL.search(view) or _PHONE.search(view)
+            or any(pattern.search(view) for pattern in _HARD_PII_PATTERNS)
+            for view in views
+        ):
+            pieces.append(PLACEHOLDER_HARD_PII)
+            changed = True
+        else:
+            pieces.append(token)
+        previous = end
+    pieces.append(text[previous:])
+    return "".join(pieces), changed
 
 
 def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
@@ -220,8 +288,14 @@ def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
         label_text = stripped_line.lstrip(" \t#*•-—–:|")
         if resume_heading(line) is not None:
             private = False
-        match = _PRIVATE_LABEL.search(label_text)
-        source_text = label_text
+        decoded_label = label_text
+        for start, end in reversed(_url_spans(label_text)):
+            token = label_text[start:end]
+            while (unquoted := unquote_plus(token)) != token:
+                token = unquoted
+            decoded_label = decoded_label[:start] + token + decoded_label[end:]
+        match = _PRIVATE_LABEL.search(decoded_label)
+        source_text = decoded_label
         anchor_offset = 0
         absorbed_lines = 0
         if match is None and label_text:
@@ -243,26 +317,29 @@ def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
         if match is not None:
             if not private:
                 kept.append(PLACEHOLDER_HARD_PII + "\n")
-            tail = source_text[match.end():].lstrip()
+            matches = list(_PRIVATE_LABEL.finditer(source_text)) if absorbed_lines == 0 else [match]
             starts_at_line_start = anchor_offset == 0 and match.start() == 0
             private = (
                 private
                 or starts_at_line_start
-                or not tail
-                or tail.startswith((":", "#", "|"))
+                or any(
+                    not (tail := source_text[item.end():].lstrip()).rstrip(" \t>\"')]}.,;:/=")
+                    or tail.startswith((":", "#", "|"))
+                    for item in matches
+                )
             )
         elif not private:
             kept.append(line)
         elif heading:
             uncertain = True
         index += 1 + absorbed_lines
-    value = "".join(kept)
+    value, url_redacted = _scrub_url_identifiers("".join(kept))
     for pattern in _HARD_PII_PATTERNS:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
     if value != text:
         flags.append("hard_pii_redacted")
     value, count = _sub_outside_urls(_UNCERTAIN_IDENTIFIER, value, PLACEHOLDER_HARD_PII)
-    if count or uncertain:
+    if count or uncertain or url_redacted:
         flags.append("uncertain_sensitive_content_redacted")
     return value, tuple(flags)
 

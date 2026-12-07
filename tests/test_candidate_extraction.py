@@ -116,18 +116,18 @@ def test_link_must_be_present_in_source_text() -> None:
                 name="Intake Verifier",
                 description="Deployed on Render.",
                 links=[
-                    ExtractedLink(type="Repository", url="https://forge.example.invalid/demo-1234567890"),
+                    ExtractedLink(type="Repository", url="https://forge.example.invalid/demo-project"),
                     ExtractedLink(type="Host", url="https://render.com/"),
                 ],
             )
         ],
         links=[ExtractedLink(type="Portfolio", url="ftp://maya.example.invalid/cv")],
     )
-    source = "Maya Lin\nProject: Intake Verifier\nhttps://forge.example.invalid/demo-1234567890\n"
+    source = "Maya Lin\nProject: Intake Verifier\nhttps://forge.example.invalid/demo-project\n"
     normalized = validate_and_normalize_extraction(payload, source_text=source)
     links = _project(normalized.payload).links
     assert links is not None
-    assert [link.url for link in links] == ["https://forge.example.invalid/demo-1234567890"]
+    assert [link.url for link in links] == ["https://forge.example.invalid/demo-project"]
     assert normalized.payload.links == []
     assert {(notice.entity_kind, notice.reason) for notice in normalized.notices} == {
         ("project", "unsupported_url_dropped"),
@@ -525,3 +525,206 @@ def test_decoder_rejects_image_only_page_in_otherwise_text_pdf(include_image: bo
     else:
         result = decoder.decode(buffer.getvalue(), filename="mixed.pdf")
         assert "Synthetic Resume Text" in result.text
+
+
+def test_schemeless_links_are_normalized_only_when_supported_by_source() -> None:
+    urls = ["linkedin.com/in/example-name-123", "github.com/example", "example-portfolio.vercel.app"]
+    payload = ExtractedResume(
+        links=[ExtractedLink(type="Profile", url=url) for url in [*urls, "invented.example.org/profile"]],
+        projects=[ExtractedProject(name="Demo", links=[ExtractedLink(type="Repo", url=urls[1])])],
+    )
+    source = "Maya Example\n" + "\n".join(urls)
+    normalized = validate_and_normalize_extraction(payload, source_text=source)
+    assert normalized.payload.links is not None
+    assert [link.url for link in normalized.payload.links] == ["https://" + url for url in urls]
+    assert normalized.payload.projects is not None and normalized.payload.projects[0].links is not None
+    assert normalized.payload.projects[0].links[0].url == "https://github.com/example"
+    assert [notice.reason for notice in normalized.notices] == ["unsupported_url_dropped"]
+
+
+def test_schemeless_link_boundaries_queries_and_punctuation() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Portfolio", url="example.org?view=portfolio"),
+        ExtractedLink(type="Profile", url="github.com/example."),
+        ExtractedLink(type="Invented", url="example.org?view=other"),
+        ExtractedLink(type="Sensitive", url="example.org?ref=123456789"),
+        ExtractedLink(type="Invented query", url="https://example.org?view=other"),
+        ExtractedLink(type="Numeric query", url="example.net?view=12345678"),
+    ])
+    source = "example.org?view=portfolio. github.com/example. example.org?ref=123456789 example.net?view=12345678"
+    normalized = validate_and_normalize_extraction(payload, source_text=source)
+    assert normalized.payload.links is not None
+    assert [link.url for link in normalized.payload.links] == [
+        "https://example.org?view=portfolio", "https://github.com/example", "https://example.net?view=12345678",
+    ]
+    assert [notice.reason for notice in normalized.notices] == [
+        "unsupported_url_dropped", "unsupported_url_dropped", "unsupported_url_dropped",
+    ]
+
+
+def test_url_evidence_preserves_ports_params_path_case_and_punctuation() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Exact", url="https://example.org:8443/Work;v=1."),
+        ExtractedLink(type="Port", url="https://example.org/Work;v=1"),
+        ExtractedLink(type="Params", url="https://example.org:8443/Work"),
+        ExtractedLink(type="Case", url="https://example.org:8443/work;v=1"),
+    ])
+    result = validate_and_normalize_extraction(payload, source_text="https://example.org:8443/Work;v=1.")
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://example.org:8443/Work;v=1"]
+    assert len(result.notices) == 3
+
+
+def test_malformed_source_and_model_urls_do_not_abort_valid_links() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Invalid", url="https://["),
+        ExtractedLink(type="Valid", url="https://example.org/Valid"),
+    ])
+    result = validate_and_normalize_extraction(payload, source_text="https://[ https://example.org/Valid")
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://example.org/Valid"]
+    assert [notice.reason for notice in result.notices] == ["unsupported_url_dropped"]
+
+
+def test_url_evidence_distinguishes_scheme_and_path_slashes() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Exact", url="http://example.org/Work//"),
+        ExtractedLink(type="Scheme", url="https://example.org/Work//"),
+        ExtractedLink(type="Slashes", url="http://example.org/Work"),
+        ExtractedLink(type="Default", url="https://example.net/Profile"),
+    ])
+    result = validate_and_normalize_extraction(payload, source_text="http://example.org/Work// example.net/Profile")
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["http://example.org/Work//", "https://example.net/Profile"]
+    assert len(result.notices) == 2
+
+
+def test_invalid_url_authorities_do_not_support_prefix_or_interrupt_valid_link() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org:8443"),
+        ExtractedLink(type="Invalid port", url="https://example.net:99999/path"),
+        ExtractedLink(type="Invalid text", url="https://example.com:bad/path"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="example.org:8443oops https://example.net:99999/path "
+        "https://example.com:bad/path https://valid.example/ok"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://valid.example/ok"]
+    assert len(result.notices) == 3
+
+
+def test_balanced_url_parentheses_and_sentence_punctuation_preserve_identity() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Exact", url="https://example.org/Work_(Demo)"),
+        ExtractedLink(type="Truncated", url="https://example.org/Work_(Demo"),
+        ExtractedLink(type="Sentence", url="https://example.net/Work)."),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="https://example.org/Work_(Demo) https://example.net/Work)."
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == [
+        "https://example.org/Work_(Demo)", "https://example.net/Work"
+    ]
+
+
+def test_invalid_domain_suffixes_do_not_support_truncated_links() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org"),
+        ExtractedLink(type="Dots", url="https://example.net../path"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="example.org9/path example.net../path valid.example/ok"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://valid.example/ok"]
+
+
+def test_schemeless_underscore_authority_does_not_support_prefix() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="example.org_bad/path valid.example/ok"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://valid.example/ok"]
+
+
+def test_encoded_malformed_authority_does_not_support_prefix() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="example.org%5Fbad/path valid.example/ok"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://valid.example/ok"]
+
+
+@pytest.mark.parametrize("suffix", ["é/path", "\\bad/path", "%5Fbad/path"])
+def test_malformed_authority_suffix_does_not_support_prefix(suffix: str) -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text=f"example.org{suffix} valid.example/ok"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://valid.example/ok"]
+
+
+@pytest.mark.parametrize(
+    "delimited",
+    [
+        "<https://example.org:>",
+        "<example.org:>",
+        '"https://example.org:"',
+        "'https://example.org:'",
+        "[Portfolio](https://example.org:)",
+        "[Portfolio](https://example.org:).",
+    ],
+)
+def test_delimited_empty_port_authority_does_not_support_prefix(delimited: str) -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Prefix", url="https://example.org"),
+        ExtractedLink(type="Malformed", url="https://example.org:"),
+        ExtractedLink(type="Valid", url="https://valid.example/ok"),
+        ExtractedLink(type="Prose", url="https://prose.example"),
+        ExtractedLink(type="Sentence", url="https://sentence.example"),
+    ])
+    source = f"{delimited} https://valid.example/ok See https://prose.example: details and https://sentence.example."
+    result = validate_and_normalize_extraction(payload, source_text=source)
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == [
+        "https://valid.example/ok",
+        "https://prose.example",
+        "https://sentence.example",
+    ]
+    assert [notice.reason for notice in result.notices] == [
+        "unsupported_url_dropped",
+        "unsupported_url_dropped",
+    ]
+
+
+def test_schemeless_url_with_at_in_query_is_retained_while_email_is_excluded() -> None:
+    payload = ExtractedResume(links=[
+        ExtractedLink(type="Query", url="example.org?view=@demo"),
+        ExtractedLink(type="Email", url="user@example.org"),
+        ExtractedLink(type="Host", url="https://example.org"),
+    ])
+    result = validate_and_normalize_extraction(
+        payload, source_text="Contact user@example.org Portfolio example.org?view=@demo"
+    )
+    assert result.payload.links is not None
+    assert [link.url for link in result.payload.links] == ["https://example.org?view=@demo"]
+    assert [notice.reason for notice in result.notices] == [
+        "unsupported_url_dropped",
+        "unsupported_url_dropped",
+    ]

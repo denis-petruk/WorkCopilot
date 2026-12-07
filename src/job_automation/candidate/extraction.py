@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Literal, cast
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -29,7 +30,12 @@ from job_automation.candidate.models import (
     is_http_url,
     is_prose_employment_type,
 )
-from job_automation.candidate.privacy import LocalPIIExtraction, sanitize_redacted_values
+from job_automation.candidate.privacy import (
+    LocalPIIExtraction,
+    _trim_url_punctuation,
+    _url_spans,
+    sanitize_redacted_values,
+)
 from job_automation.shared.errors import CandidateInvariantError
 from job_automation.shared.ids import stable_id
 
@@ -71,16 +77,49 @@ def _rows(value: object) -> list[dict[str, object]]:
     return [cast(dict[str, object], item) for item in cast(list[object], value) if isinstance(item, dict)]
 
 
-def _collapse(value: str) -> str:
-    return re.sub(r"\s+", "", value).casefold()
+def _valid_url_authority(netloc: str, hostname: str | None, port: int | None) -> bool:
+    if not hostname or hostname.endswith("..") or netloc.endswith(":"):
+        return False
+    try:
+        ip_address(hostname)
+    except ValueError:
+        labels = hostname.rstrip(".").split(".")
+        if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label, re.IGNORECASE)
+                   for label in labels):
+            return False
+    return port is None or 0 <= port <= 65535
 
 
 def _supported_url(url: object, source_text: str) -> bool:
-    if not isinstance(url, str) or not is_http_url(url):
+    if not isinstance(url, str):
         return False
-    parsed = urlparse(url.strip())
-    probe = _collapse(parsed.netloc + parsed.path).rstrip("/")
-    return bool(probe) and probe in _collapse(source_text)
+    try:
+        if not is_http_url(url):
+            return False
+        parsed = urlparse(url.strip())
+        if not _valid_url_authority(parsed.netloc, parsed.hostname, parsed.port):
+            return False
+        probe = (
+            parsed.scheme.casefold(), parsed.netloc.casefold(), parsed.path, parsed.params, parsed.query,
+            parsed.fragment,
+        )
+        for start, end in _url_spans(source_text):
+            token = source_text[start:end]
+            try:
+                source = urlparse(token if token.lower().startswith(("http://", "https://")) else "https://" + token)
+                if not _valid_url_authority(source.netloc, source.hostname, source.port):
+                    continue
+            except ValueError:
+                continue
+            source_parts = (
+                source.scheme.casefold(), source.netloc.casefold(), source.path, source.params, source.query,
+                source.fragment,
+            )
+            if probe == source_parts:
+                return True
+    except ValueError:
+        return False
+    return False
 
 
 def _recover_employment_type(
@@ -191,6 +230,14 @@ def _filter_links(
     kept: list[object] = []
     for link in cast(list[object], links):
         url = link.get("url") if isinstance(link, dict) else None
+        if isinstance(url, str):
+            candidate = _trim_url_punctuation(url.strip())
+            if not candidate.lower().startswith(("http://", "https://")):
+                candidate = "https://" + candidate
+            if _supported_url(candidate, source_text):
+                url = candidate
+                assert isinstance(link, dict)
+                link["url"] = url
         if _supported_url(url, source_text):
             kept.append(link)
             continue

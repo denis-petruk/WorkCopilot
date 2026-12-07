@@ -33,7 +33,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-RESUME_EXTRACTION_VERSION = "resume-extraction-v8"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v9"
 _RESUME_TAG = "untrusted_resume_data"
 _UNTRUSTED_RESUME_TAG_RE = re.compile(r"<\s*((?:/\s*)?untrusted_resume_data)\b[^<>]*>", re.IGNORECASE)
 _FEW_SHOT_PATH = Path(__file__).with_name("resume_few_shot.json")
@@ -47,7 +47,9 @@ Extract every role and project separately, preserving original titles and stated
 YYYY, YYYY-MM or YYYY-MM-DD, and write "Present" as the end date of a current role. Never invent or extend a date
 and never output is_current. Put each entry's ordered bullet points in highlights, keeping the action, outcome and
 measurements together. List skills individually: section skills are plain strings and only the top-level skills
-carry a source category. Use a stated company, title and start date to link a project to its position only when
+carry a source category. Populate each entry's skills array with every skill explicitly mentioned in its project
+tech stack or bullets, position bullets, education coursework, or credential description. Never infer unstated skills.
+Use a stated company, title and start date to link a project to its position only when
 unambiguous. Keep institution, program and an explicitly stated credential separate; mark a completion stated as
 expected with end_date_status="expected" and never infer a credential from the program name. Only record an issued
 date for a completed credential. List explicitly stated human languages, proficiency and interests. Include a link
@@ -91,7 +93,24 @@ class ResumeExtraction(ExtractedResume):
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         schema = handler.resolve_ref_schema(handler(core_schema))
-        schema["required"] = list(cls.model_fields)
+        seen: set[str] = set()
+
+        def require_objects(value: object) -> None:
+            if isinstance(value, dict):
+                ref = value.get("$ref")
+                if isinstance(ref, str) and ref not in seen:
+                    seen.add(ref)
+                    require_objects(handler.resolve_ref_schema(value))
+                properties = value.get("properties")
+                if value.get("type") == "object" and isinstance(properties, dict):
+                    value["required"] = list(properties)
+                for child in value.values():
+                    require_objects(child)
+            elif isinstance(value, list):
+                for child in value:
+                    require_objects(child)
+
+        require_objects(schema)
         return schema
 
 

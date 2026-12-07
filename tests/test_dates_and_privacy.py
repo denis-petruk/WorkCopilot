@@ -166,12 +166,10 @@ def test_six_field_location_reads_a_full_address_block() -> None:
 
 
 @pytest.mark.parametrize("suffix", ["123456789", "4165550199", "123456789012"])
-def test_url_digit_suffix_is_not_redacted_as_pii(suffix: str) -> None:
+def test_unrecognized_url_digit_suffix_is_redacted(suffix: str) -> None:
     url = f"https://forge.example.invalid/demo-{suffix}"
     local = extract_and_scrub_local_pii(f"Maya Lin\nPortfolio: {url}\nSkills\nPython\n")
-    assert url in local.llm_safe_text
-    assert PLACEHOLDER_HARD_PII not in local.llm_safe_text
-    assert PLACEHOLDER_CONTACT not in local.llm_safe_text
+    assert suffix not in local.llm_safe_text
 
 
 def test_non_url_nine_digit_identifier_stays_redacted() -> None:
@@ -741,3 +739,97 @@ def test_markdown_emphasis_contact_and_address_values_are_scrubbed() -> None:
     )
     assert sanitize_redacted_values(block) is None
     assert extract_and_scrub_local_pii("**Built distributed APIs**").llm_safe_text == "**Built distributed APIs**"
+
+
+def test_schemeless_urls_preserved_while_standalone_identifiers_redacted() -> None:
+    urls = ["linkedin.com/in/example-name-123", "github.com/example-416", "example-portfolio.vercel.app"]
+    text = "Maya Example\n" + "\n".join(urls) + "\nReference 123456789\nPhone: 416-555-0199\nSkills\nPython\n"
+    safe = extract_and_scrub_local_pii(text).llm_safe_text
+    assert all(url in safe for url in urls)
+    assert "Reference 123456789" not in safe
+    assert "Phone: 416-555-0199" not in safe
+    assert PLACEHOLDER_HARD_PII in safe and PLACEHOLDER_CONTACT in safe
+
+
+def test_url_numeric_components_are_scrubbed_but_profile_slugs_survive() -> None:
+    text = ("Reference.No/123456789\nexample.org?ref=4165550199\n"
+            "linkedin.com/in/example-name-123\nexample.org?view=portfolio\n"
+            "https://reference.invalid/987654321.\n")
+    safe = extract_and_scrub_local_pii(text).llm_safe_text
+    assert "123456789" not in safe
+    assert "4165550199" not in safe
+    assert "987654321" not in safe
+    assert "linkedin.com/in/example-name-123" in safe
+    assert "example.org?view=portfolio" in safe
+
+
+def test_url_embedded_and_encoded_numeric_identifiers_are_scrubbed() -> None:
+    source = ("https://example.org/ref-123456789\nhttps://example.org/call-4165550199\n"
+              "https://example.org/ref-123%2D45%2D6789\nlinkedin.com/in/example-name-987")
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert "ref-123456789" not in safe
+    assert "call-4165550199" not in safe
+    assert "123%2D45%2D6789" not in safe
+    assert "linkedin.com/in/example-name-987" in safe
+
+
+def test_url_decoded_hard_pii_and_international_phone_are_scrubbed() -> None:
+    source = ("example.org/call-+12345678\nexample.org/ref-123%E2%80%9045%E2%80%906789\n"
+              "example.org?%64%6F%62=1990-01-01\nlinkedin.com/in/example-name-123")
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert "call-+12345678" not in safe
+    assert "123%E2%80%9045%E2%80%906789" not in safe
+    assert "%64%6F%62=1990-01-01" not in safe
+    assert "linkedin.com/in/example-name-123" in safe
+
+
+def test_form_encoded_labels_and_encoded_emails_are_scrubbed_from_urls() -> None:
+    source = ("example.org?date+of+birth=1990-01-01\n"
+              "example.org/contact/fixture%40example.invalid\n"
+              "example.org/call-+12345678\nexample.org?view=software+engineer")
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert "date+of+birth" not in safe
+    assert "fixture%40example.invalid" not in safe
+    assert "+12345678" not in safe
+    assert "example.org?view=software+engineer" in safe
+
+
+def test_form_encoded_url_numbers_are_scrubbed() -> None:
+    source = ("example.org?ref=123+45+6789\nexample.org?call=416+555+0199\n"
+              "example.org/call-+12345678\nexample.org?view=software+engineer")
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert "123+45+6789" not in safe
+    assert "416+555+0199" not in safe
+    assert "+12345678" not in safe
+    assert "example.org?view=software+engineer" in safe
+
+
+@pytest.mark.parametrize("label", ["date-of-birth", "date%20of%20birth", "date+of+birth"])
+def test_sensitive_url_label_does_not_expose_wrapped_value(label: str) -> None:
+    source = f"https://example.org/{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert "date-of-birth" not in safe
+    assert "1990-01-02" not in safe
+    assert PLACEHOLDER_HARD_PII in safe
+    assert "Skills\nPython" in safe
+    assert "example.org/profile" in safe
+
+
+@pytest.mark.parametrize("label", ["date%20of%20birth=", "date+of+birth=", "date%20of%20birth%3D"])
+def test_url_query_assignment_label_does_not_expose_wrapped_value(label: str) -> None:
+    source = f"https://example.org/?{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
+    safe = extract_and_scrub_local_pii(source).llm_safe_text
+    assert label not in safe
+    assert "1990-01-02" not in safe
+    assert PLACEHOLDER_HARD_PII in safe
+    assert "Skills\nPython" in safe
+    assert "example.org/profile" in safe
+
+
+def test_local_pii_retains_benign_at_query_url_while_redacting_email() -> None:
+    source = "Contact: user@example.org\nPortfolio: example.org?view=@demo\nSkills\nPython\n"
+    local = extract_and_scrub_local_pii(source)
+    assert local.email == "user@example.org"
+    assert "user@example.org" not in local.llm_safe_text
+    assert PLACEHOLDER_CONTACT in local.llm_safe_text
+    assert "example.org?view=@demo" in local.llm_safe_text
