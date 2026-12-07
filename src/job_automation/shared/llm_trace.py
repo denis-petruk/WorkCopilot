@@ -35,8 +35,16 @@ from job_automation.shared.llm import (
     ModelRole,
 )
 
-WorkflowName = Literal["inference", "candidate_intake", "skill_catalog"]
-NodeName = Literal["invoke", "decode_resume", "extract_resume", "recover_sections", "propose_skill_relations"]
+WorkflowName = Literal["inference", "candidate_intake", "skill_catalog", "job_search"]
+NodeName = Literal[
+    "invoke",
+    "decode_resume",
+    "extract_resume",
+    "recover_sections",
+    "propose_skill_relations",
+    "expand_titles",
+    "extract_job_requirements",
+]
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]
 ErrorCode = Literal[
     "transport", "timeout", "model_unavailable", "malformed_response", "schema_validation",
@@ -45,8 +53,22 @@ ErrorCode = Literal[
 ArtifactKind = Literal["request", "raw_response", "parsed_output", "transformation", "validation", "persisted_result"]
 AggregateType = Literal["candidate"]
 PersistenceStatus = Literal["committed", "rejected", "not_attempted"]
-SchemaId = Literal["unregistered", "ResumeExtraction", "ResumeSectionRecovery", "SkillRelationProposal"]
-PromptId = Literal["unregistered", "candidate.extract", "candidate.recover", "skills.propose_relations"]
+SchemaId = Literal[
+    "unregistered",
+    "ResumeExtraction",
+    "ResumeSectionRecovery",
+    "SkillRelationProposal",
+    "JobQueryExpansion",
+    "JobRequirements",
+]
+PromptId = Literal[
+    "unregistered",
+    "candidate.extract",
+    "candidate.recover",
+    "skills.propose_relations",
+    "jobs.expand_titles",
+    "jobs.extract_requirements",
+]
 
 Positive = Annotated[int, Field(gt=0)]
 Nonnegative = Annotated[int, Field(ge=0)]
@@ -64,6 +86,8 @@ _SCHEMA_PROMPTS: dict[str, tuple[SchemaId, PromptId]] = {
     "ResumeExtraction": ("ResumeExtraction", "candidate.extract"),
     "ResumeSectionRecovery": ("ResumeSectionRecovery", "candidate.recover"),
     "SkillRelationProposal": ("SkillRelationProposal", "skills.propose_relations"),
+    "JobQueryExpansion": ("JobQueryExpansion", "jobs.expand_titles"),
+    "JobRequirements": ("JobRequirements", "jobs.extract_requirements"),
 }
 
 

@@ -31,15 +31,31 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
         blocked: set[str] = set()
         if relative.parts[0] == "candidate":
-            blocked.update({
-                "job_automation.infrastructure", "sqlite3", "langchain", "langchain_core",
-                "langchain_ollama", "langgraph", "playwright", "pypdf", "docx",
-            })
+            blocked.update(
+                {
+                    "job_automation.infrastructure",
+                    "sqlite3",
+                    "langchain",
+                    "langchain_core",
+                    "langchain_ollama",
+                    "langgraph",
+                    "playwright",
+                    "pypdf",
+                    "docx",
+                }
+            )
         if relative.parts[0] == "skills":
-            blocked.update({
-                "job_automation.infrastructure", "sqlite3", "langchain", "langchain_ollama", "ollama",
-                "langgraph", "playwright",
-            })
+            blocked.update(
+                {
+                    "job_automation.infrastructure",
+                    "sqlite3",
+                    "langchain",
+                    "langchain_ollama",
+                    "ollama",
+                    "langgraph",
+                    "playwright",
+                }
+            )
         if relative.parts in (("skills", "models.py"), ("skills", "seed.py"), ("skills", "contracts.py")):
             blocked.add("job_automation.candidate")
         if relative.parts == ("candidate", "models.py"):
@@ -54,14 +70,14 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
             root = imported.split(".", maxsplit=1)[0]
             if root in {"ollama", "langchain_ollama"} and relative != Path("infrastructure/llm/ollama.py"):
                 violations.append(f"{relative} imports {imported} outside the single LLM adapter")
-        deferred = {"JobPreferences", "JobPreferencesRepository", "Evidence", "SourceFragment"}
+        deferred = {"Evidence", "SourceFragment"}
         retired = {"Outcome", "NestedAchievement", "SocialLink", "ProjectType", "Interests", "LegacyMigrationNotice"}
         violations.extend(
             f"{relative} defines {node.name}"
             for node in ast.walk(tree)
             if isinstance(node, ast.ClassDef) and node.name in deferred | retired
         )
-    for migration in _SOURCE.rglob("*.sql"):
+    for migration in (_SOURCE / "infrastructure" / "storage" / "migrations").glob("000[12]*.sql"):
         assert "job_preferences" not in migration.read_text(encoding="utf-8").casefold()
     adapter = (_SOURCE / "infrastructure" / "llm" / "ollama.py").read_text(encoding="utf-8")
     for forbidden in ("ollama.Client", "ollama.AsyncClient", "ollama.chat", "ollama.generate", "ollama run"):
@@ -71,9 +87,28 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
 
 def test_skill_catalog_tables_are_owned_by_the_second_migration() -> None:
     migrations = _SOURCE / "infrastructure" / "storage" / "migrations"
-    first, second = sorted(migrations.glob("0*.sql"))
+    first, second, third = sorted(migrations.glob("0*.sql"))
+    assert "create table job_preferences" in third.read_text(encoding="utf-8").casefold()
     assert "skill" not in first.read_text(encoding="utf-8").casefold()
     stage_two = second.read_text(encoding="utf-8").casefold()
     assert "create table skills" in stage_two
     assert "create table skill_relations" in stage_two
     assert "normalized_name" in stage_two
+
+
+def test_jobs_domain_does_not_import_io_or_concrete_adapters() -> None:
+    blocked = {
+        "sqlite3",
+        "pandas",
+        "jobspy",
+        "requests",
+        "httpx",
+        "ollama",
+        "langchain_ollama",
+        "job_automation.infrastructure",
+        "job_automation.candidate",
+    }
+    for path in (_SOURCE / "jobs").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for imported in _imports(path, tree):
+            assert not any(imported == name or imported.startswith(name + ".") for name in blocked), imported

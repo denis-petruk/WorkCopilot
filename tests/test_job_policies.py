@@ -1,0 +1,456 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+import pytest
+from pydantic import ValidationError
+
+from job_automation.jobs.models import (
+    JobAlias,
+    JobCompensation,
+    JobLocation,
+    JobPostingFacts,
+    JobSourceKey,
+    SearchScope,
+    SearchTarget,
+)
+from job_automation.jobs.policies import QueueCandidate, eligible, fingerprint, order_queue
+
+
+def _facts(*, salary: str | None = None) -> JobPostingFacts:
+    return JobPostingFacts(
+        title="Senior Python Developer",
+        company="Example",
+        location=JobLocation(country_code="CA", region="Ontario", city="Toronto"),
+        work_mode="onsite",
+        remote_country_codes=(),
+        compensation=JobCompensation(currency="CAD", period="year", minimum=Decimal(salary)) if salary else None,
+    )
+
+
+def test_filter_requires_explicit_location_and_retains_unknown_salary() -> None:
+    assert eligible(
+        _facts(),
+        SearchTarget(title="Python Developer"),
+        SearchScope(country_code="CA", work_mode="onsite", region="Ontario", city="Toronto"),
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=30,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+    assert not eligible(
+        _facts(),
+        SearchTarget(title="Python Developer"),
+        SearchScope(country_code="US", work_mode="onsite", region="Ontario", city="Toronto"),
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+
+
+def test_fingerprint_and_salary_order() -> None:
+    assert fingerprint(_facts()) == fingerprint(_facts())
+    items = tuple(
+        QueueCandidate(
+            job_id=str(i),
+            pass_number=0,
+            query_ordinal=0,
+            provider_ordinal=i,
+            source_id=str(i),
+            facts=_facts(salary=amount),
+        )
+        for i, amount in enumerate(("20", None, "30"))
+    )
+    assert [item.job_id for item in order_queue(items)] == ["2", "0", "1"]
+
+
+def test_region_codes_and_names_match_without_row_order_ties() -> None:
+    facts = JobPostingFacts(
+        title="Python Developer",
+        company="Example",
+        location=JobLocation(country_code="CA", region="ON", city="Toronto"),
+        work_mode="onsite",
+        remote_country_codes=(),
+    )
+    assert eligible(
+        facts,
+        SearchTarget(title="Python Developer"),
+        SearchScope(country_code="CA", work_mode="onsite", region="Ontario", city="Toronto"),
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+
+
+def test_unconfirmed_mode_does_not_establish_a_hybrid_or_remote_match() -> None:
+    unknown = JobPostingFacts(
+        title="Python Developer",
+        company="Example",
+        location=JobLocation(country_code="CA", region="Ontario", city="Toronto"),
+        work_mode=None,
+        remote_country_codes=(),
+    )
+    target = SearchTarget(title="Python Developer")
+    onsite = SearchScope(country_code="CA", work_mode="onsite", region="Ontario", city="Toronto")
+    hybrid = SearchScope(country_code="CA", work_mode="hybrid", region="Ontario", city="Toronto")
+    remote = SearchScope(country_code="CA", work_mode="remote")
+    assert not eligible(
+        unknown,
+        target,
+        onsite,
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+    assert not eligible(
+        unknown,
+        target,
+        hybrid,
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+    assert not eligible(
+        unknown,
+        target,
+        remote,
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+
+
+def test_duplicate_profile_entries_are_rejected_after_normalization() -> None:
+    from job_automation.jobs.models import JobPreferencesPayload
+
+    scope = SearchScope(country_code="CA", work_mode="remote")
+    with pytest.raises(ValidationError):
+        JobPreferencesPayload(
+            schema_version=1,
+            targets=(SearchTarget(title="Engineer"), SearchTarget(title="  ENGINEER ")),
+            scopes=(scope,),
+        )
+    with pytest.raises(ValidationError):
+        JobPreferencesPayload(
+            schema_version=1,
+            targets=(SearchTarget(title="Engineer"),),
+            scopes=(scope, scope),
+        )
+
+
+def test_expansion_offers_only_verified_titles_per_pass() -> None:
+    from job_automation.jobs.policies import expansion_options
+
+    target = SearchTarget(title="Software Developer")
+    first = expansion_options(target, frozenset({"software developer"}), 1)
+    second = expansion_options(target, frozenset({"software developer"}), 2)
+    assert first and second
+    assert {option.relation for option in first} == {"alias", "adjacent"}
+    assert {option.relation for option in second} == {"related"}
+    assert not expansion_options(SearchTarget(title="Underwater Basket Weaver"), frozenset(), 1)
+    issued = frozenset(option.proposed_target.title.casefold() for option in first)
+    assert all(
+        option.proposed_target.title.casefold() not in issued for option in expansion_options(target, issued, 1)
+    )
+
+
+def test_invalid_salary_bounds_rejected() -> None:
+    with pytest.raises(ValidationError):
+        JobCompensation(currency="CAD", period="year", minimum=Decimal("2"), maximum=Decimal("1"))
+
+
+def test_cross_provider_aliases_merge_and_distinct_indeed_ids_remain_separate() -> None:
+    from job_automation.jobs.models import JobAlias, JobSourceKey, ProviderPosting
+    from job_automation.jobs.policies import resolve_identities
+
+    def posting(provider: str, provider_id: str) -> ProviderPosting:
+        return ProviderPosting.model_validate(
+            {
+                "alias": {
+                    "source": {"provider": provider, "provider_job_id": provider_id},
+                    "url": f"https://{provider}.com/job/{provider_id}",
+                },
+                "facts": _facts(),
+                "description_issue": "missing",
+            }
+        )
+
+    first = posting("indeed", "one")
+    second = posting("indeed", "two")
+    linked = posting("linkedin", "three")
+    merged = resolve_identities((first, linked), ())
+    assert len(merged) == 1 and len(merged[0].postings) == 2
+    assert not merged[0].held
+    groups = resolve_identities((second, linked, first), ())
+    assert len(groups) == 3
+    assert next(group for group in groups if group.postings[0].alias.source.provider == "linkedin").held
+    assert len({group.postings[0].alias.source for group in groups}) == 3
+    assert (
+        JobAlias(source=JobSourceKey(provider="indeed", provider_job_id="one"), url="https://indeed.com/job/one")
+        == first.alias
+    )
+
+
+def test_expansion_and_title_seniority_guard() -> None:
+    from job_automation.jobs.policies import expansion_allowed
+
+    original = SearchTarget(title="Developer", seniority="entry_junior")
+    assert expansion_allowed(original, SearchTarget(title="Engineer", seniority="intermediate"))
+    assert not expansion_allowed(original, SearchTarget(title="Engineer", seniority="senior"))
+    assert not eligible(
+        _facts(),
+        original,
+        SearchScope(country_code="CA", work_mode="onsite", region="Ontario", city="Toronto"),
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+
+
+def test_terminal_history_excludes_exact_and_holds_ambiguous_aliases() -> None:
+    from datetime import UTC, datetime
+
+    from job_automation.jobs.models import Job, JobAlias, JobSourceKey, ProviderPosting, TerminalJobRecord
+    from job_automation.jobs.policies import resolve_identities
+
+    facts = _facts()
+    key = JobSourceKey(provider="indeed", provider_job_id="terminal")
+    terminal = Job(
+        schema_version=1,
+        job_id="old",
+        revision=1,
+        canonical_source=key,
+        aliases=(JobAlias(source=key, url="https://indeed.com/job/terminal"),),
+        fingerprint=fingerprint(facts),
+        posting=facts,
+        terminal=TerminalJobRecord(
+            status="APPLIED", source=key, fingerprint=fingerprint(facts), recorded_at=datetime(2026, 1, 1, tzinfo=UTC)
+        ),
+    )
+    original = ProviderPosting(alias=terminal.aliases[0], facts=facts, description_issue="missing")
+    new_indeed = ProviderPosting(
+        alias=JobAlias(
+            source=JobSourceKey(provider="indeed", provider_job_id="different"), url="https://indeed.com/job/different"
+        ),
+        facts=facts,
+        description_issue="missing",
+    )
+    linked = ProviderPosting(
+        alias=JobAlias(
+            source=JobSourceKey(provider="linkedin", provider_job_id="ambiguous"),
+            url="https://linkedin.com/job/ambiguous",
+        ),
+        facts=facts,
+        description_issue="missing",
+    )
+    groups = resolve_identities((original, new_indeed, linked), (terminal,))
+    assert next(g for g in groups if g.job_id == "old").terminal
+    assert not next(g for g in groups if g.postings[0].alias.source == new_indeed.alias.source).held
+    assert next(g for g in groups if g.postings[0].alias.source == linked.alias.source).held
+
+
+def test_conflicting_duplicate_source_is_held() -> None:
+    from job_automation.jobs.models import JobAlias, JobSourceKey, ProviderPosting
+    from job_automation.jobs.policies import resolve_identities
+
+    alias = JobAlias(source=JobSourceKey(provider="indeed", provider_job_id="one"), url="https://indeed.com/job/one")
+    first = ProviderPosting(alias=alias, facts=_facts(), description_issue="missing")
+    second = first.model_copy(update={"facts": _facts(salary="100")})
+    assert resolve_identities((first, second), ())[0].held
+
+
+def test_stored_linkedin_is_promoted_to_indeed_without_losing_id() -> None:
+    from job_automation.jobs.models import Job, JobAlias, JobSourceKey, ProviderPosting
+    from job_automation.jobs.policies import resolve_identities
+
+    old = JobSourceKey(provider="linkedin", provider_job_id="old")
+    old_alias = JobAlias(source=old, url="https://linkedin.com/job/old")
+    stored = Job(
+        schema_version=1,
+        job_id="stable",
+        revision=1,
+        canonical_source=old,
+        aliases=(old_alias,),
+        fingerprint=fingerprint(_facts()),
+        posting=_facts(),
+    )
+    new = JobSourceKey(provider="indeed", provider_job_id="new")
+    observed = ProviderPosting(
+        alias=JobAlias(source=new, url="https://indeed.com/job/new"), facts=_facts(), description_issue="missing"
+    )
+    groups = resolve_identities((observed,), (stored,))
+    assert len(groups) == 1
+    assert groups[0].job_id == "stable" and groups[0].canonical_source == new and not groups[0].held
+
+
+def test_title_family_prefers_the_canonical_owner_over_related_membership() -> None:
+    from job_automation.jobs.policies import expansion_options, title_family
+
+    family = title_family("Data Scientist")
+    assert family is not None and family.canonical == "Data Scientist"
+    first = expansion_options(SearchTarget(title="Data Scientist"), frozenset({"data scientist"}), 1)
+    titles = {option.proposed_target.title for option in first}
+    assert "Applied Scientist" in titles
+    assert "Reporting Analyst" not in titles
+
+
+def test_expansion_option_ids_distinguish_selected_seniority() -> None:
+    from job_automation.jobs.policies import expansion_options
+
+    issued = frozenset({"data scientist"})
+    junior = expansion_options(
+        SearchTarget(title="Data Scientist", seniority="entry_junior"), issued, 1
+    )
+    senior = expansion_options(SearchTarget(title="Data Scientist", seniority="senior"), issued, 1)
+    assert junior and senior
+    assert {option.option_id for option in junior}.isdisjoint({option.option_id for option in senior})
+
+
+def test_hybrid_scope_admits_non_remote_and_confirmed_hybrid_only() -> None:
+    target = SearchTarget(title="Python Developer")
+    hybrid_scope = SearchScope(country_code="CA", work_mode="hybrid", region="Ontario", city="Toronto")
+    onsite_scope = SearchScope(country_code="CA", work_mode="onsite", region="Ontario", city="Toronto")
+    remote_scope = SearchScope(country_code="CA", work_mode="remote")
+
+    def facts(
+        mode: Literal["onsite", "hybrid", "remote"] | None,
+        *,
+        country: str = "CA",
+        region: str = "Ontario",
+        city: str = "Toronto",
+    ) -> JobPostingFacts:
+        return JobPostingFacts(
+            title="Python Developer",
+            company="Example",
+            location=JobLocation(country_code=country, region=region, city=city),
+            work_mode=mode,
+            remote_country_codes=("CA",) if mode == "remote" else (),
+        )
+
+    assert eligible(
+        facts("hybrid"),
+        target,
+        hybrid_scope,
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+    assert eligible(
+        facts("onsite"),
+        target,
+        hybrid_scope,
+        today=date(2026, 1, 1),
+        maximum_posting_age_days=None,
+        excluded_companies=(),
+        excluded_keywords=(),
+        description=None,
+    )
+    for bad_facts in (
+        facts("remote"),
+        facts(None),
+        facts("onsite", city="Ottawa"),
+        facts("hybrid", region="Quebec"),
+        facts("onsite", country="US", region="NY", city="Toronto"),
+    ):
+        assert not eligible(
+            bad_facts,
+            target,
+            hybrid_scope,
+            today=date(2026, 1, 1),
+            maximum_posting_age_days=None,
+            excluded_companies=(),
+            excluded_keywords=(),
+            description=None,
+        )
+
+    non_remote_modes: tuple[Literal["onsite", "hybrid"], ...] = ("onsite", "hybrid")
+    for non_remote_mode in non_remote_modes:
+        assert not eligible(
+            facts(non_remote_mode),
+            target,
+            remote_scope,
+            today=date(2026, 1, 1),
+            maximum_posting_age_days=None,
+            excluded_companies=(),
+            excluded_keywords=(),
+            description=None,
+        )
+    non_onsite_modes: tuple[Literal["hybrid", "remote"], ...] = ("hybrid", "remote")
+    for non_onsite_mode in non_onsite_modes:
+        assert not eligible(
+            facts(non_onsite_mode),
+            target,
+            onsite_scope,
+            today=date(2026, 1, 1),
+            maximum_posting_age_days=None,
+            excluded_companies=(),
+            excluded_keywords=(),
+            description=None,
+        )
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t", "\n"])
+def test_scope_and_location_reject_blank_labels(blank: str) -> None:
+    for mode in ("onsite", "hybrid", "remote"):
+        with pytest.raises(ValidationError):
+            SearchScope(country_code="CA", work_mode=mode, region=blank, city="Toronto")
+        with pytest.raises(ValidationError):
+            SearchScope(country_code="CA", work_mode=mode, region="Ontario", city=blank)
+    with pytest.raises(ValidationError):
+        JobLocation(country_code="CA", region=blank)
+    with pytest.raises(ValidationError):
+        JobLocation(country_code="CA", city=blank)
+    with pytest.raises(ValidationError):
+        JobLocation(region=blank)
+    with pytest.raises(ValidationError):
+        JobLocation(city=blank)
+
+
+@pytest.mark.parametrize(
+    ("provider", "bad_url"),
+    [
+        ("indeed", "https://:@indeed.com/viewjob?jk=1"),
+        ("indeed", "https://@indeed.com/viewjob?jk=1"),
+        ("indeed", "https://u:p@indeed.com/viewjob?jk=1"),
+        ("indeed", "https://indeed.com:443/viewjob?jk=1"),
+        ("indeed", "https://indeed.com:8443/viewjob?jk=1"),
+        ("indeed", "https://indeed.com:/viewjob?jk=1"),
+        ("indeed", "https://indeed.com:bad/viewjob?jk=1"),
+        ("indeed", "https://indeed.com/viewjob?jk=1#"),
+        ("indeed", "https://indeed.com/viewjob?jk=1#frag"),
+        ("indeed", "https://indeed.com/viewjob?jk=1\n"),
+        ("indeed", "https://indeed.com/view job?jk=1"),
+        ("indeed", "https://indeed.com/viewjob?jk=1\x00"),
+        ("indeed", r"https://evil.com\.indeed.com/viewjob?jk=1"),
+        ("linkedin", r"https://evil.com\.linkedin.com/jobs/view/1"),
+        ("indeed", "https://..indeed.com/viewjob?jk=1"),
+        ("indeed", "https://evil%2f.indeed.com/viewjob?jk=1"),
+        ("indeed", "https://-bad.indeed.com/viewjob?jk=1"),
+        ("indeed", "https://[www.indeed.com]/viewjob?jk=1"),
+        ("linkedin", "https://lin\u212aedin.com/jobs/view/1"),
+    ],
+)
+def test_job_alias_rejects_userinfo_ports_fragments_and_control_whitespace(
+    provider: Literal["indeed", "linkedin"],
+    bad_url: str,
+) -> None:
+    source = JobSourceKey(provider=provider, provider_job_id="1")
+    with pytest.raises(ValidationError):
+        JobAlias(source=source, url=bad_url)

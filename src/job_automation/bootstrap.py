@@ -9,13 +9,31 @@ from datetime import datetime
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
+from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
+from job_automation.infrastructure.llm.job_inference import (
+    LLMJobQueryExpansion,
+    LLMJobRequirementsExtractor,
+)
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
+from job_automation.infrastructure.local_lock import (
+    AdvisoryLock,
+    AsyncSearchLease,
+    SerializedLLMPort,
+    job_locks,
+)
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
+from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.jobs.contracts import (
+    JobExtractionPort,
+    JobQueryExpansionPort,
+    JobSearchPort,
+)
+from job_automation.jobs.service import JobSearchService
 from job_automation.shared.llm import LLMPort
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.service import SkillCatalogService
@@ -28,6 +46,24 @@ class IntakeContainer:
     repo: SQLiteCandidateRepository
     skill_repo: SQLiteSkillRepository
     db: SQLiteDatabase
+
+
+@dataclass(frozen=True, slots=True)
+class JobSearchContainer:
+    service: JobSearchService
+    repo: SQLiteJobRepository
+    search: JobSearchPort
+    db: SQLiteDatabase
+    close: Callable[[], None]
+
+
+def _shared_extraction_port(
+    settings: AppSettings, *, llm_port: LLMPort | None, lock: AdvisoryLock
+) -> LLMPort:
+    """Share one inference slot across intake, skills and jobs for this data root."""
+    if llm_port is not None:
+        return llm_port
+    return SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_EXTRACT"), lock)
 
 
 def build_extraction_pipeline(
@@ -59,11 +95,13 @@ def build_intake_container(
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
     model_name = settings.model_extract.strip() or "local-extract"
+    _, inference_lock = job_locks(settings.app_data_root)
+    shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     skill_repo = SQLiteSkillRepository(database)
     skill_service = SkillCatalogService(
         skill_repo,
         proposer=LLMSkillRelationProposer(
-            llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
+            shared_llm,
             max_tokens=settings.ollama_num_predict,
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
@@ -77,10 +115,79 @@ def build_intake_container(
         repository=repo,
         artifact_store=LocalFileArtifactStore(settings.app_data_root, grace_seconds=grace),
         decoder=LocalDocumentDecoder(max_bytes=settings.max_resume_bytes, max_pages=settings.max_resume_pages),
-        extractor=build_extraction_pipeline(settings, llm_port=llm_port, trace_publisher=trace_publisher),
+        extractor=build_extraction_pipeline(settings, llm_port=shared_llm, trace_publisher=trace_publisher),
         max_extract_chars=settings.max_extract_chars,
         clock=clock,
     )
     skill_service.ensure_seeded()
     service.reconcile_orphan_artifacts()
     return IntakeContainer(service, skill_service, repo, skill_repo, database)
+
+
+def _noop() -> None:
+    """Close nothing when the caller supplied the search port."""
+
+
+def build_job_search_container(
+    settings: AppSettings,
+    *,
+    llm_port: LLMPort | None = None,
+    trace_publisher: TracePublisher | None = None,
+    search_port: JobSearchPort | None = None,
+    expansion_port: JobQueryExpansionPort | None = None,
+    extraction_port: JobExtractionPort | None = None,
+    search_runner: LookupRunner | None = None,
+    clock: Callable[[], datetime] = utc_now,
+) -> JobSearchContainer:
+    database = SQLiteDatabase(settings.app_data_root / "application.db")
+    database.apply_migrations()
+    search_lock, inference_lock = job_locks(settings.app_data_root)
+    model_name = settings.model_extract.strip() or "local-extract"
+    shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
+    search: JobSearchPort
+    close: Callable[[], None]
+    if search_port is not None:
+        search = search_port
+        close = _noop
+    else:
+        adapter = JobSpyAdapter(
+            timeout_s=settings.job_lookup_timeout_s,
+            max_description_bytes=settings.max_job_description_bytes,
+            runner=search_runner,
+        )
+        search, close = adapter, adapter.close
+    expansion = expansion_port or LLMJobQueryExpansion(
+        shared_llm,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
+        trace_publisher=trace_publisher,
+        model_name=model_name,
+    )
+    extraction = extraction_port or LLMJobRequirementsExtractor(
+        shared_llm,
+        max_chars=settings.max_job_model_chars,
+        max_tokens=settings.job_extraction_max_tokens,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
+        trace_publisher=trace_publisher,
+        model_name=model_name,
+        temperature=settings.ollama_temperature,
+    )
+    repo = SQLiteJobRepository(database)
+    service = JobSearchService(
+        repository=repo,
+        search=search,
+        lease=AsyncSearchLease(search_lock),
+        extraction=extraction,
+        expansion=expansion,
+        clock=clock,
+        max_model_chars=settings.max_job_model_chars,
+        chunk_size=settings.job_preparation_chunk_size,
+    )
+    return JobSearchContainer(
+        service=service,
+        repo=repo,
+        search=search,
+        db=database,
+        close=close,
+    )

@@ -296,7 +296,7 @@ def test_enrich_without_proposer_returns_catalog() -> None:
 
 def test_sqlite_skill_repository_round_trips(tmp_path: Path) -> None:
     database = SQLiteDatabase(tmp_path / "application.db")
-    assert database.apply_migrations() == (1, 2)
+    assert database.apply_migrations() == (1, 2, 3)
     repository = SQLiteSkillRepository(database)
     repository.upsert_skill(CanonicalSkill(skill_id="sk-py", canonical_name="Python", aliases=("Py",)))
     repository.upsert_skill(CanonicalSkill(skill_id="sk-api", canonical_name="Backend Web APIs"))

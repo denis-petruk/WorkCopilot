@@ -74,7 +74,7 @@ def _draft() -> Candidate:
 @pytest.fixture
 def storage(tmp_path: Path) -> tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore]:
     db = SQLiteDatabase(tmp_path / "application.db")
-    assert db.apply_migrations() == (1, 2)
+    assert db.apply_migrations() == (1, 2, 3)
     return db, SQLiteCandidateRepository(db), LocalFileArtifactStore(tmp_path)
 
 
@@ -83,12 +83,12 @@ def test_migration_is_atomic_idempotent_and_configures_each_connection(tmp_path:
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(database.apply_migrations)
         second = pool.submit(database.apply_migrations)
-        assert sorted((first.result(), second.result())) == [(), (1, 2)]
+        assert sorted((first.result(), second.result())) == [(), (1, 2, 3)]
     with database.transaction(write=False) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 4000
-        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 2
+        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 3
         tables = {
             row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }

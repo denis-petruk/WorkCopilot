@@ -33,6 +33,11 @@ class AppSettings(BaseSettings):
     max_extract_chars: int = Field(default=20_000, ge=1)
     max_extract_retries: int = Field(default=1, ge=0)
     artifact_pending_grace_seconds: int = Field(default=3600, ge=0)
+    max_job_description_bytes: int = Field(default=131_072, ge=1)
+    max_job_model_chars: int = Field(default=12_000, ge=1)
+    job_extraction_max_tokens: int = Field(default=1500, ge=1)
+    job_lookup_timeout_s: float = Field(default=120.0, gt=0)
+    job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
     llm_num_ctx: int = Field(
         default=8192,
