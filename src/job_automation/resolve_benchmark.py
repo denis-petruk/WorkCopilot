@@ -1,11 +1,10 @@
 """Stage 05 benchmark: synthetic parked postings through the real resolution service with recorded model output.
 
-Run: ``python -m job_automation.resolve_benchmark [--cases DIR]``. Offline; no browser, mail or live model.
+Run: ``python -m job_automation.bench <stage>``. Offline; no browser, mail or live model.
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import statistics
@@ -17,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from job_automation.bench import stage_main
 from job_automation.candidate.models import ApplicationProfile
 from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.form_benchmark import CASES_ROOT as FORM_CASES
@@ -156,19 +156,5 @@ _ROWS = (
 )  # fmt: skip
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m job_automation.resolve_benchmark")
-    parser.add_argument("--cases", type=Path, default=None, help="cases directory (default benchmarks/05-resolve)")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    summary = {split: summarize(run_benchmark(split, args.cases)) for split in SPLITS}
-    print(f"{'metric':<24}{'tuning':>10}{'held-out':>10}")
-    for label, key in _ROWS:
-        print(f"{label:<24}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}")
-    held = summary["held-out"]
-    passed = held["scope_leaks"] == 0 and held["gap_ranking"] == 1.0 and held["resume_accuracy"] == 1.0
-    print("PASS" if passed else "FAIL")
-    return 0 if passed else 1
+main = stage_main("05-resolve")
 
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())
