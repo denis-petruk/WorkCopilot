@@ -8,6 +8,7 @@ from datetime import datetime
 
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
+from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.llm.job_inference import (
@@ -35,7 +36,7 @@ from job_automation.jobs.contracts import (
 )
 from job_automation.jobs.service import JobSearchService
 from job_automation.shared.llm import LLMPort
-from job_automation.shared.llm_trace import TracePublisher
+from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from job_automation.skills.service import SkillCatalogService
 
 
@@ -55,6 +56,14 @@ class JobSearchContainer:
     search: JobSearchPort
     db: SQLiteDatabase
     close: Callable[[], None]
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkArmExecutors:
+    resume_parser: LLMResumeParser
+    job_extractor: LLMJobRequirementsExtractor
+    observer: CountingLLMPort
+    trace_events: list[TraceEvent]
 
 
 def _shared_extraction_port(
@@ -81,6 +90,62 @@ def build_extraction_pipeline(
         max_retries=settings.max_extract_retries,
         trace_publisher=trace_publisher,
         model_name=settings.model_extract.strip() or "local-extract",
+    )
+
+
+def build_job_requirements_extractor(
+    settings: AppSettings,
+    *,
+    llm_port: LLMPort | None = None,
+    trace_publisher: TracePublisher | None = None,
+) -> LLMJobRequirementsExtractor:
+    return LLMJobRequirementsExtractor(
+        llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
+        max_chars=settings.max_job_model_chars,
+        max_tokens=settings.job_extraction_max_tokens,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
+        trace_publisher=trace_publisher,
+        model_name=settings.model_extract.strip() or "local-extract",
+        temperature=settings.ollama_temperature,
+    )
+
+
+def build_extraction_benchmark_executors(
+    settings: AppSettings,
+    *,
+    llm_port: LLMPort | None = None,
+    trace_publisher: TracePublisher | None = None,
+    record_requests: bool = False,
+    inference_lock: AdvisoryLock | None = None,
+) -> BenchmarkArmExecutors:
+    """Wire both delivered extractors behind SerializedLLMPort(CountingLLMPort(...)) without SQLite."""
+    base_port = (
+        llm_port if llm_port is not None
+        else OllamaLLMAdapter(settings, "MODEL_EXTRACT", local_only_transport=True)
+    )
+    observer = CountingLLMPort(base_port, record_requests=record_requests)
+    lock = inference_lock if inference_lock is not None else job_locks(settings.app_data_root)[1]
+    serialized_port = SerializedLLMPort(observer, lock)
+    captured_events: list[TraceEvent] = []
+    publisher = (
+        trace_publisher
+        if trace_publisher is not None
+        else TracePublisher(captured_events.append)
+    )
+    return BenchmarkArmExecutors(
+        resume_parser=build_extraction_pipeline(
+            settings,
+            llm_port=serialized_port,
+            trace_publisher=publisher,
+        ),
+        job_extractor=build_job_requirements_extractor(
+            settings,
+            llm_port=serialized_port,
+            trace_publisher=publisher,
+        ),
+        observer=observer,
+        trace_events=captured_events,
     )
 
 
@@ -163,15 +228,10 @@ def build_job_search_container(
         trace_publisher=trace_publisher,
         model_name=model_name,
     )
-    extraction = extraction_port or LLMJobRequirementsExtractor(
-        shared_llm,
-        max_chars=settings.max_job_model_chars,
-        max_tokens=settings.job_extraction_max_tokens,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
+    extraction = extraction_port or build_job_requirements_extractor(
+        settings,
+        llm_port=shared_llm,
         trace_publisher=trace_publisher,
-        model_name=model_name,
-        temperature=settings.ollama_temperature,
     )
     repo = SQLiteJobRepository(database)
     service = JobSearchService(

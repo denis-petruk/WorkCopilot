@@ -64,6 +64,7 @@ _INTERVALS: dict[str, PayPeriod] = {
     "monthly": "month",
     "yearly": "year",
 }
+_JOBSPY_ID_PREFIXES: dict[Provider, str] = {"indeed": "in-", "linkedin": "li-"}
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\s\\]")
 _ASCII_DNS_HOST = re.compile(
@@ -564,6 +565,14 @@ def _text(row: Mapping[str, object], key: str) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _provider_job_id(provider: Provider, raw_id: str) -> str | None:
+    prefix = _JOBSPY_ID_PREFIXES[provider]
+    if raw_id.startswith(prefix):
+        stripped = raw_id[len(prefix) :].strip()
+        return stripped or None
+    return raw_id
+
+
 def _number(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -699,9 +708,12 @@ def _project_row(
         provider = "linkedin"
     else:
         return None
-    job_id = _text(row, "id")
+    raw_job_id = _text(row, "id")
     title, company = _text(row, "title"), _text(row, "company")
-    if job_id is None or title is None or company is None:
+    if raw_job_id is None or title is None or company is None:
+        return None
+    job_id = _provider_job_id(provider, raw_job_id)
+    if job_id is None:
         return None
     if (
         len(title.encode("utf-8")) > _MAX_RAW_LABEL_BYTES

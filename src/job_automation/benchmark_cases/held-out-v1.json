@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "split": "held_out",
+  "dataset_id": "extraction-baseline-held-out",
+  "dataset_revision": "held-out-v1",
+  "cases": [
+    {
+      "case_id": "ho-resume-01",
+      "kind": "resume",
+      "case_revision": 1,
+      "source_text": "Jordan Ellis\nOttawa, Ontario, Canada\n\nExperience\nNorthwind Cloud \u2014 Site Reliability Engineer (2021-03 to 2024-03)\n- Operated the monitoring service for three years across production clusters.\n\nCedar Valley Labs \u2014 Systems Developer (2019-05 to 2021-02)\n- Built internal deployment scripts in Python.\n\nEducation\nCarleton University \u2014 BSc in Computer Science (2015-09 to 2019-04)\n\nCertifications\n- Certified Kubernetes Administrator\n\nSkills\nPython, Linux, Prometheus\n",
+      "source_sha256": "288ec04a286682c96cadef8feff97fd4f741dd6ea3749fdb33cb697ae9a9d3fe",
+      "reference_claims": [
+        {
+          "claim_key": "employment:northwind_cloud:company",
+          "source_anchor": "Northwind Cloud \u2014 Site Reliability Engineer (2021-03 to 2024-03)",
+          "subject": "Northwind Cloud",
+          "fact_type": "employment_company",
+          "expected_value": "Northwind Cloud",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": "CANARY_REF_HO_RESUME_01_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "employment:northwind_cloud:title",
+          "source_anchor": "Northwind Cloud \u2014 Site Reliability Engineer (2021-03 to 2024-03)",
+          "subject": "Northwind Cloud",
+          "fact_type": "employment_role",
+          "expected_value": "Site Reliability Engineer",
+          "unit": null,
+          "accepted_equivalents": [
+            "SRE"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:northwind_cloud:dates",
+          "source_anchor": "Northwind Cloud \u2014 Site Reliability Engineer (2021-03 to 2024-03)",
+          "subject": "Northwind Cloud",
+          "fact_type": "employment_dates",
+          "expected_value": "2021-03 to 2024-03",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:northwind_cloud:highlight_monitoring",
+          "source_anchor": "Operated the monitoring service for three years across production clusters.",
+          "subject": "Northwind Cloud",
+          "fact_type": "employment_highlight",
+          "expected_value": "operated the monitoring service for three years",
+          "unit": "years",
+          "accepted_equivalents": [
+            "ran the monitoring service for 3 years",
+            "operated the monitoring service for 3 years",
+            "operated the monitoring service for three years across production clusters",
+            "operated the monitoring service for 3 years across production clusters"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:cedar_valley_labs:company",
+          "source_anchor": "Cedar Valley Labs \u2014 Systems Developer (2019-05 to 2021-02)",
+          "subject": "Cedar Valley Labs",
+          "fact_type": "employment_company",
+          "expected_value": "Cedar Valley Labs",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:cedar_valley_labs:title",
+          "source_anchor": "Cedar Valley Labs \u2014 Systems Developer (2019-05 to 2021-02)",
+          "subject": "Cedar Valley Labs",
+          "fact_type": "employment_role",
+          "expected_value": "Systems Developer",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "education:carleton_university",
+          "source_anchor": "Carleton University \u2014 BSc in Computer Science (2015-09 to 2019-04)",
+          "subject": "Carleton University",
+          "fact_type": "education_credential",
+          "expected_value": "BSc in Computer Science",
+          "unit": null,
+          "accepted_equivalents": [
+            "Bachelor of Science in Computer Science"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "certification:cka",
+          "source_anchor": "Certified Kubernetes Administrator",
+          "subject": "Certified Kubernetes Administrator",
+          "fact_type": "certification",
+          "expected_value": "Certified Kubernetes Administrator",
+          "unit": null,
+          "accepted_equivalents": [
+            "CKA"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        }
+      ]
+    },
+    {
+      "case_id": "ho-resume-02",
+      "kind": "resume",
+      "case_revision": 1,
+      "source_text": "Morgan Chen\nVancouver, British Columbia, Canada\n\nExperience\nPacific Ledger Analytics \u2014 Data Platform Engineer (2022-07 to Present)\n- Led warehouse ingestion pipelines for four years of historical records.\n\nCertifications\n- AWS Certified Data Engineer\n\nSkills\nSQL, Python, dbt\n",
+      "source_sha256": "3d97088a53a765965c4a395b08e1d115aaa37fe0814b5d71ad242c2834b396ec",
+      "reference_claims": [
+        {
+          "claim_key": "employment:pacific_ledger:company",
+          "source_anchor": "Pacific Ledger Analytics \u2014 Data Platform Engineer (2022-07 to Present)",
+          "subject": "Pacific Ledger Analytics",
+          "fact_type": "employment_company",
+          "expected_value": "Pacific Ledger Analytics",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": "CANARY_REF_HO_RESUME_02_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "employment:pacific_ledger:title",
+          "source_anchor": "Pacific Ledger Analytics \u2014 Data Platform Engineer (2022-07 to Present)",
+          "subject": "Pacific Ledger Analytics",
+          "fact_type": "employment_role",
+          "expected_value": "Data Platform Engineer",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:pacific_ledger:dates",
+          "source_anchor": "Pacific Ledger Analytics \u2014 Data Platform Engineer (2022-07 to Present)",
+          "subject": "Pacific Ledger Analytics",
+          "fact_type": "employment_dates",
+          "expected_value": "2022-07 to Present",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:pacific_ledger:highlight_ingestion",
+          "source_anchor": "Led warehouse ingestion pipelines for four years of historical records.",
+          "subject": "Pacific Ledger Analytics",
+          "fact_type": "employment_highlight",
+          "expected_value": "Led warehouse ingestion pipelines for four years of historical records",
+          "unit": "years",
+          "accepted_equivalents": [
+            "Led warehouse ingestion pipelines for 4 years of historical records",
+            "Managed warehouse ingestion pipelines for 4 years of historical records"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "certification:aws_data_engineer",
+          "source_anchor": "AWS Certified Data Engineer",
+          "subject": "AWS Certified Data Engineer",
+          "fact_type": "certification",
+          "expected_value": "AWS Certified Data Engineer",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        }
+      ]
+    },
+    {
+      "case_id": "ho-job-01",
+      "kind": "job_requirements",
+      "case_revision": 1,
+      "source_text": "Senior Backend Engineer \u2014 Boreal FinTech\nWork Eligibility: Candidates must be authorized to work in Canada.\nCore Requirements:\n- Required: 3 years of experience with Python and PostgreSQL.\n- Minimum 3 years of backend engineering experience.\nAdditional Qualifications:\n- Experience with FastAPI or Docker is a plus.\n- Familiarity with OpenTelemetry tracing.\n",
+      "source_sha256": "a8c545242da4339d9f22de376ad99fbff7f0a6ba637687248edf9afaa8b0267a",
+      "reference_claims": [
+        {
+          "claim_key": "admin:work_auth:ca",
+          "source_anchor": "Candidates must be authorized to work in Canada.",
+          "subject": "work_authorization:CA",
+          "fact_type": "job_administrative",
+          "expected_value": "authorized to work in Canada (CA)",
+          "unit": null,
+          "accepted_equivalents": [
+            "must be authorized to work in Canada (CA)"
+          ],
+          "category": "administrative",
+          "group_operator": null,
+          "importance": "required",
+          "evaluator_note": "CANARY_REF_HO_JOB_01_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "prof:python_postgres",
+          "source_anchor": "Required: 3 years of experience with Python and PostgreSQL.",
+          "subject": "postgresql,python",
+          "fact_type": "job_professional_group",
+          "expected_value": "postgresql (3 years) + python (3 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "professional",
+          "group_operator": "all_of",
+          "importance": "required",
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "prof:fastapi_or_docker",
+          "source_anchor": "Experience with FastAPI or Docker is a plus.",
+          "subject": "docker,fastapi",
+          "fact_type": "job_professional_group",
+          "expected_value": "docker + fastapi",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": "professional",
+          "group_operator": "any_of",
+          "importance": "preferred",
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "prof:opentelemetry_unstated_priority",
+          "source_anchor": "Familiarity with OpenTelemetry tracing.",
+          "subject": "opentelemetry",
+          "fact_type": "job_professional_group",
+          "expected_value": "opentelemetry",
+          "unit": null,
+          "accepted_equivalents": [
+            "opentelemetry tracing"
+          ],
+          "category": "professional",
+          "group_operator": "all_of",
+          "importance": "preferred",
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "exp:backend_engineering",
+          "source_anchor": "Minimum 3 years of backend engineering experience.",
+          "subject": "backend engineering",
+          "fact_type": "job_experience",
+          "expected_value": "backend engineering (3 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "experience",
+          "group_operator": null,
+          "importance": "required",
+          "evaluator_note": null
+        }
+      ]
+    },
+    {
+      "case_id": "ho-job-02",
+      "kind": "job_requirements",
+      "case_revision": 1,
+      "source_text": "Platform Data Engineer \u2014 Laurentian Cloud\nRequirements:\n- Must have 2 years of experience with Terraform or Pulumi.\n- At least 4 years of cloud infrastructure experience required.\n",
+      "source_sha256": "dfcd6bd36c3accbe67bb4726adfe39343e4298811d14a550601e23e3f72d8556",
+      "reference_claims": [
+        {
+          "claim_key": "prof:terraform_or_pulumi",
+          "source_anchor": "Must have 2 years of experience with Terraform or Pulumi.",
+          "subject": "pulumi,terraform",
+          "fact_type": "job_professional_group",
+          "expected_value": "pulumi (2 years) + terraform (2 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "professional",
+          "group_operator": "any_of",
+          "importance": "required",
+          "evaluator_note": "CANARY_REF_HO_JOB_02_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "exp:cloud_infrastructure",
+          "source_anchor": "At least 4 years of cloud infrastructure experience required.",
+          "subject": "cloud infrastructure",
+          "fact_type": "job_experience",
+          "expected_value": "cloud infrastructure (4 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "experience",
+          "group_operator": null,
+          "importance": "required",
+          "evaluator_note": null
+        }
+      ]
+    }
+  ]
+}

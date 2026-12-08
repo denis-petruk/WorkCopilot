@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "split": "tuning",
+  "dataset_id": "extraction-baseline-tuning",
+  "dataset_revision": "tuning-v1",
+  "cases": [
+    {
+      "case_id": "tune-resume-01",
+      "kind": "resume",
+      "case_revision": 1,
+      "source_text": "Alex Rivera\nToronto, Ontario, Canada\n\nExperience\nHarborline Systems \u2014 Backend Engineer (2022-01 to 2024-06)\n- Maintained payment settlement jobs for two years using Python.\n\nCertifications\n- Linux Foundation Certified System Administrator\n\nSkills\nPython, SQL\n",
+      "source_sha256": "aa883ed2e66b1f54a96314ded1bc327b844abdaafe915e7097c632dd9c81fa1f",
+      "reference_claims": [
+        {
+          "claim_key": "employment:harborline_systems:company",
+          "source_anchor": "Harborline Systems \u2014 Backend Engineer (2022-01 to 2024-06)",
+          "subject": "Harborline Systems",
+          "fact_type": "employment_company",
+          "expected_value": "Harborline Systems",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": "CANARY_REF_TUNE_RESUME_01_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "employment:harborline_systems:title",
+          "source_anchor": "Harborline Systems \u2014 Backend Engineer (2022-01 to 2024-06)",
+          "subject": "Harborline Systems",
+          "fact_type": "employment_role",
+          "expected_value": "Backend Engineer",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:harborline_systems:dates",
+          "source_anchor": "Harborline Systems \u2014 Backend Engineer (2022-01 to 2024-06)",
+          "subject": "Harborline Systems",
+          "fact_type": "employment_dates",
+          "expected_value": "2022-01 to 2024-06",
+          "unit": null,
+          "accepted_equivalents": [],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "employment:harborline_systems:highlight_settlement",
+          "source_anchor": "Maintained payment settlement jobs for two years using Python.",
+          "subject": "Harborline Systems",
+          "fact_type": "employment_highlight",
+          "expected_value": "Maintained payment settlement jobs for two years using Python",
+          "unit": "years",
+          "accepted_equivalents": [
+            "Maintained payment settlement jobs for 2 years using Python",
+            "Operated payment settlement jobs for 2 years in Python"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "certification:lfcs",
+          "source_anchor": "Linux Foundation Certified System Administrator",
+          "subject": "Linux Foundation Certified System Administrator",
+          "fact_type": "certification",
+          "expected_value": "Linux Foundation Certified System Administrator",
+          "unit": null,
+          "accepted_equivalents": [
+            "LFCS"
+          ],
+          "category": null,
+          "group_operator": null,
+          "importance": null,
+          "evaluator_note": null
+        }
+      ]
+    },
+    {
+      "case_id": "tune-job-01",
+      "kind": "job_requirements",
+      "case_revision": 1,
+      "source_text": "Backend Engineer \u2014 Maple Ridge Tech\nEligibility: Must be legally authorized to work in Canada.\nRequired Qualifications: Python and PostgreSQL experience (minimum 3 years).\nPreferred: At least 2 years of distributed systems experience.\n",
+      "source_sha256": "99abb15e8a36b2c1ee03aa9554e0703a387aa8278d7d4a169724b475ce4918b7",
+      "reference_claims": [
+        {
+          "claim_key": "admin:work_auth:ca",
+          "source_anchor": "Must be legally authorized to work in Canada.",
+          "subject": "work_authorization:CA",
+          "fact_type": "job_administrative",
+          "expected_value": "legally authorized to work in Canada (CA)",
+          "unit": null,
+          "accepted_equivalents": [
+            "authorized to work in Canada (CA)"
+          ],
+          "category": "administrative",
+          "group_operator": null,
+          "importance": "required",
+          "evaluator_note": "CANARY_REF_TUNE_JOB_01_DO_NOT_LEAK"
+        },
+        {
+          "claim_key": "prof:python_postgres",
+          "source_anchor": "Python and PostgreSQL experience (minimum 3 years).",
+          "subject": "postgresql,python",
+          "fact_type": "job_professional_group",
+          "expected_value": "postgresql (3 years) + python (3 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "professional",
+          "group_operator": "all_of",
+          "importance": "required",
+          "evaluator_note": null
+        },
+        {
+          "claim_key": "exp:distributed_systems",
+          "source_anchor": "At least 2 years of distributed systems experience.",
+          "subject": "distributed systems",
+          "fact_type": "job_experience",
+          "expected_value": "distributed systems (2 years)",
+          "unit": "years",
+          "accepted_equivalents": [],
+          "category": "experience",
+          "group_operator": null,
+          "importance": "preferred",
+          "evaluator_note": null
+        }
+      ]
+    }
+  ]
+}

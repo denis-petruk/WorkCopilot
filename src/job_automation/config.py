@@ -71,6 +71,10 @@ class AppSettings(BaseSettings):
         le=2,
         validation_alias=AliasChoices("JOB_AGENT_OLLAMA_TEMPERATURE", "OLLAMA_TEMPERATURE"),
     )
+    ollama_reasoning: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_REASONING", "OLLAMA_REASONING"),
+    )
     writer_temperature: float = Field(
         default=0.3,
         ge=0,

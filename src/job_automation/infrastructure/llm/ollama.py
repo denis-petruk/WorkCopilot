@@ -39,7 +39,15 @@ _ROLE_MAP: dict[str, str] = {"system": "system", "user": "human", "assistant": "
 
 RunnableFactory = Callable[[str, type[BaseModel], LLMRequest], Any]
 _MAX_RUNNABLE_CACHE_SIZE = 32
-_RunnableCacheKey = tuple[str, int, int, float, str, float, str, int | None]
+_RunnableCacheKey = tuple[str, int, int, float, str, float, str, int | None, bool]
+
+
+def _strip_local_authorization(request: httpx.Request) -> None:
+    request.headers.pop("authorization", None)
+
+
+async def _strip_local_authorization_async(request: httpx.Request) -> None:
+    _strip_local_authorization(request)
 
 
 class OllamaLLMAdapter(LLMPort):
@@ -55,10 +63,12 @@ class OllamaLLMAdapter(LLMPort):
         role: ModelRole,
         *,
         runnable_factory: RunnableFactory | None = None,
+        local_only_transport: bool = False,
     ) -> None:
         self._settings = settings
         self._role = role
         self._runnable_factory = runnable_factory
+        self._local_only_transport = local_only_transport
         self._runnable_cache: OrderedDict[_RunnableCacheKey, Any] = OrderedDict()
 
     def model_name(self) -> str:
@@ -120,6 +130,7 @@ class OllamaLLMAdapter(LLMPort):
         num_predict = min(request.max_tokens, self._settings.ollama_num_predict)
         temperature = self.temperature()
         keep_alive = self._settings.ollama_keep_alive
+        reasoning = self._settings.ollama_reasoning
         cache_key: _RunnableCacheKey = (
             name,
             num_ctx,
@@ -129,6 +140,7 @@ class OllamaLLMAdapter(LLMPort):
             request.timeout_s,
             schema.__name__,
             request.seed,
+            reasoning,
         )
         cached = self._runnable_cache.get(cache_key)
         if cached is not None:
@@ -141,9 +153,18 @@ class OllamaLLMAdapter(LLMPort):
             "num_ctx": num_ctx,
             "num_predict": num_predict,
             "keep_alive": keep_alive,
-            "reasoning": False,
+            "reasoning": reasoning,
             "client_kwargs": {"timeout": request.timeout_s},
         }
+        if self._local_only_transport:
+            llm_kwargs["client_kwargs"] = {
+                "timeout": request.timeout_s,
+                "follow_redirects": False,
+                "trust_env": False,
+                "headers": {"Authorization": "benchmark-local"},
+            }
+            llm_kwargs["sync_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization]}}
+            llm_kwargs["async_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization_async]}}
         if request.seed is not None:
             llm_kwargs["seed"] = request.seed
         runnable = ChatOllama(**llm_kwargs).with_structured_output(

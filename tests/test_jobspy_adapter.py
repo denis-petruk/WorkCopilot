@@ -22,7 +22,7 @@ from job_automation.infrastructure.jobspy_adapter import (
     sanitize_description,
 )
 from job_automation.jobs.contracts import SearchQuery
-from job_automation.jobs.models import JobCompensation, JobLocation
+from job_automation.jobs.models import JobCompensation, JobLocation, JobSourceKey
 
 
 class _Runner:
@@ -642,3 +642,58 @@ def test_cancel_before_run_call_skips_spawning_worker() -> None:
     result = runner.run_call(_lookup_request(), generation=generation)
     assert spawned == 0
     assert result.errors == {"indeed": "worker_terminated"}
+
+
+def test_jobspy_prefixed_ids_normalize_to_canonical_board_ids() -> None:
+    indeed_row = _row(
+        id="in-a1b2c3d4e5",
+        job_url="https://ca.indeed.com/viewjob?jk=a1b2c3d4e5",
+    )
+    linkedin_row = _row(
+        site="linkedin",
+        id="li-4123456789",
+        job_url="https://www.linkedin.com/jobs/view/4123456789",
+    )
+    unprefixed_row = _row(
+        id="abc123",
+        job_url="https://www.indeed.com/viewjob?jk=abc123",
+    )
+    positive = asyncio.run(
+        JobSpyAdapter(
+            runner=_Runner(LookupRows(rows=(indeed_row, linkedin_row, unprefixed_row)))
+        ).search(_query())
+    )
+    assert len(positive.postings) == 3
+    assert positive.postings[0].alias.source == JobSourceKey(
+        provider="indeed", provider_job_id="a1b2c3d4e5"
+    )
+    assert positive.postings[0].alias.url == "https://ca.indeed.com/viewjob?jk=a1b2c3d4e5"
+    assert positive.postings[1].alias.source == JobSourceKey(
+        provider="linkedin", provider_job_id="4123456789"
+    )
+    assert positive.postings[1].alias.url == "https://www.linkedin.com/jobs/view/4123456789"
+    assert positive.postings[2].alias.source == JobSourceKey(
+        provider="indeed", provider_job_id="abc123"
+    )
+    assert positive.postings[2].alias.url == "https://www.indeed.com/viewjob?jk=abc123"
+
+    negative_rows = (
+        _row(id="in-", job_url="https://ca.indeed.com/viewjob?jk=in-"),
+        _row(id="in-", job_url="https://ca.indeed.com/viewjob?jk="),
+        _row(id="in-   ", job_url="https://ca.indeed.com/viewjob?jk=in-"),
+        _row(id="in-   ", job_url="https://ca.indeed.com/viewjob?jk="),
+        _row(site="linkedin", id="li-", job_url="https://www.linkedin.com/jobs/view/li-"),
+        _row(site="linkedin", id="li-", job_url="https://www.linkedin.com/jobs/view/"),
+        _row(id="in-a1b2c3d4e5", job_url="https://ca.indeed.com/viewjob?jk=other999999"),
+        _row(site="indeed", id="li-a1b2c3d4e5", job_url="https://ca.indeed.com/viewjob?jk=a1b2c3d4e5"),
+        _row(
+            site="linkedin",
+            id="in-4123456789",
+            job_url="https://www.linkedin.com/jobs/view/4123456789",
+        ),
+    )
+    for row in negative_rows:
+        result = asyncio.run(
+            JobSpyAdapter(runner=_Runner(LookupRows(rows=(row,)))).search(_query())
+        )
+        assert result.postings == (), row
