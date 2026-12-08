@@ -21,6 +21,7 @@ class HttpEmployerText:
             response = await self.client.get(url)
         except httpx.HTTPError:
             return None
-        if response.status_code != 200:
+        host = response.url.host
+        if response.status_code != 200 or host == "linkedin.com" or host.endswith(".linkedin.com"):
             return None
         return sanitize_description(response.text, max_bytes=self.max_bytes)[0]

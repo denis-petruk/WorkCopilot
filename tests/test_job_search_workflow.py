@@ -1548,3 +1548,20 @@ def test_employer_text_fetch_sanitizes_and_degrades_to_none() -> None:
     assert asyncio.run(fetch("/missing")) is None
     assert asyncio.run(fetch("/boom")) is None
     assert asyncio.run(port.fetch_text("ftp://careers.example.com/ok")) is None
+
+
+def test_employer_text_ignores_redirect_to_linkedin() -> None:
+    import asyncio
+
+    import httpx
+
+    from job_automation.infrastructure.employer_text import HttpEmployerText
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "jobs.example.com":
+            return httpx.Response(302, headers={"location": "https://www.linkedin.com/jobs/view/1"})
+        return httpx.Response(200, text="Requirements: Python")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+    port = HttpEmployerText(max_bytes=10_000, client=client)
+    assert asyncio.run(port.fetch_text("https://jobs.example.com/apply/1")) is None
