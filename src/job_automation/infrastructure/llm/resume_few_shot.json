@@ -6,6 +6,7 @@
         "first_name": "Mina",
         "middle_name": null,
         "last_name": "Example",
+        "location_country": null,
         "professional_summary": null,
         "experience": [
           {
@@ -39,11 +40,12 @@
       }
     },
     {
-      "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs, 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench, 2024-04 to 2024-06\nTech stack: SQL, Python\n- Benchmarked parameterized SQL joins.\nEducation\nHarbor College, Computing Systems, 2023-09 to Expected 2027-09\nCoursework: SQL database systems\nCredentials\nData Workshop, Example Institute\n- Practiced Python data processing.\nSkills\nPython, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
+      "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs, 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench — Local SQLite benchmarking harness\nTech stack: SQL, Python\n- Benchmarked parameterized SQL joins.\nEducation\nHarbor College, Computing Systems, 2023-09 to Expected 2027-09\nCoursework: SQL database systems\nCredentials\nData Workshop, Example Institute\n- Practiced Python data processing.\nSkills\nPython, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
       "output": {
         "first_name": "Maya",
         "middle_name": null,
         "last_name": "Lin",
+        "location_country": null,
         "professional_summary": "Software developer building local tooling.",
         "experience": [
           {
@@ -64,9 +66,7 @@
         "projects": [
           {
             "name": "Query Bench",
-            "description": null,
-            "start_date": "2024-04",
-            "end_date": "2024-06",
+            "description": "Local SQLite benchmarking harness",
             "skills": [
               "SQL",
               "Python"
@@ -74,7 +74,6 @@
             "highlights": [
               "Benchmarked parameterized SQL joins."
             ],
-            "position": null,
             "links": []
           }
         ],

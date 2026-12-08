@@ -128,17 +128,31 @@ def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
     assert result.unknown_years is True
 
 
-def test_undated_skill_evidence_is_unknown_not_zero() -> None:
+def test_project_only_and_project_plus_education_evidence_return_zero_bounds() -> None:
     candidate = _candidate().model_copy(
         update={
             "projects": [Project(project_id="proj-verifier", name="Intake Verifier")],
-            "skills": [CandidateSkill(candidate_skill_id="csk-pg", name="PostgreSQL", project_ids=["proj-verifier"])],
+            "skills": [
+                CandidateSkill(candidate_skill_id="csk-pg", name="PostgreSQL", project_ids=["proj-verifier"]),
+                CandidateSkill(
+                    candidate_skill_id="csk-mix",
+                    name="SQLite",
+                    project_ids=["proj-verifier"],
+                    education_ids=["edu-harbor"],
+                ),
+            ],
         },
     )
-    result = resolve_skill_qualification(candidate, _catalog(), "PostgreSQL", reference_date=REFERENCE)
-    assert result.status == "confirmed_direct"
-    assert result.unknown_years is True
-    assert result.experience.has_unknown is True
+    proj_only = resolve_skill_qualification(candidate, _catalog(), "PostgreSQL", reference_date=REFERENCE)
+    assert proj_only.status == "confirmed_direct"
+    assert (proj_only.experience.min_months, proj_only.experience.max_months) == (0, 0)
+    assert proj_only.unknown_years is False
+    assert proj_only.experience.has_unknown is False
+
+    mixed = resolve_skill_qualification(candidate, _catalog(), "SQLite", reference_date=REFERENCE)
+    assert mixed.status == "confirmed_direct"
+    assert (mixed.experience.min_months, mixed.experience.max_months) == (0, 0)
+    assert mixed.unknown_years is False
 
 
 def test_ongoing_position_uses_reference_date() -> None:
@@ -193,10 +207,6 @@ def test_overlapping_position_and_project_intervals_are_unioned() -> None:
             Project(
                 project_id="proj-overlap",
                 name="Query Bench",
-                start_date="2023-03",
-                end_date="2023-08",
-                is_current=False,
-                position_id="pos-b",
             )
         ],
         skills=[
@@ -263,9 +273,6 @@ def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union(
             Project(
                 project_id="proj-1",
                 name="Cluster Sync",
-                start_date="2023-05",
-                end_date="2023-10",
-                is_current=False,
             )
         ],
         skills=[
@@ -277,5 +284,5 @@ def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union(
     assert result.status == "confirmed_direct"
     assert result.canonical_skill_name == "Docker"
     assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
-    assert (result.experience.min_months, result.experience.max_months, result.experience.exact_months) == (9, 9, 9)
+    assert (result.experience.min_months, result.experience.max_months, result.experience.exact_months) == (6, 6, 6)
     assert result.unknown_years is False

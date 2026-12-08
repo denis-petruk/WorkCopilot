@@ -14,7 +14,7 @@ import pytest
 
 from job_automation.candidate.intake_contracts import IntakeReviewState, PendingArtifact, ReviewPatchCommand
 from job_automation.candidate.merge import apply_human_review_patch, build_review_readiness_snapshot
-from job_automation.candidate.migration import upgrade_v1_to_v2
+from job_automation.candidate.migration import upgrade_persisted_candidate
 from job_automation.candidate.models import (
     Candidate,
     Employment,
@@ -401,7 +401,7 @@ def test_loads_and_upgrades_a_v1_record_with_legacy_gaps(tmp_path: Path) -> None
     assert state is not None and state[1] is not None
     candidate, review = state
     assert review is not None
-    assert candidate.schema_version == 2
+    assert candidate.schema_version == 3
     position = candidate.employment[0].positions[0]
     assert (position.start_date, position.end_date, position.is_current) == ("2024-02", "2024-05", False)
     assert position.highlights == [
@@ -420,8 +420,7 @@ def test_loads_and_upgrades_a_v1_record_with_legacy_gaps(tmp_path: Path) -> None
     assert candidate.application_profile.available_from == "2026-07"
     assert [link.type for link in candidate.links] == ["GitHub (Portfolio)"]
     project = candidate.projects[0]
-    assert (project.start_date, project.end_date, project.is_current) == (None, None, None)
-    assert project.position_id == "pos-1" and project.highlights == []
+    assert project.name == "Verifier" and project.highlights == []
     skill = candidate.skills[0]
     assert (skill.name, skill.source_category) == ("Python", "Languages")
     assert (skill.position_ids, skill.project_ids) == (["pos-1"], ["proj-1"])
@@ -444,7 +443,16 @@ def test_loads_and_upgrades_a_v1_record_with_legacy_gaps(tmp_path: Path) -> None
     assert candidate.cleared_fields == frozenset({"professional_summary"})
     assert candidate.deleted_entity_keys == frozenset({"skill:legacy-tool"})
     gaps = {(gap.field_key, gap.reason, gap.detail) for gap in review.gaps}
-    assert gaps == {
+    assert (
+        "projects",
+        "legacy_field_retired:project_dates_and_position_link",
+        json.dumps({"proj-1": {"position_id": "pos-1"}}, sort_keys=True),
+    ) in gaps
+    retired_gap = next(
+        gap for gap in review.gaps if gap.reason == "legacy_field_retired:project_dates_and_position_link"
+    )
+    assert retired_gap.blocking is False
+    assert gaps - {(retired_gap.field_key, retired_gap.reason, retired_gap.detail)} == {
         ("position:pos-1.title", "legacy_field_retired:normalized_title", "Software Developer"),
         ("position:pos-1.title", "legacy_field_retired:specializations", "Backend"),
         (
@@ -497,7 +505,7 @@ def test_rejects_future_candidate_schema_and_invalid_review_payload(
     with pytest.raises(PersistenceError, match="invalid_persisted_payload"):
         repo.get_active_candidate()
     with db.transaction() as connection:
-        connection.execute("UPDATE candidates SET schema_version = ?", (3,))
+        connection.execute("UPDATE candidates SET schema_version = ?", (4,))
     with pytest.raises(SchemaVersionMismatchError):
         repo.get_active_candidate()
 
@@ -643,8 +651,8 @@ def test_deleting_project_unlinks_pending_ambiguities_from_sqlite(
     draft = draft.model_copy(
         update={
             "projects": [
-                Project(project_id="proj-old", name="Sample", start_date="2023"),
-                Project(project_id="proj-new", name="Sample", start_date="2024"),
+                Project(project_id="proj-old", name="Sample"),
+                Project(project_id="proj-new", name="Sample"),
             ],
             "skills": [
                 CandidateSkill(
@@ -672,7 +680,7 @@ def test_deleting_project_unlinks_pending_ambiguities_from_sqlite(
         ambiguity_id="amb-proj",
         entity_kind="project",
         candidate_entity_ids=["proj-old"],
-        incoming_entity=Project(project_id="proj-new", name="Sample", start_date="2024"),
+        incoming_entity=Project(project_id="proj-new", name="Sample"),
     )
     skill_ambiguity = MergeAmbiguity(
         ambiguity_id="amb-skill",
@@ -757,7 +765,8 @@ def test_upfront_candidate_location_round_trips_on_disk(
 
 
 def test_v1_outcome_float_renders_like_the_design_example() -> None:
-    candidate, review = upgrade_v1_to_v2(
+    candidate, review = upgrade_persisted_candidate(
+        1,
         {
             "candidate_id": "cand-float",
             "personal_info": {"first_name": "Maya", "last_name": "Lin", "location": {"country": "Canada"}},
@@ -793,6 +802,181 @@ def test_v1_outcome_float_renders_like_the_design_example() -> None:
         None,
     )
     assert review is None
+    assert candidate.schema_version == 3
     assert candidate.employment[0].positions[0].highlights == [
         "Cut review time in half. [outcome: decrease 50% in weekly review time using Python]"
     ]
+
+
+def test_v2_record_upgrades_to_v3_and_preserves_ready_confirmability(tmp_path: Path) -> None:
+    database = SQLiteDatabase(tmp_path / "application.db")
+    database.apply_migrations()
+    v2_payload = {
+        "candidate_id": "cand-v2",
+        "personal_info": {
+            "first_name": "Maya",
+            "last_name": "Lin",
+            "location": {"country": "Canada"},
+        },
+        "employment": [
+            {
+                "employment_id": "emp-1",
+                "company": "Harbor Tools",
+                "positions": [
+                    {
+                        "position_id": "pos-1",
+                        "title": "Dev",
+                        "location": "Remote (Canada)",
+                        "start_date": "2024-01",
+                        "end_date": "2024-06",
+                        "is_current": False,
+                    },
+                    {
+                        "position_id": "pos-2",
+                        "title": "Lead",
+                        "location": "EMEA",
+                        "start_date": "2024-07",
+                        "is_current": True,
+                    },
+                ],
+            }
+        ],
+        "projects": [
+            {
+                "project_id": "proj-1",
+                "name": "Verifier",
+                "start_date": "2024-02",
+                "end_date": "2024-05",
+                "is_current": False,
+                "position_id": "pos-1",
+            }
+        ],
+        "confirmed_fields": [
+            "personal_info.first_name",
+            "project:proj-1.start_date",
+            "position:pos-1.location",
+        ],
+        "cleared_fields": ["project:proj-1.end_date"],
+        "deleted_entity_keys": ["project:old proj::2023"],
+    }
+    stamp = _NOW.isoformat()
+    with database.transaction() as connection:
+        connection.execute(
+            "INSERT INTO candidates (schema_version, intake_status, master_artifact_id, payload_json, "
+            "updated_at, confirmed_at, revision, candidate_id, created_at) "
+            "VALUES (2, 'ready', NULL, ?, ?, ?, 2, ?, ?)",
+            (json.dumps(v2_payload), stamp, stamp, "cand-v2", stamp),
+        )
+        connection.execute(
+            "INSERT INTO intake_reviews (candidate_id, base_revision, artifact_id, upfront_facts_reviewed, "
+            "gaps_json, ambiguities_json, conflicts_json, updated_at) VALUES (?, 2, NULL, 1, ?, '[]', '[]', ?)",
+            (
+                "cand-v2",
+                json.dumps(
+                    [
+                        {
+                            "gap_id": "gap-proj-date",
+                            "field_key": "project:proj-1.start_date",
+                            "reason": "date_precision_unknown",
+                            "blocking": False,
+                        }
+                    ]
+                ),
+                stamp,
+            ),
+        )
+    state = SQLiteCandidateRepository(database).get_active_candidate()
+    assert state is not None and state[1] is not None
+    candidate, review = state
+    assert review is not None
+    assert candidate.schema_version == 3
+    assert candidate.employment[0].positions[0].location == "remote"
+    assert candidate.employment[0].positions[1].location is None
+    assert "project:proj-1.start_date" not in candidate.confirmed_fields
+    assert "position:pos-1.location" in candidate.confirmed_fields
+    assert "project:proj-1.end_date" not in candidate.cleared_fields
+    assert candidate.deleted_entity_keys == frozenset({"project:old proj"})
+    assert not any(
+        gap.field_key.startswith("project:") and gap.reason == "date_precision_unknown"
+        for gap in review.gaps
+    )
+    assert any(
+        gap.field_key == "projects"
+        and gap.reason == "legacy_field_retired:project_dates_and_position_link"
+        and not gap.blocking
+        for gap in review.gaps
+    )
+    assert any(
+        gap.field_key == "position:pos-2.location" and gap.reason == "location_unparsed" and not gap.blocking
+        for gap in review.gaps
+    )
+    confirmed = candidate.confirm_ready(_NOW, review_state=build_review_readiness_snapshot(candidate, review))
+    assert confirmed.intake_status == "ready"
+
+
+def test_v2_pending_position_ambiguity_unparsed_location_remains_readable() -> None:
+    from job_automation.candidate.merge import validate_review_state
+
+    payload = _draft().model_dump(mode="json")
+    payload["schema_version"] = 2
+    incoming = Position(position_id="pos-incoming", title="Builder", start_date="2024").model_dump(mode="json")
+    incoming["location"] = "EMEA"
+    review_payload = {
+        "base_revision": 0,
+        "ambiguities": [{
+            "ambiguity_id": "amb-incoming",
+            "entity_kind": "position",
+            "parent_entity_id": "emp-fixture",
+            "candidate_entity_ids": ["pos-old"],
+            "incoming_entity": incoming,
+        }],
+    }
+    candidate, review = upgrade_persisted_candidate(2, payload, review_payload)
+    assert review is not None
+    validate_review_state(candidate, review)
+    assert any(g.field_key == "employment" and g.reason == "location_unparsed" and not g.blocking
+               for g in review.gaps)
+
+
+def test_v2_multiple_ambiguity_locations_preserve_each_gap() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["schema_version"] = 2
+    ambiguities = []
+    for index, location in enumerate(("EMEA", "APAC")):
+        incoming = Position(position_id=f"pos-{index}", title="Builder", start_date="2024").model_dump(mode="json")
+        incoming["location"] = location
+        ambiguities.append({"ambiguity_id": f"amb-{index}", "entity_kind": "position",
+                            "parent_entity_id": "emp-fixture", "candidate_entity_ids": ["pos-old"],
+                            "incoming_entity": incoming})
+    _, review = upgrade_persisted_candidate(2, payload, {"base_revision": 0, "ambiguities": ambiguities})
+    assert review is not None
+    gaps = [gap for gap in review.gaps if gap.field_key == "employment" and gap.reason == "location_unparsed"]
+    assert {gap.detail for gap in gaps} == {"EMEA", "APAC"}
+    assert len({gap.gap_id for gap in gaps}) == 2
+
+
+def test_v2_position_location_conflict_preserves_each_unparsed_value() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["schema_version"] = 2
+    payload["employment"] = [{"employment_id": "emp-1", "company": "Example", "positions": [
+        {"position_id": "pos-1", "title": "Builder", "start_date": "2024", "location": "LATAM"}
+    ]}]
+    review_payload = {"base_revision": 0, "conflicts": [{
+        "conflict_id": "conflict-1", "target_entity_id": "pos-1",
+        "field_key": "position:pos-1.location", "value_type": "string",
+        "existing_value": "EMEA", "incoming_value": "APAC",
+    }]}
+    _, review = upgrade_persisted_candidate(2, payload, review_payload)
+    assert review is not None
+    gaps = [gap for gap in review.gaps if gap.field_key == "position:pos-1.location"
+            and gap.reason == "location_unparsed"]
+    assert {gap.detail for gap in gaps} == {"LATAM", "EMEA", "APAC"}
+    assert len({gap.gap_id for gap in gaps}) == 3
+
+
+def test_v2_project_tombstone_preserves_delimiters_in_name() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["schema_version"] = 2
+    payload["deleted_entity_keys"] = ["project:tools::parser::2022", "project:tools::2023"]
+    candidate, _ = upgrade_persisted_candidate(2, payload, None)
+    assert candidate.deleted_entity_keys == frozenset({"project:tools::parser", "project:tools"})

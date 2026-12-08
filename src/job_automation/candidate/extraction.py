@@ -1,4 +1,4 @@
-"""Normalize extracted résumé evidence and map it into a v2 Candidate."""
+"""Normalize extracted résumé evidence and map it into a v3 Candidate."""
 
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ from job_automation.candidate.models import (
     Education,
     IntakeGap,
     Link,
+    Location,
     Position,
+    PositionLocation,
     Project,
     is_http_url,
     is_prose_employment_type,
@@ -34,6 +36,7 @@ from job_automation.candidate.privacy import (
     LocalPIIExtraction,
     _trim_url_punctuation,
     _url_spans,
+    recognize_country_name,
     sanitize_redacted_values,
 )
 from job_automation.shared.errors import CandidateInvariantError
@@ -247,6 +250,43 @@ def _filter_links(
     container["links"] = kept
 
 
+def split_project_name(name: str, description: str | None) -> tuple[str, str | None]:
+    """Conservatively split 'Name — Subtitle' into (name, description) when description is empty."""
+    if description is not None and description.strip():
+        return name, description
+    for sep in (" — ", " – ", ": "):
+        if sep in name:
+            left, right = name.split(sep, 1)
+            left, right = left.strip(), right.strip()
+            if left and right and len(left) <= 80 and "," not in left:
+                return left, right
+    return name, description
+
+
+def coursework_skill_names(coursework: Sequence[str]) -> tuple[str, ...]:
+    """Extract short, skill-like tokens from coursework while ignoring long course titles."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for item in coursework:
+        cleaned = item.strip()
+        if (
+            not cleaned
+            or len(cleaned) > 32
+            or any(ch in "!?;" for ch in cleaned)
+            or cleaned.endswith(".")
+            or ". " in cleaned
+        ):
+            continue
+        tokens = cleaned.split()
+        if not 1 <= len(tokens) <= 3 or not all(any(ch.isalpha() for ch in tok) for tok in tokens):
+            continue
+        key = match_text(cleaned)
+        if key and key not in seen:
+            seen.add(key)
+            found.append(cleaned)
+    return tuple(found)
+
+
 def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: str) -> NormalizedExtraction:
     """Apply deterministic corrections the model cannot be trusted to make."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
@@ -255,7 +295,10 @@ def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: 
         _recover_employment_type(entry, index, notices)
         _normalize_entry_dates(entry, "position", index, notices)
     for index, entry in enumerate(_rows(data.get("projects"))):
-        _normalize_entry_dates(entry, "project", index, notices)
+        raw_name = entry.get("name")
+        raw_desc = entry.get("description")
+        if isinstance(raw_name, str) and (raw_desc is None or isinstance(raw_desc, str)):
+            entry["name"], entry["description"] = split_project_name(raw_name, raw_desc)
         _filter_links(entry, "project", index, notices, source_text)
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
@@ -302,13 +345,48 @@ def _map_links(links: Sequence[object] | None, make_id: Callable[[str], str]) ->
     return mapped
 
 
+_REMOTE_EXACT = frozenset({"remote", "fully remote", "100% remote", "remote work", "work from home", "wfh"})
+_REMOTE_PREFIXES = ("remote ", "remote(", "remote/", "remote-", "remote,")
+_REMOTE_SUFFIXES = (" remote", "(remote)", "/remote", "-remote")
+
+
+def normalize_position_location(raw: str | None) -> tuple[PositionLocation | None, bool]:
+    """Parse stated position location into 'remote', structured Location, or unparsed."""
+    if raw is None or not raw.strip():
+        return None, False
+    cleaned = " ".join(raw.strip().split())
+    lowered = cleaned.casefold()
+    if (
+        lowered in _REMOTE_EXACT
+        or lowered.startswith(_REMOTE_PREFIXES)
+        or lowered.endswith(_REMOTE_SUFFIXES)
+    ):
+        return "remote", False
+    if (country := recognize_country_name(cleaned)) is not None:
+        return Location(country=country), False
+    parts = [part.strip() for part in cleaned.split(",")]
+    if 2 <= len(parts) <= 3 and all(parts):
+        city = parts[0]
+        if any(ch.isalpha() for ch in city) and not any(ch.isdigit() or ch == "/" for ch in city):
+            if len(parts) == 2:
+                if (part_country := recognize_country_name(parts[1])) is not None:
+                    return Location(city=city, country=part_country), False
+                if re.fullmatch(r"[A-Za-z]{2}", parts[1]):
+                    return Location(city=city, region=parts[1].upper()), False
+            else:
+                part_country = recognize_country_name(parts[2])
+                if part_country is not None and re.fullmatch(r"[A-Za-z]{2}", parts[1]):
+                    return Location(city=city, region=parts[1].upper(), country=part_country), False
+    return None, True
+
+
 def map_extracted_resume_indexed(
     payload: ExtractedResume,
     local_pii: LocalPIIExtraction | None = None,
     *,
     candidate_id: str | None = None,
     id_factory: Callable[[str], str] | None = None,
-) -> tuple[Candidate, tuple[str, ...]]:
+) -> tuple[Candidate, tuple[str, ...], tuple[IntakeGap, ...]]:
     raw: dict[str, object] = payload.model_dump(exclude_unset=True)
     scrubbed = sanitize_redacted_values(raw)
     if scrubbed != raw:
@@ -318,11 +396,13 @@ def map_extracted_resume_indexed(
             raise CandidateInvariantError("candidate:invalid_extracted_field") from None
     make_id = id_factory or (lambda prefix: f"{prefix}-{uuid4().hex}")
     data: dict[str, object] = {"candidate_id": candidate_id or make_id("cand")}
+    local_gaps: list[IntakeGap] = []
     personal: dict[str, object] = {}
     for name in ("first_name", "middle_name", "last_name"):
         if name in payload.model_fields_set:
             value: str | None = getattr(payload, name)
             personal[name] = (value.strip() or None) if value else None
+    location: dict[str, str] = {}
     if local_pii is not None:
         for name in ("email", "phone_number"):
             if contact := getattr(local_pii, name):
@@ -332,8 +412,27 @@ def map_extracted_resume_indexed(
             for name in ("street", "unit", "city", "region", "postal_code", "country")
             if (value := getattr(local_pii, name)) is not None
         }
-        if location:
-            personal["location"] = location
+    local_country = location.get("country")
+    model_country = recognize_country_name(payload.location_country) if payload.location_country else None
+    if (
+        local_country is not None
+        and model_country is not None
+        and local_country.casefold() != model_country.casefold()
+    ):
+        local_gaps.append(
+            IntakeGap(
+                gap_id=stable_id("gap", "personal_info.location.country", "location_country_conflict"),
+                field_key="personal_info.location.country",
+                reason="location_country_conflict",
+                blocking=False,
+                detail=f"local={local_country}; model={model_country}",
+            )
+        )
+    effective_country = local_country or model_country
+    if effective_country is not None:
+        location["country"] = effective_country
+    if location:
+        personal["location"] = location
     if personal:
         data["personal_info"] = personal
     if "professional_summary" in payload.model_fields_set:
@@ -362,7 +461,6 @@ def map_extracted_resume_indexed(
 
     employments: dict[str, dict[str, object]] = {}
     experience_position_ids: list[str] = []
-    positions_by_hint: list[tuple[str, Position]] = []
     for role in payload.experience or []:
         position_id = make_id("pos")
         experience_position_ids.append(position_id)
@@ -372,11 +470,23 @@ def map_extracted_resume_indexed(
             highlights.append(employment_type.strip())
             employment_type = None
         current = _is_current(role.end_date)
+        normalized_loc, unparsed_loc = normalize_position_location(role.location)
+        if unparsed_loc and role.location:
+            field_key = f"position:{position_id}.location"
+            local_gaps.append(
+                IntakeGap(
+                    gap_id=stable_id("gap", field_key, "location_unparsed"),
+                    field_key=field_key,
+                    reason="location_unparsed",
+                    blocking=False,
+                    detail=role.location.strip()[:200],
+                )
+            )
         position = Position(
             position_id=position_id,
             title=role.title,
             employment_type=employment_type,
-            location=role.location or "",
+            location=normalized_loc,
             start_date=_iso_date(role.start_date),
             end_date=None if current else _iso_date(role.end_date),
             is_current=current,
@@ -389,7 +499,6 @@ def map_extracted_resume_indexed(
         )
         positions = cast(list[Position], employer["positions"])
         positions.append(position)
-        positions_by_hint.append((key, position))
         add_skills(role.skills, "position_ids", position_id)
     if payload.experience is not None:
         data["employment"] = list(employments.values())
@@ -397,31 +506,16 @@ def map_extracted_resume_indexed(
     projects: list[Project] = []
     for entry in payload.projects or []:
         project_id = make_id("proj")
-        current = _is_current(entry.end_date)
         project = Project(
             project_id=project_id,
             name=entry.name,
             description=entry.description,
-            start_date=_iso_date(entry.start_date),
-            end_date=None if current else _iso_date(entry.end_date),
-            is_current=current,
             highlights=list(entry.highlights or []),
             links=_map_links(
                 [link.model_dump(exclude_unset=True) for link in entry.links or []],
                 make_id,
             ),
         )
-        if hint := entry.position:
-            hint_start = _iso_date(hint.start_date)
-            matched = [
-                position.position_id
-                for company, position in positions_by_hint
-                if company == match_text(hint.company)
-                and match_text(position.title) == match_text(hint.title)
-                and (hint.start_date is None or position.start_date == hint_start)
-            ]
-            if len(matched) == 1:
-                project = project.model_copy(update={"position_id": matched[0]})
         projects.append(project)
         add_skills(entry.skills, "project_ids", project_id)
     if payload.projects is not None:
@@ -446,6 +540,8 @@ def map_extracted_resume_indexed(
             )
         )
         add_skills(row.skills, "education_ids", education_id)
+        if row.coursework:
+            add_skills(list(coursework_skill_names(row.coursework)), "education_ids", education_id)
     if payload.education is not None:
         data["education"] = education
 
@@ -475,7 +571,7 @@ def map_extracted_resume_indexed(
     if payload.skills is not None or skills:
         data["skills"] = list(skills.values())
     try:
-        return Candidate.model_validate(data), tuple(experience_position_ids)
+        return Candidate.model_validate(data), tuple(experience_position_ids), tuple(local_gaps)
     except (ValidationError, CandidateInvariantError):
         raise CandidateInvariantError("candidate:invalid_extracted_field") from None
 

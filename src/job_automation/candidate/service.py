@@ -148,7 +148,7 @@ class CandidateIntakeService:
                 local = extract_and_scrub_local_pii(document.text)
                 extracted = await self._extractor.extract(local.llm_safe_text)
                 normalized = validate_and_normalize_extraction(extracted, source_text=document.text)
-                incoming, position_ids = map_extracted_resume_indexed(
+                incoming, position_ids, local_gaps = map_extracted_resume_indexed(
                     normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
                 )
                 merged = merge_candidate(
@@ -156,8 +156,11 @@ class CandidateIntakeService:
                     incoming,
                     sensitivity_flags=local.sensitivity_flags,
                     existing_review=review,
-                    extraction_gaps=bind_extraction_notices(
-                        incoming, normalized.notices, position_ids=position_ids,
+                    extraction_gaps=(
+                        *bind_extraction_notices(
+                            incoming, normalized.notices, position_ids=position_ids,
+                        ),
+                        *local_gaps,
                     ),
                 )
                 saved = self._repository.commit_intake_result(

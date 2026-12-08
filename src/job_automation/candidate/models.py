@@ -32,6 +32,7 @@ from job_automation.shared.errors import CandidateInvariantError, CandidateNotRe
 from job_automation.skills.models import CandidateSkill
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SchemaVersion = Literal[3]
 IntakeStatus = Literal["draft", "in_review", "ready"]
 EntityKind = Literal["employment", "position", "project", "skill", "education", "credential", "language", "link"]
 _PROSE_MARKERS = ".!?;"
@@ -180,11 +181,14 @@ class _DatedRange(CandidateModel):
         return self
 
 
+PositionLocation = Literal["remote"] | Location
+
+
 class Position(_DatedRange):
     position_id: NonBlank
     title: NonBlank
     employment_type: str | None = None
-    location: str = ""
+    location: PositionLocation | None = None
     is_current: bool | None = None
     highlights: list[str] = Field(default_factory=list)
 
@@ -208,20 +212,12 @@ class Employment(CandidateModel):
     positions: list[Position] = Field(default_factory=list)
 
 
-class Project(_DatedRange):
+class Project(CandidateModel):
     project_id: NonBlank
     name: NonBlank
     description: str | None = None
-    is_current: bool | None = None
-    position_id: NonBlank | None = None
     highlights: list[str] = Field(default_factory=list)
     links: list[Link] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _current_has_no_end(self) -> Self:
-        if self.end_date is not None and self.is_current is not False:
-            raise CandidateInvariantError("project.is_current:end_date_conflict")
-        return self
 
 
 class Education(_DatedRange):
@@ -250,7 +246,7 @@ class Language(CandidateModel):
 
 AmbiguousEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | Link
 ConflictValue = str | int | float | bool | Location | list[str] | None
-ValueType = Literal["string", "number", "boolean", "string_list", "location"]
+ValueType = Literal["string", "number", "boolean", "string_list", "location", "position_location"]
 EntityRef = tuple[EntityKind, str | None, AmbiguousEntity]
 ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
     Employment: "employment_id",
@@ -285,9 +281,9 @@ ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
 ENTITY_COLLECTIONS: dict[EntityKind, str] = {
     "employment": "employment",
     "project": "projects",
-    "skill": "skills",
     "education": "education",
     "credential": "credentials",
+    "skill": "skills",
     "language": "languages",
     "link": "links",
 }
@@ -357,6 +353,7 @@ class MergeConflict(CandidateModel):
         "number": (int, float),
         "boolean": (bool,),
         "location": (Location,),
+        "position_location": (str, Location),
         "string_list": (list,),
     }
 
@@ -370,6 +367,8 @@ class MergeConflict(CandidateModel):
             if value is None:
                 continue
             right_type = type(value) in self._value_classes[self.value_type]
+            if self.value_type == "position_location" and isinstance(value, str):
+                right_type = value == "remote"
             if isinstance(value, list):
                 right_type = right_type and all(isinstance(entry, str) for entry in value)
             if not right_type:
@@ -411,7 +410,7 @@ class ReviewReadinessSnapshot(CandidateModel):
 
 class Candidate(CandidateModel):
     candidate_id: NonBlank
-    schema_version: Literal[2] = 2
+    schema_version: SchemaVersion = 3
     revision: int = Field(default=0, ge=0)
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None
@@ -474,9 +473,6 @@ class Candidate(CandidateModel):
                 linked: list[str] = getattr(skill, field)
                 if len(set(linked)) != len(linked) or not set(linked) <= valid[field]:
                     raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
-        for project in self.projects:
-            if project.position_id is not None and project.position_id not in position_ids:
-                raise CandidateInvariantError("candidate.projects:invalid_position_reference")
         return self
 
     def skills_for_position(self, position_id: str) -> list[CandidateSkill]:
@@ -570,7 +566,7 @@ def populated_paths(
         if value is None or value == "" or value == [] or (isinstance(value, PartialDate) and value.kind == "unknown"):
             continue
         key = f"{prefix}.{name}"
-        if isinstance(value, Location):
+        if isinstance(value, Location) and ":" not in prefix:
             yield from populated_paths(value, key)
         else:
             yield key

@@ -60,16 +60,11 @@ class ExtractedExperience(_ExtractedEntry):
     employment_type: str | None = None
 
 
-class ExtractedPositionLink(_ExtractionDTO):
-    company: NonBlank
-    title: NonBlank
-    start_date: str | None = None
-
-
-class ExtractedProject(_ExtractedEntry):
+class ExtractedProject(_ExtractionDTO):
     name: NonBlank
     description: str | None = None
-    position: ExtractedPositionLink | None = None
+    skills: list[NonBlank] | None = None
+    highlights: list[str] | None = None
     links: list[ExtractedLink] | None = None
 
 
@@ -102,6 +97,7 @@ class ExtractedResume(_ExtractionDTO):
     first_name: str | None = None
     middle_name: str | None = None
     last_name: str | None = None
+    location_country: str | None = None
     professional_summary: str | None = None
     experience: list[ExtractedExperience] | None = None
     projects: list[ExtractedProject] | None = None

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from pydantic import AliasChoices, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
+
+DEFAULT_LLM_NUM_CTX: Final = 16_384
+DEFAULT_OLLAMA_NUM_PREDICT: Final = 8_192
 
 
 class ConfigurationError(ValueError):
@@ -40,7 +43,7 @@ class AppSettings(BaseSettings):
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
     llm_num_ctx: int = Field(
-        default=8192,
+        default=DEFAULT_LLM_NUM_CTX,
         ge=1,
         validation_alias=AliasChoices("JOB_AGENT_LLM_NUM_CTX", "OLLAMA_NUM_CTX"),
     )
@@ -58,7 +61,7 @@ class AppSettings(BaseSettings):
         validation_alias=AliasChoices("JOB_AGENT_OLLAMA_KEEP_ALIVE", "OLLAMA_KEEP_ALIVE"),
     )
     ollama_num_predict: int = Field(
-        default=8192,
+        default=DEFAULT_OLLAMA_NUM_PREDICT,
         ge=1,
         validation_alias=AliasChoices("JOB_AGENT_OLLAMA_NUM_PREDICT", "OLLAMA_NUM_PREDICT"),
     )
@@ -75,7 +78,7 @@ class AppSettings(BaseSettings):
         validation_alias=AliasChoices("JOB_AGENT_WRITER_TEMPERATURE", "WRITER_TEMPERATURE"),
     )
     model_extract: str = Field(
-        default="",
+        default="qwen3.5:9b",
         validation_alias=AliasChoices("JOB_AGENT_MODEL_EXTRACT", "MODEL_EXTRACT"),
     )
     model_writer: str = Field(

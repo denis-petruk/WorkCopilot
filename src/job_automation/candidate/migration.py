@@ -1,25 +1,32 @@
-"""Deterministic in-memory upgrade of persisted ``schema_version = 1`` records."""
+"""Deterministic in-memory upgrade of persisted ``schema_version`` 1 and 2 records to v3."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import cast
+from typing import Final, cast
 
 from pydantic import ValidationError
 
 from job_automation.candidate.dates import PartialDate, format_partial_date, parse_partial_date
+from job_automation.candidate.extraction import match_text, normalize_position_location
 from job_automation.candidate.intake_contracts import IntakeReviewState
+from job_automation.candidate.merge import tombstone_key
 from job_automation.candidate.models import (
     Candidate,
     IntakeGap,
+    Location,
     MergeAmbiguity,
     MergeConflict,
     is_http_url,
     is_prose_employment_type,
 )
-from job_automation.shared.errors import CandidateInvariantError
+from job_automation.candidate.privacy import sanitize_redacted_values
+from job_automation.shared.errors import CandidateInvariantError, SchemaVersionMismatchError
 from job_automation.shared.ids import stable_id
+
+CURRENT_SCHEMA_VERSION: Final = 3
+_RETIRED_PROJECT_FIELDS = frozenset({"start_date", "end_date", "is_current", "position_id"})
 
 _RETIRED_SUFFIXES = (
     ".normalized_title",
@@ -525,51 +532,90 @@ def _ambiguity(raw: object, gaps: list[IntakeGap]) -> dict[str, object] | None:
     }
 
 
-def _review(
+def _is_retired_project_field_key(field_key: str) -> bool:
+    if not field_key.startswith("project:"):
+        return False
+    _, _, field = field_key.partition(".")
+    return field in _RETIRED_PROJECT_FIELDS
+
+
+def _normalize_v2_position_location(
+    raw_loc: object, pos_id: str, gaps: list[IntakeGap], *, ambiguity_source: str | None = None,
+    conflict_source: str | None = None,
+) -> object:
+    if raw_loc is None or raw_loc == "remote":
+        return raw_loc
+    if isinstance(raw_loc, Mapping):
+        return dict(cast(Mapping[str, object], raw_loc))
+    if isinstance(raw_loc, str):
+        normalized, unparsed = normalize_position_location(raw_loc)
+        if unparsed and raw_loc.strip():
+            field_key = "employment" if ambiguity_source is not None else f"position:{pos_id}.location"
+            safe_detail = sanitize_redacted_values(raw_loc.strip())
+            gaps.append(
+                IntakeGap(
+                    gap_id=stable_id("gap", field_key, "location_unparsed", source)
+                    if (source := ambiguity_source or conflict_source) is not None
+                    else stable_id("gap", field_key, "location_unparsed"),
+                    field_key=field_key,
+                    reason="location_unparsed",
+                    blocking=False,
+                    detail=safe_detail[:200] if safe_detail else None,
+                )
+            )
+        if isinstance(normalized, Location):
+            return normalized.model_dump()
+        return normalized
+    return None
+
+
+def _rewrite_v2_tombstone(key: str) -> str:
+    if not key.startswith("project:"):
+        return key
+    body = key[len("project:") :]
+    name = body.rsplit("::", maxsplit=1)[0]
+    return tombstone_key("project", (match_text(name) if name else "",))
+
+
+def _v1_review_to_v2_payload(
     raw: Mapping[str, object], gaps: list[IntakeGap], base_highlights: Mapping[str, list[str]],
-) -> IntakeReviewState:
+) -> dict[str, object]:
     item = _dict(raw)
-    migrated: list[IntakeGap] = []
+    migrated_gaps: list[dict[str, object]] = []
     for entry in _rows(item.get("gaps")):
         gap = _dict(entry)
         field_key = _remap_field_key(_str(gap.get("field_key")) or "")
         if field_key is None:
             continue
-        migrated.append(
-            IntakeGap(
-                gap_id=_str(gap.get("gap_id")) or stable_id("gap", field_key, _str(gap.get("reason")) or ""),
-                field_key=field_key,
-                reason=_str(gap.get("reason")) or "legacy_gap",
-                blocking=bool(gap.get("blocking")),
-                detail=_str(gap.get("detail")),
-            )
+        migrated_gaps.append(
+            {
+                "gap_id": _str(gap.get("gap_id")) or stable_id("gap", field_key, _str(gap.get("reason")) or ""),
+                "field_key": field_key,
+                "reason": _str(gap.get("reason")) or "legacy_gap",
+                "blocking": bool(gap.get("blocking")),
+                "detail": _str(gap.get("detail")),
+            }
         )
-    merged: dict[str, IntakeGap] = {gap.gap_id: gap for gap in (*migrated, *gaps)}
-    ambiguities: list[MergeAmbiguity] = []
-    for entry in _rows(item.get("ambiguities")):
-        payload = _ambiguity(entry, gaps)
-        if payload is not None:
-            ambiguities.append(MergeAmbiguity.model_validate(payload))
-    conflicts: list[MergeConflict] = []
-    for entry in _rows(item.get("conflicts")):
-        conflict = _conflict(entry, gaps, base_highlights)
-        if conflict is not None:
-            conflicts.append(MergeConflict.model_validate(conflict))
+    ambiguities = [payload for entry in _rows(item.get("ambiguities")) if (payload := _ambiguity(entry, gaps))]
+    conflicts = [
+        conflict
+        for entry in _rows(item.get("conflicts"))
+        if (conflict := _conflict(entry, gaps, base_highlights)) is not None
+    ]
     base_revision = item.get("base_revision", 0)
-    return IntakeReviewState(
-        base_revision=base_revision if isinstance(base_revision, int) else 0,
-        upfront_facts_reviewed=bool(item.get("upfront_facts_reviewed")),
-        gaps=tuple(merged.values()),
-        ambiguities=tuple(ambiguities),
-        conflicts=tuple(conflicts),
-    )
+    return {
+        "base_revision": base_revision if isinstance(base_revision, int) else 0,
+        "upfront_facts_reviewed": bool(item.get("upfront_facts_reviewed")),
+        "gaps": migrated_gaps,
+        "ambiguities": ambiguities,
+        "conflicts": conflicts,
+    }
 
 
-def upgrade_v1_to_v2(
+def _v1_payload_to_v2(
     raw_candidate: Mapping[str, object],
-    raw_review: Mapping[str, object] | None = None,
-) -> tuple[Candidate, IntakeReviewState | None]:
-    """Upgrade one persisted v1 record without touching SQLite or inventing facts."""
+    raw_review: Mapping[str, object] | None,
+) -> tuple[dict[str, object], dict[str, object] | None, list[IntakeGap]]:
     data = _dict(raw_candidate)
     gaps: list[IntakeGap] = []
     payload: dict[str, object] = {
@@ -600,9 +646,182 @@ def upgrade_v1_to_v2(
         ],
         "confirmed_at": data.get("confirmed_at"),
     }
+    review_payload = (
+        _v1_review_to_v2_payload(raw_review, gaps, _base_highlights(data)) if raw_review is not None else None
+    )
+    return payload, review_payload, gaps
+
+
+def _strip_v2_project(raw: object) -> tuple[dict[str, object], dict[str, object]]:
+    item = _dict(raw)
+    retired = {k: item[k] for k in _RETIRED_PROJECT_FIELDS if item.get(k) is not None}
+    cleaned = {k: v for k, v in item.items() if k not in _RETIRED_PROJECT_FIELDS}
+    return cleaned, retired
+
+
+def _v2_payload_to_v3(
+    raw_candidate: Mapping[str, object],
+    raw_review: Mapping[str, object] | None,
+    extra_gaps: list[IntakeGap],
+) -> tuple[dict[str, object], dict[str, object] | None, list[IntakeGap]]:
+    payload = _dict(raw_candidate)
+    payload["schema_version"] = CURRENT_SCHEMA_VERSION
+    gaps = [gap for gap in extra_gaps if not _is_retired_project_field_key(gap.field_key)]
+
+    employments: list[dict[str, object]] = []
+    for raw_emp in _rows(payload.get("employment")):
+        emp = _dict(raw_emp)
+        positions: list[dict[str, object]] = []
+        for raw_pos in _rows(emp.get("positions")):
+            pos = _dict(raw_pos)
+            pos_id = _str(pos.get("position_id")) or ""
+            if "location" in pos:
+                pos["location"] = _normalize_v2_position_location(pos.get("location"), pos_id, gaps)
+            positions.append(pos)
+        emp["positions"] = positions
+        employments.append(emp)
+    payload["employment"] = employments
+
+    retired_projects: dict[str, dict[str, object]] = {}
+    projects: list[dict[str, object]] = []
+    for raw_proj in _rows(payload.get("projects")):
+        cleaned, retired = _strip_v2_project(raw_proj)
+        proj_id = _str(cleaned.get("project_id")) or ""
+        if retired and proj_id:
+            retired_projects[proj_id] = retired
+        projects.append(cleaned)
+    payload["projects"] = projects
+
+    for key_field in ("confirmed_fields", "cleared_fields"):
+        if key_field in payload:
+            payload[key_field] = [
+                key
+                for key in _rows(payload.get(key_field))
+                if isinstance(key, str) and not _is_retired_project_field_key(key)
+            ]
+    if "deleted_entity_keys" in payload:
+        payload["deleted_entity_keys"] = list(
+            dict.fromkeys(
+                _rewrite_v2_tombstone(key)
+                for key in _rows(payload.get("deleted_entity_keys"))
+                if isinstance(key, str)
+            )
+        )
+
+    retired_conflict_count = 0
+    review_out: dict[str, object] | None = None
+    if raw_review is not None:
+        rev = _dict(raw_review)
+        kept_gaps: list[dict[str, object]] = []
+        for raw_gap in _rows(rev.get("gaps")):
+            gap = _dict(raw_gap)
+            fkey = _str(gap.get("field_key")) or ""
+            if _is_retired_project_field_key(fkey):
+                continue
+            kept_gaps.append(gap)
+        kept_conflicts: list[dict[str, object]] = []
+        for conflict_index, raw_conflict in enumerate(_rows(rev.get("conflicts"))):
+            conflict = _dict(raw_conflict)
+            fkey = _str(conflict.get("field_key")) or ""
+            if _is_retired_project_field_key(fkey):
+                retired_conflict_count += 1
+                continue
+            if fkey.startswith("position:") and fkey.endswith(".location"):
+                conflict["value_type"] = "position_location"
+                pos_id = fkey.split(":", maxsplit=1)[1].split(".", maxsplit=1)[0]
+                for val_key in ("existing_value", "incoming_value"):
+                    conflict[val_key] = _normalize_v2_position_location(
+                        conflict.get(val_key), pos_id, gaps,
+                        conflict_source=f"conflict:{conflict_index}:{val_key}",
+                    )
+            kept_conflicts.append(conflict)
+        kept_ambiguities: list[dict[str, object]] = []
+        for amb_index, raw_amb in enumerate(_rows(rev.get("ambiguities"))):
+            amb = _dict(raw_amb)
+            kind = _str(amb.get("entity_kind"))
+            incoming = _dict(amb.get("incoming_entity"))
+            if kind == "project":
+                cleaned_inc, _ = _strip_v2_project(incoming)
+                amb["incoming_entity"] = cleaned_inc
+            elif kind == "position" and "location" in incoming:
+                pos_id = _str(incoming.get("position_id")) or ""
+                incoming["location"] = _normalize_v2_position_location(
+                    incoming.get("location"), pos_id, gaps, ambiguity_source=f"{amb_index}:incoming",
+                )
+                amb["incoming_entity"] = incoming
+            elif kind == "employment":
+                amb_positions: list[dict[str, object]] = []
+                for pos_index, raw_pos in enumerate(_rows(incoming.get("positions"))):
+                    pos = _dict(raw_pos)
+                    pos_id = _str(pos.get("position_id")) or ""
+                    if "location" in pos:
+                        pos["location"] = _normalize_v2_position_location(
+                            pos.get("location"), pos_id, gaps, ambiguity_source=f"{amb_index}:{pos_index}",
+                        )
+                    amb_positions.append(pos)
+                incoming["positions"] = amb_positions
+                amb["incoming_entity"] = incoming
+            kept_ambiguities.append(amb)
+        review_out = {
+            "base_revision": rev.get("base_revision", 0),
+            "upfront_facts_reviewed": bool(rev.get("upfront_facts_reviewed")),
+            "gaps": kept_gaps,
+            "ambiguities": kept_ambiguities,
+            "conflicts": kept_conflicts,
+        }
+
+    if retired_projects or retired_conflict_count:
+        detail_obj: dict[str, object] = dict(retired_projects)
+        if retired_conflict_count:
+            detail_obj["retired_conflict_count"] = retired_conflict_count
+        gaps.append(
+            IntakeGap(
+                gap_id=stable_id("gap", "projects", "legacy_field_retired:project_dates_and_position_link"),
+                field_key="projects",
+                reason="legacy_field_retired:project_dates_and_position_link",
+                blocking=False,
+                detail=_detail(detail_obj),
+            )
+        )
+    return payload, review_out, gaps
+
+
+def _review_state_from_payload(
+    raw: Mapping[str, object], extra_gaps: list[IntakeGap],
+) -> IntakeReviewState:
+    item = _dict(raw)
+    migrated = [IntakeGap.model_validate(entry) for entry in _rows(item.get("gaps"))]
+    merged: dict[str, IntakeGap] = {gap.gap_id: gap for gap in (*migrated, *extra_gaps)}
+    ambiguities = [MergeAmbiguity.model_validate(entry) for entry in _rows(item.get("ambiguities"))]
+    conflicts = [MergeConflict.model_validate(entry) for entry in _rows(item.get("conflicts"))]
+    base_revision = item.get("base_revision", 0)
+    return IntakeReviewState(
+        base_revision=base_revision if isinstance(base_revision, int) else 0,
+        upfront_facts_reviewed=bool(item.get("upfront_facts_reviewed")),
+        gaps=tuple(merged.values()),
+        ambiguities=tuple(ambiguities),
+        conflicts=tuple(conflicts),
+    )
+
+
+def upgrade_persisted_candidate(
+    version: int,
+    raw_candidate: Mapping[str, object],
+    raw_review: Mapping[str, object] | None = None,
+) -> tuple[Candidate, IntakeReviewState | None]:
+    """Upgrade a persisted v1 or v2 record to v3 in memory with one final validation."""
+    if isinstance(version, bool) or version not in (1, 2, 3):
+        raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
+    payload: dict[str, object] = _dict(raw_candidate)
+    review_payload: dict[str, object] | None = _dict(raw_review) if raw_review is not None else None
+    gaps: list[IntakeGap] = []
+    if version == 1:
+        payload, review_payload, gaps = _v1_payload_to_v2(payload, review_payload)
+    if version <= 2:
+        payload, review_payload, gaps = _v2_payload_to_v3(payload, review_payload, gaps)
     try:
         candidate = Candidate.model_validate(payload)
     except ValidationError:
-        raise CandidateInvariantError("migration:invalid_v1_candidate") from None
-    review = _review(raw_review, gaps, _base_highlights(data)) if raw_review is not None else None
+        raise CandidateInvariantError("migration:invalid_persisted_candidate") from None
+    review = _review_state_from_payload(review_payload, gaps) if review_payload is not None else None
     return candidate, review

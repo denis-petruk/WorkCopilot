@@ -18,8 +18,11 @@ from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 from job_automation.candidate.extraction import (
     ExtractionNotice,
     bind_extraction_notices,
+    coursework_skill_names,
     map_extracted_resume,
     map_extracted_resume_indexed,
+    normalize_position_location,
+    split_project_name,
     validate_and_normalize_extraction,
 )
 from job_automation.candidate.intake_contracts import (
@@ -27,11 +30,11 @@ from job_automation.candidate.intake_contracts import (
     ExtractedEducation,
     ExtractedExperience,
     ExtractedLink,
-    ExtractedPositionLink,
     ExtractedProject,
     ExtractedResume,
     ExtractedSkill,
 )
+from job_automation.candidate.models import Location
 from job_automation.candidate.privacy import LocalPIIExtraction
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.shared.errors import (
@@ -141,13 +144,12 @@ def test_wire_dates_are_normalized_and_present_is_canonicalized() -> None:
         experience=[
             ExtractedExperience(company="A", title="Dev", start_date="Sep 2023", end_date="Present"),
         ],
-        projects=[ExtractedProject(name="B", start_date="2024", end_date="2025-01")],
+        projects=[ExtractedProject(name="B")],
     )
     normalized = validate_and_normalize_extraction(payload, source_text="A\nB\n")
     role = _experience(normalized.payload)
     assert (role.start_date, role.end_date) == ("2023-09", "Present")
-    project = _project(normalized.payload)
-    assert (project.start_date, project.end_date) == ("2024", "2025-01")
+    assert _project(normalized.payload).name == "B"
 
 
 def test_reversed_dates_are_cleared_with_a_blocking_notice() -> None:
@@ -223,7 +225,8 @@ def test_mapping_derives_highlights_and_education_details() -> None:
     candidate = map_extracted_resume(payload, id_factory=_ids())
     position = candidate.employment[0].positions[0]
     assert position.highlights == ["Cut review time from 4 hours to 2."]
-    assert (position.employment_type, position.location) == ("Co-op", "Toronto, ON")
+    assert position.employment_type == "Co-op"
+    assert position.location == Location(city="Toronto", region="ON")
     education = candidate.education[0]
     assert (education.institution, education.program, education.credential) == (
         "Harbor College",
@@ -247,7 +250,7 @@ def test_section_skills_resolve_to_four_way_evidence() -> None:
             )
         ],
         projects=[
-            ExtractedProject(name="Intake Verifier", start_date="2024-04", end_date="2024-06", skills=["Python"]),
+            ExtractedProject(name="Intake Verifier", skills=["Python"]),
         ],
         education=[ExtractedEducation(institution="Harbor College", skills=["SQL"])],
         credentials=[ExtractedCredential(name="Data Workshop", skills=["SQL"])],
@@ -266,24 +269,38 @@ def test_section_skills_resolve_to_four_way_evidence() -> None:
     assert sql.credential_ids == [candidate.credentials[0].credential_id]
 
 
-def test_project_links_to_its_position_only_when_unambiguous() -> None:
+def test_normalize_position_location_and_unparsed_gap() -> None:
+    assert normalize_position_location("Remote (Canada)") == ("remote", False)
+    assert normalize_position_location("Toronto, ON, Canada") == (
+        Location(city="Toronto", region="ON", country="Canada"),
+        False,
+    )
+    assert normalize_position_location("Canada") == (Location(country="Canada"), False)
+    assert normalize_position_location("EMEA") == (None, True)
+    assert normalize_position_location("  ") == (None, False)
+
     payload = ExtractedResume(
         experience=[
             ExtractedExperience(
-                company="Harbor Tools", title="Developer", start_date="2024-02", end_date="2024-05",
+                company="Harbor Tools",
+                title="Developer",
+                location="EMEA",
+                start_date="2024-02",
+                end_date="2024-05",
             )
         ],
         projects=[
-            ExtractedProject(
-                name="Query Bench",
-                start_date="2024-04",
-                position=ExtractedPositionLink(company="Harbor Tools", title="Developer", start_date="2024-02"),
-            )
+            ExtractedProject(name="Query Bench"),
         ],
     )
-    candidate = map_extracted_resume(payload, id_factory=_ids())
-    position_id = candidate.employment[0].positions[0].position_id
-    assert candidate.projects[0].position_id == position_id
+    candidate, _, local_gaps = map_extracted_resume_indexed(payload, id_factory=_ids())
+    position = candidate.employment[0].positions[0]
+    assert position.location is None
+    assert len(local_gaps) == 1
+    assert local_gaps[0].field_key == f"position:{position.position_id}.location"
+    assert local_gaps[0].reason == "location_unparsed"
+    assert local_gaps[0].blocking is False
+    assert local_gaps[0].detail == "EMEA"
 
 
 def test_mapping_recovers_prose_employment_type_standalone() -> None:
@@ -365,7 +382,7 @@ def test_interleaved_company_roles_bind_notice_to_exact_experience_position() ->
         ]
     )
     normalized = validate_and_normalize_extraction(payload, source_text="Harbor Tools\nNorthbeam\n")
-    candidate, position_ids = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())
+    candidate, position_ids, _ = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())
     gaps = bind_extraction_notices(candidate, normalized.notices, position_ids=position_ids)
     northbeam_pos = next(emp for emp in candidate.employment if emp.company == "Northbeam").positions[0]
     assert len(gaps) == 1
@@ -436,7 +453,6 @@ def test_mapping_preserves_nested_fields_and_links_entities() -> None:
         ],
         "projects": [{
             "name": "Synthetic Query Index",
-            "position": {"company": "Synthetic Studio", "title": "Lead Engineer", "start_date": "2024-01"},
             "skills": ["python"],
         }],
     })
@@ -451,7 +467,6 @@ def test_mapping_preserves_nested_fields_and_links_entities() -> None:
     assert second.highlights == []
     assert payload.experience and "employment_type" in payload.experience[1].model_fields_set
     assert second.employment_type is None
-    assert project.position_id == second.position_id
     assert skill.position_ids == [second.position_id]
     assert skill.project_ids == [project.project_id]
 
@@ -728,3 +743,158 @@ def test_schemeless_url_with_at_in_query_is_retained_while_email_is_excluded() -
         "unsupported_url_dropped",
         "unsupported_url_dropped",
     ]
+
+
+def _pdf_with_uri_annotations(
+    uris: list[str], *, text: str | None = None, malformed: bool = False
+) -> bytes:
+    from pypdf import PdfReader
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+
+    buffer = BytesIO()
+    if text is not None:
+        pdf = Canvas(buffer, pagesize=(250, 250))
+        pdf.drawString(30, 100, text)
+        pdf.showPage()
+        pdf.save()
+        buffer.seek(0)
+        reader = PdfReader(buffer)
+        writer = PdfWriter()
+        writer.add_page(reader.pages[0])
+    else:
+        writer = PdfWriter()
+        writer.add_blank_page(width=250, height=250)
+
+    page = writer.pages[0]
+    annots = ArrayObject()
+    if malformed:
+        annots.append(TextStringObject("not-a-dict"))
+        annots.append(DictionaryObject({NameObject("/A"): TextStringObject("bad-action")}))
+    for uri in uris:
+        annots.append(
+            DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Annot"),
+                    NameObject("/Subtype"): NameObject("/Link"),
+                    NameObject("/Rect"): ArrayObject(
+                        [NumberObject(0), NumberObject(0), NumberObject(100), NumberObject(20)]
+                    ),
+                    NameObject("/A"): DictionaryObject(
+                        {
+                            NameObject("/S"): NameObject("/URI"),
+                            NameObject("/URI"): TextStringObject(uri),
+                        }
+                    ),
+                }
+            )
+        )
+    page[NameObject("/Annots")] = annots
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_decoder_extracts_pdf_uri_annotations_and_maps_to_links() -> None:
+    scheme = "https://"
+    profile_url = f"{scheme}www.linkedin.com/in/jane-doe-123456789"
+    repo_url = f"{scheme}forge.example.invalid/jane-doe"
+    pdf_bytes = _pdf_with_uri_annotations([f"  {profile_url}  ", repo_url], text="Jane Doe")
+    decoder = LocalDocumentDecoder(max_bytes=100_000, max_pages=2)
+    decoded = decoder.decode(pdf_bytes, filename="resume.pdf")
+    assert "Jane Doe" in decoded.text
+    assert f"\n\nLinks:\n{profile_url}\n{repo_url}" in decoded.text
+
+    payload = ExtractedResume(links=[ExtractedLink(type="LinkedIn", url=profile_url)])
+    normalized = validate_and_normalize_extraction(payload, source_text=decoded.text)
+    assert normalized.payload.links is not None
+    assert [link.url for link in normalized.payload.links] == [profile_url]
+
+
+def test_decoder_accepts_annotation_only_pdf_and_handles_malformed_and_capped_uris() -> None:
+    scheme = "https://"
+    decoder = LocalDocumentDecoder(max_bytes=200_000, max_pages=2)
+    ann_only = _pdf_with_uri_annotations([f"{scheme}example.org/portfolio"])
+    decoded_only = decoder.decode(ann_only, filename="links-only.pdf")
+    assert decoded_only.text == f"Links:\n{scheme}example.org/portfolio"
+
+    malformed_pdf = _pdf_with_uri_annotations([], text="Synthetic Resume Text", malformed=True)
+    decoded_malformed = decoder.decode(malformed_pdf, filename="malformed.pdf")
+    assert "Synthetic Resume Text" in decoded_malformed.text
+
+    many_uris = [
+        "ftp:" + "//example.org/file",
+        f"{scheme}example.org/dup",
+        f"{scheme}example.org/dup",
+        *[f"{scheme}example.org/item-{idx}" for idx in range(60)],
+    ]
+    decoded_capped = decoder.decode(_pdf_with_uri_annotations(many_uris, text="Cap Test"), filename="capped.pdf")
+    links_section = decoded_capped.text.split("\n\nLinks:\n", 1)[1].splitlines()
+    assert len(links_section) == 50
+    assert links_section[0] == f"{scheme}example.org/dup"
+    assert links_section[1] == f"{scheme}example.org/item-0"
+    assert all(url.startswith(("http://", "https://")) for url in links_section)
+
+
+def test_country_precedence_and_conflict_gap_and_wire_privacy() -> None:
+    assert "date_of_birth" not in ExtractedResume.model_fields
+    assert "email" not in ExtractedResume.model_fields
+    assert "phone_number" not in ExtractedResume.model_fields
+    assert "street" not in ExtractedResume.model_fields
+
+    inferred, _, gaps_inferred = map_extracted_resume_indexed(
+        ExtractedResume(location_country="Canada"), id_factory=_ids()
+    )
+    assert inferred.personal_info.location is not None
+    assert inferred.personal_info.location.country == "Canada"
+    assert gaps_inferred == ()
+
+    unknown, _, gaps_unknown = map_extracted_resume_indexed(
+        ExtractedResume(location_country="NotACountry"), id_factory=_ids()
+    )
+    assert unknown.personal_info.location is None
+    assert gaps_unknown == ()
+
+    local = LocalPIIExtraction(country="Canada")
+    conflict_cand, _, gaps_conflict = map_extracted_resume_indexed(
+        ExtractedResume(location_country="United States"), local, id_factory=_ids()
+    )
+    assert conflict_cand.personal_info.location is not None
+    assert conflict_cand.personal_info.location.country == "Canada"
+    assert len(gaps_conflict) == 1
+    assert gaps_conflict[0].field_key == "personal_info.location.country"
+    assert gaps_conflict[0].reason == "location_country_conflict"
+    assert gaps_conflict[0].blocking is False
+    assert gaps_conflict[0].detail is not None and "Canada" in gaps_conflict[0].detail
+
+
+def test_project_name_split_and_coursework_skill_linking() -> None:
+    assert split_project_name("Portfolio Tracker — Local-first job search", None) == (
+        "Portfolio Tracker",
+        "Local-first job search",
+    )
+    assert split_project_name("CI/CD - Tooling", None) == ("CI/CD - Tooling", None)
+    assert split_project_name("Portfolio Tracker — Subtitle", "Existing desc") == (
+        "Portfolio Tracker — Subtitle",
+        "Existing desc",
+    )
+    assert coursework_skill_names(
+        ["C#/.NET", "T-SQL", "SSIS", "Introduction to Distributed Systems", "Database Systems.", "SQL; NoSQL"]
+    ) == ("C#/.NET", "T-SQL", "SSIS")
+
+    payload = ExtractedResume(
+        projects=[ExtractedProject(name="Portfolio Tracker — Local-first job search")],
+        education=[
+            ExtractedEducation(
+                institution="Harbor College",
+                skills=["Python"],
+                coursework=["C#/.NET", "T-SQL", "SSIS", "Introduction to Distributed Systems"],
+            )
+        ],
+    )
+    normalized = validate_and_normalize_extraction(payload, source_text="Harbor College\n")
+    assert _project(normalized.payload).name == "Portfolio Tracker"
+    assert _project(normalized.payload).description == "Local-first job search"
+    candidate = map_extracted_resume(normalized.payload, id_factory=_ids())
+    edu_id = candidate.education[0].education_id
+    edu_skills = {skill.name for skill in candidate.skills if edu_id in skill.education_ids}
+    assert edu_skills == {"Python", "C#/.NET", "T-SQL", "SSIS"}

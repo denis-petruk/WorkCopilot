@@ -21,6 +21,7 @@ from job_automation.candidate.privacy import (
     PLACEHOLDER_HARD_PII,
     extract_and_scrub_local_pii,
     guard_no_hard_pii,
+    recognize_country_name,
     redact_hard_pii,
     sanitize_redacted_values,
 )
@@ -166,10 +167,11 @@ def test_six_field_location_reads_a_full_address_block() -> None:
 
 
 @pytest.mark.parametrize("suffix", ["123456789", "4165550199", "123456789012"])
-def test_unrecognized_url_digit_suffix_is_redacted(suffix: str) -> None:
-    url = f"https://forge.example.invalid/demo-{suffix}"
+def test_numeric_only_url_path_segment_is_redacted(suffix: str) -> None:
+    url = f"https://forge.example.invalid/{suffix}"
     local = extract_and_scrub_local_pii(f"Maya Lin\nPortfolio: {url}\nSkills\nPython\n")
     assert suffix not in local.llm_safe_text
+    assert PLACEHOLDER_HARD_PII in local.llm_safe_text
 
 
 def test_non_url_nine_digit_identifier_stays_redacted() -> None:
@@ -764,11 +766,11 @@ def test_url_numeric_components_are_scrubbed_but_profile_slugs_survive() -> None
 
 
 def test_url_embedded_and_encoded_numeric_identifiers_are_scrubbed() -> None:
-    source = ("https://example.org/ref-123456789\nhttps://example.org/call-4165550199\n"
+    source = ("https://example.org/123456789\nhttps://example.org/profile?call=4165550199\n"
               "https://example.org/ref-123%2D45%2D6789\nlinkedin.com/in/example-name-987")
     safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "ref-123456789" not in safe
-    assert "call-4165550199" not in safe
+    assert "123456789" not in safe
+    assert "4165550199" not in safe
     assert "123%2D45%2D6789" not in safe
     assert "linkedin.com/in/example-name-987" in safe
 
@@ -833,3 +835,73 @@ def test_local_pii_retains_benign_at_query_url_while_redacting_email() -> None:
     assert "user@example.org" not in local.llm_safe_text
     assert PLACEHOLDER_CONTACT in local.llm_safe_text
     assert "example.org?view=@demo" in local.llm_safe_text
+
+
+def test_linkedin_alphabetic_slug_with_long_digits_survives_without_flags() -> None:
+    profile_url = "https://www.linkedin.com/in/jane-doe-123456789"
+    local = extract_and_scrub_local_pii(f"Maya Lin\n{profile_url}\nSkills\nPython\n")
+    assert profile_url in local.llm_safe_text
+    assert local.sensitivity_flags == ()
+
+    bare = extract_and_scrub_local_pii("Maya Lin\nlinkedin.com/in/jane-doe-9876543210\nSkills\nPython\n")
+    assert "linkedin.com/in/jane-doe-9876543210" in bare.llm_safe_text
+    assert bare.sensitivity_flags == ()
+
+
+def test_numeric_only_linkedin_and_query_fragment_identifiers_stay_redacted() -> None:
+    for url in (
+        "https://www.linkedin.com/in/123456789",
+        "https://example.org/profile?id=123456789",
+        "https://example.org/profile#id=123456789",
+    ):
+        local = extract_and_scrub_local_pii(f"Maya Lin\n{url}\nSkills\nPython\n")
+        assert "123456789" not in local.llm_safe_text
+        assert PLACEHOLDER_HARD_PII in local.llm_safe_text
+        assert "hard_pii_redacted" in local.sensitivity_flags
+        assert "uncertain_sensitive_content_redacted" in local.sensitivity_flags
+
+
+def test_recognize_country_name_recognizes_full_names_and_rejects_noise() -> None:
+    assert recognize_country_name("Canada") == "Canada"
+    assert recognize_country_name("NotACountry") is None
+    assert recognize_country_name("ON") is None
+
+
+def test_formatted_numeric_id_and_numeric_filename_extension_stay_redacted() -> None:
+    for url in (
+        "https://example.org/in/jane-123.456.789",
+        "https://example.org/users/123456789.json",
+        "https://example.org/resumes/123456789.pdf",
+    ):
+        local = extract_and_scrub_local_pii(f"Maya Lin\n{url}\nSkills\nPython\n")
+        assert PLACEHOLDER_HARD_PII in local.llm_safe_text
+        assert "hard_pii_redacted" in local.sensitivity_flags
+
+
+def test_url_numeric_authorities_are_redacted() -> None:
+    for url in ("https://account123456789.example.com/profile", "account123456789.example.com/profile"):
+        result = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
+        assert url not in result.llm_safe_text
+        assert "123456789" not in result.llm_safe_text
+
+
+def test_encoded_slash_in_url_authority_does_not_exempt_numeric_identifier() -> None:
+    for url in (
+        "https://profile.example.invalid%2Fslug123456789",
+        "profile.example.invalid%2Fslug123456789",
+        "https://profile.example.invalid%252Fslug123456789/path",
+    ):
+        result = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
+        assert "123456789" not in result.llm_safe_text
+        assert PLACEHOLDER_HARD_PII in result.llm_safe_text
+
+
+def test_encoded_path_parameter_identifiers_are_redacted() -> None:
+    for url in (
+        "https://example.org/path/key%3D123456789",
+        "https://example.org/path/key%3D123456789%26name",
+        "https://example.org/path/key%253D123456789%2526name",
+    ):
+        local = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
+        assert "123456789" not in local.llm_safe_text
+        assert PLACEHOLDER_HARD_PII in local.llm_safe_text

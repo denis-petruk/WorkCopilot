@@ -52,7 +52,7 @@ def _position(**overrides: object) -> Position:
         "position_id": "pos-1",
         "title": "Developer",
         "employment_type": "Co-op",
-        "location": "Toronto, ON",
+        "location": Location(city="Toronto", region="ON"),
         "start_date": "2024-02",
         "end_date": "2024-05",
         "is_current": False,
@@ -66,7 +66,7 @@ def _candidate(**overrides: object) -> Candidate:
     data: dict[str, object] = {
         "candidate_id": "cand-1",
         "revision": 2,
-        "schema_version": 2,
+        "schema_version": 3,
         "personal_info": {
             "first_name": "Maya",
             "last_name": "Lin",
@@ -186,21 +186,29 @@ def test_confirm_ready_requires_snapshot_and_marks_interests() -> None:
         )
 
 
-def test_compute_intake_gaps_flags_missing_dates_and_sensitivity() -> None:
+def test_compute_intake_gaps_flags_missing_position_dates_and_skips_project_dates() -> None:
     candidate = _candidate(
+        employment=[
+            {
+                "employment_id": "emp-1",
+                "company": "Harbor Tools",
+                "positions": [Position(position_id="pos-1", title="Dev")],
+            }
+        ],
         projects=[Project(project_id="proj-1", name="Verifier")],
     )
     gaps = compute_intake_gaps(candidate, sensitivity_flags=("hard_pii_redacted",))
     reasons = {gap.reason for gap in gaps}
     assert "date_precision_unknown" in reasons
     assert "sensitive_content_requires_local_review" in reasons
-    assert any(gap.field_key == "project:proj-1.start_date" for gap in gaps)
+    assert any(gap.field_key == "position:pos-1.start_date" for gap in gaps)
+    assert not any(gap.field_key.startswith("project:") for gap in gaps)
 
 
 def test_merge_creates_candidate_and_unions_skill_evidence() -> None:
     incoming = _candidate(
         revision=0,
-        projects=[Project(project_id="proj-1", name="Verifier", start_date="2024-04")],
+        projects=[Project(project_id="proj-1", name="Verifier")],
         skills=[
             CandidateSkill(
                 candidate_skill_id="csk-1", name="Python", position_ids=["pos-1"], project_ids=["proj-1"]
@@ -259,29 +267,45 @@ def test_confirmed_end_date_and_ongoing_reimport_becomes_a_conflict() -> None:
     assert (conflict.existing_value, conflict.incoming_value) == ("2024-05", None)
 
 
-def test_confirmed_project_end_date_and_ongoing_reimport_becomes_a_conflict() -> None:
+def test_v3_project_rejects_retired_fields_and_position_location_conflict() -> None:
+    assert Candidate(candidate_id="cand-v3").schema_version == 3
+    for retired in ("start_date", "end_date", "is_current", "position_id"):
+        val: object = "2024" if "date" in retired else True
+        with pytest.raises(ValidationError):
+            Project.model_validate({"project_id": "proj-1", "name": "Verifier", retired: val})
+    assert _position(location="remote").location == "remote"
+    with pytest.raises(ValidationError):
+        _position(location="Toronto")
+    conflict = MergeConflict(
+        conflict_id="conf-loc",
+        target_entity_id="pos-1",
+        field_key="position:pos-1.location",
+        value_type="position_location",
+        existing_value="remote",
+        incoming_value=Location(city="Toronto", region="ON"),
+    )
+    assert conflict.existing_value == "remote"
+    with pytest.raises(CandidateInvariantError, match="merge_conflict:value_type_mismatch"):
+        MergeConflict(
+            conflict_id="conf-loc-bad",
+            target_entity_id="pos-1",
+            field_key="position:pos-1.location",
+            value_type="position_location",
+            existing_value="Toronto",
+            incoming_value="remote",
+        )
     existing = _candidate(
-        projects=[
-            Project(
-                project_id="proj-1",
-                name="Verifier",
-                start_date="2024-04",
-                end_date="2024-06",
-                is_current=False,
-            )
+        employment=[
+            {"employment_id": "emp-1", "company": "Harbor Tools", "positions": [_position(location="remote")]}
         ],
-        confirmed_fields={"project:proj-1.end_date"},
+        confirmed_fields={"position:pos-1.location"},
     )
-    incoming = _candidate(
-        revision=0,
-        projects=[Project(project_id="proj-new", name="Verifier", start_date="2024-04", is_current=True)],
-        skills=[],
-    )
+    incoming = _candidate(revision=0, skills=[])
     merged = merge_candidate(existing, incoming, existing_review=_review(existing))
-    project = merged.candidate.projects[0]
-    assert (project.end_date, project.is_current) == ("2024-06", False)
-    conflict = next(item for item in merged.review.conflicts if item.field_key == "project:proj-1.end_date")
-    assert (conflict.existing_value, conflict.incoming_value) == ("2024-06", None)
+    loc_conflict = next(item for item in merged.review.conflicts if item.field_key == "position:pos-1.location")
+    assert loc_conflict.value_type == "position_location"
+    assert loc_conflict.existing_value == "remote"
+    assert loc_conflict.incoming_value == Location(city="Toronto", region="ON")
 
 
 def test_accepting_end_date_conflict_derives_is_current() -> None:
@@ -428,8 +452,8 @@ def test_extraction_gaps_are_preserved_across_review_patches() -> None:
 def test_acknowledging_gaps_rejects_unknown_and_required_ids() -> None:
     existing = _candidate(intake_status="in_review")
     date_gap = IntakeGap(
-        gap_id=stable_id("gap", "project:proj-1.start_date", "date_precision_unknown"),
-        field_key="project:proj-1.start_date",
+        gap_id=stable_id("gap", "position:pos-1.start_date", "date_precision_unknown"),
+        field_key="position:pos-1.start_date",
         reason="date_precision_unknown",
         blocking=False,
     )
@@ -644,7 +668,7 @@ def test_skill_relationships_have_one_owner(
 
 def test_candidate_skill_and_employment_lookup_helpers() -> None:
     candidate = _candidate(
-        projects=[Project(project_id="proj-1", name="Verifier", position_id="pos-1")],
+        projects=[Project(project_id="proj-1", name="Verifier")],
         skills=[
             CandidateSkill(
                 candidate_skill_id="csk-1", name="Python", position_ids=["pos-1"], project_ids=["proj-1"]
@@ -716,132 +740,17 @@ def test_clears_and_tombstones_survive_reimport_and_remove_associations() -> Non
     assert any(gap.blocking and gap.field_key == "personal_info.location.country" for gap in replay.review.gaps)
 
 
-def test_deleting_resolved_position_clears_pending_project_ambiguity_and_rejects_dangling_position() -> None:
-    current = _candidate(
-        projects=[Project(project_id="proj-existing", name="Sample", start_date="2024-02")],
-        confirmed_fields={"employment:emp-1.company"},
-    )
-    review = _review(current)
-    role_id = current.employment[0].positions[0].position_id
-    merged = merge_candidate(
-        current,
-        _v2_profile(
-            experience=[{"company": "Harbor Tools", "title": "Developer", "start_date": "2024-04"}],
-            projects=[
-                {
-                    "name": "Sample",
-                    "start_date": "2024-04",
-                    "position": {"company": "Harbor Tools", "title": "Developer", "start_date": "2024-04"},
-                },
-            ],
-        ),
-        existing_review=review,
-    )
-    pos_amb = next(item for item in merged.review.ambiguities if item.entity_kind == "position")
-    after_pos, review_after_pos = apply_human_review_patch(
-        merged.candidate,
-        merged.review,
-        ReviewPatchCommand(
-            candidate_id=current.candidate_id,
-            expected_revision=current.revision,
-            ambiguity_resolutions=(
-                AmbiguityResolution(
-                    ambiguity_id=pos_amb.ambiguity_id,
-                    action="merge_into_existing",
-                    target_entity_id=role_id,
-                ),
-            ),
-        ),
-        now=NOW,
-    )
-    pending_proj = next(item for item in review_after_pos.ambiguities if item.entity_kind == "project")
-    assert isinstance(pending_proj.incoming_entity, Project)
-    assert pending_proj.incoming_entity.position_id == role_id
-    original_fields = set(pending_proj.incoming_entity.model_fields_set)
-
-    deleted, review_after_delete = apply_human_review_patch(
-        after_pos,
-        review_after_pos,
-        ReviewPatchCommand(
-            candidate_id=current.candidate_id,
-            expected_revision=current.revision,
-            delete_entity_ids=(role_id,),
-        ),
-        now=NOW,
-    )
-    assert all(item.resolved_target_id != role_id for item in review_after_delete.ambiguities)
-    remaining_proj = next(item for item in review_after_delete.ambiguities if item.entity_kind == "project")
-    assert isinstance(remaining_proj.incoming_entity, Project)
-    assert remaining_proj.incoming_entity.position_id is None
-    assert remaining_proj.incoming_entity.model_fields_set == original_fields
-    validate_review_state(deleted, review_after_delete)
-
-    dangling_review = IntakeReviewState(
-        base_revision=deleted.revision,
-        ambiguities=(
-            MergeAmbiguity(
-                ambiguity_id="amb-dangling-pos",
-                entity_kind="project",
-                candidate_entity_ids=["proj-existing"],
-                incoming_entity=Project(project_id="proj-incoming", name="Sample", position_id="pos-missing"),
-            ),
-        ),
-    )
-    with pytest.raises(CandidateInvariantError, match="invalid_ambiguity_position"):
-        validate_review_state(deleted, dangling_review)
-
-
-def test_deleting_project_drops_dangling_linked_project_ids_on_remaining_ambiguities() -> None:
-    current = _candidate(
-        projects=[
-            Project(project_id="proj-direct", name="Direct", start_date="2024-02"),
-            Project(project_id="proj-existing", name="Sample", start_date="2024-02"),
-        ],
-    )
-    review = _review(current)
-    merged = merge_candidate(
-        current,
-        _v2_profile(
-            experience=[{"company": "Harbor Tools", "title": "Developer", "start_date": "2024-04"}],
-            projects=[
-                {
-                    "name": "Sample",
-                    "start_date": "2024-04",
-                    "position": {"company": "Harbor Tools", "title": "Developer", "start_date": "2024-04"},
-                },
-                {
-                    "name": "Direct",
-                    "start_date": "2024-02",
-                    "position": {"company": "Harbor Tools", "title": "Developer", "start_date": "2024-04"},
-                },
-            ],
-        ),
-        existing_review=review,
-    )
-    pos_amb = next(item for item in merged.review.ambiguities if item.entity_kind == "position")
-    proj_amb = next(item for item in merged.review.ambiguities if item.entity_kind == "project")
-    assert isinstance(proj_amb.incoming_entity, Project)
-    incoming_proj_id = proj_amb.incoming_entity.project_id
-    assert set(pos_amb.linked_project_ids) == {incoming_proj_id, "proj-direct"}
-
-    after_pending_delete, review_after_pending = apply_human_review_patch(
-        merged.candidate,
-        merged.review,
-        ReviewPatchCommand(
-            candidate_id=current.candidate_id,
-            expected_revision=current.revision,
-            delete_entity_ids=("proj-existing", "proj-direct"),
-        ),
-        now=NOW,
-    )
-    pos_after = next(item for item in review_after_pending.ambiguities if item.entity_kind == "position")
-    assert pos_after.linked_project_ids == ()
-    validate_review_state(after_pending_delete, review_after_pending)
+def test_populated_paths_emits_position_location_atomically() -> None:
+    candidate = _candidate(intake_status="in_review")
+    ready = candidate.confirm_ready(NOW, review_state=build_review_readiness_snapshot(candidate, _review(candidate)))
+    assert "position:pos-1.location" in ready.confirmed_fields
+    assert "position:pos-1.location.city" not in ready.confirmed_fields
+    assert "personal_info.location.city" in ready.confirmed_fields
 
 
 def test_skill_ambiguity_remaps_prunes_merges_and_validates_live_references() -> None:
     current = _candidate(
-        projects=[Project(project_id="proj-live", name="Alpha", start_date="2024-02")],
+        projects=[Project(project_id="proj-live", name="Alpha")],
         skills=[
             CandidateSkill(
                 candidate_skill_id="csk-a",

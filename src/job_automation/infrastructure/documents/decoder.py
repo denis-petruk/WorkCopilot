@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import unicodedata
+from collections.abc import Mapping
 from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
+from typing import Any
 from zipfile import ZipFile
 
 from docx import Document
@@ -12,6 +15,7 @@ from docx.document import Document as DocumentObject
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from job_automation.candidate.intake_contracts import DecodedDocument
 from job_automation.shared.errors import (
@@ -22,6 +26,9 @@ from job_automation.shared.errors import (
     ScannedDocumentNeedsOCRError,
     UnsupportedMediaTypeError,
 )
+
+_MAX_PDF_URI_LINKS = 50
+_MAX_PDF_URI_LENGTH = 2048
 
 _MEDIA_TYPES = {
     "txt": "text/plain",
@@ -39,6 +46,57 @@ def _docx_text(container: DocumentObject | _Cell) -> str:
         elif isinstance(item, Table):
             parts.extend("\t".join(_docx_text(cell) for cell in row.cells) for row in item.rows)
     return "\n".join(parts)
+
+
+def _deref(obj: Any) -> Any:
+    return obj.get_object() if hasattr(obj, "get_object") else obj
+
+
+def _extract_page_uris(page: Any, *, collected: list[str], seen: set[str]) -> bool:
+    """Best-effort extraction of http(s) URI annotations from one PDF page."""
+    found_on_page = False
+    try:
+        raw_annots = page.get("/Annots")
+        if raw_annots is None:
+            return False
+        annots = _deref(raw_annots)
+        if not isinstance(annots, (list, tuple)):
+            return False
+        for item in annots:
+            try:
+                annot = _deref(item)
+                if not isinstance(annot, Mapping):
+                    continue
+                action = _deref(annot.get("/A"))
+                if not isinstance(action, Mapping):
+                    continue
+                if str(action.get("/S")) != "/URI":
+                    continue
+                raw_uri = _deref(action.get("/URI"))
+                if not isinstance(raw_uri, str):
+                    continue
+                uri = raw_uri.strip()
+                if (
+                    not uri
+                    or len(uri) > _MAX_PDF_URI_LENGTH
+                    or any(
+                        ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"}
+                        for ch in uri
+                    )
+                    or not uri.lower().startswith(("http://", "https://"))
+                ):
+                    continue
+                found_on_page = True
+                if uri not in seen and len(collected) < _MAX_PDF_URI_LINKS:
+                    seen.add(uri)
+                    collected.append(uri)
+                    if len(collected) >= _MAX_PDF_URI_LINKS:
+                        break
+            except (PdfReadError, KeyError, TypeError, ValueError):
+                continue
+    except (PdfReadError, KeyError, TypeError, ValueError):
+        return found_on_page
+    return found_on_page
 
 
 class LocalDocumentDecoder:
@@ -76,12 +134,20 @@ class LocalDocumentDecoder:
                 if len(reader.pages) > self.max_pages:
                     raise ArtifactSizeLimitError("resume:page_limit")
                 pages: list[str] = []
+                uris: list[str] = []
+                seen_uris: set[str] = set()
                 for page in reader.pages:
                     page_text = page.extract_text() or ""
-                    if not page_text.strip() and len(page.images):
+                    page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
+                    if not page_text.strip() and not page_has_uri and len(page.images):
                         raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
                     pages.append(page_text)
-                text = "\n".join(pages)
+                body = "\n".join(pages)
+                if uris:
+                    link_block = "Links:\n" + "\n".join(uris)
+                    text = f"{body}\n\n{link_block}" if body.strip() else link_block
+                else:
+                    text = body
                 if not text.strip():
                     raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
             elif ext == "docx":

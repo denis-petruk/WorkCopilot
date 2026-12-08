@@ -18,7 +18,7 @@ from job_automation.candidate.dates import (
     calculate_experience_bounds,
     parse_partial_date,
 )
-from job_automation.candidate.models import Candidate, Position, Project
+from job_automation.candidate.models import Candidate, Position
 from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.models import CandidateSkill, NonBlank, SkillCatalog, normalize_skill_name
 
@@ -48,32 +48,14 @@ def _matched_intervals(
     positions: dict[str, Position] = {
         position.position_id: position for employer in candidate.employment for position in employer.positions
     }
-    projects: dict[str, Project] = {project.project_id: project for project in candidate.projects}
     position_ids = sorted({ref for skill in skills for ref in skill.position_ids})
-    project_ids = sorted({ref for skill in skills for ref in skill.project_ids})
     intervals: list[tuple[PartialDate, PartialDate]] = []
-    dated_positions: set[str] = set()
     for position_id in position_ids:
         position = positions.get(position_id)
         if position is None:
             continue
         start = parse_partial_date(position.start_date)
         end = PartialDate(kind="ongoing") if position.is_current else parse_partial_date(position.end_date)
-        if start.year is not None and (end.year is not None or end.kind == "ongoing"):
-            dated_positions.add(position_id)
-        intervals.append((start, end))
-    for project_id in project_ids:
-        project = projects.get(project_id)
-        if project is None:
-            continue
-        dated = project.start_date is not None or project.end_date is not None or project.is_current is True
-        if not dated:
-            if project.position_id in dated_positions:
-                continue
-            intervals.append((PartialDate(), PartialDate()))
-            continue
-        start = parse_partial_date(project.start_date)
-        end = PartialDate(kind="ongoing") if project.is_current else parse_partial_date(project.end_date)
         intervals.append((start, end))
     unique: list[tuple[PartialDate, PartialDate]] = []
     seen: set[tuple[str, str]] = set()
@@ -128,7 +110,7 @@ def resolve_skill_qualification(
         if intervals:
             bounds = calculate_experience_bounds(intervals, reference_date=reference_date)
             experience, unknown_years = bounds, bounds.has_unknown
-        elif direct and (education_ids or credential_ids):
+        elif direct and (education_ids or credential_ids or project_ids):
             experience, unknown_years = ExperienceBounds(0, 0, False, False), False
         else:
             experience = ExperienceBounds(None, None, has_unknown=True, has_coarse_year_only=False)

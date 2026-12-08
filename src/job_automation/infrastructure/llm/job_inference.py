@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, GetJsonSchemaHandler, Validat
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
+from job_automation.infrastructure.llm.budget import output_budget
 from job_automation.jobs.contracts import (
     ExpansionProposal,
     ExpansionRequest,
@@ -337,14 +338,14 @@ def _trace_failure(error: Exception) -> ErrorCode:
 
 
 def _output_budget(messages: tuple[LLMMessage, ...], *, max_tokens: int, context_limit: int) -> int:
-    # Conservative token estimate for a UTF-8 prompt without a tokenizer:
-    # two characters per token, so ordinary text never overcounts the
-    # configured character bound against the model context.
-    prompt_budget = sum((len(message.content) + 1) // 2 + 1 for message in messages) + 256
-    output_budget = min(max_tokens, context_limit - prompt_budget)
-    if output_budget < min(max_tokens, 128):
-        raise LLMContextOverflow("jobs:context_budget_insufficient")
-    return output_budget
+    return output_budget(
+        messages,
+        max_tokens=max_tokens,
+        context_limit=context_limit,
+        overhead_tokens=256,
+        minimum_tokens=128,
+        code="jobs",
+    )
 
 
 async def _invoke_traced(

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import getpass
 import json
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -79,6 +81,7 @@ def _extraction_payload(
         "first_name": "Mina",
         "middle_name": "Q",
         "last_name": "Example",
+        "location_country": None,
         "professional_summary": summary,
         "experience": [{
             "company": "Synthetic Studio",
@@ -592,3 +595,170 @@ def test_injected_extraction_scrubs_raw_pii_from_extraction_notices(
     capture = capsys.readouterr()
     for secret in (leaked_phone, leaked_email, leaked_ssn):
         assert secret not in capture.out + capture.err
+
+
+def test_cli_gaps_refuses_non_tty_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setattr(
+        intake_cli,
+        "build_intake_container",
+        lambda settings: build_intake_container(settings, llm_port=_ExtractionPort(), clock=lambda: _NOW),
+    )
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert intake_cli.main(["gaps"]) == 1
+    capture = capsys.readouterr()
+    assert capture.out == ""
+    assert capture.err == "intake: interactive_requires_tty\n"
+
+
+def test_cli_gaps_interactive_order_skip_dob_routing_and_no_auto_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    port = _ExtractionPort()
+    port.payload = {
+        **_extraction_payload(),
+        "first_name": None,
+        "last_name": None,
+        "location_country": None,
+        "experience": [{
+            "company": "Synthetic Studio",
+            "title": "Engineer",
+            "location": "EMEA",
+            "start_date": "2022-01",
+            "end_date": "2024-01",
+            "highlights": ["Delivered the synthetic fixture."],
+            "skills": ["Python"],
+        }],
+    }
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setattr(
+        intake_cli,
+        "build_intake_container",
+        lambda settings: build_intake_container(settings, llm_port=port, clock=lambda: _NOW),
+    )
+    resume_path = tmp_path / "synthetic.txt"
+    resume_path.write_bytes(_RESUME)
+    assert intake_cli.main(["ingest", "--resume-file", str(resume_path)]) == 0
+    ingested = json.loads(capsys.readouterr().out)
+    initial_rev = ingested["candidate"]["revision"]
+
+    prompts_seen: list[str] = []
+
+    def fake_input_skip(prompt: str = "") -> str:
+        prompts_seen.append(prompt)
+        return ""
+
+    def fake_getpass_skip(prompt: str = "") -> str:
+        prompts_seen.append(prompt)
+        return ""
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", fake_input_skip)
+    monkeypatch.setattr(getpass, "getpass", fake_getpass_skip)
+    assert intake_cli.main(["gaps", "--expected-revision", str(initial_rev)]) == 0
+    skip_capture = capsys.readouterr()
+    skipped_out = json.loads(skip_capture.out)
+    assert skipped_out["candidate"]["revision"] == initial_rev
+    assert [p.split(" (")[0] for p in prompts_seen] == [
+        "First name",
+        "Last name",
+        "Country",
+        "Email",
+        "Phone number",
+        "Date of birth",
+    ]
+    assert "1." in skip_capture.err and "location_unparsed" in skip_capture.err
+
+    answers = iter(["", "Example", "Canada"])
+    private_answers = iter([_EMAIL, _PHONE, _DOB])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(private_answers))
+    assert intake_cli.main(["gaps", "--expected-revision", str(initial_rev)]) == 0
+    raw_out = capsys.readouterr().out
+    for secret in (_DOB, _EMAIL, _PHONE):
+        assert secret not in raw_out
+    updated = json.loads(raw_out)
+    assert updated["candidate"]["revision"] == initial_rev + 2
+    assert updated["candidate"]["intake_status"] == "in_review"
+    assert updated["candidate"]["personal_info"]["last_name"] == "Example"
+    assert updated["candidate"]["personal_info"]["location"]["country"] == "Canada"
+    assert updated["review"]["upfront_facts_reviewed"] is True
+    assert any(
+        g["field_key"] == "personal_info.first_name" and g["reason"] == "required_fact_missing"
+        for g in updated["review"]["gaps"]
+    )
+
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    stored = build_intake_container(settings, llm_port=port, clock=lambda: _NOW).service.get_active_state()
+    assert stored is not None
+    assert stored[0].personal_info.date_of_birth == date.fromisoformat(_DOB)
+
+
+def test_gaps_non_tty_does_not_initialize_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("container initialized")
+
+    monkeypatch.setattr(intake_cli, "build_intake_container", forbidden)
+    assert intake_cli.main(["gaps"]) == 1
+
+
+def test_gaps_private_prompts_and_untrusted_detail(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from job_automation.candidate.intake_contracts import IntakeReviewState
+    from job_automation.candidate.models import Candidate, IntakeGap
+
+    candidate = Candidate(candidate_id="synthetic")
+    review = IntakeReviewState(base_revision=0, gaps=(
+        IntakeGap(gap_id="email", field_key="personal_info.email", reason="local_fact_missing", blocking=False),
+        IntakeGap(gap_id="phone", field_key="personal_info.phone_number", reason="local_fact_missing", blocking=False),
+        IntakeGap(
+            gap_id="other", field_key="employment", reason="location_unparsed", blocking=False, detail="\x1b[2J\nspoof",
+        ),
+    ))
+    service = SimpleNamespace(get_active_state=lambda: (candidate, review))
+    prompts: list[str] = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    def private_input(prompt: str) -> str:
+        prompts.append(prompt)
+        return ""
+
+    monkeypatch.setattr(getpass, "getpass", private_input)
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("private prompt echoed"))
+    assert intake_cli._run_interactive_gaps(cast(IntakeContainer, SimpleNamespace(service=service)), None) == 0
+    assert [p.split(" (")[0] for p in prompts] == ["Email", "Phone number"]
+    assert "\x1b" not in capsys.readouterr().err
+
+
+def test_gaps_rejects_intervening_write_after_dob(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from job_automation.candidate.intake_contracts import IntakeReviewState
+    from job_automation.candidate.models import Candidate, IntakeGap
+
+    candidate = Candidate(candidate_id="synthetic", revision=0)
+    submitted = candidate.model_copy(update={"revision": 1})
+    changed = candidate.model_copy(update={"revision": 2})
+    review = IntakeReviewState(base_revision=0, gaps=(
+        IntakeGap(gap_id="name", field_key="personal_info.first_name", reason="required_fact_missing", blocking=True),
+        IntakeGap(gap_id="dob", field_key="personal_info.date_of_birth", reason="local_fact_missing", blocking=False),
+    ))
+    states = iter([(candidate, review), (changed, review)])
+    service = SimpleNamespace(
+        get_active_state=lambda: next(states),
+        submit_upfront_facts=lambda command: submitted,
+        apply_review_edits=lambda command: pytest.fail("intervening update overwritten"),
+    )
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "Mina")
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "1995-04-12")
+    with pytest.raises(StaleRevisionError):
+        intake_cli._run_interactive_gaps(cast(IntakeContainer, SimpleNamespace(service=service)), None)

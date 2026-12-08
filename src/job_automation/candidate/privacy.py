@@ -138,7 +138,7 @@ _LOCALITY_LINE = re.compile(
 )
 
 
-def _country_name(value: str) -> str | None:
+def recognize_country_name(value: str) -> str | None:
     """Recognize a full country name or alpha-3 code, never a bare state code."""
     candidate = value.strip()
     if not 3 <= len(candidate) <= 64:
@@ -247,6 +247,47 @@ def _search_outside_urls(pattern: re.Pattern[str], value: str) -> re.Match[str] 
     return next((match for match in pattern.finditer(value) if not _protected_url_match(match, value, spans)), None)
 
 
+_URL_LONG_NUMERIC = re.compile(r"(?<![0-9])[0-9](?:[ .()\-]*[0-9]){8,}(?![0-9])")
+
+
+def _numeric_identifier_is_sensitive(view: str, start: int, end: int) -> bool:
+    prefix = view[:start]
+    if "?" in prefix or "#" in prefix:
+        return True
+    scheme_end = prefix.find("://")
+    authority_start = scheme_end + 3 if scheme_end >= 0 else 0
+    path_start = view.find("/", authority_start)
+    if path_start < 0 or start <= path_start:
+        return True
+    segment_start = max(prefix.rfind(char, authority_start) for char in "/:=&") + 1
+    segment_end = next((i for i, ch in enumerate(view[end:], start=end) if ch in "/?#=&"), len(view))
+    segment = view[segment_start:segment_end]
+    dot = segment.rfind(".")
+    if dot > 0 and end <= segment_start + dot:
+        segment = segment[:dot]
+    return not any(ch.isalpha() for ch in segment)
+
+
+def _url_view_is_sensitive(view: str) -> bool:
+    if (
+        _PRIVATE_LABEL.search(view)
+        or _EMAIL.search(view)
+        or any(pattern.search(view) for pattern in _HARD_PII_PATTERNS)
+    ):
+        return True
+    if any(
+        not match.group().isdigit()
+        or _numeric_identifier_is_sensitive(view, match.start(), match.end())
+        for match in _URL_LONG_NUMERIC.finditer(view)
+    ):
+        return True
+    return any(
+        not match.group().isdigit()
+        or _numeric_identifier_is_sensitive(view, match.start(), match.end())
+        for match in _PHONE.finditer(view)
+    )
+
+
 def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
     """Remove URLs carrying sensitive numeric sequences, including encoded forms."""
     pieces: list[str] = []
@@ -254,16 +295,23 @@ def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
     changed = False
     for start, end in _url_spans(text):
         token = text[start:end]
+        scheme_end = token.find("://")
+        authority_start = scheme_end + 3 if scheme_end >= 0 else 0
+        authority_end = next(
+            (i for i in range(authority_start, len(token)) if token[i] in "/?#"), len(token)
+        )
+        authority = token[authority_start:authority_end]
+        while (unquoted := unquote_plus(authority)) != authority:
+            authority = unquoted
         decoded = token
         while (unquoted := unquote(decoded)) != decoded:
             decoded = unquoted
         views = (decoded, unquote_plus(decoded))
         pieces.append(text[previous:start])
-        if any(
-            re.search(r"(?<![0-9])(?:[0-9][ .()\-]*){9,}(?![0-9])", view)
-            or _PRIVATE_LABEL.search(view) or _EMAIL.search(view) or _PHONE.search(view)
-            or any(pattern.search(view) for pattern in _HARD_PII_PATTERNS)
-            for view in views
+        if (
+            _URL_LONG_NUMERIC.search(authority)
+            or _PHONE.search(authority)
+            or any(_url_view_is_sensitive(view) for view in views)
         ):
             pieces.append(PLACEHOLDER_HARD_PII)
             changed = True
@@ -514,7 +562,7 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
             if postal := _POSTAL_ONLY_LINE.fullmatch(clean_probe):
                 contacts.setdefault("postal_code", postal["postal"])
                 return scrubbed_line(had_hard_pii), True
-            if country_name := _country_name(clean_probe):
+            if country_name := recognize_country_name(clean_probe):
                 contacts.setdefault("country", country_name)
                 return scrubbed_line(had_hard_pii), True
 

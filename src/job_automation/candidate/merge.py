@@ -45,6 +45,8 @@ _PRESERVED_GAP_REASONS = frozenset({
     "date_consistency_requires_review",
     "unsupported_url_dropped",
     "sensitive_content_requires_local_review",
+    "location_unparsed",
+    "location_country_conflict",
 })
 
 
@@ -76,7 +78,7 @@ def compute_intake_gaps(
         if getattr(facts, key) is None and f"personal_info.{key}" not in candidate.confirmed_fields:
             result.append(_gap(f"personal_info.{key}", "local_fact_missing"))
     for kind, _, row in candidate.entities():
-        if isinstance(row, Position | Project):
+        if isinstance(row, Position):
             if row.start_date is None:
                 result.append(_gap(f"{kind}:{entity_id(row)}.start_date", "date_precision_unknown"))
             if row.end_date is None and row.is_current is not True:
@@ -113,7 +115,7 @@ def _match_key(row: AmbiguousEntity) -> tuple[str, ...]:
     if isinstance(row, Position):
         return match_text(row.title), row.start_date or "unknown"
     if isinstance(row, Project):
-        return match_text(row.name), row.start_date or "unknown"
+        return (match_text(row.name),)
     if isinstance(row, Education):
         return match_text(row.institution), match_text(row.credential or ""), match_text(row.program or "")
     if isinstance(row, Link):
@@ -127,9 +129,12 @@ def _possibly_same(old: AmbiguousEntity, new: AmbiguousEntity) -> bool:
     return isinstance(old, Project) and isinstance(new, Project) and match_text(old.name) == match_text(new.name)
 
 
+def tombstone_key(kind: EntityKind, key_parts: Sequence[str], parent_parts: Sequence[str] = ()) -> str:
+    return f"{kind}:" + "::".join((*parent_parts, *key_parts))
+
+
 def _tombstone(row: AmbiguousEntity, parent: AmbiguousEntity | None) -> str:
-    prefix = f"{ENTITY_KINDS[type(row)]}:"
-    return prefix + "::".join((*(_match_key(parent) if parent else ()), *_match_key(row)))
+    return tombstone_key(ENTITY_KINDS[type(row)], _match_key(row), _match_key(parent) if parent else ())
 
 
 def _type_of(value: object) -> ValueType:
@@ -148,7 +153,7 @@ def _type_of(value: object) -> ValueType:
 
 def _normalize_current_pair(model: BaseModel, updates: dict[str, object]) -> dict[str, object]:
     """Derive the paired flag so an explicit ``end_date``/``is_current`` edit stays consistent."""
-    if not isinstance(model, Position | Project):
+    if not isinstance(model, Position):
         return updates
     if updates.get("is_current") is True:
         updates["end_date"] = None
@@ -158,7 +163,7 @@ def _normalize_current_pair(model: BaseModel, updates: dict[str, object]) -> dic
 
 
 def _entity_snapshot(row: AmbiguousEntity) -> dict[str, object]:
-    excluded = {ENTITY_ID_FIELDS[type(row)], "position_id", *SKILL_REF_FIELDS}
+    excluded = {ENTITY_ID_FIELDS[type(row)], *SKILL_REF_FIELDS}
     data = cast(dict[str, object], row.model_dump(exclude_unset=True, exclude=excluded))
     if isinstance(row, Employment) and "positions" in data:
         data["positions"] = [_entity_snapshot(position) for position in row.positions]
@@ -303,7 +308,12 @@ class _Editor:
                 or (isinstance(value, PartialDate) and value.kind == "unknown")
             ):
                 continue
-            if isinstance(previous, BaseModel) and isinstance(value, BaseModel) and not isinstance(value, PartialDate):
+            if (
+                isinstance(previous, BaseModel)
+                and isinstance(value, BaseModel)
+                and not isinstance(value, PartialDate)
+                and not (isinstance(value, Location) and ":" in prefix)
+            ):
                 value = self.merge_model(previous, value, key)
             if value == previous:
                 continue
@@ -328,12 +338,16 @@ class _Editor:
         self, key: str, previous: object, value: object, row_id: str | None,
     ) -> None:
         conflict_id = stable_id("conflict", key)
-        sample = previous if value is None else value
+        if key.startswith("position:") and key.endswith(".location"):
+            value_type: ValueType = "position_location"
+        else:
+            sample = previous if value is None else value
+            value_type = "string" if sample is None else _type_of(sample)
         item = MergeConflict(
             conflict_id=conflict_id,
             target_entity_id=row_id,
             field_key=key,
-            value_type="string" if sample is None else _type_of(sample),
+            value_type=value_type,
             existing_value=cast(ConflictValue, previous),
             incoming_value=cast(ConflictValue, value),
         )
@@ -350,7 +364,7 @@ class _Editor:
         self, old: BaseModel, prefix: str, updates: dict[str, object], row_id: str | None,
     ) -> dict[str, object]:
         """Keep ``end_date`` and ``is_current`` consistent when only one side moves."""
-        if not isinstance(old, Position | Project):
+        if not isinstance(old, Position):
             return updates
         end_key, current_key = f"{prefix}.end_date", f"{prefix}.is_current"
         if updates.get("is_current") is True and updates.get("end_date", old.end_date) is not None:
@@ -400,9 +414,7 @@ class _Editor:
         if _tombstone(row, parent) in self.deleted:
             self.reconciled_ids[incoming_id] = None
             return None
-        project_position = row.position_id if isinstance(row, Project) else None
-        if project_position is not None:
-            row = row.model_copy(update={"position_id": self.reconciled_ids.get(project_position)})
+
         if isinstance(row, CandidateSkill):
             skill_updates = {
                 field: list(
@@ -446,7 +458,6 @@ class _Editor:
                 and _entity_snapshot(existing_amb.incoming_entity) == _entity_snapshot(row)
             )
             if same_replay and existing_amb is not None:
-                preserved_id = entity_id(existing_amb.incoming_entity)
                 if existing_amb.resolution_status == "discarded":
                     self.reconciled_ids[incoming_id] = None
                     return None
@@ -458,10 +469,6 @@ class _Editor:
                         return resolved_id
                     self.reconciled_ids[incoming_id] = None
                     return None
-                if kind == "position":
-                    self.pending_position_matches[incoming_id] = ambiguity_id
-                if project_position is not None and project_position in self.pending_position_matches:
-                    self.link_pending_project(self.pending_position_matches[project_position], preserved_id)
                 self.reconciled_ids[incoming_id] = None
                 return None
 
@@ -473,10 +480,6 @@ class _Editor:
                 incoming_entity=row,
                 linked_skill_names=skills,
             )
-            if kind == "position":
-                self.pending_position_matches[incoming_id] = ambiguity_id
-            if project_position is not None and project_position in self.pending_position_matches:
-                self.link_pending_project(self.pending_position_matches[project_position], incoming_id)
             self.reconciled_ids[incoming_id] = None
             return None
 
@@ -517,8 +520,6 @@ class _Editor:
             target = incoming_id
         self.put(kind, parent_id, updated)
         self.reconciled_ids[incoming_id] = target
-        if project_position is not None and project_position in self.pending_position_matches:
-            self.link_pending_project(self.pending_position_matches[project_position], target)
         if child_field and not children and child_field in row.model_fields_set:
             if self.rows(child_kind, target) and any(
                 path.startswith(f"{child_kind}:{entity_id(item)}.")
@@ -529,11 +530,6 @@ class _Editor:
         for child in children:
             self.reconcile(child_kind, child, target, incoming=incoming)
         return target
-
-    def link_pending_project(self, ambiguity_id: str, project_id: str) -> None:
-        ambiguity = self.ambiguities[ambiguity_id]
-        ids = tuple(dict.fromkeys((*ambiguity.linked_project_ids, project_id)))
-        self.ambiguities[ambiguity_id] = ambiguity.model_copy(update={"linked_project_ids": ids})
 
     def delete(self, row_id: str) -> None:
         found = self.find(row_id)
@@ -560,9 +556,6 @@ class _Editor:
                 }
             )
             self.put("skill", None, updated)
-        for project in self.candidate.projects:
-            if project.position_id in removed_ids:
-                self.put("project", None, project.model_copy(update={"position_id": None}))
         self.conflicts = {key: item for key, item in self.conflicts.items() if item.target_entity_id not in removed_ids}
         kept_ambiguities: list[tuple[str, MergeAmbiguity, list[str]]] = []
         dropped_project_ids: set[str] = set()
@@ -582,12 +575,7 @@ class _Editor:
         updated_ambiguities: dict[str, MergeAmbiguity] = {}
         for key, item, remaining_candidates in kept_ambiguities:
             incoming_entity = item.incoming_entity
-            if item.resolution_status == "pending":
-                if isinstance(incoming_entity, Project) and incoming_entity.position_id in removed_ids:
-                    incoming_entity = Project.model_validate(
-                        {**incoming_entity.model_dump(exclude_unset=True), "position_id": None}
-                    )
-                elif isinstance(incoming_entity, CandidateSkill):
+            if item.resolution_status == "pending" and isinstance(incoming_entity, CandidateSkill):
                     skill_updates = {
                         field: [ref for ref in getattr(incoming_entity, field) if ref not in removed_ids]
                         for field in SKILL_REF_FIELDS
@@ -890,41 +878,7 @@ def apply_human_review_patch(
                         editor.put(
                             "skill", None, skill.model_copy(update={field: list(dict.fromkeys((*ids, target_id)))})
                         )
-        if ambiguity.entity_kind == "project" and target_id is not None:
-            incoming_project_id = entity_id(ambiguity.incoming_entity)
-            for pos_amb in editor.ambiguities.values():
-                if (
-                    pos_amb.entity_kind == "position"
-                    and incoming_project_id in pos_amb.linked_project_ids
-                    and pos_amb.resolution_status in ("merged_into_existing", "created_new")
-                    and pos_amb.resolved_target_id is not None
-                    and editor.find(pos_amb.resolved_target_id) is not None
-                ):
-                    editor.set_path(f"project:{target_id}.position_id", pos_amb.resolved_target_id)
-        if ambiguity.entity_kind == "position" and target_id is not None:
-            for project_id in ambiguity.linked_project_ids:
-                project = editor.find(project_id)
-                if project is not None and isinstance(project[2], Project):
-                    editor.set_path(f"project:{project_id}.position_id", target_id)
-                else:
-                    for ref_id, pending in tuple(editor.ambiguities.items()):
-                        if (
-                            isinstance(pending.incoming_entity, Project)
-                            and pending.incoming_entity.project_id == project_id
-                        ):
-                            if pending.resolution_status == "pending":
-                                updated_project = Project.model_validate(
-                                    {**pending.incoming_entity.model_dump(exclude_unset=True), "position_id": target_id}
-                                )
-                                editor.ambiguities[ref_id] = pending.model_copy(
-                                    update={"incoming_entity": updated_project}
-                                )
-                            elif (
-                                pending.resolution_status in ("merged_into_existing", "created_new")
-                                and pending.resolved_target_id is not None
-                                and editor.find(pending.resolved_target_id) is not None
-                            ):
-                                editor.set_path(f"project:{pending.resolved_target_id}.position_id", target_id)
+
         editor.ambiguities[ambiguity.ambiguity_id] = ambiguity.model_copy(
             update={
                 "resolution_status": status,
@@ -996,10 +950,7 @@ def validate_review_state(candidate: Candidate, review: IntakeReviewState) -> No
                     or target[1] != ambiguity.parent_entity_id
                 ):
                     raise CandidateInvariantError("review:invalid_ambiguity_target")
-            if isinstance(ambiguity.incoming_entity, Project) and ambiguity.incoming_entity.position_id is not None:
-                position = entities.get(ambiguity.incoming_entity.position_id)
-                if position is None or position[0] != "position":
-                    raise CandidateInvariantError("review:invalid_ambiguity_position")
+
             if isinstance(ambiguity.incoming_entity, CandidateSkill):
                 for expected_kind, refs in (
                     ("position", ambiguity.incoming_entity.position_ids),

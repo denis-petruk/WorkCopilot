@@ -15,7 +15,8 @@ from job_automation import intake_cli
 from job_automation.bootstrap import IntakeContainer, build_extraction_pipeline, build_intake_container
 from job_automation.candidate.intake_contracts import IntakeReviewState, UpfrontPersonalFactsCommand
 from job_automation.candidate.models import Candidate, IntakeGap, Location, PersonalInfo
-from job_automation.config import AppSettings
+from job_automation.config import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT, AppSettings
+from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.shared.llm import LLMRequest, LLMResult
 from job_automation.skills.contracts import ProposedSkillRelation, SkillRelationProposalBatch
 from job_automation.skills.models import CanonicalSkill, SkillCatalog, SkillRelation
@@ -227,3 +228,27 @@ def test_catalog_service_resolves_seeded_skills_without_a_candidate(tmp_path: Pa
     assert catalog == service.catalog()
     candidate = Candidate(candidate_id="cand-1")
     assert service.resolve(candidate, ["Python"], reference_date=date(2026, 12, 6))[0].status == "missing"
+
+
+def test_settings_and_parser_defaults_agree_and_are_secret_free(tmp_path: Path) -> None:
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    assert settings.llm_num_ctx == DEFAULT_LLM_NUM_CTX == 16_384
+    assert settings.ollama_num_predict == DEFAULT_OLLAMA_NUM_PREDICT == 8_192
+    parser = LLMResumeParser(_NullPort())
+    assert parser.context_limit == DEFAULT_LLM_NUM_CTX
+    assert parser.max_tokens == DEFAULT_OLLAMA_NUM_PREDICT
+    dumped = json.dumps(settings.model_dump(mode="json"))
+    for secret_marker in ("sk-", "ghp_", "AIza", "-----BEGIN"):
+        assert secret_marker not in dumped
+
+
+def test_cli_gaps_parser_surface_and_help() -> None:
+    parser = intake_cli.build_parser()
+    help_text = parser.format_help()
+    assert "gaps" in help_text
+    parsed_default = parser.parse_args(["gaps"])
+    assert parsed_default.action == "gaps"
+    assert parsed_default.expected_revision is None
+    parsed_rev = parser.parse_args(["gaps", "--expected-revision", "3"])
+    assert parsed_rev.action == "gaps"
+    assert parsed_rev.expected_revision == 3

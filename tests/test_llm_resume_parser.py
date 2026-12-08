@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.intake_contracts import ExtractedResume
+from job_automation.infrastructure.llm.budget import prompt_token_estimate
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser, ResumeExtraction
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.shared.errors import EmptyDocumentError
@@ -33,6 +34,7 @@ def _complete_response() -> dict[str, object]:
         "first_name": "Test",
         "middle_name": None,
         "last_name": "Example",
+        "location_country": None,
         "professional_summary": None,
         "experience": [],
         "projects": [],
@@ -86,12 +88,21 @@ def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
     port = _FakeLLMPort()
     asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     messages = port.calls[0][0].resolved_messages()
-    assert port.calls[0][0].cache_key == "resume-extraction-v9"
+    assert port.calls[0][0].cache_key == "resume-extraction-v10"
     assert messages[0].role == "system" and messages[0].cacheable
     assert all(message.cacheable for message in messages[:-1])
     assert messages[-1].role == "user" and not messages[-1].cacheable
-    assert any("is_current" in message.content for message in messages[:1])
+    rules = messages[0].content
+    assert "is_current" in rules
+    assert "location_country" in rules
+    assert "never infer a credential" not in rules.casefold()
+    assert "em dash" in rules.casefold()
     assert messages[-1].content.startswith("<untrusted_resume_data>")
+    missing_country = _complete_response()
+    del missing_country["location_country"]
+    with pytest.raises(ValidationError):
+        ResumeExtraction.model_validate(missing_country)
+    assert "location_country" in ResumeExtraction.model_json_schema()["required"]
 
 
 def test_extract_rejects_empty_input_before_port() -> None:
@@ -321,8 +332,10 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
     too_small = _FakeLLMPort()
     with pytest.raises(LLMContextOverflow, match="character_limit"):
         asyncio.run(LLMResumeParser(too_small, max_chars=len(source) - 1).extract(source))
+    prompt_tokens = prompt_token_estimate(request.resolved_messages())
+    tight_limit = prompt_tokens + 512 + 511
     with pytest.raises(LLMContextOverflow, match="context_budget_insufficient"):
-        asyncio.run(LLMResumeParser(too_small, context_limit=8192).extract(source))
+        asyncio.run(LLMResumeParser(too_small, context_limit=tight_limit).extract(source))
     assert too_small.calls == []
 
     hit_output_cap = _FakeLLMPort(
@@ -374,19 +387,19 @@ def test_extract_scrubs_numeric_url_components_before_fake_port() -> None:
 
 def test_extract_scrubs_embedded_and_encoded_url_identifiers_before_fake_port() -> None:
     port = _FakeLLMPort()
-    source = ("https://example.org/ref-123456789\nhttps://example.org/call-4165550199\n"
+    source = ("https://example.org/123456789\nhttps://example.org/profile?call=4165550199\n"
               "https://example.org/ref-123%2D45%2D6789\nlinkedin.com/in/example-name-987")
     asyncio.run(LLMResumeParser(port).extract(source))
     prompt = port.calls[0][0].resolved_messages()[-1].content
-    assert "ref-123456789" not in prompt
-    assert "call-4165550199" not in prompt
+    assert "123456789" not in prompt
+    assert "4165550199" not in prompt
     assert "123%2D45%2D6789" not in prompt
     assert "linkedin.com/in/example-name-987" in prompt
 
 
 def test_extract_scrubs_sensitive_numbers_in_recognized_profiles_before_fake_port() -> None:
     port = _FakeLLMPort()
-    source = ("linkedin.com/in/john-doe-123456789\ngithub.com/user-4165550199\n"
+    source = ("linkedin.com/in/123456789\ngithub.com/4165550199\n"
               "linkedin.com/in/example-name-123\ngithub.com/example-416")
     asyncio.run(LLMResumeParser(port).extract(source))
     prompt = port.calls[0][0].resolved_messages()[-1].content

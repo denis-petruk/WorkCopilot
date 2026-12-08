@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from job_automation.candidate.intake_contracts import ArtifactStorePort, IntakeReviewState, PendingArtifact
 from job_automation.candidate.merge import build_review_readiness_snapshot, validate_review_state
-from job_automation.candidate.migration import upgrade_v1_to_v2
+from job_automation.candidate.migration import upgrade_persisted_candidate
 from job_automation.candidate.models import Candidate, IntakeGap, MergeAmbiguity, MergeConflict
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
@@ -76,7 +76,7 @@ def _review_from_payload(row: sqlite3.Row, payload: dict[str, object]) -> Intake
 
 def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candidate, IntakeReviewState | None]:
     version = row["schema_version"]
-    if version not in (1, 2):
+    if isinstance(version, bool) or version not in (1, 2, 3):
         raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
     review_row = connection.execute(
         "SELECT * FROM intake_reviews WHERE candidate_id = ?", (row["candidate_id"],)
@@ -90,8 +90,8 @@ def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candi
         **{column: row[column] for column in _CANDIDATE_COLUMNS},
     }
     try:
-        if version == 1:
-            candidate, review = upgrade_v1_to_v2(payload, _review_payload(review_row))
+        if version in (1, 2):
+            candidate, review = upgrade_persisted_candidate(version, payload, _review_payload(review_row))
         else:
             candidate = Candidate.model_validate(payload)
             raw = _review_payload(review_row)
@@ -184,7 +184,7 @@ class SQLiteCandidateRepository:
     ) -> Candidate:
         with self._database.transaction() as connection:
             old = connection.execute("SELECT * FROM candidates WHERE is_active = 1").fetchone()
-            if old is not None and old["schema_version"] not in (1, 2):
+            if old is not None and (isinstance(old["schema_version"], bool) or old["schema_version"] not in (1, 2, 3)):
                 raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
             if expected_revision is None:
                 if old is not None:

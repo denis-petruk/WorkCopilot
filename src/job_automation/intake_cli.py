@@ -24,9 +24,14 @@ from job_automation.candidate.intake_contracts import (
     ReviewPatchCommand,
     UpfrontPersonalFactsCommand,
 )
-from job_automation.candidate.models import Candidate, CandidateModel
+from job_automation.candidate.models import Candidate, CandidateModel, Location, PersonalInfo
 from job_automation.config import AppSettings
-from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotFoundError, DomainError
+from job_automation.shared.errors import (
+    ArtifactSizeLimitError,
+    CandidateNotFoundError,
+    DomainError,
+    StaleRevisionError,
+)
 from job_automation.skills.models import SkillCatalog
 
 _Command = TypeVar("_Command", bound=CandidateModel)
@@ -71,6 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--expected-revision", type=_revision)
     confirm = actions.add_parser("confirm", allow_abbrev=False)
     confirm.add_argument("--expected-revision", type=_revision, required=True)
+    gaps = actions.add_parser("gaps", allow_abbrev=False)
+    gaps.add_argument("--expected-revision", type=_revision)
     actions.add_parser("status", allow_abbrev=False)
     resolve = actions.add_parser("resolve-skill", allow_abbrev=False)
     resolve.add_argument("skill_names", nargs="+")
@@ -164,6 +171,109 @@ def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> Non
     print(json.dumps({"candidate": facts, "review": review_data}))
 
 
+_REQUIRED_GAP_PROMPTS: tuple[tuple[str, str], ...] = (
+    ("personal_info.first_name", "First name"),
+    ("personal_info.last_name", "Last name"),
+    ("personal_info.location.country", "Country"),
+)
+_LOCAL_GAP_PROMPTS: tuple[tuple[str, str], ...] = (
+    ("personal_info.email", "Email"),
+    ("personal_info.phone_number", "Phone number"),
+    ("personal_info.date_of_birth", "Date of birth (YYYY-MM-DD)"),
+)
+
+
+def _run_interactive_gaps(container: IntakeContainer, expected_revision: int | None) -> int:
+    if not sys.stdin.isatty():
+        print("intake: interactive_requires_tty", file=sys.stderr)
+        return 1
+    service = container.service
+    state = service.get_active_state()
+    if state is None:
+        raise CandidateNotFoundError("candidate:not_found")
+    candidate, review = state
+    if expected_revision is not None and candidate.revision != expected_revision:
+        raise StaleRevisionError("candidate:stale_revision")
+    if review is None or not review.gaps:
+        _show_state(state)
+        return 0
+
+    prompted_ids: set[str] = set()
+    required_prompts: list[tuple[str, str]] = []
+    for field_key, label in _REQUIRED_GAP_PROMPTS:
+        matches = [g for g in review.gaps if g.reason == "required_fact_missing" and g.field_key == field_key]
+        if matches:
+            required_prompts.append((field_key, label))
+            prompted_ids.update(g.gap_id for g in matches)
+
+    local_prompts: list[tuple[str, str]] = []
+    for field_key, label in _LOCAL_GAP_PROMPTS:
+        matches = [g for g in review.gaps if g.reason == "local_fact_missing" and g.field_key == field_key]
+        if matches:
+            local_prompts.append((field_key, label))
+            prompted_ids.update(g.gap_id for g in matches)
+
+    remaining = [g for g in review.gaps if g.gap_id not in prompted_ids]
+
+    dob_value: date | None = None
+    review_fields: dict[str, str] = {}
+    for field_key, label in (*required_prompts, *local_prompts):
+        if field_key in _PRIVATE_REVIEW_FIELDS:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                raw = getpass.getpass(f"{label} (Enter to skip): ").strip()
+            if raw and field_key == "personal_info.date_of_birth":
+                dob_value = date.fromisoformat(raw)
+            elif raw:
+                review_fields[field_key] = raw
+        else:
+            raw = input(f"{label} (Enter to skip): ").strip()
+            if raw:
+                review_fields[field_key] = raw
+
+    if remaining:
+        print("Remaining pending gaps:", file=sys.stderr)
+        for idx, gap in enumerate(remaining, 1):
+            print(f"  {idx}. {gap.field_key!r} ({gap.reason!r})", file=sys.stderr)
+
+    if dob_value is not None:
+        submitted = service.submit_upfront_facts(
+            UpfrontPersonalFactsCommand(
+                expected_revision=candidate.revision,
+                personal_info=PersonalInfo(date_of_birth=dob_value),
+            )
+        )
+        refreshed = service.get_active_state()
+        if refreshed is None:
+            raise CandidateNotFoundError("candidate:not_found")
+        candidate = refreshed[0]
+        if (candidate.candidate_id, candidate.revision) != (submitted.candidate_id, submitted.revision):
+            raise StaleRevisionError("candidate:stale_revision")
+
+    if review_fields:
+        personal_kwargs: dict[str, object] = {}
+        for key, attr in (
+            ("personal_info.first_name", "first_name"),
+            ("personal_info.last_name", "last_name"),
+            ("personal_info.email", "email"),
+            ("personal_info.phone_number", "phone_number"),
+        ):
+            if key in review_fields:
+                personal_kwargs[attr] = review_fields[key]
+        if "personal_info.location.country" in review_fields:
+            personal_kwargs["location"] = Location(country=review_fields["personal_info.location.country"])
+        service.apply_review_edits(
+            ReviewPatchCommand(
+                candidate_id=candidate.candidate_id,
+                expected_revision=candidate.revision,
+                personal_info=PersonalInfo.model_validate(personal_kwargs),
+            )
+        )
+
+    _show_state(service.get_active_state())
+    return 0
+
+
 def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
     return {
         "skills": [skill.model_dump(mode="json") for skill in catalog.skills],
@@ -176,6 +286,9 @@ def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.action == "gaps" and not sys.stdin.isatty():
+        print("intake: interactive_requires_tty", file=sys.stderr)
+        return 1
     try:
         settings = AppSettings()
         container: IntakeContainer = build_intake_container(settings)
@@ -224,6 +337,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             service.confirm_candidate_ready(
                 ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=args.expected_revision),
             )
+        elif args.action == "gaps":
+            return _run_interactive_gaps(container, args.expected_revision)
         _show_state(service.get_active_state())
     except DomainError as error:
         print(f"intake: {type(error).__name__}", file=sys.stderr)
