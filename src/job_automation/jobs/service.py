@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Literal, cast
@@ -14,6 +14,7 @@ from typing import Literal, cast
 from pydantic import ValidationError
 
 from job_automation.jobs.contracts import (
+    EmployerTextPort,
     ExpansionOption,
     ExpansionOutcome,
     ExpansionRequest,
@@ -53,17 +54,23 @@ from job_automation.jobs.models import (
     SearchTarget,
 )
 from job_automation.jobs.policies import (
+    AuthorizationFact,
+    Qualification,
     QueueCandidate,
     TitleOption,
     expansion_options,
     fingerprint,
+    identity_fingerprint,
     matches_keywords,
     matches_scope,
     normalize_label,
     order_queue,
     resolve_identities,
+    score_requirements,
     title_level,
+    work_eligibility,
 )
+from job_automation.jobs.policies import route as route_for
 from job_automation.shared.errors import CandidateNotFoundError, DomainError, StaleRevisionError
 from job_automation.shared.ids import stable_id
 from job_automation.shared.llm import (
@@ -75,6 +82,7 @@ from job_automation.shared.llm import (
 )
 
 Provider = Literal["indeed", "linkedin"]
+Evidence = Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
 _ISSUE_REASON: dict[str, UnresolvedReason] = {
     "needs_human": "needs_human",
     "oversize": "incomplete_description",
@@ -115,6 +123,10 @@ class _Discovery:
     terminal: int = 0
     invalid: bool = False
     indexes: dict[JobSourceKey, int] = field(default_factory=dict)
+    issued: dict[tuple[str, tuple[str, str, str | None, str | None]], tuple[SearchTarget, ...]] = field(
+        default_factory=dict
+    )
+    ordinal: int = 0
 
     def retain(self, observation: _Observation) -> None:
         """Keep one row per exact key with every authorized lookup context.
@@ -222,6 +234,9 @@ class JobSearchService:
         lease: SearchLeasePort,
         extraction: JobExtractionPort | None = None,
         expansion: JobQueryExpansionPort | None = None,
+        employer: EmployerTextPort | None = None,
+        evidence: Evidence | None = None,
+        should_end: Callable[[], bool] | None = None,
         clock: Callable[[], datetime] | None = None,
         max_model_chars: int = 12_000,
         chunk_size: int = 32,
@@ -233,6 +248,12 @@ class JobSearchService:
         self.lease = lease
         self.extraction = extraction
         self.expansion = expansion
+        self.employer = employer
+        # Match mode (evidence supplied): score postings, expand titles only when the queue is empty.
+        self.evidence = evidence
+        self.should_end = should_end
+        self._cache: dict[str, Literal["hit", "fresh", "repaired"]] = {}
+        self._apply_url: dict[str, str] = {}
         self.clock = clock if clock is not None else (lambda: datetime.now(UTC))
         self.max_model_chars = max_model_chars
         self.chunk_size = chunk_size
@@ -282,7 +303,7 @@ class JobSearchService:
         pass_number: int,
     ) -> None:
         providers = discovery.providers()
-        if not providers:
+        if not providers or self._ended():
             return
         query = SearchQuery(
             query_ordinal=ordinal,
@@ -328,25 +349,29 @@ class JobSearchService:
                     grouped[key] = (scope, [target])
                 elif target not in entry[1]:
                     entry[1].append(target)
-        issued: dict[tuple[str, tuple[str, str, str | None, str | None]], tuple[SearchTarget, ...]] = {}
-        ordinal = 0
         for key, (scope, targets) in grouped.items():
-            issued[key] = tuple(targets)
-            await self._lookup(discovery, ordinal, tuple(targets), scope, pass_number=0)
-            ordinal += 1
-        await self._expand(preferences, discovery, issued, ordinal)
+            discovery.issued[key] = tuple(targets)
+            await self._lookup(discovery, discovery.ordinal, tuple(targets), scope, pass_number=0)
+            discovery.ordinal += 1
+        if self.evidence is None:
+            await self._expand(preferences, discovery, (1, 2))
         return discovery
+
+    def _ended(self) -> bool:
+        return self.should_end is not None and self.should_end()
 
     async def _expand(
         self,
         preferences: JobPreferences,
         discovery: _Discovery,
-        issued: dict[tuple[str, tuple[str, str, str | None, str | None]], tuple[SearchTarget, ...]],
-        ordinal: int,
+        passes: tuple[Literal[1, 2], ...],
     ) -> None:
         if not preferences.payload.expand_titles or self.expansion is None:
             return
-        for pass_number in (1, 2):
+        issued = discovery.issued
+        for pass_number in passes:
+            if self._ended():
+                return
             titles = frozenset(title for title, _ in issued)
             options: list[TitleOption] = []
             seen: set[str] = set()
@@ -412,9 +437,9 @@ class JobSearchService:
                         continue
                     issued[key] = tuple(proposed_targets)
                     await self._lookup(
-                        discovery, ordinal, tuple(proposed_targets), scope, pass_number=pass_number
+                        discovery, discovery.ordinal, tuple(proposed_targets), scope, pass_number=pass_number
                     )
-                    ordinal += 1
+                    discovery.ordinal += 1
 
     # Queue ----------------------------------------------------------------
     @staticmethod
@@ -464,12 +489,15 @@ class JobSearchService:
             return snapshot.requirements
         return None
 
+    def _unscorable(self, requirements: JobRequirements) -> bool:
+        return self.evidence is not None and score_requirements(requirements, lambda _: False).possible == 0
+
     def _entry_outcome(
         self, description: JobDescription | None, issue: str | None, requirements: JobRequirements | None
     ) -> tuple[Literal["ready", "pending", "unresolved"], UnresolvedReason | None]:
         if description is None:
             return "unresolved", _ISSUE_REASON[issue or "missing"]
-        if requirements is not None:
+        if requirements is not None and not self._unscorable(requirements):
             return "ready", None
         if len(description.text) > self.max_model_chars:
             return "unresolved", "description_too_large_for_model"
@@ -489,7 +517,7 @@ class JobSearchService:
             sorted({posting.alias.source for posting in postings}, key=lambda key: (key.provider, key.provider_job_id))
         )
         fingerprints = tuple(
-            value for posting in postings if (value := fingerprint(posting.facts)) is not None
+            value for posting in postings if (value := identity_fingerprint(posting)) is not None
         )
         stored = (
             self.repository.identity_candidates(sources, fingerprints) if sources or fingerprints else ()
@@ -584,6 +612,10 @@ class JobSearchService:
                 continue
             job_id = group.job_id or stable_id("job", canonical.provider, canonical.provider_job_id)
             requirements = self._reuse_requirements(owner, description)
+            if requirements is not None:
+                self._cache[job_id] = "hit"
+            if representative.posting.apply_url:
+                self._apply_url[job_id] = representative.posting.apply_url
             status, reason = self._entry_outcome(description, issue, requirements)
             aliases: dict[JobSourceKey, JobAlias] = {
                 alias.source: alias for alias in (owner.aliases if owner is not None else ())
@@ -603,7 +635,7 @@ class JobSearchService:
                         key=lambda alias: (alias.source.provider, alias.source.provider_job_id),
                     )
                 ),
-                fingerprint=fingerprint(first_facts),
+                fingerprint=identity_fingerprint(representative.posting),
                 posting=first_facts,
                 description=description,
                 requirements=(
@@ -708,30 +740,75 @@ class JobSearchService:
             return None, "model_unavailable"
         return requirements, None
 
+    def _with_requirements(self, job: Job, requirements: JobRequirements) -> Job:
+        assert job.description is not None and self.extraction is not None
+        snapshot = JobRequirementsSnapshot(
+            source=job.description.source,
+            description_sha256=job.description.sha256,
+            sanitizer_version=job.description.sanitizer_version,
+            prompt_version=self.extraction.prompt_version,
+            model_contract=self.extraction.model_contract,
+            requirements=requirements,
+        )
+        return job.model_copy(update={"requirements": snapshot})
+
+    async def _extract_counted(self, job: Job) -> tuple[JobRequirements | None, UnresolvedReason | None]:
+        result = await self._extract_job(job)
+        repaired = bool(getattr(self.extraction, "repaired", False))
+        self._cache[job.job_id] = "repaired" if repaired else "fresh"
+        return result
+
+    async def _employer_description(self, job: Job) -> JobDescription | None:
+        """Employer-side text, only when it is new; one fetch per posting."""
+        url = self._apply_url.get(job.job_id)
+        if self.employer is None or url is None or job.description is None:
+            return None
+        text = await self.employer.fetch_text(url)
+        if text is None or not text.strip() or len(text) > self.max_model_chars:
+            return None
+        if _sha256(text) == job.description.sha256:
+            return None
+        return JobDescription(
+            source=job.description.source, text=text, sha256=_sha256(text), sanitizer_version=1
+        )
+
+    async def _resolve(self, job: Job) -> tuple[Job, JobRequirements | None, UnresolvedReason | None]:
+        cached = self._reuse_requirements(job, job.description)
+        if cached is None:
+            requirements, reason = await self._extract_counted(job)
+        else:
+            requirements, reason = cached, None
+        if requirements is None or not self._unscorable(requirements):
+            return job, requirements, reason
+        job = self._with_requirements(job, requirements)
+        fresh_description = await self._employer_description(job)
+        if fresh_description is None:
+            return job, None, "no_scorable_qualifications"
+        fresh = job.model_copy(update={"description": fresh_description, "requirements": None})
+        requirements, reason = await self._extract_counted(fresh)
+        if requirements is None:
+            return job, None, reason
+        fresh = self._with_requirements(fresh, requirements)
+        if self._unscorable(requirements):
+            return fresh, None, "no_scorable_qualifications"
+        return fresh, requirements, None
+
     async def _prepare(self, run: JobSearchRun) -> bool:
         """Prepare every pending entry; return False when a fence stopped the run."""
         for entry in self.repository.list_entries(run):
             if entry.extraction_status != "pending":
                 continue
+            if self._ended():
+                break
             try:
                 job = self.repository.read_pending(run, entry.job_id)
             except StaleRevisionError:
                 return False
-            requirements, reason = await self._extract_job(job)
+            updated_job, requirements, reason = await self._resolve(job)
             if requirements is None:
-                updated_job = job
                 updated_entry = entry.model_copy(update={"extraction_status": "unresolved", "reason": reason})
             else:
-                assert job.description is not None and self.extraction is not None
-                snapshot = JobRequirementsSnapshot(
-                    source=job.description.source,
-                    description_sha256=job.description.sha256,
-                    sanitizer_version=job.description.sanitizer_version,
-                    prompt_version=self.extraction.prompt_version,
-                    model_contract=self.extraction.model_contract,
-                    requirements=requirements,
-                )
-                updated_job = job.model_copy(update={"requirements": snapshot})
+                updated_job = self._with_requirements(updated_job, requirements)
                 updated_entry = entry.model_copy(update={"extraction_status": "ready", "reason": None})
             try:
                 self.repository.save_outcome(run, updated_job, updated_entry)
@@ -770,6 +847,8 @@ class JobSearchService:
 
     async def _run(self, preferences: JobPreferences) -> RunJobSearch:
         today = self.clock().date()
+        self._cache.clear()
+        self._apply_url.clear()
         discovery = await self._discover(preferences)
         if not discovery.usable:
             return RunJobSearch(
@@ -781,6 +860,14 @@ class JobSearchService:
             )
         counters = _Counters()
         built = self._build(preferences, discovery, today, counters)
+        if self.evidence is not None:
+            # Expand only on exhaustion: at most two expansions, each followed by a rebuild.
+            for pass_number in (1, 2):
+                if built or self._ended():
+                    break
+                await self._expand(preferences, discovery, (pass_number,))
+                counters = _Counters()
+                built = self._build(preferences, discovery, today, counters)
         discovery.held, discovery.filtered, discovery.terminal = (
             counters.held,
             counters.filtered,
@@ -875,6 +962,26 @@ class JobSearchService:
         finally:
             lease.release()
 
+    def _match(self, entry: JobSearchResultEntry, job: Job, preferences: JobPreferences) -> JobSearchResultEntry:
+        """Score, eligibility and route from cached requirements: zero model calls."""
+        if self.evidence is None or job.requirements is None:
+            return entry
+        supported, authorizations = self.evidence()
+        requirements = job.requirements.requirements
+        score = score_requirements(requirements, supported)
+        eligibility = work_eligibility(
+            requirements, authorizations, preferences.payload.work_authorization_assumptions
+        )
+        return entry.model_copy(
+            update={
+                "route": route_for(score.value, eligibility),
+                "score": score.value,
+                "gaps": score.gaps,
+                "eligibility": eligibility,
+                "cache": self._cache.get(job.job_id),
+            }
+        )
+
     def list_results(self, preferences_id: str) -> ListJobResults:
         preferences = self.repository.get_preferences(preferences_id)
         run = self.repository.current_run(preferences_id)
@@ -885,13 +992,16 @@ class JobSearchService:
         entries = self.repository.list_entries(run)
         stored = _decode_discovery(run.coverage_json)
         prepared: list[Job] = []
+        matched: dict[str, JobSearchResultEntry] = {}
         for entry in entries:
             if entry.extraction_status != "ready":
                 continue
             try:
-                prepared.append(self.repository.read_ready(run, entry.job_id))
+                job = self.repository.read_ready(run, entry.job_id)
             except DomainError:
                 continue
+            prepared.append(job)
+            matched[entry.job_id] = self._match(entry, job, preferences)
         return ListJobResults(
             preferences_id=preferences.preferences_id,
             preferences_revision=preferences.revision,
@@ -899,7 +1009,9 @@ class JobSearchService:
             phase=run.phase,
             coverage=stored.coverage,
             expansion=stored.expansion,
-            ready=tuple(entry for entry in entries if entry.extraction_status == "ready"),
+            ready=tuple(
+                matched.get(entry.job_id, entry) for entry in entries if entry.extraction_status == "ready"
+            ),
             pending=tuple(entry for entry in entries if entry.extraction_status == "pending"),
             unresolved=tuple(entry for entry in entries if entry.extraction_status == "unresolved"),
             prepared=tuple(prepared),

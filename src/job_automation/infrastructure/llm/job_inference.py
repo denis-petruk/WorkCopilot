@@ -508,6 +508,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
         self.model_name = model_name
         self.temperature = temperature
         self.repair = repair
+        self.repaired = False
         self.model_contract = (
             f"{self.model_name}|ctx={self.context_limit}|max={self.max_tokens}"
             f"|temp={self.temperature}|{self.prompt_version}"
@@ -525,6 +526,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit
         )
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        self.repaired = False
         for attempt in range(2):
             llm_request = LLMRequest(
                 request_id=RequestId(
@@ -551,7 +553,9 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
                 )
                 if not isinstance(result.parsed, JobRequirementsDTO):
                     raise InvalidJobRequirements("jobs:invalid_requirements")
-                return _requirements(result.parsed, text)
+                requirements = _requirements(result.parsed, text)
+                self.repaired = attempt == 1
+                return requirements
             except (InvalidJobRequirements, LLMSchemaError) as exc:
                 if attempt or not self.repair:
                     raise

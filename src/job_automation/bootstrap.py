@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
 from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
+from job_automation.infrastructure.employer_text import HttpEmployerText
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.llm.job_inference import (
     LLMJobQueryExpansion,
@@ -34,9 +36,11 @@ from job_automation.jobs.contracts import (
     JobQueryExpansionPort,
     JobSearchPort,
 )
+from job_automation.jobs.policies import AuthorizationFact, Qualification, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.shared.llm import LLMPort
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
+from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
 
 
@@ -98,6 +102,7 @@ def build_job_requirements_extractor(
     *,
     llm_port: LLMPort | None = None,
     trace_publisher: TracePublisher | None = None,
+    repair: bool = False,
 ) -> LLMJobRequirementsExtractor:
     return LLMJobRequirementsExtractor(
         llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
@@ -108,6 +113,7 @@ def build_job_requirements_extractor(
         trace_publisher=trace_publisher,
         model_name=settings.model_extract.strip() or "local-extract",
         temperature=settings.ollama_temperature,
+        repair=repair,
     )
 
 
@@ -189,6 +195,43 @@ def build_intake_container(
     return IntakeContainer(service, skill_service, repo, skill_repo, database)
 
 
+def _candidate_evidence(
+    candidates: SQLiteCandidateRepository, skills: SkillCatalogService, today: Callable[[], datetime]
+) -> Callable[[], tuple[Callable[[Qualification], bool], tuple[AuthorizationFact, ...]]]:
+    """Confirmed candidate facts as a scoring callback; nothing is supported without a candidate."""
+
+    def evidence() -> tuple[Callable[[Qualification], bool], tuple[AuthorizationFact, ...]]:
+        found = candidates.get_active_candidate()
+        if found is None:
+            return (lambda _: False), ()
+        candidate, _ = found
+        catalog = skills.catalog()
+        held = [
+            normalize_label(value)
+            for value in (
+                *(item.credential or "" for item in candidate.education),
+                *(item.program or "" for item in candidate.education),
+                *(item.name for item in candidate.credentials),
+            )
+            if value
+        ]
+
+        def supported(item: Qualification) -> bool:
+            if item.kind in ("degree", "license"):
+                return normalize_label(item.name) in held
+            result = resolve_skill_qualification(candidate, catalog, item.name, reference_date=today().date())
+            if result.status not in ("confirmed_direct", "confirmed_inherited"):
+                return False
+            if item.minimum_years is None:
+                return True
+            months = result.experience.min_months
+            return months is not None and Decimal(months) >= item.minimum_years * 12
+
+        return supported, tuple(candidate.application_profile.work_authorizations)
+
+    return evidence
+
+
 def _noop() -> None:
     """Close nothing when the caller supplied the search port."""
 
@@ -202,6 +245,7 @@ def build_job_search_container(
     expansion_port: JobQueryExpansionPort | None = None,
     extraction_port: JobExtractionPort | None = None,
     search_runner: LookupRunner | None = None,
+    should_end: Callable[[], bool] | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> JobSearchContainer:
     database = SQLiteDatabase(settings.app_data_root / "application.db")
@@ -232,6 +276,7 @@ def build_job_search_container(
         settings,
         llm_port=shared_llm,
         trace_publisher=trace_publisher,
+        repair=True,
     )
     repo = SQLiteJobRepository(database)
     service = JobSearchService(
@@ -240,6 +285,13 @@ def build_job_search_container(
         lease=AsyncSearchLease(search_lock),
         extraction=extraction,
         expansion=expansion,
+        employer=HttpEmployerText(
+            max_bytes=settings.max_job_description_bytes, timeout_s=settings.job_lookup_timeout_s
+        ),
+        evidence=_candidate_evidence(
+            SQLiteCandidateRepository(database), SkillCatalogService(SQLiteSkillRepository(database)), clock
+        ),
+        should_end=should_end,
         clock=clock,
         max_model_chars=settings.max_job_model_chars,
         chunk_size=settings.job_preparation_chunk_size,

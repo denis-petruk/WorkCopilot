@@ -301,6 +301,14 @@ def apply_key(apply_url: str | None, company: str, requisition_id: str | None) -
     return None
 
 
+def identity_fingerprint(posting: ProviderPosting) -> JobFingerprint | None:
+    """Stored identity: the employer apply key when known, else the facts fingerprint."""
+    key = apply_key(posting.apply_url, posting.facts.company, posting.requisition_id)
+    if key is None:
+        return fingerprint(posting.facts)
+    return JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))
+
+
 def title_level(title: str) -> str | None:
     """Return the single stated seniority level of a title, if unambiguous."""
     normalized = normalize_label(title)
@@ -484,7 +492,7 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
         for posting in bucket:
             owner = aliases.get(posting.alias.source)
             (matched[owner.job_id] if owner else unowned).append(posting)
-        bucket_fingerprint = fingerprint(bucket[0].facts)
+        bucket_fingerprint = identity_fingerprint(bucket[0])
         if bucket_fingerprint is not None:
             for job in stored:
                 if job.fingerprint == bucket_fingerprint or (
@@ -497,7 +505,11 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             owner = owners[job_id]
             # Only one owner and one foreign source can acquire a new alias.
             candidates = [
-                p for p in unowned if all(a.source.provider != p.alias.source.provider for a in owner.aliases)
+                p
+                for p in unowned
+                # An equal employer apply key is the same vacancy even on the same board.
+                if (p.apply_url or p.requisition_id)
+                or all(a.source.provider != p.alias.source.provider for a in owner.aliases)
             ]
             if len(matched) == 1 and len(candidates) == 1 and len(unowned) == 1 and not (terminal_ids - {job_id}):
                 members.append(candidates[0])
@@ -513,7 +525,7 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             for j in stored
             if j.terminal is not None
             and j.terminal.fingerprint is not None
-            and any(fingerprint(p.facts) == j.terminal.fingerprint for p in bucket)
+            and any(identity_fingerprint(p) == j.terminal.fingerprint for p in bucket)
         ]
         terminal_bucket = bool(terminals)
         if len(indeed) == 1 and len(linkedin) == 1 and not matched and not terminal_bucket:
