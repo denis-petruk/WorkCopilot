@@ -499,3 +499,136 @@ def test_identity_params_kept() -> None:
     assert apply_key("https://example.com/apply?gh_jid=1&utm_medium=a", "E", None) != apply_key(
         "https://example.com/apply?gh_jid=2&utm_medium=a", "E", None
     )
+
+
+# --- scoring, eligibility and routing (S02-02, S02-08, S02-09) ---
+
+from datetime import UTC, datetime  # noqa: E402
+
+from job_automation.candidate.models import WorkAuthorization  # noqa: E402
+from job_automation.jobs.models import (  # noqa: E402
+    AdministrativeRequirement,
+    ExperienceRequirement,
+    JobEvidence,
+    JobRequirements,
+    ProfessionalGroup,
+    ProfessionalTerm,
+    WorkAuthorizationAssumption,
+)
+from job_automation.jobs.policies import (  # noqa: E402
+    Qualification,
+    needs_profile_question,
+    route,
+    score_requirements,
+    weight,
+    work_eligibility,
+)
+
+_EV = JobEvidence(quote="q")
+
+
+def _skill(name: str, importance: Literal["required", "preferred"] = "required") -> ProfessionalGroup:
+    term = ProfessionalTerm(kind="skill", name=name, evidence=_EV)
+    return ProfessionalGroup(importance=importance, operator="all_of", terms=(term,), evidence=_EV)
+
+
+def _reqs(
+    professional: tuple[ProfessionalGroup, ...] = (),
+    experience: tuple[ExperienceRequirement, ...] = (),
+    administrative: tuple[AdministrativeRequirement, ...] = (),
+) -> JobRequirements:
+    return JobRequirements(
+        schema_version=1,
+        coverage="requirements_found",
+        administrative=administrative,
+        professional=professional,
+        experience=experience,
+    )
+
+
+def _have(*names: str):  # type: ignore[no-untyped-def]
+    return lambda q: q.name in names
+
+
+def test_score_boundaries_49_9_50_59_6_60() -> None:
+    # (S02-02, S02-08) unrounded values, route boundaries with eligibility met
+    def scored(earned: int, total: int) -> float:
+        groups = tuple(_skill(f"s{i}", "preferred") for i in range(total))
+        have = _have(*(f"s{i}" for i in range(earned)))
+        return score_requirements(_reqs(groups), have).value
+
+    assert [route(v, "met") for v in (49.9, 50.0, 59.6, 60.0)] == ["drop", "close", "close", "advance"]
+    assert scored(1, 2) == 50.0
+    assert scored(1, 3) == pytest.approx(100 / 3)
+
+
+def test_distinct_qualification_counted_once() -> None:
+    reqs = _reqs((_skill("Python"), _skill("python", "preferred")))
+    result = score_requirements(reqs, _have("Python", "python"))
+    assert result.possible == 2 and result.value == 100.0
+
+
+def test_weights_required_2_preferred_1_unstated_1() -> None:
+    assert (weight("required"), weight("preferred"), weight(None)) == (2, 1, 1)
+    reqs = _reqs((_skill("A"), _skill("B", "preferred")))
+    result = score_requirements(reqs, _have("A"))
+    assert result.possible == 3 and result.value == pytest.approx(200 / 3) and result.gaps == ("B",)
+
+
+def test_missing_years_and_cert_affect_score_only() -> None:
+    exp = ExperienceRequirement(
+        kind="role", subject="Backend", minimum_years=Decimal(5), importance="required", evidence=_EV
+    )
+    lic = AdministrativeRequirement(kind="license", value="PMP", importance="required", evidence=_EV)
+    seen: list[Qualification] = []
+
+    def have(q: Qualification) -> bool:
+        seen.append(q)
+        return q.name == "Python"
+
+    result = score_requirements(_reqs((_skill("Python"),), (exp,), (lic,)), have)
+    assert result.gaps == ("Backend", "PMP") and result.value == pytest.approx(100 / 3)
+    assert next(q for q in seen if q.name == "Backend").minimum_years == Decimal(5)
+    assert route(result.value, "met") == "drop"
+
+
+def test_any_of_group_counts_once_and_met_by_any_term() -> None:
+    terms = tuple(ProfessionalTerm(kind="skill", name=n, evidence=_EV) for n in ("Go", "Rust"))
+    group = ProfessionalGroup(importance="required", operator="any_of", terms=terms, evidence=_EV)
+    result = score_requirements(_reqs((group,)), _have("Rust"))
+    assert result.possible == 2 and result.value == 100.0
+
+
+def test_hard_disqualifier_drops_any_score() -> None:
+    req = AdministrativeRequirement(
+        kind="work_authorization", value="x", country_code="US", importance="required", evidence=_EV
+    )
+    fact = WorkAuthorization(country_code="US", authorized=False, confirmed_at=datetime.now(UTC))
+    assert work_eligibility(_reqs(administrative=(req,)), (fact,), ()) == "failed"
+    assert route(100.0, "failed") == "drop"
+
+
+def _us_required() -> JobRequirements:
+    req = AdministrativeRequirement(
+        kind="work_authorization", value="x", country_code="US", importance="required", evidence=_EV
+    )
+    return _reqs(administrative=(req,))
+
+
+def test_unknown_foreign_parks_at_60() -> None:
+    assert work_eligibility(_us_required(), (), ()) == "unknown"
+    assert route(60.0, "unknown") == "park"
+
+
+def test_unknown_foreign_close_at_55_with_question() -> None:
+    assert route(55.0, "unknown") == "close"
+    assert needs_profile_question("close", "unknown") and not needs_profile_question("close", "met")
+
+
+def test_canada_assumption_authorized() -> None:
+    req = AdministrativeRequirement(
+        kind="work_authorization", value="x", country_code="CA", importance="required", evidence=_EV
+    )
+    assume = (WorkAuthorizationAssumption(country_code="CA", assumes_authorized=True),)
+    assert work_eligibility(_reqs(administrative=(req,)), (), assume) == "met"
+    assert work_eligibility(_us_required(), (), assume) == "unknown"

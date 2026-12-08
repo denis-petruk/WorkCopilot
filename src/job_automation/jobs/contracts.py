@@ -29,6 +29,16 @@ RunPhase = Literal[
     "partial",
 ]
 
+Route = Literal["drop", "close", "advance", "park"]
+Eligibility = Literal["met", "failed", "unknown"]
+
+
+class Score(DomainModel):
+    value: float
+    gaps: tuple[str, ...]
+    possible: int
+
+
 UnresolvedReason = Literal[
     "needs_human",
     "missing_description",
@@ -39,6 +49,7 @@ UnresolvedReason = Literal[
     "model_unavailable",
     "model_timeout",
     "job_changed",
+    "no_scorable_qualifications",
 ]
 
 

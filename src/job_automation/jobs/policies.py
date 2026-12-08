@@ -5,20 +5,25 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from job_automation.jobs.contracts import Eligibility, Route, Score
 from job_automation.jobs.models import (
     Job,
     JobFingerprint,
     JobLocation,
     JobPostingFacts,
+    JobRequirements,
     JobSourceKey,
     ProviderPosting,
     SearchScope,
     SearchTarget,
+    WorkAuthorizationAssumption,
 )
 from job_automation.shared.ids import stable_id
 
@@ -553,3 +558,101 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             _canonical(members, owner),
         )
     return tuple(merged)
+
+
+@dataclass(frozen=True, slots=True)
+class Qualification:
+    """One scorable requirement handed to the evidence callback."""
+
+    kind: str
+    name: str
+    importance: str | None
+    minimum_years: Decimal | None = None
+
+
+def weight(importance: str | None) -> int:
+    return 2 if importance == "required" else 1
+
+
+def score_requirements(reqs: JobRequirements, supported: Callable[[Qualification], bool]) -> Score:
+    """Weighted share of distinct qualifications the candidate evidences (unrounded)."""
+    units: dict[tuple[str, ...], tuple[int, tuple[Qualification, ...], bool]] = {}
+
+    def add(items: tuple[Qualification, ...], importance: str | None, any_of: bool = False) -> None:
+        key = tuple(sorted(f"{q.kind}:{normalize_label(q.name)}" for q in items))
+        old = units.get(key)
+        units[key] = (max(weight(importance), old[0] if old else 0), items, any_of)
+
+    for group in reqs.professional:
+        terms = tuple(Qualification(t.kind, t.name, group.importance, t.minimum_years) for t in group.terms)
+        if group.operator == "any_of":
+            add(terms, group.importance, True)
+        else:
+            for term in terms:
+                add((term,), group.importance)
+    for exp in reqs.experience:
+        subject = exp.subject or "general experience"
+        add((Qualification(exp.kind, subject, exp.importance, exp.minimum_years),), exp.importance)
+    for adm in reqs.administrative:
+        if adm.kind in ("degree", "license"):
+            add((Qualification(adm.kind, adm.value, adm.importance),), adm.importance)
+    earned = possible = 0
+    gaps: list[str] = []
+    for unit_weight, items, any_of in units.values():
+        possible += unit_weight
+        if any(supported(q) for q in items) if any_of else supported(items[0]):
+            earned += unit_weight
+        else:
+            gaps.append(" | ".join(q.name for q in items))
+    return Score(value=100 * earned / possible if possible else 0.0, gaps=tuple(gaps), possible=possible)
+
+
+class AuthorizationFact(Protocol):
+    """Structural view of a confirmed candidate work-authorization fact."""
+
+    @property
+    def country_code(self) -> str: ...
+    @property
+    def authorized(self) -> bool: ...
+    @property
+    def requires_sponsorship(self) -> bool | None: ...
+
+
+def work_eligibility(
+    reqs: JobRequirements,
+    authorizations: Sequence[AuthorizationFact],
+    assumptions: Sequence[WorkAuthorizationAssumption],
+) -> Eligibility:
+    """Explicit candidate fact first, then the preferences assumption, else unknown."""
+    facts = {a.country_code: a for a in authorizations}
+    assumed = {a.country_code for a in assumptions if a.assumes_authorized}
+    result: Eligibility = "met"
+    for adm in reqs.administrative:
+        if adm.importance != "required" or adm.kind not in ("work_authorization", "sponsorship"):
+            continue
+        if not adm.country_code:
+            continue
+        fact = facts.get(adm.country_code)
+        if fact is None:
+            ok = True if adm.country_code in assumed else None
+        elif adm.kind == "work_authorization":
+            ok = fact.authorized
+        else:
+            ok = None if fact.requires_sponsorship is None else not fact.requires_sponsorship
+        if ok is False:
+            return "failed"
+        if ok is None:
+            result = "unknown"
+    return result
+
+
+def route(score: float, eligibility: Eligibility) -> Route:
+    if eligibility == "failed" or score < 50:
+        return "drop"
+    if score < 60:
+        return "close"
+    return "park" if eligibility == "unknown" else "advance"
+
+
+def needs_profile_question(decided: Route, eligibility: Eligibility) -> bool:
+    return decided == "close" and eligibility == "unknown"
