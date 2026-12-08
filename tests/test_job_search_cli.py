@@ -42,6 +42,8 @@ from job_automation.jobs.models import (
     Job,
     JobAlias,
     JobDescription,
+    JobFingerprint,
+    JobLocation,
     JobPostingFacts,
     JobPreferences,
     JobPreferencesPayload,
@@ -451,3 +453,34 @@ def test_starting_a_search_requires_explicit_revisions() -> None:
     assert error.value.code == 2
     with pytest.raises(SystemExit):
         parser.parse_args(["preferences-replace", "--preferences-id", "p-1", "--json-stdin"])
+
+
+def test_results_show_identity_cache_score_eligibility_route(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S02-04"""
+    container = _install(monkeypatch)
+    base = container.service.list_results("p-1")
+    keyed = _job().model_copy(
+        update={
+            "fingerprint": JobFingerprint(
+                company="careers.example.com/jobs/7?", title="apply-key", location=JobLocation(city="apply-key")
+            )
+        }
+    )
+    entry = base.ready[0].model_copy(
+        update={"route": "close", "score": 59.6, "gaps": ("SQL",), "eligibility": "unknown", "cache": "hit"}
+    )
+    monkeypatch.setattr(
+        container.service, "list_results", lambda _id: base.model_copy(update={"ready": (entry,), "prepared": (keyed,)})
+    )
+    assert job_search_cli.main(["results", "--preferences-id", "p-1"]) == 0
+    row = json.loads(capsys.readouterr().out)["ready"][0]
+    assert row["identity"] == {"source": "indeed:cli-1", "apply_key": "careers.example.com/jobs/7?"}
+    assert (row["cache"], row["score"], row["eligibility"], row["route"], row["gaps"]) == (
+        "hit",
+        59.6,
+        "unknown",
+        "close",
+        ["SQL"],
+    )
