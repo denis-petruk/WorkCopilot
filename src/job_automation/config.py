@@ -89,6 +89,8 @@ class AppSettings(BaseSettings):
         default="",
         validation_alias=AliasChoices("JOB_AGENT_MODEL_WRITER", "MODEL_WRITER"),
     )
+    mail_host: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_MAIL_HOST", "MAIL_HOST"))
+    mail_user: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_MAIL_USER", "MAIL_USER"))
     model_form: str = Field(
         default="",
         validation_alias=AliasChoices("JOB_AGENT_MODEL_FORM", "MODEL_FORM"),

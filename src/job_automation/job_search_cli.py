@@ -12,14 +12,24 @@ import sys
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn, TypeVar
+from typing import Literal, NoReturn, TypeVar
 
+import docx
 from pydantic import BaseModel, ValidationError
 
-from job_automation.bootstrap import JobSearchContainer, build_job_search_container, build_tailoring_container
+from job_automation.bootstrap import (
+    FormsContainer,
+    JobSearchContainer,
+    TailoringContainer,
+    build_forms_container,
+    build_job_search_container,
+    build_tailoring_container,
+)
 from job_automation.config import AppSettings
+from job_automation.forms.service import ApplyResult
+from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.jobs.contracts import JobSearchResultEntry, ListJobResults, RunJobSearch
-from job_automation.jobs.models import JobPreferencesPayload
+from job_automation.jobs.models import Job, JobPreferencesPayload
 from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
 from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import Decision
@@ -73,6 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
     tailor.add_argument("--preferences-id", required=True)
     review = actions.add_parser("document-review", allow_abbrev=False, help="Show or set the persisted review setting.")
     review.add_argument("--set", choices=("on", "off"), default=None)
+    apply = actions.add_parser("apply", allow_abbrev=False, help="Fill and submit approved postings.")
+    apply.add_argument("--preferences-id", required=True)
+    final = actions.add_parser("final-review", allow_abbrev=False, help="Show or set the final submission review.")
+    final.add_argument("--set", choices=("on", "off"), default=None)
     return parser
 
 
@@ -86,6 +100,60 @@ async def _terminal_review(pair: DocumentPair) -> Decision:
             return Decision("approve")
         if choice in ("r", "l"):
             return Decision("revise", "resume" if choice == "r" else "letter", input("What should change? ").strip())
+
+
+async def _terminal_pause(reason: str) -> bool:
+    """Freeze the whole run for the human. Mailbox authorization stores an app password in the Keychain."""
+    if reason == "MAIL_AUTHORIZATION":
+        user = AppSettings().mail_user
+        secret = getpass.getpass(f"First-time mailbox access: app password for {user} (blank to cancel): ")
+        if secret:
+            KeyringStore().set(f"job-automation:mail:{user}", secret)
+        return bool(secret)
+    prompt = "Complete the verification in the open window, then press Enter (q to give up): "
+    try:
+        answer = await asyncio.wait_for(asyncio.to_thread(input, prompt), timeout=900)
+    except TimeoutError:
+        return False
+    return answer.strip().lower() != "q"
+
+
+async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
+    print("\n=== FINAL REVIEW ===\n" + "\n".join(f"{label}: {value}" for label, value in rows))
+    while True:
+        choice = input("[y]es submit, [c]hange (edit the open page, then it is re-checked): ").strip().lower()[:1]
+        if choice in ("y", "c"):
+            return "submit" if choice == "y" else "changes"
+
+
+def _resume_file(root: Path, job_id: str, text: str) -> str:
+    """The approved résumé text as a .docx the browser can upload."""
+    path = root / "documents" / job_id / "resume.docx"
+    document = docx.Document()
+    for line in text.splitlines():
+        document.add_paragraph(line.lstrip("# "))
+    document.save(str(path))
+    return str(path)
+
+
+async def _apply_all(
+    settings: AppSettings, forms: FormsContainer, documents: TailoringContainer, jobs: list[Job]
+) -> list[ApplyResult]:
+    from job_automation.infrastructure.browser.playwright_page import PlaywrightPage  # noqa: PLC0415
+
+    results: list[ApplyResult] = []
+    for job in jobs:
+        stored = documents.repo.latest(job.job_id)
+        if stored is None:
+            continue
+        page, runtime = await PlaywrightPage.launch(job.aliases[0].url, settings.app_data_root / "browser_profile")
+        try:
+            path = _resume_file(settings.app_data_root, job.job_id, stored[0].resume.text)
+            results.append(await forms.service.apply(job, stored[0], page, path))
+        finally:
+            await page.page.context.close()
+            await runtime.stop()
+    return results
 
 
 def _read_file(path: Path, limit: int) -> bytes:
@@ -235,6 +303,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 service.resume_search(args.preferences_id, args.expected_revision, args.run_id)
             )
             print(outcome.model_dump_json())
+            return 0
+        if args.action in ("apply", "final-review"):
+            forms = build_forms_container(
+                settings, container.db, pause=_terminal_pause, review=_terminal_final_review
+            )
+            if args.action == "final-review":
+                if args.set is not None:
+                    print(forms.gate.set_review(args.set == "on"))
+                print(json.dumps({"final_review": forms.gate.reviewing()}))
+                return 0
+            if notice := forms.gate.notice():
+                print(notice, file=sys.stderr)
+            results = service.list_results(args.preferences_id)
+            ready = {job.job_id: job for job in results.prepared}
+            todo = [ready[e.job_id] for e in results.ready if e.route == "advance" and e.job_id in ready]
+            done = asyncio.run(_apply_all(settings, forms, build_tailoring_container(settings, container.db), todo))
+            print(json.dumps({r.status: list(r.reasons) for r in done}))
             return 0
         if args.action in ("tailor", "document-review"):
             documents = build_tailoring_container(settings, container.db)

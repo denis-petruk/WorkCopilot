@@ -72,13 +72,25 @@ class FileDocumentRepository:
                    "evidence_sha256": evidence_sha256}  # fmt: skip
             self._write(folder / f"{doc.kind}-{doc.revision}.json", row)
 
-    def document_review(self) -> bool:
+    def _setting(self, key: str, default: bool) -> bool:
         try:
-            return bool(json.loads(self._settings.read_text(encoding="utf-8")).get("document_review", True))
+            return bool(json.loads(self._settings.read_text(encoding="utf-8")).get(key, default))
         except FileNotFoundError:
-            return True
+            return default
         except (OSError, ValueError, AttributeError):
             raise PersistenceError("settings:unreadable") from None
 
+    def _set_setting(self, key: str, value: bool) -> None:
+        try:
+            current = json.loads(self._settings.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            current = {}
+        except (OSError, ValueError):
+            raise PersistenceError("settings:unreadable") from None
+        self._write(self._settings, {**current, key: value})
+
+    def document_review(self) -> bool:
+        return self._setting("document_review", True)
+
     def set_document_review(self, enabled: bool) -> None:
-        self._write(self._settings, {"document_review": enabled})
+        self._set_setting("document_review", enabled)

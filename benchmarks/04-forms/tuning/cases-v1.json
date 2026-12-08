@@ -1,0 +1,482 @@
+{
+ "schema_version": 1,
+ "dataset_id": "04-forms-tuning",
+ "dataset_revision": 1,
+ "candidate": {
+  "candidate_id": "cand-bench",
+  "schema_version": 3,
+  "intake_status": "ready",
+  "personal_info": {
+   "first_name": "Mina",
+   "last_name": "Example",
+   "email": "mina@example.test",
+   "phone_number": "555-0100",
+   "location": {
+    "city": "Toronto",
+    "region": "Ontario",
+    "country": "CA"
+   },
+   "date_of_birth": "1990-02-03"
+  },
+  "employment": [
+   {
+    "employment_id": "emp-harbor",
+    "company": "Harbor Tools",
+    "positions": [
+     {
+      "position_id": "pos-api",
+      "title": "Backend Developer",
+      "start_date": "2022-01",
+      "end_date": "2023-11",
+      "is_current": false,
+      "highlights": [
+       "Built a REST API in Python and FastAPI used by 12 internal teams",
+       "Reduced report generation time by 40% through SQL query tuning"
+      ]
+     }
+    ]
+   },
+   {
+    "employment_id": "emp-lake",
+    "company": "Lakeside Systems",
+    "positions": [
+     {
+      "position_id": "pos-lake",
+      "title": "Data Analyst",
+      "start_date": "2019-05",
+      "end_date": "2021-12",
+      "is_current": false,
+      "highlights": [
+       "Maintained Postgres reporting tables for 3 regional offices"
+      ]
+     }
+    ]
+   }
+  ],
+  "skills": [
+   {
+    "candidate_skill_id": "csk-py",
+    "name": "Python",
+    "position_ids": [
+     "pos-api"
+    ]
+   },
+   {
+    "candidate_skill_id": "csk-fa",
+    "name": "FastAPI",
+    "position_ids": [
+     "pos-api"
+    ]
+   },
+   {
+    "candidate_skill_id": "csk-sql",
+    "name": "SQL",
+    "position_ids": [
+     "pos-api",
+     "pos-lake"
+    ]
+   },
+   {
+    "candidate_skill_id": "csk-pg",
+    "name": "PostgreSQL",
+    "position_ids": [
+     "pos-lake"
+    ]
+   }
+  ],
+  "education": [
+   {
+    "education_id": "edu-1",
+    "institution": "Harbor College",
+    "program": "Computer Science",
+    "credential": "BSc"
+   }
+  ],
+  "application_profile": {
+   "work_authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false,
+     "confirmed_at": "2026-01-01T00:00:00Z"
+    }
+   ],
+   "notice_period_days": 0
+  },
+  "links": [
+   {
+    "link_id": "l1",
+    "type": "linkedin",
+    "url": "https://linkedin.example.invalid/in/mina"
+   }
+  ]
+ },
+ "cases": [
+  {
+   "case_id": "t-known",
+   "pages": [
+    "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"nt\">Notice period (days)</label><input id=\"nt\" type=\"text\" required><label for=\"mn\">Middle name</label><input id=\"mn\" type=\"text\"></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100",
+     "nt": "0",
+     "mn": ""
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-conflict",
+   "pages": [
+    "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required value=\"Wrong\"><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required value=\"old@x.test\"></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "em": "mina@example.test"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-legal",
+   "pages": [
+    "<form><label for=\"au\">Are you legally authorized to work in Canada?</label><select id=\"au\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select><label for=\"sp\">Will you require visa sponsorship to work in Canada?</label><select id=\"sp\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "au": "Yes",
+     "sp": "No"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-legal-unconfirmed",
+   "pages": [
+    "<form><label for=\"au\">Are you legally authorized to work in the United States?</label><select id=\"au\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "reasons": [
+     "MISSING:Are you legally authorized to work in the United States?"
+    ],
+    "values": {}
+   }
+  },
+  {
+   "case_id": "t-two-missing",
+   "pages": [
+    "<form><label for=\"ss\">Social security number</label><input id=\"ss\" type=\"text\" required><label for=\"pp\">Passport number</label><input id=\"pp\" type=\"text\" required><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "reasons": [
+     "MISSING:Social security number",
+     "MISSING:Passport number"
+    ],
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    }
+   }
+  },
+  {
+   "case_id": "t-error-beats-park",
+   "pages": [
+    "<form><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required aria-invalid=\"true\"><label for=\"ss\">Social security number</label><input id=\"ss\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "skip",
+    "reasons": [
+     "ERROR:Phone"
+    ],
+    "values": {
+     "em": "mina@example.test"
+    }
+   }
+  },
+  {
+   "case_id": "t-eeo",
+   "pages": [
+    "<form><label for=\"gd\">Gender</label><select id=\"gd\" required><option value=\"Female\">Female</option><option value=\"Male\">Male</option><option value=\"Decline to self identify\">Decline to self identify</option></select><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100",
+     "gd": "Decline to self identify"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-other",
+   "pages": [
+    "<form><label for=\"ci\">City</label><select id=\"ci\" required><option value=\"Calgary\">Calgary</option><option value=\"Other\">Other</option></select></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "ci": "Other"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-narrative",
+   "pages": [
+    "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">Why do you want to work here?</label><textarea id=\"why\" required></textarea></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100",
+     "why": "I build Python APIs and enjoy backend work."
+    },
+    "calls": 1
+   },
+   "responses": [
+    {
+     "answers": [
+      {
+       "id": "why",
+       "value": "I build Python APIs and enjoy backend work."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "case_id": "t-bad-choice",
+   "pages": [
+    "<form><label for=\"yo\">Years of experience</label><select id=\"yo\" required><option value=\"0-2\">0-2</option><option value=\"3-5\">3-5</option></select><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "reasons": [
+     "MISSING:Years of experience"
+    ],
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 1
+   },
+   "responses": [
+    {
+     "answers": [
+      {
+       "id": "yo",
+       "value": "10"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "case_id": "t-optional-skipped",
+   "pages": [
+    "<form><label for=\"mn\">Middle name</label><input id=\"mn\" type=\"text\"><label for=\"cm\">Anything else?</label><textarea id=\"cm\"></textarea><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100",
+     "mn": "",
+     "cm": ""
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-link",
+   "pages": [
+    "<form><label for=\"li\">LinkedIn profile</label><input id=\"li\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "li": "https://linkedin.example.invalid/in/mina"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "t-cap-recaptcha",
+   "pages": [
+    "<iframe src=\"https://www.google.com/recaptcha/api2/anchor?k=x\"></iframe><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": true
+   }
+  },
+  {
+   "case_id": "t-cap-hcaptcha",
+   "pages": [
+    "<iframe src=\"https://newassets.hcaptcha.com/captcha/v1/frame\"></iframe><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": true
+   }
+  },
+  {
+   "case_id": "t-cap-interstitial",
+   "pages": [
+    "<div id=\"cf-challenge\" class=\"challenge-form\">Checking your browser</div><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": true
+   }
+  },
+  {
+   "case_id": "t-cap-image",
+   "pages": [
+    "<div class=\"captcha-challenge\"><img src=\"grid.png\"></div><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": true
+   }
+  },
+  {
+   "case_id": "t-neg-word",
+   "pages": [
+    "<p>Please do not use a bot. We never show a captcha here.</p><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": false
+   }
+  },
+  {
+   "case_id": "t-neg-iframe",
+   "pages": [
+    "<iframe src=\"https://www.youtube.com/embed/abc\"></iframe><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0,
+    "captcha": false
+   }
+  },
+  {
+   "case_id": "t-resume-success",
+   "pages": [
+    "<iframe src=\"https://www.google.com/recaptcha/api2/anchor?k=x\"></iframe><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>",
+    "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "resume": "resumed",
+    "captcha": true
+   },
+   "progress": [
+    "success"
+   ],
+   "pauses": [
+    true
+   ]
+  },
+  {
+   "case_id": "t-resume-unclear-then-success",
+   "pages": [
+    "<iframe src=\"https://newassets.hcaptcha.com/captcha/v1/frame\"></iframe><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>",
+    "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "resume": "resumed",
+    "captcha": true
+   },
+   "progress": [
+    "unclear",
+    "success"
+   ],
+   "pauses": [
+    true,
+    true
+   ]
+  },
+  {
+   "case_id": "t-resume-timeout",
+   "pages": [
+    "<div class=\"captcha-challenge\"><img src=\"grid.png\"></div><form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>",
+    "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+   ],
+   "expected": {
+    "resume": "parked",
+    "captcha": true
+   },
+   "progress": [
+    "unclear"
+   ],
+   "pauses": [
+    true,
+    false
+   ]
+  }
+ ]
+}

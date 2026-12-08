@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from job_automation.candidate.models import Candidate
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
 from job_automation.extraction_benchmark import CountingLLMPort
+from job_automation.forms.account import AccountService
+from job_automation.forms.service import FormService
+from job_automation.forms.submit import SubmissionGate
+from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.employer_text import HttpEmployerText
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
+from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.job_inference import (
     LLMJobQueryExpansion,
     LLMJobRequirementsExtractor,
@@ -28,9 +34,11 @@ from job_automation.infrastructure.local_lock import (
     SerializedLLMPort,
     job_locks,
 )
+from job_automation.infrastructure.mail import ImapMail
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
+from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -307,6 +315,42 @@ def build_job_search_container(
         db=database,
         close=close,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class FormsContainer:
+    service: FormService
+    gate: SubmissionGate
+    repo: FileFormRepository
+
+
+def build_forms_container(
+    settings: AppSettings,
+    database: SQLiteDatabase,
+    *,
+    pause: Callable[[str], Awaitable[bool]],
+    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
+    llm_port: LLMPort | None = None,
+) -> FormsContainer:
+    """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
+    _, inference_lock = job_locks(settings.app_data_root)
+    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock)
+    repo = FileFormRepository(settings.app_data_root)
+    gate = SubmissionGate(repo)
+    candidates = SQLiteCandidateRepository(database)
+
+    def candidate() -> Candidate | None:
+        found = candidates.get_active_candidate()
+        return None if found is None else found[0]
+
+    keys = KeyringStore()
+    mail = ImapMail(settings.mail_host, settings.mail_user, keys)
+    account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
+    answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+    service = FormService(
+        port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review, account=account
+    )
+    return FormsContainer(service, gate, repo)
 
 
 @dataclass(frozen=True, slots=True)

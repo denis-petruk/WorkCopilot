@@ -1,0 +1,78 @@
+"""Private files for Stage 04: final-review setting, submission attempts, parked postings and site accounts.
+
+No schema change. The Keychain holds every password; these files hold only site, email and the Keychain reference.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
+from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.shared.errors import PathTraversalError, PersistenceError
+
+_SAFE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+
+
+class FileFormRepository(FileDocumentRepository):
+    def _file(self, folder: str, name: str) -> Path:
+        if not _SAFE.fullmatch(name):
+            raise PathTraversalError("forms:invalid_name")
+        directory = self._root / folder
+        private_directory(directory)
+        return directory / f"{name}.json"
+
+    def _read(self, path: Path) -> dict[str, Any] | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            raise PersistenceError("forms:unreadable") from None
+        return data if isinstance(data, dict) else None
+
+    def final_review(self) -> bool:
+        return self._setting("final_review", True)
+
+    def set_final_review(self, enabled: bool) -> None:
+        self._set_setting("final_review", enabled)
+
+    def begin_attempt(self, job_id: str) -> bool:
+        """Create the attempt record before the click. False when one exists: a dispatch is never replayed."""
+        try:
+            descriptor = os.open(
+                self._file("attempts", job_id), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+        except FileExistsError:
+            return False
+        except OSError:
+            raise PersistenceError("forms:write_failed") from None
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump({"status": "dispatched"}, output)
+            output.flush()
+            os.fsync(output.fileno())
+        return True
+
+    def confirm_attempt(self, job_id: str) -> None:
+        self._write(self._file("attempts", job_id), {"status": "applied"})
+
+    def attempt(self, job_id: str) -> str | None:
+        row = self._read(self._file("attempts", job_id))
+        return None if row is None else str(row.get("status"))
+
+    def park(self, job_id: str, record: dict[str, Any]) -> None:
+        self._write(self._file("parked", job_id), record)
+
+    def parked(self, job_id: str) -> dict[str, Any] | None:
+        return self._read(self._file("parked", job_id))
+
+    def account(self, site: str) -> tuple[str, str] | None:
+        row = self._read(self._file("accounts", site))
+        return None if row is None else (str(row["email"]), str(row["keychain_ref"]))
+
+    def save_account(self, site: str, email: str, keychain_ref: str) -> None:
+        self._write(self._file("accounts", site), {"email": email, "keychain_ref": keychain_ref})

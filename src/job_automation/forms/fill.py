@@ -1,0 +1,132 @@
+"""Deterministic field answers from confirmed facts, answer validation and the page route."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+import pycountry
+
+from job_automation.candidate.models import Candidate, WorkAuthorization
+from job_automation.forms.page import FormField, PageSnapshot
+from job_automation.jobs.policies import normalize_label
+
+_HARD = re.compile(
+    r"\b(ssn|social security|social insurance|sin number|date of birth|birth ?date|dob|passport|national id|"
+    r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance)\b"
+)
+_EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|pronouns?|sexual orientation)\b")
+_AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
+_SPONSOR = re.compile(r"sponsor|visa")
+_CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
+_DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
+_YES = ("yes", "true")
+MAX_ANSWER_CHARS = 2000
+Route = Literal["continue", "park", "skip"]
+
+
+@dataclass(frozen=True, slots=True)
+class PageRoute:
+    route: Route
+    reasons: tuple[str, ...] = ()
+
+
+def _sensitive(label: str) -> bool:
+    """Hard identifiers, legal questions, EEO and consent: decided from confirmed facts only, never by a model."""
+    text = normalize_label(label)
+    return any(p.search(text) for p in (_HARD, _EEO, _AUTH, _SPONSOR, _CONSENT))
+
+
+def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None:
+    """The confirmed entry whose country the question names. A question that names no country matches none."""
+    for entry in candidate.application_profile.work_authorizations:
+        country = pycountry.countries.get(alpha_2=entry.country_code)
+        if re.search(rf"\b{entry.country_code}\b", label) or (
+            country and re.search(rf"\b{re.escape(country.name)}\b", label, re.IGNORECASE)
+        ):
+            return entry
+    return None
+
+
+def _known(candidate: Candidate, label: str) -> str | None:
+    text, info = normalize_label(label), candidate.personal_info
+    if _SPONSOR.search(text) or _AUTH.search(text):
+        entry = _authorization(candidate, label)
+        value = None if entry is None else (entry.requires_sponsorship if _SPONSOR.search(text) else entry.authorized)
+        return None if value is None else ("Yes" if value else "No")
+    if re.search(r"birth|dob", text):
+        return info.date_of_birth.isoformat() if info.date_of_birth else None
+    if re.search(r"first name|given name", text):
+        return info.first_name
+    if re.search(r"last name|surname|family name", text):
+        return info.last_name
+    if re.fullmatch(r"(full |legal )?name", text):
+        return " ".join(part for part in (info.first_name, info.last_name) if part) or None
+    if re.search(r"e-?mail", text):
+        return info.email
+    if "phone" in text or "mobile" in text:
+        return info.phone_number
+    if text in ("city", "current city") and info.location:
+        return info.location.city
+    if "notice" in text:
+        return str(candidate.application_profile.notice_period_days)
+    return next((link.url for link in candidate.links if link.type.casefold() in text), None)
+
+
+def _choose(field: FormField, value: str) -> str | None:
+    """Map a confirmed value onto the field. A choice takes the matching option, else Other for non-sensitive fields."""
+    if field.kind == "checkbox":
+        return "true" if value.casefold() in _YES else "false"
+    if field.kind != "select":
+        return value
+    folded = value.casefold()
+    for option in field.options:
+        if option.casefold() == folded or (folded in ("yes", "no") and option.casefold().startswith(folded)):
+            return option
+    other = next((o for o in field.options if o.casefold() == "other"), None)
+    return None if _sensitive(field.label) else other
+
+
+def expected(candidate: Candidate, field: FormField) -> str | None:
+    """The confirmed value for this field, or None when Python cannot decide."""
+    value = _known(candidate, field.label)
+    if value is None and _EEO.search(normalize_label(field.label)):
+        return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
+    return None if value is None else _choose(field, value)
+
+
+def askable(field: FormField) -> bool:
+    """Required, empty, non-sensitive text or choice fields may go to the model; everything else never does."""
+    return (
+        field.required
+        and not field.value.strip()
+        and field.kind in ("text", "textarea", "select")
+        and not _sensitive(field.label)
+    )
+
+
+def valid_answer(field: FormField, value: str | None) -> str | None:
+    """A model answer is used only if it is a permitted choice or bounded text."""
+    if value is None or not value.strip():
+        return None
+    if field.kind == "select":
+        return next((o for o in field.options if o.casefold() == value.strip().casefold()), None)
+    return value.strip() if len(value) <= MAX_ANSWER_CHARS else None
+
+
+def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None]) -> PageRoute:
+    """Skip beats park beats continue. A required field is judged on the value actually read back."""
+    errors: list[str] = []
+    missing: list[str] = []
+    for field in snapshot.fields:
+        if not field.required:
+            continue
+        want = wanted.get(field.id)
+        if field.error or (want is not None and field.value != want):
+            errors.append(f"ERROR:{field.label}")
+        elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
+            missing.append(f"MISSING:{field.label}")
+    if errors:
+        return PageRoute("skip", tuple(errors))
+    return PageRoute("park", tuple(missing)) if missing else PageRoute("continue")
