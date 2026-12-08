@@ -1,0 +1,179 @@
+"""Pure tailoring rules: evidence selection, résumé rendering and deterministic factuality and length flags.
+
+Python renders employers, titles, dates, education and contact lines from confirmed facts; the model only
+writes the summary, per-position bullets and the letter, so those text parts are all that can carry invention.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable
+
+from job_automation.candidate.models import Candidate
+from job_automation.jobs.models import DomainModel, JobRequirements
+from job_automation.jobs.policies import normalize_label
+from job_automation.shared.errors import DomainError
+
+MAX_POSITIONS = 4
+MAX_HIGHLIGHTS = 5
+MAX_RESUME_LINES = 55
+LETTER_WORDS = (230, 320)
+_CLICHES = (
+    "passionate", "leverage", "synergy", "i am confident that", "grounded in", "drive impact",
+    "cutting-edge", "fast-paced environment", "i am writing to apply",
+)  # fmt: skip
+_NUMBER = re.compile(r"\d[\d,.]*%?")
+_WORD = re.compile(r"[a-z0-9+#.]{3,}")
+_ORG = re.compile(r"\b(?:[Aa]t|[Ff]or|[Ww]ith|[Ff]rom)\s+([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*)*)")
+
+
+class TailoringError(DomainError):
+    """The candidate or posting cannot produce documents."""
+
+
+class EvidencePosition(DomainModel):
+    position_id: str
+    company: str
+    title: str
+    dates: str
+    highlights: tuple[str, ...]
+
+
+class TailoringFacts(DomainModel):
+    """Confirmed candidate facts selected for one posting. ``header`` and ``education`` are never model input."""
+
+    header: tuple[str, ...]
+    education: tuple[str, ...]
+    positions: tuple[EvidencePosition, ...]
+    skills: tuple[str, ...]
+
+    def model_text(self) -> str:
+        """Everything the model may use: no contact, birth date or other personal fields."""
+        rows = [
+            f"[{p.position_id}] {p.title} at {p.company} ({p.dates})\n" + "\n".join(f"- {h}" for h in p.highlights)
+            for p in self.positions
+        ]
+        return "\n".join((*rows, "Skills: " + ", ".join(self.skills), *self.education))
+
+    def full_text(self) -> str:
+        return "\n".join((self.model_text(), *self.header))
+
+
+class PositionBullets(DomainModel):
+    position_id: str
+    bullets: tuple[str, ...]
+
+
+class ResumeParts(DomainModel):
+    summary: str
+    positions: tuple[PositionBullets, ...]
+
+
+class Draft(DomainModel):
+    resume: ResumeParts
+    letter: str
+
+
+class Document(DomainModel):
+    kind: str
+    revision: int
+    text: str
+    flags: tuple[str, ...]
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+
+class DocumentPair(DomainModel):
+    job_id: str
+    resume: Document
+    letter: Document
+
+
+def requirement_terms(reqs: JobRequirements) -> tuple[str, ...]:
+    names = [t.name for g in reqs.professional for t in g.terms]
+    names += [e.subject for e in reqs.experience if e.subject]
+    names += [a.value for a in reqs.administrative]
+    return tuple(dict.fromkeys(names))
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.casefold()))
+
+
+def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFacts:
+    """Rank confirmed positions and skills by overlap with the posting's terms; deterministic, no model."""
+    if candidate.intake_status != "ready":
+        raise TailoringError("tailoring:candidate_not_ready")
+    wanted = set().union(*(_words(t) for t in terms)) if terms else set()
+    skill_names = {s.name for s in candidate.skills if _words(s.name) & wanted or normalize_label(s.name) in wanted}
+    ranked: list[tuple[int, int, EvidencePosition]] = []
+    for employment in candidate.employment:
+        for position in employment.positions:
+            if not position.highlights:
+                continue
+            text = " ".join((position.title, *position.highlights))
+            linked = {s.name for s in candidate.skills if position.position_id in s.position_ids}
+            score = len(_words(text) & wanted) + len(linked & skill_names)
+            dates = f"{position.start_date or ''} – {position.end_date or 'present'}".strip()
+            item = EvidencePosition(
+                position_id=position.position_id, company=employment.company, title=position.title, dates=dates,
+                highlights=tuple(position.highlights[:MAX_HIGHLIGHTS]),
+            )  # fmt: skip
+            ranked.append((-score, len(ranked), item))
+    chosen = tuple(item for _, _, item in sorted(ranked, key=lambda r: r[:2])[:MAX_POSITIONS])
+    info = candidate.personal_info
+    name = " ".join(p for p in (info.preferred_name or info.first_name, info.last_name) if p)
+    place = ", ".join(p for p in ((info.location.city, info.location.region) if info.location else ()) if p)
+    education = tuple(
+        ", ".join(p for p in (e.credential, e.program, e.institution) if p) for e in candidate.education
+    ) + tuple(c.name for c in candidate.credentials)
+    header = tuple(p for p in (name, " | ".join(p for p in (info.email, info.phone_number, place) if p)) if p)
+    return TailoringFacts(header=header, education=education, positions=chosen, skills=tuple(sorted(skill_names)))
+
+
+def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
+    """Compose the résumé: model text only inside the summary and bullets of known positions."""
+    bullets = {p.position_id: p.bullets for p in parts.positions}
+    lines = [f"# {evidence.header[0]}"] if evidence.header else []
+    lines += list(evidence.header[1:]) + ["", "## Summary", parts.summary.strip(), "", "## Experience"]
+    for position in evidence.positions:
+        lines.append(f"**{position.title}**, {position.company} ({position.dates})")
+        lines += [f"- {b.strip()}" for b in bullets.get(position.position_id, ())[:MAX_HIGHLIGHTS]]
+    if evidence.skills:
+        lines += ["", "## Skills", ", ".join(evidence.skills)]
+    if evidence.education:
+        lines += ["", "## Education", *evidence.education]
+    return "\n".join(lines)
+
+
+def written_text(parts: ResumeParts) -> str:
+    return "\n".join((parts.summary, *(b for p in parts.positions for b in p.bullets)))
+
+
+def _known_org(captured: str, known: str) -> bool:
+    """A capitalised run after at/for/with/from may trail into the next word ("Harbor Tools I"): accept any prefix."""
+    words = captured.split()
+    return any(" ".join(words[:n]).rstrip(".,-").casefold() in known for n in range(len(words), 0, -1))
+
+
+def check(text: str, *, kind: str, allowed: str) -> tuple[str, ...]:
+    """Deterministic flags only; a flag never triggers a call, repair, route change or upload block."""
+    flags: list[str] = []
+    seen = {n.rstrip(".,").replace(",", "") for n in _NUMBER.findall(allowed)}
+    if any(n.rstrip(".,").replace(",", "") not in seen for n in _NUMBER.findall(text)):
+        flags.append("unsupported_number")
+    known = allowed.casefold()
+    if any(not _known_org(org, known) for org in _ORG.findall(text)):
+        flags.append("unsupported_employer")
+    if kind == "resume" and len([line for line in text.splitlines() if line.strip()]) > MAX_RESUME_LINES:
+        flags.append("resume_over_one_page")
+    if kind == "letter":
+        count = len(text.split())
+        if not LETTER_WORDS[0] <= count <= LETTER_WORDS[1]:
+            flags.append("letter_length")
+    if any(phrase in text.casefold() for phrase in _CLICHES):
+        flags.append("banned_phrase")
+    return tuple(flags)

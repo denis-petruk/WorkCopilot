@@ -16,11 +16,13 @@ from typing import NoReturn, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from job_automation.bootstrap import JobSearchContainer, build_job_search_container
+from job_automation.bootstrap import JobSearchContainer, build_job_search_container, build_tailoring_container
 from job_automation.config import AppSettings
 from job_automation.jobs.contracts import JobSearchResultEntry, ListJobResults, RunJobSearch
 from job_automation.jobs.models import JobPreferencesPayload
 from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
+from job_automation.tailoring.documents import DocumentPair
+from job_automation.tailoring.service import Decision
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
@@ -67,7 +69,23 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("--preferences-id", required=True)
     resume.add_argument("--expected-revision", type=_revision, required=True)
     resume.add_argument("--run-id", required=True)
+    tailor = actions.add_parser("tailor", allow_abbrev=False, help="Draft and review documents for advancing results.")
+    tailor.add_argument("--preferences-id", required=True)
+    review = actions.add_parser("document-review", allow_abbrev=False, help="Show or set the persisted review setting.")
+    review.add_argument("--set", choices=("on", "off"), default=None)
     return parser
+
+
+async def _terminal_review(pair: DocumentPair) -> Decision:
+    """Show both documents and pause the run until the operator decides."""
+    print(f"\n=== RESUME (r{pair.resume.revision}) flags={list(pair.resume.flags)} ===\n{pair.resume.text}")
+    print(f"\n=== LETTER (r{pair.letter.revision}) flags={list(pair.letter.flags)} ===\n{pair.letter.text}\n")
+    while True:
+        choice = input("[a]pprove, change [r]esume, change [l]etter: ").strip().lower()[:1]
+        if choice == "a":
+            return Decision("approve")
+        if choice in ("r", "l"):
+            return Decision("revise", "resume" if choice == "r" else "letter", input("What should change? ").strip())
 
 
 def _read_file(path: Path, limit: int) -> bytes:
@@ -151,6 +169,13 @@ def _results_payload(results: ListJobResults) -> dict[str, object]:
     }
 
 
+def _handoff_line(pair: DocumentPair) -> str:
+    """The document references the form stage receives: job, revision and hash per document, never the text."""
+    docs = (("resume", pair.resume), ("letter", pair.letter))
+    refs = {kind: {"revision": doc.revision, "sha256": doc.sha256} for kind, doc in docs}
+    return "HANDOFF " + json.dumps({"job_id": pair.job_id, **refs})
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     container: JobSearchContainer | None = None
@@ -210,6 +235,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 service.resume_search(args.preferences_id, args.expected_revision, args.run_id)
             )
             print(outcome.model_dump_json())
+            return 0
+        if args.action in ("tailor", "document-review"):
+            documents = build_tailoring_container(settings, container.db)
+            if args.action == "document-review":
+                if args.set is not None:
+                    documents.repo.set_document_review(args.set == "on")
+                print(json.dumps({"document_review": documents.repo.document_review()}))
+                return 0
+            results = service.list_results(args.preferences_id)
+            jobs = {job.job_id: job for job in results.prepared}
+            items = [(jobs[e.job_id], e.route) for e in results.ready if e.route is not None and e.job_id in jobs]
+            handed = asyncio.run(
+                documents.service.deliver(items, _terminal_review, lambda pair: print(_handoff_line(pair)))
+            )
+            print(json.dumps({"handed_off": sum(d.status == "handed_off" for d in handed), "held": len(handed)}))
             return 0
         print(json.dumps(_results_payload(service.list_results(args.preferences_id))))
         return 0

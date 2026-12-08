@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from job_automation.candidate.models import Candidate
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
 from job_automation.extraction_benchmark import CountingLLMPort
@@ -20,6 +21,7 @@ from job_automation.infrastructure.llm.job_inference import (
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
+from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.local_lock import (
     AdvisoryLock,
     AsyncSearchLease,
@@ -28,6 +30,7 @@ from job_automation.infrastructure.local_lock import (
 )
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
+from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -42,6 +45,7 @@ from job_automation.shared.llm import LLMPort
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
+from job_automation.tailoring.service import TailoringService
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,3 +307,26 @@ def build_job_search_container(
         db=database,
         close=close,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TailoringContainer:
+    service: TailoringService
+    repo: FileDocumentRepository
+
+
+def build_tailoring_container(
+    settings: AppSettings, database: SQLiteDatabase, *, llm_port: LLMPort | None = None
+) -> TailoringContainer:
+    """Writer model behind the shared inference slot; the candidate is read-only here."""
+    _, inference_lock = job_locks(settings.app_data_root)
+    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    repo = FileDocumentRepository(settings.app_data_root)
+    candidates = SQLiteCandidateRepository(database)
+
+    def candidate() -> Candidate | None:
+        found = candidates.get_active_candidate()
+        return None if found is None else found[0]
+
+    writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+    return TailoringContainer(TailoringService(port=writer, repository=repo, candidate=candidate), repo)
