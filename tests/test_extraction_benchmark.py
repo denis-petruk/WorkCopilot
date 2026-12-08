@@ -1534,7 +1534,7 @@ def test_cli_accepts_all_four_ratings_and_reprompts_on_invalid_input(tmp_path: o
     _init_synthetic_git_repo(repo)
     s1 = AppSettings(app_data_root=tmp_path / "data", model_extract="model-a")
     s2 = AppSettings(app_data_root=tmp_path / "data", model_extract="model-b")
-    answers = iter(["invalid", "1", "2", "3", "4"])
+    answers = iter(["invalid", "1", "2", "3", "4"] + ["3"] * 6)
     out = io.StringIO()
 
     res = run_comparison_session(
@@ -1555,7 +1555,7 @@ def test_cli_accepts_all_four_ratings_and_reprompts_on_invalid_input(tmp_path: o
         "B better",
         "tie",
         "both unacceptable",
-    ]
+    ] + ["tie"] * 6
     assert "Invalid choice." in out.getvalue()
 
 
@@ -1628,7 +1628,7 @@ def test_cli_post_rating_save_failure_retries_without_duplicate_inference(
 
     monkeypatch.setattr(cli_mod, "publish_comparison_result", _flaky_publish)
 
-    responses = iter(["1", "2", "3", "4", "y", ""])
+    responses = iter(["1", "2", "3", "4"] + ["3"] * 6 + ["y", ""])
     res = cli_mod.run_comparison_session(
         s1,
         s2,
@@ -1644,7 +1644,7 @@ def test_cli_post_rating_save_failure_retries_without_duplicate_inference(
     assert res.saved_path is not None and res.saved_path.is_file()
     assert stat.S_IMODE(res.saved_path.lstat().st_mode) == 0o600
     assert publish_attempts == 2
-    assert len(calls) == 8  # 4 held-out cases x 2 arms, zero duplicate LLM calls on save retry
+    assert len(calls) == 20  # 10 held-out cases x 2 arms, zero duplicate LLM calls on save retry
 
 
 def test_cli_records_actual_traces_and_does_not_attribute_order_seed_to_model(tmp_path: object) -> None:
@@ -1733,7 +1733,7 @@ def test_cli_unsafe_optional_cache_falls_back_to_inference(
     )
     assert result.exit_code == 0
     assert result.saved_path is not None and result.saved_path.is_file()
-    assert len(calls) == 8
+    assert len(calls) == 20
 
 
 def test_cli_cache_failure_discards_pending_entries_and_disables_further_access(
@@ -1772,7 +1772,7 @@ def test_cli_cache_failure_discards_pending_entries_and_disables_further_access(
     )
     assert result.exit_code == 0
     assert result.saved_path is not None and result.saved_path.is_file()
-    assert len(calls) == 8
+    assert len(calls) == 20
     assert len(lookups) == 2
     assert writes == []
 
@@ -1816,7 +1816,7 @@ def test_cli_save_retry_rechecks_provenance_before_publication(
         raise BenchmarkPersistenceError("benchmark:synthetic_failure")
 
     monkeypatch.setattr(cli, "publish_comparison_result", fail_once)
-    answers = iter(["3"] * 4 + ["y", ""])
+    answers = iter(["3"] * 10 + ["y", ""])
 
     def answer(_: str) -> str:
         value = next(answers)
@@ -2250,7 +2250,7 @@ def test_cli_offline_end_to_end_reveals_and_saves_complete_evidence(tmp_path: ob
     _init_synthetic_git_repo(repo)
     out_dir = tmp_path / "e2e_out"
     out, err = io.StringIO(), io.StringIO()
-    answers = iter(["1", "2", "3", "4"])
+    answers = iter(["1", "2", "3", "4"] + ["3"] * 6)
 
     exit_code = main(
         [
@@ -2283,4 +2283,4 @@ def test_cli_offline_end_to_end_reveals_and_saves_complete_evidence(tmp_path: ob
     assert parsed.arms["arm_1"].ollama_reasoning is False
     assert parsed.arms["arm_2"].requested_model == "model-beta"
     assert parsed.arms["arm_2"].ollama_reasoning is True
-    assert len(parsed.measurements) == 8
+    assert len(parsed.measurements) == 20
