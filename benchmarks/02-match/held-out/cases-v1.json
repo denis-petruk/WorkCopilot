@@ -1,0 +1,1261 @@
+{
+ "schema_version": 1,
+ "dataset_id": "02-match-held-out",
+ "dataset_revision": "v1",
+ "cases": [
+  {
+   "case_id": "held-out-fresh",
+   "postings": [
+    {
+     "provider_id": "held-out-fresh"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Kafka.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kafka",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Kafka."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Kafka."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java",
+    "Kafka"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kafka",
+     "source_anchor": "Required: Kafka.",
+     "subject": "kafka",
+     "fact_type": "job_professional_group",
+     "expected_value": "kafka",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1,
+    "note": "CANARY_HELD_1_DO_NOT_LEAK"
+   }
+  },
+  {
+   "case_id": "held-out-cache-hit",
+   "postings": [
+    {
+     "provider_id": "held-out-cache-hit"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 0,
+    "note": "CANARY_HELD_2_DO_NOT_LEAK"
+   },
+   "warm": true
+  },
+  {
+   "case_id": "held-out-repair",
+   "postings": [
+    {
+     "provider_id": "held-out-repair"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nNice to have: Terraform.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Python is a must"
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    },
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Terraform",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Nice to have: Terraform."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Nice to have: Terraform."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:terraform",
+     "source_anchor": "Nice to have: Terraform.",
+     "subject": "terraform",
+     "fact_type": "job_professional_group",
+     "expected_value": "terraform",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 2,
+    "note": "CANARY_HELD_3_DO_NOT_LEAK"
+   }
+  },
+  {
+   "case_id": "held-out-invalid-twice",
+   "postings": [
+    {
+     "provider_id": "held-out-invalid-twice"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Python is a must"
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 2
+   }
+  },
+  {
+   "case_id": "held-out-incomplete-no-repair",
+   "postings": [
+    {
+     "provider_id": "held-out-incomplete-no-repair"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "incomplete",
+     "administrative": [],
+     "professional": [],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-tracking-only-diff-cache-hit",
+   "postings": [
+    {
+     "provider_id": "held-out-t2",
+     "apply_url": "https://careers.example.com/jobs/held?gclid=y"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 0
+   },
+   "dedupe": true,
+   "warm": [
+    {
+     "provider_id": "held-out-t1",
+     "apply_url": "https://careers.example.com/jobs/held?utm_source=x"
+    }
+   ]
+  },
+  {
+   "case_id": "held-out-distinct-requisitions",
+   "postings": [
+    {
+     "provider_id": "held-out-r1",
+     "requisition_id": "REQ-1"
+    },
+    {
+     "provider_id": "held-out-r2",
+     "requisition_id": "REQ-2"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 2,
+    "routes": [
+     "advance",
+     "advance"
+    ],
+    "calls": 2
+   },
+   "dedupe": true
+  },
+  {
+   "case_id": "held-out-score-50-close",
+   "postings": [
+    {
+     "provider_id": "held-out-score-50-close"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Scala.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Scala",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Scala."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Scala."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:scala",
+     "source_anchor": "Required: Scala.",
+     "subject": "scala",
+     "fact_type": "job_professional_group",
+     "expected_value": "scala",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "close"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-score-60-advance",
+   "postings": [
+    {
+     "provider_id": "held-out-score-60-advance"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Kafka.\nNice to have: Terraform.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kafka",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Kafka."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Kafka."
+       }
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Terraform",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Nice to have: Terraform."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Nice to have: Terraform."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java",
+    "Terraform"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kafka",
+     "source_anchor": "Required: Kafka.",
+     "subject": "kafka",
+     "fact_type": "job_professional_group",
+     "expected_value": "kafka",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:terraform",
+     "source_anchor": "Nice to have: Terraform.",
+     "subject": "terraform",
+     "fact_type": "job_professional_group",
+     "expected_value": "terraform",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-score-0-drop",
+   "postings": [
+    {
+     "provider_id": "held-out-score-0-drop"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Scala.\nRequired: Erlang.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Scala",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Scala."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Scala."
+       }
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Erlang",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Erlang."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Erlang."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [],
+   "reference_claims": [
+    {
+     "claim_key": "prof:scala",
+     "source_anchor": "Required: Scala.",
+     "subject": "scala",
+     "fact_type": "job_professional_group",
+     "expected_value": "scala",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:erlang",
+     "source_anchor": "Required: Erlang.",
+     "subject": "erlang",
+     "fact_type": "job_professional_group",
+     "expected_value": "erlang",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "drop"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-elig-unknown-park",
+   "postings": [
+    {
+     "provider_id": "held-out-elig-unknown-park"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in the United States",
+       "country_code": "US",
+       "importance": "required",
+       "evidence": {
+        "quote": "Required: authorized to work in the United States."
+       }
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:US",
+     "source_anchor": "Required: authorized to work in the United States.",
+     "subject": "work_authorization:US",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in the United States (US)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "park"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-elig-failed-drop",
+   "postings": [
+    {
+     "provider_id": "held-out-elig-failed-drop"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in the United States",
+       "country_code": "US",
+       "importance": "required",
+       "evidence": {
+        "quote": "Required: authorized to work in the United States."
+       }
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:US",
+     "source_anchor": "Required: authorized to work in the United States.",
+     "subject": "work_authorization:US",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in the United States (US)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "drop"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "US",
+     "authorized": false
+    }
+   ]
+  },
+  {
+   "case_id": "held-out-elig-met-advance",
+   "postings": [
+    {
+     "provider_id": "held-out-elig-met-advance"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in the United States",
+       "country_code": "US",
+       "importance": "required",
+       "evidence": {
+        "quote": "Required: authorized to work in the United States."
+       }
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:US",
+     "source_anchor": "Required: authorized to work in the United States.",
+     "subject": "work_authorization:US",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in the United States (US)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "US",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ]
+  },
+  {
+   "case_id": "held-out-assumed-ca-advance",
+   "postings": [
+    {
+     "provider_id": "held-out-assumed-ca-advance"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in Canada.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "evidence": {
+        "quote": "Required: authorized to work in Canada."
+       }
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   },
+   "assume_ca": true
+  },
+  {
+   "case_id": "held-out-close-unknown-close",
+   "postings": [
+    {
+     "provider_id": "held-out-close-unknown-close"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Scala.\nRequired: authorized to work in the United States.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in the United States",
+       "country_code": "US",
+       "importance": "required",
+       "evidence": {
+        "quote": "Required: authorized to work in the United States."
+       }
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Java."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Java."
+       }
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Scala",
+         "minimum_years": null,
+         "evidence": {
+          "quote": "Required: Scala."
+         }
+        }
+       ],
+       "evidence": {
+        "quote": "Required: Scala."
+       }
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:scala",
+     "source_anchor": "Required: Scala.",
+     "subject": "scala",
+     "fact_type": "job_professional_group",
+     "expected_value": "scala",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:US",
+     "source_anchor": "Required: authorized to work in the United States.",
+     "subject": "work_authorization:US",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in the United States (US)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "close"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-route-49.9",
+   "score": 49.9,
+   "eligibility": "met",
+   "expected": {
+    "routes": [
+     "drop"
+    ]
+   }
+  },
+  {
+   "case_id": "held-out-route-50",
+   "score": 50.0,
+   "eligibility": "met",
+   "expected": {
+    "routes": [
+     "close"
+    ]
+   }
+  },
+  {
+   "case_id": "held-out-route-59.6",
+   "score": 59.6,
+   "eligibility": "met",
+   "expected": {
+    "routes": [
+     "close"
+    ]
+   }
+  },
+  {
+   "case_id": "held-out-route-60",
+   "score": 60.0,
+   "eligibility": "met",
+   "expected": {
+    "routes": [
+     "advance"
+    ]
+   }
+  },
+  {
+   "case_id": "held-out-route-60-unknown",
+   "score": 60.0,
+   "eligibility": "unknown",
+   "expected": {
+    "routes": [
+     "park"
+    ]
+   }
+  },
+  {
+   "case_id": "held-out-route-55-failed",
+   "score": 55.0,
+   "eligibility": "failed",
+   "expected": {
+    "routes": [
+     "drop"
+    ]
+   }
+  }
+ ]
+}

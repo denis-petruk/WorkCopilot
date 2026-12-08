@@ -697,3 +697,20 @@ def test_jobspy_prefixed_ids_normalize_to_canonical_board_ids() -> None:
             JobSpyAdapter(runner=_Runner(LookupRows(rows=(row,)))).search(_query())
         )
         assert result.postings == (), row
+
+
+def test_linkedin_row_and_redirect_dropped() -> None:
+    """S02-05."""
+    rows = (
+        _row(),
+        _row(id="zzz999", site="linkedin", job_url="https://www.linkedin.com/jobs/view/zzz999"),
+        _row(id="red111", job_url="https://www.indeed.com/viewjob?jk=red111",
+             job_url_direct="https://www.linkedin.com/jobs/view/1"),
+        _row(id="dir222", job_url="https://www.indeed.com/viewjob?jk=dir222",
+             job_url_direct="https://careers.example.com/jobs/7?utm_source=indeed"),
+    )
+    result = asyncio.run(JobSpyAdapter(runner=_Runner(LookupRows(rows=rows))).search(_query(providers=("indeed",))))
+    by_id = {p.alias.source.provider_job_id: p for p in result.postings}
+    assert set(by_id) == {"abc123", "red111", "dir222"}
+    assert by_id["abc123"].apply_url is None and by_id["red111"].apply_url is None
+    assert by_id["dir222"].apply_url == "https://careers.example.com/jobs/7?utm_source=indeed"

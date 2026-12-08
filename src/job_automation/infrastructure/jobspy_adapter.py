@@ -623,6 +623,20 @@ def _board_url(provider: str, job_id: str, raw: object) -> str | None:
     return urlunsplit(("https", host, "/" + "/".join(segments), "", ""))
 
 
+def _apply_url(raw: str | None) -> str | None:
+    """Employer apply URL from JobSpy's direct link; board hosts (LinkedIn) never qualify."""
+    if raw is None or _URL_FORBIDDEN.search(raw):
+        return None
+    try:
+        parts = urlsplit(raw)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not host or host == "linkedin.com" or host.endswith(".linkedin.com"):
+        return None
+    return raw
+
+
 def _location(raw: str | None, requested_country: str) -> JobLocation | None:
     """Parse a provider location without guessing unsupported geography."""
     if not raw:
@@ -710,7 +724,7 @@ def _project_row(
         return None
     raw_job_id = _text(row, "id")
     title, company = _text(row, "title"), _text(row, "company")
-    if raw_job_id is None or title is None or company is None:
+    if raw_job_id is None or title is None or company is None or provider not in query.providers:
         return None
     job_id = _provider_job_id(provider, raw_job_id)
     if job_id is None:
@@ -760,6 +774,7 @@ def _project_row(
             facts=facts,
             description=description,
             description_issue=issue,
+            apply_url=_apply_url(_text(row, "job_url_direct")),
         )
     except ValidationError:
         return None

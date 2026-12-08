@@ -29,6 +29,16 @@ RunPhase = Literal[
     "partial",
 ]
 
+Route = Literal["drop", "close", "advance", "park"]
+Eligibility = Literal["met", "failed", "unknown"]
+
+
+class Score(DomainModel):
+    value: float
+    gaps: tuple[str, ...]
+    possible: int
+
+
 UnresolvedReason = Literal[
     "needs_human",
     "missing_description",
@@ -39,6 +49,7 @@ UnresolvedReason = Literal[
     "model_unavailable",
     "model_timeout",
     "job_changed",
+    "no_scorable_qualifications",
 ]
 
 
@@ -63,6 +74,12 @@ class JobSearchResultEntry(DomainModel):
     queue_position: int = Field(gt=0)
     extraction_status: Literal["pending", "ready", "unresolved"]
     reason: UnresolvedReason | None = None
+    # Derived from cached requirements on read; never persisted.
+    route: Route | None = None
+    score: float | None = None
+    gaps: tuple[str, ...] = ()
+    eligibility: Eligibility | None = None
+    cache: Literal["hit", "fresh", "repaired"] | None = None
 
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
@@ -203,6 +220,10 @@ class ListJobResults(DomainModel):
 
 class LeaseHandle(Protocol):
     def release(self) -> None: ...
+
+
+class EmployerTextPort(Protocol):
+    async def fetch_text(self, url: str) -> str | None: ...
 
 
 class SearchLeasePort(Protocol):

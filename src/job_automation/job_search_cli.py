@@ -100,7 +100,7 @@ def _read_command(args: argparse.Namespace, model: type[_Command]) -> _Command:
 
 
 def _results_payload(results: ListJobResults) -> dict[str, object]:
-    prepared = {job.job_id: job.posting for job in results.prepared}
+    prepared = {job.job_id: job for job in results.prepared}
 
     def entries(items: tuple[JobSearchResultEntry, ...]) -> list[dict[str, object]]:
         output: list[dict[str, object]] = []
@@ -110,11 +110,20 @@ def _results_payload(results: ListJobResults) -> dict[str, object]:
                 "queue_position": entry.queue_position,
                 "job_revision": entry.job_revision,
                 "reason": entry.reason,
+                "cache": entry.cache,
+                "score": entry.score,
+                "gaps": list(entry.gaps),
+                "eligibility": entry.eligibility,
+                "route": entry.route,
             }
-            posting = prepared.get(entry.job_id)
-            if posting is not None:
+            job = prepared.get(entry.job_id)
+            if job is not None:
+                posting = job.posting
+                key = job.fingerprint.company if job.fingerprint and job.fingerprint.title == "apply-key" else None
+                source = job.canonical_source
                 row.update(
                     {
+                        "identity": {"source": f"{source.provider}:{source.provider_job_id}", "apply_key": key},
                         "title": posting.title,
                         "company": posting.company,
                         "work_mode": posting.work_mode,

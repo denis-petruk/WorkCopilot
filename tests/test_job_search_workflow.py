@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +19,7 @@ from job_automation.jobs.contracts import (
     BoardSearchResult,
     ExpansionProposal,
     ExpansionRequest,
+    InvalidJobRequirements,
     JobExtractionInput,
     JobExtractionPort,
     JobSearchPort,
@@ -32,12 +34,15 @@ from job_automation.jobs.models import (
     Job,
     JobAlias,
     JobCompensation,
+    JobEvidence,
     JobFingerprint,
     JobLocation,
     JobPostingFacts,
     JobPreferencesPayload,
     JobRequirements,
     JobSourceKey,
+    ProfessionalGroup,
+    ProfessionalTerm,
     ProviderPosting,
     SearchScope,
     SearchTarget,
@@ -1276,3 +1281,287 @@ def test_overlapping_hybrid_and_onsite_scopes_through_jobspy_produce_one_ready_j
     assert outcome.status == "complete"
     assert outcome.ready_count == 1
     assert outcome.identity_held_count == 0
+
+
+# --- Stage 02 match loop (S02-01, 04, 05, 06, 07, 10) ---------------------------------------------------------------
+def _ev(quote: str) -> JobEvidence:
+    return JobEvidence(quote=quote)
+
+
+def _reqs(*names: str) -> JobRequirements:
+    if not names:
+        return JobRequirements(
+            schema_version=1, coverage="none_stated", administrative=(), professional=(), experience=()
+        )
+    group = ProfessionalGroup(
+        importance="required",
+        operator="all_of",
+        terms=tuple(ProfessionalTerm(kind="skill", name=name, evidence=_ev(name)) for name in names),
+        evidence=_ev(" and ".join(names)),
+    )
+    return JobRequirements(
+        schema_version=1, coverage="requirements_found", administrative=(), professional=(group,), experience=()
+    )
+
+
+class _Scripted:
+    prompt_version = "jobs-extract-requirements-v2"
+    model_contract = "fake-model|ctx=8192|max=1500|v2"
+
+    def __init__(self, *results: JobRequirements | Exception, repaired: bool = False) -> None:
+        self.results = list(results)
+        self.repaired = repaired
+        self.calls: list[str] = []
+
+    async def extract(self, request: JobExtractionInput) -> JobRequirements:
+        self.calls.append(request.description.text)
+        item = self.results[min(len(self.calls), len(self.results)) - 1]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class _Employer:
+    def __init__(self, text: str | None) -> None:
+        self.text = text
+        self.urls: list[str] = []
+
+    async def fetch_text(self, url: str) -> str | None:
+        self.urls.append(url)
+        return self.text
+
+
+def _match_service(
+    tmp_path: Path,
+    search: JobSearchPort,
+    extraction: JobExtractionPort,
+    *,
+    employer: _Employer | None = None,
+    expansion: _Expansion | None = None,
+    should_end: Callable[[], bool] | None = None,
+    seed: bool = True,
+) -> JobSearchService:
+    db = SQLiteDatabase(tmp_path / "application.db")
+    db.apply_migrations()
+    if seed:
+        _seed(db)
+    return JobSearchService(
+        repository=SQLiteJobRepository(db),
+        search=search,
+        lease=_Lease(),
+        extraction=extraction,
+        expansion=expansion,
+        clock=lambda: _FIXED,
+        employer=employer,
+        evidence=lambda: (lambda q: q.name == "Python", ()),
+        should_end=should_end,
+    )
+
+
+def _direct(provider_id: str, url: str = "https://careers.example.com/jobs/7") -> ProviderPosting:
+    return _posting("indeed", provider_id).model_copy(update={"apply_url": url})
+
+
+def test_cache_hit_zero_calls_and_fresh_then_hit_label(tmp_path: Path) -> None:
+    """S02-01, S02-06"""
+    search = _Search({"Python Developer": (_posting("indeed", "m1"),)})
+    first = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, first)
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert len(first.calls) == 1
+    assert [e.cache for e in service.list_results(preferences.preferences_id).ready] == ["fresh"]
+
+    again = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, again, seed=False)
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert again.calls == [] and outcome.ready_count == 1
+    assert [e.cache for e in service.list_results(preferences.preferences_id).ready] == ["hit"]
+
+
+def test_invalid_twice_run_only_skip_reason_and_reappears(tmp_path: Path) -> None:
+    """S02-01, S02-06"""
+    search = _Search({"Python Developer": (_posting("indeed", "m2"),)})
+    failing = _Scripted(InvalidJobRequirements("jobs:invalid_requirements"))
+    service = _match_service(tmp_path, search, failing)
+    preferences = service.create_preferences(_payload())
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert outcome.unresolved_count == 1
+    assert [e.reason for e in service.list_results(preferences.preferences_id).unresolved] == ["invalid_requirements"]
+    retry = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, retry, seed=False)
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert len(retry.calls) == 1
+
+
+def test_empty_requirements_fetch_employer_once_then_skip_reason(tmp_path: Path) -> None:
+    """S02-07"""
+    search = _Search({"Python Developer": (_direct("m3"),)})
+    extraction = _Scripted(_reqs())
+    employer = _Employer("Employer page with different text. Python required.")
+    service = _match_service(tmp_path, search, extraction, employer=employer)
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert employer.urls == ["https://careers.example.com/jobs/7"]
+    assert len(extraction.calls) == 2
+    assert [e.reason for e in service.list_results(preferences.preferences_id).unresolved] == [
+        "no_scorable_qualifications"
+    ]
+
+
+def test_empty_requirements_same_employer_text_does_not_re_extract(tmp_path: Path) -> None:
+    """S02-07"""
+    posting = _direct("m4")
+    search = _Search({"Python Developer": (posting,)})
+    extraction = _Scripted(_reqs())
+    employer = _Employer(posting.description)
+    service = _match_service(tmp_path, search, extraction, employer=employer)
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert len(employer.urls) == 1 and len(extraction.calls) == 1
+
+
+def test_empty_requirements_new_employer_text_with_requirements_is_scored(tmp_path: Path) -> None:
+    """S02-07"""
+    search = _Search({"Python Developer": (_direct("m5"),)})
+    extraction = _Scripted(_reqs(), _reqs("Python"))
+    service = _match_service(tmp_path, search, extraction, employer=_Employer("Full employer text."))
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    ready = service.list_results(preferences.preferences_id).ready
+    assert [(e.route, e.score) for e in ready] == [("advance", 100.0)]
+
+
+def test_applied_skipped_zero_calls_run_skip_reappears(tmp_path: Path) -> None:
+    """S02-05"""
+    first_search = _Search({"Python Developer": (_direct("m6", "https://careers.example.com/jobs/7?utm_source=a"),)})
+    service = _match_service(tmp_path, first_search, _Scripted(_reqs("Python")))
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    db = SQLiteDatabase(tmp_path / "application.db")
+    with db.transaction() as con:
+        stored = con.execute("SELECT fingerprint FROM jobs").fetchone()[0]
+    record = TerminalJobRecord(
+        status="APPLIED",
+        source=JobSourceKey(provider="indeed", provider_job_id="m6"),
+        fingerprint=JobFingerprint.model_validate_json(stored),
+        recorded_at=datetime(2025, 12, 1, tzinfo=UTC),
+    )
+    with db.transaction() as con:
+        con.execute(
+            "UPDATE jobs SET terminal_json = ?, terminal_fingerprint = fingerprint", (record.model_dump_json(),)
+        )
+    other = _Search({"Python Developer": (_direct("m7", "https://careers.example.com/jobs/7?gclid=zz"),)})
+    extraction = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, other, extraction, seed=False)
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert extraction.calls == [] and outcome.terminal_excluded_count == 1
+
+
+def test_expansion_only_on_empty_then_second_then_end(tmp_path: Path) -> None:
+    """S02-10"""
+    base = _posting("indeed", "x1", facts=_facts(title="Software Developer"))
+    payload = _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
+    (tmp_path / "a").mkdir()
+    with_rows = _Expansion()
+    service = _match_service(
+        tmp_path / "a", _Search({"Software Developer": (base,)}), _Scripted(_reqs("Python")), expansion=with_rows
+    )
+    asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
+    assert with_rows.calls == []
+
+    (tmp_path / "b").mkdir()
+    empty = _SelectPassOne()
+    calls: list[int] = []
+    original = empty.propose
+
+    async def spy(request: ExpansionRequest) -> ExpansionProposal:
+        calls.append(request.pass_number)
+        return await original(request)
+
+    empty.propose = spy  # type: ignore[method-assign]
+    search = _Search({})
+    service = _match_service(tmp_path / "b", search, _Scripted(_reqs("Python")), expansion=empty)
+    outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
+    assert calls == [1, 2] and [e.status for e in outcome.expansion] == ["complete", "complete"]
+
+    (tmp_path / "c").mkdir()
+    found = _SelectPassOne()
+    search = _Search({"Software Engineer": (_posting("indeed", "x2", facts=_facts(title="Software Engineer")),)})
+    service = _match_service(tmp_path / "c", search, _Scripted(_reqs("Python")), expansion=found)
+    outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
+    assert outcome.ready_count == 1 and [e.pass_number for e in outcome.expansion] == [1]
+
+
+def test_end_stops_new_postings_after_active(tmp_path: Path) -> None:
+    """S02-10"""
+    search = _Search({"Python Developer": (_posting("indeed", "e1"), _posting("indeed", "e2"))})
+    extraction = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, extraction, should_end=lambda: len(extraction.calls) >= 1)
+    preferences = service.create_preferences(_payload())
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert len(extraction.calls) == 1
+    assert (outcome.status, outcome.ready_count, outcome.pending_count) == ("interrupted", 1, 1)
+
+    (tmp_path / "x").mkdir()
+    expansion = _Expansion()
+    quiet = _Search({})
+    service = _match_service(
+        tmp_path / "x", quiet, extraction, expansion=expansion, should_end=lambda: len(quiet.queries) >= 1
+    )
+    payload = _payload(expand_titles=True)
+    asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
+    assert expansion.calls == [] and len(quiet.queries) == 1
+
+
+def test_entry_has_route_score_gaps_eligibility_cache(tmp_path: Path) -> None:
+    """S02-04"""
+    search = _Search({"Python Developer": (_posting("indeed", "r1"),)})
+    service = _match_service(tmp_path, search, _Scripted(_reqs("Python", "SQL"), repaired=True))
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    (entry,) = service.list_results(preferences.preferences_id).ready
+    assert (entry.route, entry.score, entry.gaps, entry.eligibility, entry.cache) == (
+        "close", 50.0, ("SQL",), "met", "repaired"
+    )
+
+
+def test_employer_text_fetch_sanitizes_and_degrades_to_none() -> None:
+    """S02-07"""
+    import httpx
+
+    from job_automation.infrastructure.employer_text import HttpEmployerText
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/ok":
+            return httpx.Response(200, text="<html><body><p>Python required</p></body></html>")
+        if request.url.path == "/boom":
+            raise httpx.ConnectError("down")
+        return httpx.Response(404, text="gone")
+
+    port = HttpEmployerText(max_bytes=10_000, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    async def fetch(path: str) -> str | None:
+        return await port.fetch_text(f"https://careers.example.com{path}")
+
+    assert asyncio.run(fetch("/ok")) == "Python required"
+    assert asyncio.run(fetch("/missing")) is None
+    assert asyncio.run(fetch("/boom")) is None
+    assert asyncio.run(port.fetch_text("ftp://careers.example.com/ok")) is None
+
+
+def test_employer_text_ignores_redirect_to_linkedin() -> None:
+    import asyncio
+
+    import httpx
+
+    from job_automation.infrastructure.employer_text import HttpEmployerText
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "jobs.example.com":
+            return httpx.Response(302, headers={"location": "https://www.linkedin.com/jobs/view/1"})
+        return httpx.Response(200, text="Requirements: Python")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+    port = HttpEmployerText(max_bytes=10_000, client=client)
+    assert asyncio.run(port.fetch_text("https://jobs.example.com/apply/1")) is None

@@ -5,19 +5,25 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Protocol
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from job_automation.jobs.contracts import Eligibility, Route, Score
 from job_automation.jobs.models import (
     Job,
     JobFingerprint,
     JobLocation,
     JobPostingFacts,
+    JobRequirements,
     JobSourceKey,
     ProviderPosting,
     SearchScope,
     SearchTarget,
+    WorkAuthorizationAssumption,
 )
 from job_automation.shared.ids import stable_id
 
@@ -277,6 +283,32 @@ def fingerprint(facts: JobPostingFacts) -> JobFingerprint | None:
     )
 
 
+_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "ref", "source", "src", "mc_cid", "mc_eid", "trk"})
+
+
+def apply_key(apply_url: str | None, company: str, requisition_id: str | None) -> str | None:
+    """Employer-side identity: URL minus tracking, else company plus requisition."""
+    if apply_url:
+        parts = urlsplit(apply_url)
+        query = sorted(
+            (k.casefold(), v)
+            for k, v in parse_qsl(parts.query)
+            if not k.casefold().startswith("utm_") and k.casefold() not in _TRACKING_PARAMS
+        )
+        return f"{(parts.hostname or '').casefold()}{parts.path.rstrip('/')}?{urlencode(query)}"
+    if requisition_id:
+        return f"{normalize_label(company)}#{requisition_id.strip().casefold()}"
+    return None
+
+
+def identity_fingerprint(posting: ProviderPosting) -> JobFingerprint | None:
+    """Stored identity: the employer apply key when known, else the facts fingerprint."""
+    key = apply_key(posting.apply_url, posting.facts.company, posting.requisition_id)
+    if key is None:
+        return fingerprint(posting.facts)
+    return JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))
+
+
 def title_level(title: str) -> str | None:
     """Return the single stated seniority level of a title, if unambiguous."""
     normalized = normalize_label(title)
@@ -443,7 +475,9 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
     buckets: dict[str, list[ProviderPosting]] = defaultdict(list)
     for posting in unique.values():
         fp = fingerprint(posting.facts)
-        key = fp.model_dump_json() if fp else posting.alias.source.model_dump_json()
+        key = apply_key(posting.apply_url, posting.facts.company, posting.requisition_id) or (
+            fp.model_dump_json() if fp else posting.alias.source.model_dump_json()
+        )
         buckets[key].append(posting)
     results: list[IdentityGroup] = []
     for bucket in buckets.values():
@@ -458,7 +492,7 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
         for posting in bucket:
             owner = aliases.get(posting.alias.source)
             (matched[owner.job_id] if owner else unowned).append(posting)
-        bucket_fingerprint = fingerprint(bucket[0].facts)
+        bucket_fingerprint = identity_fingerprint(bucket[0])
         if bucket_fingerprint is not None:
             for job in stored:
                 if job.fingerprint == bucket_fingerprint or (
@@ -471,7 +505,11 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             owner = owners[job_id]
             # Only one owner and one foreign source can acquire a new alias.
             candidates = [
-                p for p in unowned if all(a.source.provider != p.alias.source.provider for a in owner.aliases)
+                p
+                for p in unowned
+                # An equal employer apply key is the same vacancy even on the same board.
+                if (p.apply_url or p.requisition_id)
+                or all(a.source.provider != p.alias.source.provider for a in owner.aliases)
             ]
             if len(matched) == 1 and len(candidates) == 1 and len(unowned) == 1 and not (terminal_ids - {job_id}):
                 members.append(candidates[0])
@@ -487,7 +525,7 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             for j in stored
             if j.terminal is not None
             and j.terminal.fingerprint is not None
-            and any(fingerprint(p.facts) == j.terminal.fingerprint for p in bucket)
+            and any(identity_fingerprint(p) == j.terminal.fingerprint for p in bucket)
         ]
         terminal_bucket = bool(terminals)
         if len(indeed) == 1 and len(linkedin) == 1 and not matched and not terminal_bucket:
@@ -532,3 +570,101 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
             _canonical(members, owner),
         )
     return tuple(merged)
+
+
+@dataclass(frozen=True, slots=True)
+class Qualification:
+    """One scorable requirement handed to the evidence callback."""
+
+    kind: str
+    name: str
+    importance: str | None
+    minimum_years: Decimal | None = None
+
+
+def weight(importance: str | None) -> int:
+    return 2 if importance == "required" else 1
+
+
+def score_requirements(reqs: JobRequirements, supported: Callable[[Qualification], bool]) -> Score:
+    """Weighted share of distinct qualifications the candidate evidences (unrounded)."""
+    units: dict[tuple[str, ...], tuple[int, tuple[Qualification, ...], bool]] = {}
+
+    def add(items: tuple[Qualification, ...], importance: str | None, any_of: bool = False) -> None:
+        key = tuple(sorted(f"{q.kind}:{normalize_label(q.name)}" for q in items))
+        old = units.get(key)
+        units[key] = (max(weight(importance), old[0] if old else 0), items, any_of)
+
+    for group in reqs.professional:
+        terms = tuple(Qualification(t.kind, t.name, group.importance, t.minimum_years) for t in group.terms)
+        if group.operator == "any_of":
+            add(terms, group.importance, True)
+        else:
+            for term in terms:
+                add((term,), group.importance)
+    for exp in reqs.experience:
+        subject = exp.subject or "general experience"
+        add((Qualification(exp.kind, subject, exp.importance, exp.minimum_years),), exp.importance)
+    for adm in reqs.administrative:
+        if adm.kind in ("degree", "license"):
+            add((Qualification(adm.kind, adm.value, adm.importance),), adm.importance)
+    earned = possible = 0
+    gaps: list[str] = []
+    for unit_weight, items, any_of in units.values():
+        possible += unit_weight
+        if any(supported(q) for q in items) if any_of else supported(items[0]):
+            earned += unit_weight
+        else:
+            gaps.append(" | ".join(q.name for q in items))
+    return Score(value=100 * earned / possible if possible else 0.0, gaps=tuple(gaps), possible=possible)
+
+
+class AuthorizationFact(Protocol):
+    """Structural view of a confirmed candidate work-authorization fact."""
+
+    @property
+    def country_code(self) -> str: ...
+    @property
+    def authorized(self) -> bool: ...
+    @property
+    def requires_sponsorship(self) -> bool | None: ...
+
+
+def work_eligibility(
+    reqs: JobRequirements,
+    authorizations: Sequence[AuthorizationFact],
+    assumptions: Sequence[WorkAuthorizationAssumption],
+) -> Eligibility:
+    """Explicit candidate fact first, then the preferences assumption, else unknown."""
+    facts = {a.country_code: a for a in authorizations}
+    assumed = {a.country_code for a in assumptions if a.assumes_authorized}
+    result: Eligibility = "met"
+    for adm in reqs.administrative:
+        if adm.importance != "required" or adm.kind not in ("work_authorization", "sponsorship"):
+            continue
+        if not adm.country_code:
+            continue
+        fact = facts.get(adm.country_code)
+        if fact is None:
+            ok = True if adm.country_code in assumed else None
+        elif adm.kind == "work_authorization":
+            ok = fact.authorized
+        else:
+            ok = None if fact.requires_sponsorship is None else not fact.requires_sponsorship
+        if ok is False:
+            return "failed"
+        if ok is None:
+            result = "unknown"
+    return result
+
+
+def route(score: float, eligibility: Eligibility) -> Route:
+    if eligibility == "failed" or score < 50:
+        return "drop"
+    if score < 60:
+        return "close"
+    return "park" if eligibility == "unknown" else "advance"
+
+
+def needs_profile_question(decided: Route, eligibility: Eligibility) -> bool:
+    return decided == "close" and eligibility == "unknown"
