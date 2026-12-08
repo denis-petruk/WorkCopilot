@@ -30,6 +30,7 @@ from job_automation.jobs.models import JobDescription, JobSourceKey, SearchTarge
 from job_automation.shared.llm import (
     LLMRequest,
     LLMResult,
+    LLMSchemaError,
     LLMTimeout,
     UsageSnapshot,
 )
@@ -567,3 +568,94 @@ def test_requirements_wire_dto_rejects_omitted_nullable_keys(
     del target[omit_key]
     with pytest.raises(ValidationError):
         JobRequirementsDTO.model_validate(data)
+
+
+class _SeqPort:
+    """Returns each queued item in turn; an exception is raised, a model is returned."""
+
+    def __init__(self, *items: BaseModel | Exception) -> None:
+        self.items = list(items)
+        self.requests: list[LLMRequest] = []
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        self.requests.append(request)
+        item = self.items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return LLMResult(
+            request_id=request.request_id,
+            parsed=item,
+            model_name="fake-extract",
+            usage=UsageSnapshot(calls=1, prompt_tokens=12, completion_tokens=8),
+        )
+
+
+def _bad_dto() -> JobRequirementsDTO:
+    return _with_quote("not in the posting")
+
+
+def _run(port: _SeqPort) -> Any:
+    extractor = LLMJobRequirementsExtractor(port, repair=True)
+    return asyncio.run(
+        extractor.extract(JobExtractionInput(job_id="job-1", job_revision=1, description=_description()))
+    )
+
+
+def test_valid_one_call() -> None:  # S02-06
+    port = _SeqPort(_valid_dto())
+    assert _run(port).coverage == "requirements_found" and len(port.requests) == 1
+
+
+def test_invalid_then_valid_two_calls_cached() -> None:  # S02-06
+    port = _SeqPort(_bad_dto(), _valid_dto())
+    assert _run(port).coverage == "requirements_found"
+    assert len(port.requests) == 2
+    repair = port.requests[1]
+    assert "jobs:unsupported_evidence" in repair.messages[-1].content
+    assert "not in the posting" not in "".join(m.content for m in repair.messages[2:])
+    assert repair.request_id != port.requests[0].request_id
+
+
+def test_schema_error_then_valid_is_repaired() -> None:  # S02-06
+    port = _SeqPort(LLMSchemaError("jobs:schema"), _valid_dto())
+    assert _run(port).coverage == "requirements_found" and len(port.requests) == 2
+
+
+def test_invalid_twice_raises_no_cache() -> None:  # S02-06
+    port = _SeqPort(_bad_dto(), _bad_dto())
+    with pytest.raises(InvalidJobRequirements):
+        _run(port)
+    assert len(port.requests) == 2
+
+
+def test_incomplete_no_repair() -> None:  # S02-06
+    incomplete = JobRequirementsDTO.model_validate(
+        {"schema_version": 1, "coverage": "incomplete", "administrative": [], "professional": [], "experience": []}
+    )
+    port = _SeqPort(incomplete)
+    with pytest.raises(IncompleteJobRequirements):
+        _run(port)
+    assert len(port.requests) == 1
+
+
+def test_none_stated_no_repair() -> None:  # S02-06
+    zero = JobRequirementsDTO.model_validate(
+        {"schema_version": 1, "coverage": "none_stated", "administrative": [], "professional": [], "experience": []}
+    )
+    port = _SeqPort(zero)
+    assert _run(port).coverage == "none_stated" and len(port.requests) == 1
+
+
+def test_prompt_version_is_v2() -> None:  # S02-06
+    assert JOB_REQUIREMENTS_VERSION == "jobs-extract-requirements-v2"
+
+
+def test_repair_is_opt_in() -> None:  # S02-06
+    port = _SeqPort(_bad_dto())
+    with pytest.raises(InvalidJobRequirements):
+        asyncio.run(
+            LLMJobRequirementsExtractor(port).extract(
+                JobExtractionInput(job_id="job-1", job_revision=1, description=_description())
+            )
+        )
+    assert len(port.requests) == 1

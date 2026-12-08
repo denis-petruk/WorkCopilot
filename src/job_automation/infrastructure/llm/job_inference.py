@@ -52,7 +52,7 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
 JOB_EXPANSION_VERSION = "jobs-expand-titles-v1"
-JOB_REQUIREMENTS_VERSION = "jobs-extract-requirements-v1"
+JOB_REQUIREMENTS_VERSION = "jobs-extract-requirements-v2"
 _DESC_TAG = "untrusted_job_description"
 _OPTIONS_TAG = "untrusted_title_options"
 _TAG_RE = re.compile(r"<\s*((?:/\s*)?(?:untrusted_job_description|untrusted_title_options))\b[^<>]*>", re.IGNORECASE)
@@ -480,7 +480,7 @@ class LLMJobQueryExpansion(JobQueryExpansionPort):
 
 
 class LLMJobRequirementsExtractor(JobExtractionPort):
-    """One attempt per description with exact-quote evidence validation."""
+    """Exact-quote evidence validation with at most one targeted repair per description."""
 
     prompt_version = JOB_REQUIREMENTS_VERSION
 
@@ -495,6 +495,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
         trace_publisher: TracePublisher | None = None,
         model_name: str = "local-extract",
         temperature: float | None = None,
+        repair: bool = False,
     ) -> None:
         if min(max_chars, max_tokens, context_limit) < 1 or timeout_s <= 0:
             raise ValueError("jobs:invalid_extraction_bounds")
@@ -506,6 +507,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
         self.trace_publisher = trace_publisher
         self.model_name = model_name
         self.temperature = temperature
+        self.repair = repair
         self.model_contract = (
             f"{self.model_name}|ctx={self.context_limit}|max={self.max_tokens}"
             f"|temp={self.temperature}|{self.prompt_version}"
@@ -515,7 +517,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
         text = request.description.text
         if len(text) > self.max_chars:
             raise JobDescriptionTooLarge("jobs:description_too_large_for_model")
-        messages = (
+        messages: tuple[LLMMessage, ...] = (
             LLMMessage(role="system", content=_REQUIREMENTS_RULES, cacheable=True),
             LLMMessage(role="user", content=f"<{_DESC_TAG}>\n{_escaped(text)}\n</{_DESC_TAG}>"),
         )
@@ -523,29 +525,44 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit
         )
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        llm_request = LLMRequest(
-            request_id=RequestId(stable_id("jobs-requirements", request.job_id, digest, self.prompt_version)),
-            messages=messages,
-            cache_key=self.prompt_version,
-            schema_name="JobRequirements",
-            model_role="MODEL_EXTRACT",
-            priority=LLMPriority.APPLICATION,
-            timeout_s=self.timeout_s,
-            max_tokens=output_budget,
-            context_limit=self.context_limit,
-        )
-        result = await _invoke_traced(
-            self.llm,
-            llm_request,
-            JobRequirementsDTO,
-            trace_publisher=self.trace_publisher,
-            stage_name="extract_job_requirements",
-            model_name=self.model_name,
-            prompt_version=self.prompt_version,
-        )
-        if not isinstance(result.parsed, JobRequirementsDTO):
-            raise InvalidJobRequirements("jobs:invalid_requirements")
-        return _requirements(result.parsed, text)
+        for attempt in range(2):
+            llm_request = LLMRequest(
+                request_id=RequestId(
+                    stable_id("jobs-requirements", request.job_id, digest, self.prompt_version, str(attempt))
+                ),
+                messages=messages,
+                cache_key=self.prompt_version,
+                schema_name="JobRequirements",
+                model_role="MODEL_EXTRACT",
+                priority=LLMPriority.APPLICATION,
+                timeout_s=self.timeout_s,
+                max_tokens=output_budget,
+                context_limit=self.context_limit,
+            )
+            try:
+                result = await _invoke_traced(
+                    self.llm,
+                    llm_request,
+                    JobRequirementsDTO,
+                    trace_publisher=self.trace_publisher,
+                    stage_name="extract_job_requirements",
+                    model_name=self.model_name,
+                    prompt_version=self.prompt_version,
+                )
+                if not isinstance(result.parsed, JobRequirementsDTO):
+                    raise InvalidJobRequirements("jobs:invalid_requirements")
+                return _requirements(result.parsed, text)
+            except (InvalidJobRequirements, LLMSchemaError) as exc:
+                if attempt or not self.repair:
+                    raise
+                messages += (
+                    LLMMessage(
+                        role="user",
+                        content=f"Previous output was rejected: {exc}. Return corrected JSON only; "
+                        "every quote must be copied exactly from the description.",
+                    ),
+                )
+        raise InvalidJobRequirements("jobs:invalid_requirements")  # pragma: no cover
 
 
 __all__ = [
