@@ -232,6 +232,8 @@ class ProviderPosting(DomainModel):
     facts: JobPostingFacts
     description: str | None = None
     description_issue: Literal["missing", "oversize", "incomplete", "needs_human"] | None = None
+    apply_url: str | None = None
+    requisition_id: str | None = None
 
     @model_validator(mode="after")
     def validate_description(self) -> Self:

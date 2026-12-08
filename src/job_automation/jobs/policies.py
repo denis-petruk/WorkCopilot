@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from job_automation.jobs.models import (
     Job,
@@ -277,6 +278,24 @@ def fingerprint(facts: JobPostingFacts) -> JobFingerprint | None:
     )
 
 
+_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "ref", "source", "src", "mc_cid", "mc_eid", "trk"})
+
+
+def apply_key(apply_url: str | None, company: str, requisition_id: str | None) -> str | None:
+    """Employer-side identity: URL minus tracking, else company plus requisition."""
+    if apply_url:
+        parts = urlsplit(apply_url)
+        query = sorted(
+            (k.casefold(), v)
+            for k, v in parse_qsl(parts.query)
+            if not k.casefold().startswith("utm_") and k.casefold() not in _TRACKING_PARAMS
+        )
+        return f"{(parts.hostname or '').casefold()}{parts.path.rstrip('/')}?{urlencode(query)}"
+    if requisition_id:
+        return f"{normalize_label(company)}#{requisition_id.strip().casefold()}"
+    return None
+
+
 def title_level(title: str) -> str | None:
     """Return the single stated seniority level of a title, if unambiguous."""
     normalized = normalize_label(title)
@@ -443,7 +462,9 @@ def resolve_identities(postings: tuple[ProviderPosting, ...], stored: tuple[Job,
     buckets: dict[str, list[ProviderPosting]] = defaultdict(list)
     for posting in unique.values():
         fp = fingerprint(posting.facts)
-        key = fp.model_dump_json() if fp else posting.alias.source.model_dump_json()
+        key = apply_key(posting.apply_url, posting.facts.company, posting.requisition_id) or (
+            fp.model_dump_json() if fp else posting.alias.source.model_dump_json()
+        )
         buckets[key].append(posting)
     results: list[IdentityGroup] = []
     for bucket in buckets.values():

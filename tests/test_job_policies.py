@@ -13,6 +13,7 @@ from job_automation.jobs.models import (
     JobLocation,
     JobPostingFacts,
     JobSourceKey,
+    ProviderPosting,
     SearchScope,
     SearchTarget,
 )
@@ -454,3 +455,47 @@ def test_job_alias_rejects_userinfo_ports_fragments_and_control_whitespace(
     source = JobSourceKey(provider=provider, provider_job_id="1")
     with pytest.raises(ValidationError):
         JobAlias(source=source, url=bad_url)
+
+
+def _apply_posting(provider_id: str, **fields: object) -> ProviderPosting:
+    return ProviderPosting.model_validate(
+        {
+            "alias": {
+                "source": {"provider": "indeed", "provider_job_id": provider_id},
+                "url": f"https://indeed.com/viewjob?jk={provider_id}",
+            },
+            "facts": _facts(),
+            "description_issue": "missing",
+            **fields,
+        }
+    )
+
+
+def test_tracking_only_urls_same_key() -> None:
+    """S02-05."""
+    from job_automation.jobs.policies import apply_key
+
+    plain = apply_key("https://Jobs.Example.com/careers/42/", "Example", None)
+    tracked = apply_key("https://jobs.example.com/careers/42?utm_source=x&gclid=1&ref=feed#top", "Example", None)
+    assert plain is not None and plain == tracked
+
+
+def test_distinct_requisitions_distinct() -> None:
+    """S02-05."""
+    from job_automation.jobs.policies import apply_key, resolve_identities
+
+    assert apply_key(None, "Example", "R-1") != apply_key(None, "Example", "R-2")
+    assert apply_key(None, "Example", None) is None
+    groups = resolve_identities(
+        (_apply_posting("one", requisition_id="R-1"), _apply_posting("two", requisition_id="R-2")), ()
+    )
+    assert len(groups) == 2 and not any(group.held for group in groups)
+
+
+def test_identity_params_kept() -> None:
+    """S02-05."""
+    from job_automation.jobs.policies import apply_key
+
+    assert apply_key("https://example.com/apply?gh_jid=1&utm_medium=a", "E", None) != apply_key(
+        "https://example.com/apply?gh_jid=2&utm_medium=a", "E", None
+    )
