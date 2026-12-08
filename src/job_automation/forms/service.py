@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 
 from job_automation.candidate.models import Candidate
 from job_automation.forms.account import AccountService
-from job_automation.forms.fill import PageRoute, askable, expected, route_page, valid_answer
-from job_automation.forms.page import FieldKind, PagePort, detect_challenge
+from job_automation.forms.fill import PageRoute, askable, expected, route_page, stored_value, valid_answer
+from job_automation.forms.page import FieldKind, FormField, PagePort, detect_challenge
 from job_automation.forms.submit import SubmissionGate
 from job_automation.jobs.models import DomainModel, Job
 from job_automation.shared.errors import DomainError
@@ -67,9 +67,10 @@ class FormService:
         pause: Callable[[str], Awaitable[bool]],
         review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
         account: AccountService | None = None,
+        answers: Callable[[str, str], str | None] | None = None,
     ) -> None:
         self.port, self.candidate, self.repository, self.gate = port, candidate, repository, gate
-        self.pause, self.review, self.account = pause, review, account
+        self.pause, self.review, self.account, self.answers = pause, review, account, answers
 
     def _candidate(self) -> Candidate:
         found = self.candidate()
@@ -77,11 +78,18 @@ class FormService:
             raise FormError("forms:no_candidate")
         return found
 
+    def _known(self, candidate: Candidate, job: Job, field: FormField) -> str | None:
+        """Confirmed facts first, then a human answer saved for this employer that still fits the field."""
+        value = expected(candidate, field)
+        if value is None and self.answers is not None:
+            value = stored_value(field, self.answers(job.posting.company, field.label))
+        return value
+
     async def fill_page(self, job: Job, page: PagePort) -> PageRoute:
         """Known values first, read back; leftovers in one call; then route from what the page actually holds."""
         candidate = self._candidate()
         snapshot = await page.snapshot()
-        wanted = {f.id: expected(candidate, f) for f in snapshot.fields if f.kind != "file"}
+        wanted = {f.id: self._known(candidate, job, f) for f in snapshot.fields if f.kind != "file"}
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
                 await page.fill(field.id, str(wanted[field.id]))
