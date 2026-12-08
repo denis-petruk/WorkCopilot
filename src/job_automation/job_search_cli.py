@@ -27,14 +27,13 @@ from job_automation.bootstrap import (
     build_forms_container,
     build_job_search_container,
     build_resolve_service,
+    build_run_ports,
     build_tailoring_container,
 )
 from job_automation.config import AppSettings
 from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.page import PagePort
 from job_automation.infrastructure.credentials import KeyringStore
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
-from job_automation.infrastructure.local_lock import SerializedLLMPort, job_locks
 from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, ListJobResults, RunJobSearch
 from job_automation.jobs.models import Job, JobPreferencesPayload, SearchScope, SearchTarget
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
@@ -161,11 +160,9 @@ async def _browser(settings: AppSettings, job: Job, resume_text: str) -> AsyncIt
 
 
 def _terminal_select(parked: Sequence[Parked]) -> set[str]:
-    if not parked:
-        return set()
     for number, item in enumerate(parked, 1):
         print(f"{number}. {item.job.posting.title} at {item.job.posting.company}: {', '.join(item.questions)}")
-    raw = input("Finish which? (numbers separated by commas, 'all', blank for none): ").strip().lower()
+    raw = input("Finish which? (numbers, 'all', blank for none): ").strip().lower() if parked else ""
     picked = {int(n) for n in raw.replace(" ", "").split(",") if n.isdigit()}
     return {p.job.job_id for i, p in enumerate(parked, 1) if raw == "all" or i in picked}
 
@@ -214,7 +211,8 @@ async def _resolve(
 def _setup_ask(question: Question) -> str:
     """Work-authorization setup; for Canada, Enter confirms authorized and no sponsorship."""
     default = ("n" if "sponsorship" in question.label else "y") if "Canada" in question.label else ""
-    return input(f"[{question.scope}] {question.label} " + (f"[{default}] " if default else "")).strip() or default
+    answer = input(f"[{question.scope}] {question.label} " + (f"[{default}] " if default else "")).strip().lower()[:1]
+    return answer or default if (answer or default) in ("y", "n") else _setup_ask(question)  # only y/n is a fact
 
 
 def _run_payload(title: str, location: str) -> JobPreferencesPayload:
@@ -277,6 +275,8 @@ async def _run(
         before = writer.dispatched_calls
         inputs = _resolve_inputs(service.list_results(prefs.preferences_id), forms, documents)
         report = await _resolve(settings, resolve, inputs, open_page=open_page)
+        for j in rows.keys() & {*report.applied, *report.skipped}:  # form parks finished here: never run again
+            rows[j].update(outcome=("applied", "skipped")[j in report.skipped], reasons=[*report.skipped.get(j, ())])
         for entry in service.list_results(prefs.preferences_id).ready:  # answered parks re-route, same score, 0 calls
             if rows.get(entry.job_id, {}).get("outcome") == "parked":
                 await handle(entry)
@@ -384,11 +384,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = AppSettings()
         if args.action == "run":
-            lock = job_locks(settings.app_data_root)[1]
-            ports: dict[ModelRole, LLMPort] = {
-                role: SerializedLLMPort(OllamaLLMAdapter(settings, role), lock) for role in _ROLES
-            }
-            print(json.dumps(asyncio.run(_run(args, settings, ports=ports)), indent=2))
+            print(json.dumps(asyncio.run(_run(args, settings, ports=build_run_ports(settings, _ROLES))), indent=2))
             return 0
         container = build_job_search_container(settings)
         service = container.service

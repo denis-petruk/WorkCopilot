@@ -593,3 +593,29 @@ def test_run_unknown_eligibility_parks_then_resumes_with_original_score(tmp_path
     ]
     [posting] = report["postings"]
     assert (posting["outcome"], posting["score"]) == ("applied", 100.0)
+
+
+def test_run_setup_reasks_until_yes_or_no(tmp_path: Path) -> None:
+    """S07-03: setup takes only y/n; other text is asked again, and Enter has no default outside Canada."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(args=("--location", "US"), work_authorizations=[], inputs=["maybe", "", "y", "", "n"])
+    _, prompts = drive(case, tmp_path)
+    assert len([p for p in prompts if "United States" in p]) == 5
+    profile = json.loads((tmp_path / "profile.json").read_text(encoding="utf-8"))
+    assert profile["work_authorizations"][0] | {"confirmed_at": None} == {
+        "country_code": "US", "authorized": True, "requires_sponsorship": False, "confirmed_at": None
+    }
+
+
+def test_run_form_park_finished_in_resolution_is_not_run_again(tmp_path: Path) -> None:
+    """S07-01: a form park that resolution submits keeps one draft and one final review; the report says applied."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(_posting("p1"), inputs=["a", "all", "Your product.", "y"])
+    case["responses"]["MODEL_FORM"] = [{"answers": []}]  # type: ignore[index]
+    report, prompts = drive(case, tmp_path)
+    [posting] = report["postings"]
+    assert (posting["outcome"], posting["calls"]["tailoring"]) == ("applied", 1)
+    assert len([p for p in prompts if p.startswith("[y]es submit")]) == 1
+    assert report["resolution_applied"] == [posting["job_id"]]
