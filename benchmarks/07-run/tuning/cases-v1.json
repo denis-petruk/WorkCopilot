@@ -1,0 +1,270 @@
+{
+ "schema_version": 1,
+ "dataset_id": "07-run-tuning",
+ "dataset_revision": 1,
+ "cases": [
+  {
+   "case_id": "t-eligible-final-review",
+   "args": [
+    "--title",
+    "Python Developer",
+    "--location",
+    "CA"
+   ],
+   "postings": [
+    {
+     "id": "e1",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://boards.greenhouse.io/example/jobs/e1?gh_jid=e1",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    }
+   ],
+   "responses": {
+    "MODEL_EXTRACT": [
+     {
+      "schema_version": 1,
+      "coverage": "requirements_found",
+      "administrative": [],
+      "professional": [
+       {
+        "importance": "required",
+        "operator": "all_of",
+        "evidence": {
+         "quote": "Required: Python."
+        },
+        "terms": [
+         {
+          "kind": "skill",
+          "name": "Python",
+          "minimum_years": null,
+          "evidence": {
+           "quote": "Required: Python."
+          }
+         }
+        ]
+       }
+      ],
+      "experience": []
+     }
+    ],
+    "MODEL_WRITER": [
+     {
+      "resume": {
+       "summary": "Backend developer.",
+       "positions": []
+      },
+      "letter": "I build Python services."
+     }
+    ],
+    "MODEL_FORM": [
+     {
+      "answers": [
+       {
+        "id": "why",
+        "value": "Your product."
+       }
+      ]
+     }
+    ]
+   },
+   "inputs": [
+    "a",
+    "y"
+   ],
+   "expected": {
+    "outcomes": [
+     "applied"
+    ],
+    "max_calls": 3
+   }
+  },
+  {
+   "case_id": "t-ats-filtered",
+   "args": [
+    "--title",
+    "Python Developer",
+    "--location",
+    "CA",
+    "--ats",
+    "greenhouse,lever,ashby"
+   ],
+   "postings": [
+    {
+     "id": "w1",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://example.wd5.myworkdayjobs.com/example/jobs/w1?gh_jid=w1",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    }
+   ],
+   "responses": {
+    "MODEL_EXTRACT": [
+     {
+      "schema_version": 1,
+      "coverage": "requirements_found",
+      "administrative": [],
+      "professional": [
+       {
+        "importance": "required",
+        "operator": "all_of",
+        "evidence": {
+         "quote": "Required: Python."
+        },
+        "terms": [
+         {
+          "kind": "skill",
+          "name": "Python",
+          "minimum_years": null,
+          "evidence": {
+           "quote": "Required: Python."
+          }
+         }
+        ]
+       }
+      ],
+      "experience": []
+     }
+    ],
+    "MODEL_WRITER": [
+     {
+      "resume": {
+       "summary": "Backend developer.",
+       "positions": []
+      },
+      "letter": "I build Python services."
+     }
+    ],
+    "MODEL_FORM": [
+     {
+      "answers": [
+       {
+        "id": "why",
+        "value": "Your product."
+       }
+      ]
+     }
+    ]
+   },
+   "inputs": [],
+   "expected": {
+    "outcomes": [
+     "ats_filtered"
+    ],
+    "max_calls": 1
+   }
+  },
+  {
+   "case_id": "t-max-postings-two",
+   "args": [
+    "--title",
+    "Python Developer",
+    "--location",
+    "CA",
+    "--max-postings",
+    "2"
+   ],
+   "postings": [
+    {
+     "id": "m1",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://boards.greenhouse.io/example/jobs/m1?gh_jid=m1",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    },
+    {
+     "id": "m2",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://boards.greenhouse.io/example/jobs/m2?gh_jid=m2",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    },
+    {
+     "id": "m3",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://boards.greenhouse.io/example/jobs/m3?gh_jid=m3",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    }
+   ],
+   "responses": {
+    "MODEL_EXTRACT": [
+     {
+      "schema_version": 1,
+      "coverage": "requirements_found",
+      "administrative": [],
+      "professional": [
+       {
+        "importance": "required",
+        "operator": "all_of",
+        "evidence": {
+         "quote": "Required: Python."
+        },
+        "terms": [
+         {
+          "kind": "skill",
+          "name": "Python",
+          "minimum_years": null,
+          "evidence": {
+           "quote": "Required: Python."
+          }
+         }
+        ]
+       }
+      ],
+      "experience": []
+     }
+    ],
+    "MODEL_WRITER": [
+     {
+      "resume": {
+       "summary": "Backend developer.",
+       "positions": []
+      },
+      "letter": "I build Python services."
+     }
+    ],
+    "MODEL_FORM": [
+     {
+      "answers": [
+       {
+        "id": "why",
+        "value": "Your product."
+       }
+      ]
+     }
+    ]
+   },
+   "inputs": [
+    "a",
+    "y",
+    "a",
+    "y",
+    "a",
+    "y"
+   ],
+   "expected": {
+    "outcomes": [
+     "applied",
+     "applied"
+    ],
+    "max_calls": 6
+   }
+  }
+ ]
+}

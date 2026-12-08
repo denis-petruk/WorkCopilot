@@ -44,6 +44,8 @@ STAGES: dict[str, _Stage] = {
         None,
         lambda h: h["scope_leaks"] == 0 and h["gap_ranking"] == 1.0 and h["resume_accuracy"] == 1.0, None,
     ),
+    "07-run": ("run_benchmark", "infrastructure.llm.form_answers:FORM_VERSION", "route_accuracy", "calls_per_posting",
+               "deterministic_share", lambda h: h["route_accuracy"] == 1.0 and h["calls_within_budget"] == 1.0, None),
 }  # fmt: skip
 
 

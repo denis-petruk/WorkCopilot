@@ -336,6 +336,12 @@ class Job(DomainModel):
     requirements: JobRequirementsSnapshot | None = None
     terminal: TerminalJobRecord | None = None
 
+    @property
+    def apply_page(self) -> str:
+        """The employer apply URL kept in the apply key, else the board page."""
+        key = self.fingerprint.company if self.fingerprint and self.fingerprint.title == "apply-key" else ""
+        return f"https://{key}" if "?" in key and "#" not in key else self.aliases[0].url
+
     @model_validator(mode="after")
     def validate_ownership(self) -> Self:
         keys = [alias.source for alias in self.aliases]

@@ -714,3 +714,30 @@ def test_linkedin_row_and_redirect_dropped() -> None:
     assert set(by_id) == {"abc123", "red111", "dir222"}
     assert by_id["abc123"].apply_url is None and by_id["red111"].apply_url is None
     assert by_id["dir222"].apply_url == "https://careers.example.com/jobs/7?utm_source=indeed"
+
+
+_JK = "https://www.indeed.com/viewjob?jk="
+
+
+def test_requisition_id_from_column_else_description() -> None:
+    """S07-05: the provider column wins; otherwise the description's requisition label."""
+    rows = (
+        _row(id="a1", job_url=_JK + "a1", requisition_id="R-100", description="<p>Job ID: R-999</p>"),
+        _row(id="a2", job_url=_JK + "a2", description="<p>Python role. Requisition ID: JR-2041 today.</p>"),
+        _row(id="a3", job_url=_JK + "a3", description="<p>No identifier here.</p>"),
+    )
+    result = asyncio.run(JobSpyAdapter(runner=_Runner(LookupRows(rows=rows))).search(_query()))
+    assert [p.requisition_id for p in result.postings] == ["R-100", "JR-2041", None]
+
+
+def test_same_title_distinct_requisitions_two_apply_keys() -> None:
+    """S07-05: same company and title, no apply URL, different requisitions stay two postings."""
+    from job_automation.jobs.policies import identity_fingerprint  # noqa: PLC0415
+
+    rows = (
+        _row(id="b1", job_url=_JK + "b1", description="<p>Req #A-11</p>"),
+        _row(id="b2", job_url=_JK + "b2", description="<p>Req #A-12</p>"),
+    )
+    result = asyncio.run(JobSpyAdapter(runner=_Runner(LookupRows(rows=rows))).search(_query()))
+    keys = {identity_fingerprint(p) for p in result.postings}
+    assert len(keys) == 2 and None not in keys

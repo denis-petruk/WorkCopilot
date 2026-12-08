@@ -55,7 +55,7 @@ CoverageStatus = Literal[
 _ROW_KEYS = (
     "id", "site", "job_url", "job_url_direct", "title", "company", "location",
     "date_posted", "interval", "min_amount", "max_amount", "currency", "salary_source",
-    "is_remote", "description",
+    "is_remote", "description", "requisition_id",
 )
 _INTERVALS: dict[str, PayPeriod] = {
     "hourly": "hour",
@@ -65,6 +65,7 @@ _INTERVALS: dict[str, PayPeriod] = {
     "yearly": "year",
 }
 _JOBSPY_ID_PREFIXES: dict[Provider, str] = {"indeed": "in-", "linkedin": "li-"}
+_REQUISITION = re.compile(r"(?:requisition|req|job)\s*(?:id|#|number|no\.?)\W{0,3}([A-Z0-9][A-Z0-9-]{2,})", re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\s\\]")
 _ASCII_DNS_HOST = re.compile(
@@ -775,6 +776,8 @@ def _project_row(
             description=description,
             description_issue=issue,
             apply_url=_apply_url(_text(row, "job_url_direct")),
+            requisition_id=_text(row, "requisition_id")
+            or ((found := _REQUISITION.search(description or "")) and found[1]),
         )
     except ValidationError:
         return None

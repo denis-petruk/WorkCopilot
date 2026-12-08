@@ -484,3 +484,112 @@ def test_results_show_identity_cache_score_eligibility_route(
         "close",
         ["SQL"],
     )
+
+
+# --- Stage 07 run driver -------------------------------------------------------------------------------------------
+
+_PY = {"importance": "required", "operator": "all_of", "evidence": {"quote": "Required: Python."},
+       "terms": [{"kind": "skill", "name": "Python", "minimum_years": None,
+                  "evidence": {"quote": "Required: Python."}}]}  # fmt: skip
+_FORM = ('<form data-final><label for="fn">First name</label><input id="fn" type="text" required>'
+         '<label for="em">Email</label><input id="em" type="text" required>'
+         '<label for="why">Why us?</label><textarea id="why" required></textarea></form>')  # fmt: skip
+
+
+def _requirements(*administrative: dict[str, object]) -> dict[str, object]:
+    return {"schema_version": 1, "coverage": "requirements_found", "administrative": list(administrative),
+            "professional": [_PY], "experience": []}  # fmt: skip
+
+
+_DRAFT = {"resume": {"summary": "Backend developer.", "positions": []}, "letter": "I build Python services."}
+
+
+def _posting(pid: str, host: str = "boards.greenhouse.io") -> dict[str, object]:
+    return {"id": pid, "title": "Senior Python Developer", "company": "Example Corp",
+            "description": "Required: Python.", "apply_url": f"https://{host}/example/jobs/{pid}?gh_jid={pid}",
+            "pages": [_FORM]}  # fmt: skip
+
+
+def _case(*postings: dict[str, object], args: tuple[str, ...] = (), **extra: object) -> dict[str, object]:
+    return {"args": ["--title", "Python Developer", "--location", "CA", *args], "postings": list(postings),
+            "responses": {"MODEL_EXTRACT": [_requirements()], "MODEL_WRITER": [_DRAFT],
+                          "MODEL_FORM": [{"answers": [{"id": "why", "value": "Your product."}]}]},
+            "inputs": ["a", "y"] * len(postings), **extra}  # fmt: skip
+
+
+def test_run_eligible_stops_at_final_review_with_calls(tmp_path: Path) -> None:
+    """S07-01: one fresh eligible posting goes to final review; the report shows its calls by role."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    report, prompts = drive(_case(_posting("g1")), tmp_path)
+    [posting] = report["postings"]
+    assert posting["outcome"] == "applied" and posting["score"] == 100.0
+    assert posting["calls"] == {"extraction": 1, "repair": 0, "tailoring": 1, "form": 1}
+    assert any(p.startswith("[y]es submit") for p in prompts)
+    assert report["calls"]["total"] == 3
+
+
+def test_run_max_postings_two_then_report(tmp_path: Path) -> None:
+    """S07-06: --max-postings 2 handles exactly two postings, then resolution and the report."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(_posting("m1"), _posting("m2"), _posting("m3"), args=("--max-postings", "2"))
+    report, _ = drive(case, tmp_path)
+    assert [p["outcome"] for p in report["postings"]] == ["applied", "applied"]
+    assert report["calls"]["extraction"] == 2 and "recommendations" in report
+
+
+def test_run_ats_filter_skips_with_reason(tmp_path: Path) -> None:
+    """S07-01: --ats keeps account-free hosts; others are skipped with ats_filtered and cost no drafting call."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(_posting("w1", "example.wd5.myworkdayjobs.com"), args=("--ats", "greenhouse,lever,ashby"))
+    case["inputs"] = []
+    report, _ = drive(case, tmp_path)
+    assert [(p["outcome"], p["calls"]["tailoring"]) for p in report["postings"]] == [("ats_filtered", 0)]
+
+
+def test_run_setup_asks_once_per_country_then_none(tmp_path: Path) -> None:
+    """S07-03: no saved facts: two questions per covered country, Canada defaults on Enter; a second run asks none."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(args=("--location", "Toronto, Ontario, CA"), work_authorizations=[], inputs=["", ""])
+    _, first = drive(case, tmp_path)
+    _, second = drive({**case, "inputs": []}, tmp_path)
+    assert len([p for p in first if "Canada" in p]) == 2 and not [p for p in second if "Canada" in p]
+    profile = json.loads((tmp_path / "profile.json").read_text(encoding="utf-8"))
+    assert profile["work_authorizations"][0] | {"confirmed_at": None} == {
+        "country_code": "CA", "authorized": True, "requires_sponsorship": False, "confirmed_at": None
+    }
+
+
+def test_run_report_lists_error_field_and_reason(tmp_path: Path) -> None:
+    """S07-04: a resolver ERROR on a required field skips the posting; the report keeps label and reason."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(_posting("e1"))
+    case["responses"]["MODEL_FORM"] = [{"answers": [{"id": "why", "error": "No fact says why."}]}]  # type: ignore[index]
+    case["inputs"] = ["a"]
+    report, _ = drive(case, tmp_path)
+    assert [(p["outcome"], p["reasons"]) for p in report["postings"]] == [
+        ("skipped", ["ERROR:Why us?:No fact says why."])
+    ]
+
+
+def test_run_unknown_eligibility_parks_then_resumes_with_original_score(tmp_path: Path) -> None:
+    """S07-02: score >= 60 with unknown foreign eligibility parks, is asked in resolution, then resumes as scored."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    us: dict[str, object] = {"kind": "work_authorization", "value": "authorized to work in the United States",
+                             "country_code": "US", "importance": "required",
+                             "evidence": {"quote": "Authorized to work in the United States."}}  # fmt: skip
+    posting = {**_posting("u1"), "description": "Required: Python. Authorized to work in the United States."}
+    case = _case(posting, inputs=["y", "n", "a", "y"])
+    case["responses"]["MODEL_EXTRACT"] = [_requirements(us)]  # type: ignore[index]
+    report, prompts = drive(case, tmp_path)
+    assert [p for p in prompts if "United States" in p] == [
+        "[profile] Authorized to work in United States? ",
+        "[profile] Will you require visa sponsorship to work in United States? ",
+    ]
+    [posting] = report["postings"]
+    assert (posting["outcome"], posting["score"]) == ("applied", 100.0)

@@ -252,3 +252,37 @@ def test_cli_gaps_parser_surface_and_help() -> None:
     parsed_rev = parser.parse_args(["gaps", "--expected-revision", "3"])
     assert parsed_rev.action == "gaps"
     assert parsed_rev.expected_revision == 3
+
+
+def test_main_loads_env_file_without_exports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S07-07: models set only in .env reach AppSettings without shell exports."""
+    import os  # noqa: PLC0415
+    import runpy  # noqa: PLC0415
+
+    from job_automation import job_search_cli  # noqa: PLC0415
+
+    environ = {k: v for k, v in os.environ.items() if "MODEL_" not in k}
+    monkeypatch.setattr(os, "environ", environ)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("MODEL_WRITER=writer-x\nMODEL_FORM=form-y\n", encoding="utf-8")
+    seen: list[AppSettings] = []
+
+    def capture(argv: list[str]) -> int:
+        seen.append(AppSettings())
+        return 0
+
+    monkeypatch.setattr(job_search_cli, "main", capture)
+    with pytest.raises(SystemExit) as stop:
+        runpy.run_module("job_automation", run_name="__main__")
+    assert stop.value.code == 0
+    assert (seen[0].model_writer, seen[0].model_form) == ("writer-x", "form-y")
+
+
+def test_env_example_lists_every_settings_field() -> None:
+    """S07-07: .env.example documents every AppSettings field by one of its names."""
+    lines = (Path(__file__).parents[1] / ".env.example").read_text(encoding="utf-8").splitlines()
+    keys = {line.split("=", 1)[0].lstrip("# ").strip() for line in lines if "=" in line}
+    for name, field in AppSettings.model_fields.items():
+        alias = field.validation_alias
+        names = set(getattr(alias, "choices", ())) | {f"JOB_AGENT_{name.upper()}"}
+        assert names & keys, name
