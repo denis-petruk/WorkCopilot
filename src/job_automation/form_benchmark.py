@@ -1,11 +1,10 @@
 """Stage 04 benchmark: synthetic HTML pages through the real fill, routing and CAPTCHA paths with recorded answers.
 
-Run: ``python -m job_automation.form_benchmark [--cases DIR] [--save-dir DIR]``. Offline; no browser, mail or model.
+Run: ``python -m job_automation.bench <stage>``. Offline; no browser, mail or model.
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import statistics
@@ -13,20 +12,19 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
 from job_automation.extraction_benchmark import CountingLLMPort
-from job_automation.extraction_benchmark_evidence import _atomic_write_private_json, capture_checkout_provenance
 from job_automation.forms.page import FieldKind, FormField, PageSnapshot, detect_challenge
 from job_automation.forms.service import ApplyResult, FormService
 from job_automation.forms.submit import SubmissionGate
-from job_automation.infrastructure.llm.form_answers import FORM_VERSION, LLMFormAnswerer
+from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.match_benchmark import _mean
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
@@ -274,33 +272,5 @@ _ROWS = (
 )  # fmt: skip
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m job_automation.form_benchmark")
-    parser.add_argument("--cases", type=Path, default=None, help="cases directory (default benchmarks/04-forms)")
-    parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    summary = {split: summarize(run_benchmark(split, args.cases)) for split in SPLITS}
-    print(f"{'metric':<26}{'tuning':>10}{'held-out':>10}")
-    for label, key in _ROWS:
-        print(f"{label:<26}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}")
-    held = summary["held-out"]
-    passed = (
-        held["route_accuracy"] == 1.0 and held["field_accuracy"] == 1.0 and held["captcha_recall"] == 1.0
-        and held["captcha_precision"] >= 0.95 and held["resume_correct"] == 1.0
-    )  # fmt: skip
-    print("PASS" if passed else "FAIL")
-    if args.save_dir is not None:
-        provenance = capture_checkout_provenance()
-        payload = {
-            "dataset": "04-forms-v1", "model": "recorded-fake", "prompt_version": FORM_VERSION,
-            "commit_sha": provenance.commit_sha, "dirty": provenance.is_dirty,
-            "tuning": summary["tuning"], "held_out": held,
-        }  # fmt: skip
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        encoded = (json.dumps(payload, indent=2) + "\n").encode()
-        _atomic_write_private_json(args.save_dir / f"forms-{stamp}.json", encoded, allow_overwrite=False)
-    return 0 if passed else 1
+main = stage_main("04-forms")
 
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())

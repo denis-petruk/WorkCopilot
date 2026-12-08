@@ -507,29 +507,28 @@ def run_comparison_session(
     return ComparisonSessionResult(exit_code=0, saved_path=saved_path, record=record)
 
 
+# CLI option -> AppSettings field, for the current arm and (prefixed ``alternate-``) the candidate arm.
+_ARM_OPTIONS = {
+    "model": ("model_extract", str), "temperature": ("ollama_temperature", float),
+    "num-ctx": ("llm_num_ctx", int), "resume-max-tokens": ("ollama_num_predict", int),
+    "job-max-tokens": ("job_extraction_max_tokens", int),
+}  # fmt: skip
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m job_automation.extraction_benchmark_cli",
         description="Stage 01 blind A/B extraction baseline comparison CLI.",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
-    cmp_parser = sub.add_parser("compare", help="Run a blind A/B comparison on held-out synthetic cases.")
-    cmp_parser.add_argument("--model", type=str, default=None)
-    cmp_parser.add_argument("--reasoning", action=argparse.BooleanOptionalAction, default=False)
-    cmp_parser.add_argument("--temperature", type=float, default=None)
-    cmp_parser.add_argument("--num-ctx", type=int, default=None)
-    cmp_parser.add_argument("--resume-max-tokens", type=int, default=None)
-    cmp_parser.add_argument("--job-max-tokens", type=int, default=None)
+    cmp_parser = parser.add_subparsers(dest="command", required=True).add_parser(
+        "compare", help="Run a blind A/B comparison on held-out synthetic cases."
+    )
+    for prefix, reasoning in (("", False), ("alternate-", None)):
+        cmp_parser.add_argument(f"--{prefix}reasoning", action=argparse.BooleanOptionalAction, default=reasoning)
+        for option, (_, kind) in _ARM_OPTIONS.items():
+            cmp_parser.add_argument(f"--{prefix}{option}", type=kind, default=None)
     cmp_parser.add_argument("--ollama-host", type=str, default=None)
     cmp_parser.add_argument("--data-root", type=Path, default=None)
-
-    cmp_parser.add_argument("--alternate-model", type=str, default=None)
-    cmp_parser.add_argument("--alternate-reasoning", action=argparse.BooleanOptionalAction, default=None)
-    cmp_parser.add_argument("--alternate-temperature", type=float, default=None)
-    cmp_parser.add_argument("--alternate-num-ctx", type=int, default=None)
-    cmp_parser.add_argument("--alternate-resume-max-tokens", type=int, default=None)
-    cmp_parser.add_argument("--alternate-job-max-tokens", type=int, default=None)
-
     cmp_parser.add_argument("--dataset-revision", type=str, default="held-out-v1")
     cmp_parser.add_argument("--save-dir", type=Path, default=None)
     cmp_parser.add_argument("--use-result-cache", action="store_true", default=False)
@@ -540,45 +539,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _build_arm_settings(args: argparse.Namespace) -> tuple[AppSettings, AppSettings]:
-    base_kwargs: dict[str, object] = {}
-    if args.data_root is not None:
-        base_kwargs["app_data_root"] = args.data_root
-    if args.ollama_host is not None:
-        base_kwargs["ollama_host"] = args.ollama_host
-    base = AppSettings(**base_kwargs)
-
-    arm1_updates: dict[str, object] = {"ollama_reasoning": bool(args.reasoning)}
-    if args.model is not None:
-        arm1_updates["model_extract"] = args.model
-    if args.temperature is not None:
-        arm1_updates["ollama_temperature"] = args.temperature
-    if args.num_ctx is not None:
-        arm1_updates["llm_num_ctx"] = args.num_ctx
-    if args.resume_max_tokens is not None:
-        arm1_updates["ollama_num_predict"] = args.resume_max_tokens
-    if args.job_max_tokens is not None:
-        arm1_updates["job_extraction_max_tokens"] = args.job_max_tokens
-    arm1 = AppSettings(**{**base.model_dump(), **arm1_updates})
-
-    arm2_updates: dict[str, object] = {
-        "ollama_reasoning": (
-            bool(args.alternate_reasoning)
-            if args.alternate_reasoning is not None
-            else arm1.ollama_reasoning
-        )
-    }
-    if args.alternate_model is not None:
-        arm2_updates["model_extract"] = args.alternate_model
-    if args.alternate_temperature is not None:
-        arm2_updates["ollama_temperature"] = args.alternate_temperature
-    if args.alternate_num_ctx is not None:
-        arm2_updates["llm_num_ctx"] = args.alternate_num_ctx
-    if args.alternate_resume_max_tokens is not None:
-        arm2_updates["ollama_num_predict"] = args.alternate_resume_max_tokens
-    if args.alternate_job_max_tokens is not None:
-        arm2_updates["job_extraction_max_tokens"] = args.alternate_job_max_tokens
-    arm2 = AppSettings(**{**arm1.model_dump(), **arm2_updates})
-    return arm1, arm2
+    base = AppSettings(
+        **{k: v for k, v in (("app_data_root", args.data_root), ("ollama_host", args.ollama_host)) if v is not None}
+    )
+    arms = [base]
+    for prefix in ("", "alternate_"):
+        reasoning = getattr(args, f"{prefix}reasoning")
+        update: dict[str, object] = {"ollama_reasoning": arms[-1].ollama_reasoning if reasoning is None else reasoning}
+        for option, (field, _) in _ARM_OPTIONS.items():
+            if (value := getattr(args, prefix + option.replace("-", "_"))) is not None:
+                update[field] = value
+        arms.append(AppSettings(**{**arms[-1].model_dump(), **update}))
+    return arms[1], arms[2]
 
 
 def main(

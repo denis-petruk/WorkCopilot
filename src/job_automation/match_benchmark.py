@@ -1,11 +1,10 @@
 """Stage 02 match benchmark: recorded fake responses through the real search, scoring and routing path.
 
-Run: ``python -m job_automation.match_benchmark [--cases DIR] [--baseline FILE] [--save-dir DIR]``.
+Run: ``python -m job_automation.bench <stage>``.
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import json
@@ -20,15 +19,13 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from job_automation.bench import stage_main
 from job_automation.extraction_benchmark import CountingLLMPort, aggregate_phase_stats
 from job_automation.extraction_benchmark_evidence import (
     ComparisonResultRecord,
-    _atomic_write_private_json,
-    capture_checkout_provenance,
 )
 from job_automation.extraction_benchmark_facts import BenchmarkCaseRecord, score_job_requirements_extraction
 from job_automation.infrastructure.llm.job_inference import (
-    JOB_REQUIREMENTS_VERSION,
     JobRequirementsDTO,
     LLMJobRequirementsExtractor,
 )
@@ -295,38 +292,5 @@ _ROWS = (
 )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m job_automation.match_benchmark")
-    parser.add_argument("--cases", type=Path, default=None, help="cases directory (default benchmarks/02-match)")
-    parser.add_argument("--baseline", type=Path, default=None, help="saved Stage 01 comparison result JSON")
-    parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    summary = {split: summarize(run_benchmark(split, args.cases)) for split in SPLITS}
-    baseline = _baseline(args.baseline)
-    print(f"{'metric':<22}{'tuning':>10}{'held-out':>10}{'stage01':>10}")
-    for label, key in _ROWS:
-        old = "n/a" if baseline is None or key not in baseline else f"{baseline[key]:.4g}"
-        print(f"{label:<22}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}{old:>10}")
-    held = summary["held-out"]
-    passed = held["route_accuracy"] == 1.0 and held["calls_within_budget"] == 1.0
-    print("PASS" if passed else "FAIL")
-    if args.save_dir is not None:
-        provenance = capture_checkout_provenance()
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        payload = {
-            "dataset": "02-match-v1",
-            "model": "recorded-fake",
-            "prompt_version": JOB_REQUIREMENTS_VERSION,
-            "commit_sha": provenance.commit_sha,
-            "dirty": provenance.is_dirty,
-            "tuning": summary["tuning"],
-            "held_out": held,
-            "baseline": baseline,
-        }
-        encoded = (json.dumps(payload, indent=2) + "\n").encode()
-        _atomic_write_private_json(args.save_dir / f"match-{stamp}.json", encoded, allow_overwrite=False)
-    return 0 if passed else 1
+main = stage_main("02-match")
 
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())

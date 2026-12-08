@@ -1,11 +1,10 @@
 """Stage 03 tailoring benchmark: recorded fake writer responses through the real tailoring and review path.
 
-Run: ``python -m job_automation.tailor_benchmark [--cases DIR] [--save-dir DIR]``.
+Run: ``python -m job_automation.bench <stage>``.
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import json
@@ -14,16 +13,15 @@ import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
+from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
 from job_automation.extraction_benchmark import CountingLLMPort
-from job_automation.extraction_benchmark_evidence import _atomic_write_private_json, capture_checkout_provenance
-from job_automation.infrastructure.llm.tailoring import TAILORING_VERSION, LLMTailoringWriter
+from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.jobs.models import (
     Job,
@@ -192,35 +190,5 @@ _ROWS = (
 )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m job_automation.tailor_benchmark")
-    parser.add_argument("--cases", type=Path, default=None, help="cases directory (default benchmarks/03-tailor)")
-    parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    summary = {split: summarize(run_benchmark(split, args.cases)) for split in SPLITS}
-    print(f"{'metric':<26}{'tuning':>10}{'held-out':>10}")
-    for label, key in _ROWS:
-        print(f"{label:<26}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}")
-    held = summary["held-out"]
-    passed = (
-        held["unsupported_claim_rate"] == 0.0
-        and held["invented_detected"] == 1.0
-        and held["calls_within_budget"] == 1.0
-        and held["untouched_bytes"] == 1.0
-    )
-    print("PASS" if passed else "FAIL")
-    if args.save_dir is not None:
-        provenance = capture_checkout_provenance()
-        payload = {
-            "dataset": "03-tailor-v1", "model": "recorded-fake", "prompt_version": TAILORING_VERSION,
-            "commit_sha": provenance.commit_sha, "dirty": provenance.is_dirty,
-            "tuning": summary["tuning"], "held_out": held,
-        }  # fmt: skip
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        encoded = (json.dumps(payload, indent=2) + "\n").encode()
-        _atomic_write_private_json(args.save_dir / f"tailor-{stamp}.json", encoded, allow_overwrite=False)
-    return 0 if passed else 1
+main = stage_main("03-tailor")
 
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())
