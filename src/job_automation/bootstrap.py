@@ -8,12 +8,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from job_automation.candidate.models import Candidate
+from job_automation.candidate.intake_contracts import IntakeReviewState, ReviewPatchCommand
+from job_automation.candidate.merge import apply_human_review_patch
+from job_automation.candidate.models import ApplicationProfile, Candidate
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
 from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.account import AccountService
-from job_automation.forms.service import FormService
+from job_automation.forms.service import FormError, FormService
 from job_automation.forms.submit import SubmissionGate
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
@@ -25,6 +27,7 @@ from job_automation.infrastructure.llm.job_inference import (
     LLMJobRequirementsExtractor,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
@@ -49,6 +52,7 @@ from job_automation.jobs.contracts import (
 )
 from job_automation.jobs.policies import AuthorizationFact, Qualification, normalize_label
 from job_automation.jobs.service import JobSearchService
+from job_automation.resolve.service import ResolveService
 from job_automation.shared.llm import LLMPort
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
@@ -348,9 +352,41 @@ def build_forms_container(
     account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
     answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     service = FormService(
-        port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review, account=account
-    )
+        port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
+        account=account, answers=repo.answer,
+    )  # fmt: skip
     return FormsContainer(service, gate, repo)
+
+
+def build_resolve_service(
+    settings: AppSettings, database: SQLiteDatabase, forms: FormsContainer, *, llm_port: LLMPort | None = None
+) -> ResolveService:
+    """Recommendations use the writer model behind the shared slot; country answers go to the confirmed profile."""
+    _, inference_lock = job_locks(settings.app_data_root)
+    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    candidates = SQLiteCandidateRepository(database)
+
+    def active() -> Candidate | None:
+        found = candidates.get_active_candidate()
+        return None if found is None else found[0]
+
+    def save_profile(profile: ApplicationProfile) -> None:
+        found = candidates.get_active_candidate()
+        if found is None:
+            raise FormError("forms:no_candidate")
+        candidate, review = found
+        patch = ReviewPatchCommand(
+            candidate_id=candidate.candidate_id, expected_revision=candidate.revision, application_profile=profile
+        )
+        updated, edited = apply_human_review_patch(
+            candidate, review or IntakeReviewState(base_revision=candidate.revision), patch, now=utc_now()
+        )
+        candidates.save_review_update(candidate=updated, review=edited, expected_revision=candidate.revision)
+
+    return ResolveService(
+        forms=forms.service, repository=forms.repo, candidate=active, save_profile=save_profile,
+        port=LLMRecommender(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
+    )  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)

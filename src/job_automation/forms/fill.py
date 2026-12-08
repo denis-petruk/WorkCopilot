@@ -38,15 +38,19 @@ def _sensitive(label: str) -> bool:
     return any(p.search(text) for p in (_HARD, _EEO, _AUTH, _SPONSOR, _CONSENT))
 
 
+def country_codes(label: str) -> list[str]:
+    """ISO codes of every country the question names, by code or common name."""
+    return [
+        c.alpha_2
+        for c in pycountry.countries
+        if re.search(rf"\b{c.alpha_2}\b", label) or re.search(rf"\b{re.escape(c.name)}\b", label, re.IGNORECASE)
+    ]
+
+
 def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None:
     """The confirmed entry whose country the question names. A question that names no country matches none."""
-    for entry in candidate.application_profile.work_authorizations:
-        country = pycountry.countries.get(alpha_2=entry.country_code)
-        if re.search(rf"\b{entry.country_code}\b", label) or (
-            country and re.search(rf"\b{re.escape(country.name)}\b", label, re.IGNORECASE)
-        ):
-            return entry
-    return None
+    named = country_codes(label)
+    return next((e for e in candidate.application_profile.work_authorizations if e.country_code in named), None)
 
 
 def _known(candidate: Candidate, label: str) -> str | None:
@@ -94,6 +98,18 @@ def expected(candidate: Candidate, field: FormField) -> str | None:
     if value is None and _EEO.search(normalize_label(field.label)):
         return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
     return None if value is None else _choose(field, value)
+
+
+def stored_value(field: FormField, value: str | None) -> str | None:
+    """A human answer saved earlier, used only when it fits this field's current kind and choices."""
+    if value is not None and field.kind == "checkbox":
+        return "true" if value.casefold() in _YES else "false"
+    return valid_answer(field, value)
+
+
+def is_country_question(label: str) -> bool:
+    text = normalize_label(label)
+    return bool(_AUTH.search(text) or _SPONSOR.search(text))
 
 
 def askable(field: FormField) -> bool:

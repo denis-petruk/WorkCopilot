@@ -1,0 +1,344 @@
+{
+ "schema_version": 1,
+ "dataset_id": "05-resolve-held-out",
+ "dataset_revision": 1,
+ "cases": [
+  {
+   "case_id": "scope",
+   "parked": [
+    {
+     "job_id": "a1",
+     "company": "Northwind",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">What attracts you to this role?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "What attracts you to this role?"
+     ],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "b1",
+     "company": "Contoso",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">What attracts you to this role?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "What attracts you to this role?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a1",
+    "b1"
+   ],
+   "answers": {
+    "Northwind:What attracts you to this role?": "alpha",
+    "Contoso:What attracts you to this role?": "beta"
+   },
+   "expected": {
+    "applied": [
+     "a1",
+     "b1"
+    ],
+    "skipped": {},
+    "asks": [
+     "Northwind:What attracts you to this role?",
+     "Contoso:What attracts you to this role?"
+    ],
+    "values": {
+     "a1": {
+      "why": "alpha"
+     },
+     "b1": {
+      "why": "beta"
+     }
+    },
+    "forbidden": {
+     "b1": {
+      "why": "alpha"
+     },
+     "a1": {
+      "why": "beta"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "select",
+   "parked": [
+    {
+     "job_id": "a2",
+     "company": "Northwind",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">What attracts you to this role?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "What attracts you to this role?"
+     ],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "b2",
+     "company": "Contoso",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">What attracts you to this role?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "What attracts you to this role?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a2"
+   ],
+   "answers": {
+    "What attracts you to this role?": "alpha"
+   },
+   "expected": {
+    "applied": [
+     "a2"
+    ],
+    "skipped": {
+     "b2": [
+      "NOT_SELECTED"
+     ]
+    },
+    "asks": [
+     "Northwind:What attracts you to this role?"
+    ],
+    "values": {
+     "a2": {
+      "why": "alpha"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "reveal",
+   "parked": [
+    {
+     "job_id": "x",
+     "company": "Northwind",
+     "title": "Engineer",
+     "pages": [
+      "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>",
+      "<form data-final><label for=\"s1\">What attracts you to this role?</label><input id=\"s1\" type=\"text\" required><label for=\"s2\">Expected salary</label><input id=\"s2\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "y",
+     "company": "Contoso",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "x",
+    "y"
+   ],
+   "answers": {
+    "What attracts you to this role?": "one",
+    "Expected salary": "two"
+   },
+   "expected": {
+    "applied": [
+     "x",
+     "y"
+    ],
+    "skipped": {},
+    "asks": [
+     "Northwind:What attracts you to this role?",
+     "Northwind:Expected salary"
+    ],
+    "values": {
+     "x": {
+      "s1": "one",
+      "s2": "two"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "rank",
+   "parked": [
+    {
+     "job_id": "a",
+     "company": "Northwind",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [
+      "Docker"
+     ],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a"
+   ],
+   "answers": {},
+   "expected": {
+    "applied": [
+     "a"
+    ],
+    "skipped": {},
+    "asks": [],
+    "ranking": [
+     "Docker",
+     "Java",
+     "Scala",
+     "Ansible"
+    ],
+    "titles": [
+     "Shared project",
+     "Shared cert",
+     "Isolated project"
+    ]
+   },
+   "pool": [
+    {
+     "job_id": "c1",
+     "title": "T1",
+     "gaps": [
+      "Docker",
+      "Java"
+     ]
+    },
+    {
+     "job_id": "c2",
+     "title": "T2",
+     "gaps": [
+      "Docker",
+      "Scala"
+     ]
+    },
+    {
+     "job_id": "c3",
+     "title": "T3",
+     "gaps": [
+      "Ansible"
+     ]
+    }
+   ],
+   "recommend": {
+    "items": [
+     {
+      "kind": "project",
+      "title": "Isolated project",
+      "gaps": [
+       "Ansible"
+      ]
+     },
+     {
+      "kind": "project",
+      "title": "Shared project",
+      "gaps": [
+       "Docker"
+      ]
+     },
+     {
+      "kind": "certification",
+      "title": "Shared cert",
+      "gaps": [
+       "Docker",
+       "Java"
+      ]
+     },
+     {
+      "kind": "certification",
+      "title": "Invented",
+      "gaps": [
+       "Nothing"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "case_id": "country",
+   "parked": [
+    {
+     "job_id": "pES",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"au\">Are you legally authorized to work in Spain?</label><select id=\"au\" required><option value=\"\">-</option><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select><label for=\"sp\">Will you require visa sponsorship in Spain?</label><select id=\"sp\" required><option value=\"\">-</option><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+     ],
+     "questions": [
+      "Are you legally authorized to work in Spain?",
+      "Will you require visa sponsorship in Spain?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "pES"
+   ],
+   "answers": {
+    "profile:Authorized to work in Spain?": "yes",
+    "profile:Will you require visa sponsorship to work in Spain?": "no"
+   },
+   "expected": {
+    "applied": [
+     "pES"
+    ],
+    "skipped": {},
+    "asks": [
+     "profile:Authorized to work in Spain?",
+     "profile:Will you require visa sponsorship to work in Spain?"
+    ],
+    "values": {
+     "pES": {
+      "au": "Yes",
+      "sp": "No"
+     }
+    }
+   },
+   "close_countries": [
+    "ES"
+   ]
+  },
+  {
+   "case_id": "close",
+   "parked": [],
+   "select": [],
+   "answers": {
+    "profile:Authorized to work in Italy?": "yes",
+    "profile:Will you require visa sponsorship to work in Italy?": "yes"
+   },
+   "expected": {
+    "applied": [],
+    "skipped": {},
+    "asks": [
+     "profile:Authorized to work in Italy?",
+     "profile:Will you require visa sponsorship to work in Italy?"
+    ]
+   },
+   "close_countries": [
+    "IT"
+   ]
+  }
+ ]
+}

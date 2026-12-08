@@ -1,0 +1,344 @@
+{
+ "schema_version": 1,
+ "dataset_id": "05-resolve-tuning",
+ "dataset_revision": 1,
+ "cases": [
+  {
+   "case_id": "scope",
+   "parked": [
+    {
+     "job_id": "a1",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">Why this team?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "Why this team?"
+     ],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "b1",
+     "company": "Beta",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">Why this team?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "Why this team?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a1",
+    "b1"
+   ],
+   "answers": {
+    "Acme:Why this team?": "alpha",
+    "Beta:Why this team?": "beta"
+   },
+   "expected": {
+    "applied": [
+     "a1",
+     "b1"
+    ],
+    "skipped": {},
+    "asks": [
+     "Acme:Why this team?",
+     "Beta:Why this team?"
+    ],
+    "values": {
+     "a1": {
+      "why": "alpha"
+     },
+     "b1": {
+      "why": "beta"
+     }
+    },
+    "forbidden": {
+     "b1": {
+      "why": "alpha"
+     },
+     "a1": {
+      "why": "beta"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "select",
+   "parked": [
+    {
+     "job_id": "a2",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">Why this team?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "Why this team?"
+     ],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "b2",
+     "company": "Beta",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"why\">Why this team?</label><input id=\"why\" type=\"text\" required></form>"
+     ],
+     "questions": [
+      "Why this team?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a2"
+   ],
+   "answers": {
+    "Why this team?": "alpha"
+   },
+   "expected": {
+    "applied": [
+     "a2"
+    ],
+    "skipped": {
+     "b2": [
+      "NOT_SELECTED"
+     ]
+    },
+    "asks": [
+     "Acme:Why this team?"
+    ],
+    "values": {
+     "a2": {
+      "why": "alpha"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "reveal",
+   "parked": [
+    {
+     "job_id": "x",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>",
+      "<form data-final><label for=\"s1\">Why this team?</label><input id=\"s1\" type=\"text\" required><label for=\"s2\">Preferred city</label><input id=\"s2\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [],
+     "confirms": true
+    },
+    {
+     "job_id": "y",
+     "company": "Beta",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "x",
+    "y"
+   ],
+   "answers": {
+    "Why this team?": "one",
+    "Preferred city": "two"
+   },
+   "expected": {
+    "applied": [
+     "x",
+     "y"
+    ],
+    "skipped": {},
+    "asks": [
+     "Acme:Why this team?",
+     "Acme:Preferred city"
+    ],
+    "values": {
+     "x": {
+      "s1": "one",
+      "s2": "two"
+     }
+    }
+   }
+  },
+  {
+   "case_id": "rank",
+   "parked": [
+    {
+     "job_id": "a",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required></form>"
+     ],
+     "questions": [],
+     "gaps": [
+      "Kubernetes"
+     ],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "a"
+   ],
+   "answers": {},
+   "expected": {
+    "applied": [
+     "a"
+    ],
+    "skipped": {},
+    "asks": [],
+    "ranking": [
+     "Kubernetes",
+     "Go",
+     "Rust",
+     "Terraform"
+    ],
+    "titles": [
+     "Shared project",
+     "Shared cert",
+     "Isolated project"
+    ]
+   },
+   "pool": [
+    {
+     "job_id": "c1",
+     "title": "T1",
+     "gaps": [
+      "Kubernetes",
+      "Go"
+     ]
+    },
+    {
+     "job_id": "c2",
+     "title": "T2",
+     "gaps": [
+      "Kubernetes",
+      "Rust"
+     ]
+    },
+    {
+     "job_id": "c3",
+     "title": "T3",
+     "gaps": [
+      "Terraform"
+     ]
+    }
+   ],
+   "recommend": {
+    "items": [
+     {
+      "kind": "project",
+      "title": "Isolated project",
+      "gaps": [
+       "Terraform"
+      ]
+     },
+     {
+      "kind": "project",
+      "title": "Shared project",
+      "gaps": [
+       "Kubernetes"
+      ]
+     },
+     {
+      "kind": "certification",
+      "title": "Shared cert",
+      "gaps": [
+       "Kubernetes",
+       "Go"
+      ]
+     },
+     {
+      "kind": "certification",
+      "title": "Invented",
+      "gaps": [
+       "Nothing"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "case_id": "country",
+   "parked": [
+    {
+     "job_id": "pDE",
+     "company": "Acme",
+     "title": "Engineer",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"au\">Are you legally authorized to work in Germany?</label><select id=\"au\" required><option value=\"\">-</option><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select><label for=\"sp\">Will you require visa sponsorship in Germany?</label><select id=\"sp\" required><option value=\"\">-</option><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+     ],
+     "questions": [
+      "Are you legally authorized to work in Germany?",
+      "Will you require visa sponsorship in Germany?"
+     ],
+     "gaps": [],
+     "confirms": true
+    }
+   ],
+   "select": [
+    "pDE"
+   ],
+   "answers": {
+    "profile:Authorized to work in Germany?": "yes",
+    "profile:Will you require visa sponsorship to work in Germany?": "no"
+   },
+   "expected": {
+    "applied": [
+     "pDE"
+    ],
+    "skipped": {},
+    "asks": [
+     "profile:Authorized to work in Germany?",
+     "profile:Will you require visa sponsorship to work in Germany?"
+    ],
+    "values": {
+     "pDE": {
+      "au": "Yes",
+      "sp": "No"
+     }
+    }
+   },
+   "close_countries": [
+    "DE"
+   ]
+  },
+  {
+   "case_id": "close",
+   "parked": [],
+   "select": [],
+   "answers": {
+    "profile:Authorized to work in France?": "yes",
+    "profile:Will you require visa sponsorship to work in France?": "yes"
+   },
+   "expected": {
+    "applied": [],
+    "skipped": {},
+    "asks": [
+     "profile:Authorized to work in France?",
+     "profile:Will you require visa sponsorship to work in France?"
+    ]
+   },
+   "close_countries": [
+    "FR"
+   ]
+  }
+ ]
+}
