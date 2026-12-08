@@ -1,0 +1,1262 @@
+{
+ "schema_version": 1,
+ "dataset_id": "03-tailor-held-out",
+ "dataset_revision": 1,
+ "cases": [
+  {
+   "case_id": "held-clean",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "held-resume-revision",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    },
+    {
+     "summary": "Backend developer focused on dependable Python and SQL services.",
+     "positions": [
+      {
+       "position_id": "pos-api",
+       "bullets": [
+        "Built a REST API in Python and FastAPI used by 12 internal teams",
+        "Reduced report generation time by 40% through SQL query tuning"
+       ]
+      },
+      {
+       "position_id": "pos-lake",
+       "bullets": [
+        "Maintained Postgres reporting tables for 3 regional offices"
+       ]
+      }
+     ]
+    }
+   ],
+   "review": [
+    {
+     "action": "revise",
+     "kind": "resume",
+     "feedback": "Lead the summary with reliability."
+    },
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 2,
+    "reviews": 2,
+    "handed_off": 1,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "held-letter-revision",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    },
+    {
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would value a short conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "revise",
+     "kind": "letter",
+     "feedback": "Make the closing more direct."
+    },
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 2,
+    "reviews": 2,
+    "handed_off": 1,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "held-invented-employer",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Globex Corporation I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": true
+   }
+  },
+  {
+   "case_id": "held-invented-years",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries for 10 years at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": true
+   }
+  },
+  {
+   "case_id": "held-invented-resume-metric",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Cut costs by 70% across the platform"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": true
+   }
+  },
+  {
+   "case_id": "held-dropped-posting",
+   "route": "drop",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [],
+   "expected": {
+    "calls": 0,
+    "reviews": 0,
+    "handed_off": 0,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "held-parked-posting",
+   "route": "park",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [],
+   "expected": {
+    "calls": 0,
+    "reviews": 0,
+    "handed_off": 0,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "held-review-off",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "csk-py",
+      "name": "Python",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-fa",
+      "name": "FastAPI",
+      "position_ids": [
+       "pos-api"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-sql",
+      "name": "SQL",
+      "position_ids": [
+       "pos-api",
+       "pos-lake"
+      ]
+     },
+     {
+      "candidate_skill_id": "csk-pg",
+      "name": "PostgreSQL",
+      "position_ids": [
+       "pos-lake"
+      ]
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc"
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Python Developer",
+    "company": "Example Corp",
+    "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+    "terms": [
+     "Python",
+     "SQL",
+     "FastAPI"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Backend developer who builds and tunes Python and SQL services.",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "bullets": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       },
+       {
+        "position_id": "pos-lake",
+        "bullets": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [],
+   "expected": {
+    "calls": 1,
+    "reviews": 0,
+    "handed_off": 1,
+    "unsupported": false
+   },
+   "review_off": true
+  }
+ ]
+}
