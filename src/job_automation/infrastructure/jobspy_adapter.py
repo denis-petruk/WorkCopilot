@@ -28,7 +28,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import pycountry
 from pydantic import ValidationError
 
-from job_automation.candidate.privacy import extract_and_scrub_local_pii, redact_hard_pii
+from job_automation.candidate.privacy import extract_and_scrub_local_pii, has_identifier_value, redact_hard_pii
 from job_automation.jobs.contracts import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.jobs.models import (
     JobAlias,
@@ -550,7 +550,7 @@ def sanitize_description(raw: object, *, max_bytes: int) -> tuple[str | None, De
     text = _plain_text(raw)
     if not text:
         return None, "missing"
-    if _hard_pii(raw) or _hard_pii(text):
+    if has_identifier_value(raw) or has_identifier_value(text):  # a mention like "criminal record check" is fine
         return None, "needs_human"
     safe = extract_and_scrub_local_pii(text).llm_safe_text
     safe = _CONTROL.sub("", safe).strip()

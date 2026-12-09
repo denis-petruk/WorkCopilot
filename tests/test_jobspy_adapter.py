@@ -374,6 +374,31 @@ def test_jobspy_non_remote_projection_is_query_independent_for_hybrid_and_onsite
     assert onsite_result.postings[0].facts.work_mode == "onsite"
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Must pass a criminal record check before the start date.",
+        "- Ability to obtain Security Clearance",
+        "Offer is conditional on a drug test.",
+        "Contractors provide their tax ID number at onboarding.",
+        "Driver's licence and own vehicle required.",
+    ],
+)
+def test_requirement_mentions_of_private_labels_keep_the_description(line: str) -> None:
+    text = f"Build APIs with Python.\n{line}\nWork in Toronto."
+    description, issue = sanitize_description(text, max_bytes=1024)
+    assert issue is None
+    assert description is not None and "Build APIs with Python." in description
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Applicant date of birth: 1990-01-01", "Passport no. A1234567 on file", "SIN 123 456 789"],
+)
+def test_private_labels_with_identifier_values_still_need_a_human(text: str) -> None:
+    assert sanitize_description(text, max_bytes=1024) == (None, "needs_human")
+
+
 def test_obfuscated_hard_pii_in_title_or_company_triggers_needs_human_and_bounds() -> None:
     obfuscated_rows = (
         _row(
