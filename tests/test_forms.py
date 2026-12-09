@@ -389,3 +389,49 @@ def test_benchmark_meets_the_stage_thresholds_offline(capsys: pytest.CaptureFixt
     assert held["route_accuracy"] == 1.0 and held["field_accuracy"] == 1.0
     assert held["captcha_recall"] == 1.0 and held["captcha_precision"] >= 0.95 and held["resume_correct"] == 1.0
     assert main([]) == 0 and "PASS" in capsys.readouterr().out
+
+
+def test_apply_page_prefers_apply_key_url_else_alias() -> None:
+    """S07-01: the form opens the employer apply URL from the apply key, else the board alias."""
+    from job_automation.jobs.models import JobFingerprint, JobLocation  # noqa: PLC0415
+    from job_automation.jobs.policies import apply_key  # noqa: PLC0415
+
+    job = build_job("job-1", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]})
+    key = apply_key("https://Careers.Example.com/jobs/7?gh_jid=7&utm_source=indeed", "Example Corp", None)
+    assert key is not None
+    applying = job.model_copy(
+        update={"fingerprint": JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))}
+    )
+    requisition = job.model_copy(
+        update={"fingerprint": JobFingerprint(company="example corp#r-1", title="apply-key",
+                                              location=JobLocation(city="apply-key"))}
+    )  # fmt: skip
+    assert applying.apply_page == "https://careers.example.com/jobs/7?gh_jid=7"
+    assert requisition.apply_page == job.apply_page == job.aliases[0].url
+
+
+_WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
+_REFUSAL = "The posting asks for a clearance level the facts do not state."
+
+
+@_sync
+async def test_resolver_error_skips_with_label_and_reason(tmp_path: Path) -> None:
+    """S07-04: a required field the resolver refuses skips the posting with its label and reason."""
+    rig = _Rig(tmp_path, [{"answers": [{"id": "why", "error": _REFUSAL}]}])
+    page = HtmlPage([_form(*_KNOWN, _WHY, final=True)])
+    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    assert result.status == "skipped" and result.reasons == (f"ERROR:Why us?:{_REFUSAL}",)
+    assert rig.repo.parked("job-0") is None and rig.llm.dispatched_calls == 1
+
+
+@_sync
+async def test_answerer_maps_error_field(tmp_path: Path) -> None:
+    """S07-04: the answerer returns a value, or ERROR:<reason> when the model refuses the field."""
+    from job_automation.forms.service import AskField, FormRequest  # noqa: PLC0415
+
+    answerer = LLMFormAnswerer(Recorded([{"answers": [{"id": "a", "value": "Yes"}, {"id": "b", "error": "no fact"}]}]))
+    request = FormRequest(
+        job_id="job-0", title="Engineer", company="Example Corp", evidence="",
+        fields=tuple(AskField(id=i, label=i, kind="text", options=()) for i in ("a", "b")),
+    )  # fmt: skip
+    assert await answerer.answer(request) == {"a": "Yes", "b": "ERROR:no fact"}

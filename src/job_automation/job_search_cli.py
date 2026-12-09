@@ -10,11 +10,12 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Literal, NoReturn, TypeVar
+from typing import Any, Literal, NoReturn, TypeVar, cast
+from urllib.parse import urlsplit
 
 import docx
 from pydantic import BaseModel, ValidationError
@@ -26,21 +27,24 @@ from job_automation.bootstrap import (
     build_forms_container,
     build_job_search_container,
     build_resolve_service,
+    build_run_ports,
     build_tailoring_container,
 )
 from job_automation.config import AppSettings
+from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.page import PagePort
-from job_automation.forms.service import ApplyResult
 from job_automation.infrastructure.credentials import KeyringStore
-from job_automation.jobs.contracts import JobSearchResultEntry, ListJobResults, RunJobSearch
-from job_automation.jobs.models import Job, JobPreferencesPayload
+from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, ListJobResults, RunJobSearch
+from job_automation.jobs.models import Job, JobPreferencesPayload, SearchScope, SearchTarget
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
+from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import Decision
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
+_ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
 
 
 class _PrivateInputParser(argparse.ArgumentParser):
@@ -84,16 +88,15 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("--preferences-id", required=True)
     resume.add_argument("--expected-revision", type=_revision, required=True)
     resume.add_argument("--run-id", required=True)
-    tailor = actions.add_parser("tailor", allow_abbrev=False, help="Draft and review documents for advancing results.")
-    tailor.add_argument("--preferences-id", required=True)
     review = actions.add_parser("document-review", allow_abbrev=False, help="Show or set the persisted review setting.")
     review.add_argument("--set", choices=("on", "off"), default=None)
-    apply = actions.add_parser("apply", allow_abbrev=False, help="Fill and submit approved postings.")
-    apply.add_argument("--preferences-id", required=True)
-    resolve = actions.add_parser("resolve", allow_abbrev=False, help="Finish selected parked postings and report.")
-    resolve.add_argument("--preferences-id", required=True)
     final = actions.add_parser("final-review", allow_abbrev=False, help="Show or set the final submission review.")
     final.add_argument("--set", choices=("on", "off"), default=None)
+    run = actions.add_parser("run", allow_abbrev=False, help="Search, apply one posting at a time, resolve, report.")
+    run.add_argument("--title", default="")
+    run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
+    run.add_argument("--max-postings", type=_revision, default=None)
+    run.add_argument("--ats", default="", help="Comma-separated hosts to apply on, e.g. greenhouse,lever,ashby.")
     return parser
 
 
@@ -148,7 +151,7 @@ async def _browser(settings: AppSettings, job: Job, resume_text: str) -> AsyncIt
     """The job's page in a persistent browser profile plus its résumé file; closed on exit."""
     from job_automation.infrastructure.browser.playwright_page import PlaywrightPage  # noqa: PLC0415
 
-    page, runtime = await PlaywrightPage.launch(job.aliases[0].url, settings.app_data_root / "browser_profile")
+    page, runtime = await PlaywrightPage.launch(job.apply_page, settings.app_data_root / "browser_profile")
     try:
         yield page, _resume_file(settings.app_data_root, job.job_id, resume_text)
     finally:
@@ -156,23 +159,10 @@ async def _browser(settings: AppSettings, job: Job, resume_text: str) -> AsyncIt
         await runtime.stop()
 
 
-async def _apply_all(
-    settings: AppSettings, forms: FormsContainer, documents: TailoringContainer, jobs: list[Job]
-) -> list[ApplyResult]:
-    results: list[ApplyResult] = []
-    for job in jobs:
-        stored = documents.repo.latest(job.job_id)
-        if stored is None:
-            continue
-        async with _browser(settings, job, stored[0].resume.text) as (page, path):
-            results.append(await forms.service.apply(job, stored[0], page, path))
-    return results
-
-
 def _terminal_select(parked: Sequence[Parked]) -> set[str]:
     for number, item in enumerate(parked, 1):
         print(f"{number}. {item.job.posting.title} at {item.job.posting.company}: {', '.join(item.questions)}")
-    raw = input("Finish which? (numbers separated by commas, 'all', blank for none): ").strip().lower()
+    raw = input("Finish which? (numbers, 'all', blank for none): ").strip().lower() if parked else ""
     picked = {int(n) for n in raw.replace(" ", "").split(",") if n.isdigit()}
     return {p.job.job_id for i, p in enumerate(parked, 1) if raw == "all" or i in picked}
 
@@ -198,23 +188,106 @@ def _resolve_inputs(
             parked.append(Parked(job, stored[0], tuple(record.get("questions", ())), entry.gaps))
         elif entry.route == "close" or forms.repo.attempt(entry.job_id) == "applied":
             pool.append(PoolJob(entry.job_id, job.posting.title, entry.gaps))
-            if entry.route == "close" and entry.eligibility == "unknown" and job.requirements is not None:
-                countries += [a.country_code for a in job.requirements.requirements.administrative if a.country_code]
+        if entry.route in ("close", "park") and entry.eligibility == "unknown" and job.requirements is not None:
+            countries += [a.country_code for a in job.requirements.requirements.administrative if a.country_code]
     return parked, pool, countries
 
 
 async def _resolve(
-    settings: AppSettings, service: ResolveService, inputs: tuple[list[Parked], list[PoolJob], list[str]]
-) -> Report:
+    settings: AppSettings, service: ResolveService, inputs: tuple[list[Parked], list[PoolJob], list[str]], *,
+    ask: Callable[[Question], str] = _terminal_ask, open_page: Any = _browser,
+) -> Report:  # fmt: skip
     @asynccontextmanager
     async def session(item: Parked) -> AsyncIterator[tuple[PagePort, str]]:
-        async with _browser(settings, item.job, item.pair.resume.text) as opened:
+        async with open_page(settings, item.job, item.pair.resume.text) as opened:
             yield opened
 
     parked, pool, countries = inputs
     return await service.run(
-        parked, select=_terminal_select, ask=_terminal_ask, session=session, pool=pool, close_countries=countries
+        parked, select=_terminal_select, ask=ask, session=session, pool=pool, close_countries=countries
     )
+
+
+def _setup_ask(question: Question) -> str:
+    """Work-authorization setup; for Canada, Enter confirms authorized and no sponsorship."""
+    default = ("n" if "sponsorship" in question.label else "y") if "Canada" in question.label else ""
+    answer = input(f"[{question.scope}] {question.label} " + (f"[{default}] " if default else "")).strip().lower()[:1]
+    return answer or default if (answer or default) in ("y", "n") else _setup_ask(question)  # only y/n is a fact
+
+
+def _run_payload(title: str, location: str) -> JobPreferencesPayload:
+    parts = [part.strip() for part in location.split(",")]
+    scopes = [SearchScope(country_code=parts[-1].upper(), work_mode="remote")]
+    if len(parts) == 3:
+        scopes.insert(0, SearchScope(country_code=parts[2].upper(), work_mode="onsite", region=parts[1], city=parts[0]))
+    return JobPreferencesPayload(schema_version=1, targets=(SearchTarget(title=title),), scopes=tuple(scopes))
+
+
+async def _run(
+    args: argparse.Namespace, settings: AppSettings, *, ports: dict[ModelRole, LLMPort],
+    search_port: JobSearchPort | None = None, open_page: Any = _browser,
+) -> dict[str, object]:  # fmt: skip
+    """Setup, search, each ready posting in queue order to its outcome, resolution, resumed parks, report. 0 calls."""
+    extract, writer, form = (CountingLLMPort(ports[role]) for role in _ROLES)
+    limit = args.max_postings or settings.run_max_postings
+    box = build_job_search_container(settings, llm_port=extract, search_port=search_port,
+                                     should_end=lambda: limit is not None and extract.dispatched_calls >= limit)
+    try:
+        service, db = box.service, box.db
+        forms = build_forms_container(settings, db, pause=_terminal_pause, review=_terminal_final_review, llm_port=form)
+        documents = build_tailoring_container(settings, db, llm_port=writer)
+        resolve = build_resolve_service(settings, db, forms, llm_port=writer)
+        if notice := forms.gate.notice():
+            print(notice, file=sys.stderr)
+        title, location = args.title or settings.run_title, args.location or settings.run_location
+        payload = _run_payload(title, location) if title and location else None
+        saved = [p for p in service.list_preferences() if payload in (None, p.payload)]
+        if payload is None and len(saved) != 1:
+            raise ValueError("run:preferences_ambiguous")  # no flags: exactly one saved search is used
+        prefs = saved[-1] if saved else service.create_preferences(cast(JobPreferencesPayload, payload))
+        countries = sorted({scope.country_code for scope in prefs.payload.scopes})
+        await _resolve(settings, resolve, ([], [], countries), ask=_setup_ask)
+        await service.search_jobs(prefs.preferences_id, prefs.revision)
+        results = service.list_results(prefs.preferences_id)
+        jobs, rows = {job.job_id: job for job in results.prepared}, dict[str, dict[str, Any]]()
+
+        async def handle(entry: JobSearchResultEntry) -> None:
+            job, row, before = jobs[entry.job_id], rows[entry.job_id], (writer.dispatched_calls, form.dispatched_calls)
+            host = urlsplit(job.apply_page).hostname or ""
+            row.update(outcome={"park": "parked", "advance": "held"}.get(str(entry.route), entry.route), reasons=[])
+            if entry.route == "advance" and args.ats and not any(t and t in host for t in args.ats.split(",")):
+                row["outcome"] = "ats_filtered"
+            elif entry.route == "advance":
+                await documents.service.deliver([(job, "advance")], _terminal_review, lambda p: print(_handoff_line(p)))
+                if stored := documents.repo.latest(job.job_id):
+                    async with open_page(settings, job, stored[0].resume.text) as (page, path):
+                        done = await forms.service.apply(job, stored[0], page, path)
+                    row["outcome"], row["reasons"] = done.status, list(done.reasons)
+            row["calls"]["tailoring"] += writer.dispatched_calls - before[0]
+            row["calls"]["form"] += form.dispatched_calls - before[1]
+
+        for entry in [e for e in results.ready if e.job_id in jobs][:limit]:
+            job, n = jobs[entry.job_id], {"fresh": 1, "repaired": 2}.get(entry.cache or "", 0)
+            rows[job.job_id] = {"job_id": job.job_id, "title": job.posting.title, "company": job.posting.company,
+                                "score": entry.score, "calls": {"extraction": min(n, 1), "repair": max(n - 1, 0),
+                                                                "tailoring": 0, "form": 0}}  # fmt: skip
+            await handle(entry)
+        before = writer.dispatched_calls
+        inputs = _resolve_inputs(service.list_results(prefs.preferences_id), forms, documents)
+        report = await _resolve(settings, resolve, inputs, open_page=open_page)
+        for j in rows.keys() & {*report.applied, *report.skipped}:  # form parks finished here: never run again
+            rows[j].update(outcome=("applied", "skipped")[j in report.skipped], reasons=[*report.skipped.get(j, ())])
+        for entry in service.list_results(prefs.preferences_id).ready:  # answered parks re-route, same score, 0 calls
+            if rows.get(entry.job_id, {}).get("outcome") == "parked":
+                await handle(entry)
+        unresolved = [{"job_id": e.job_id, "outcome": "unresolved", "reasons": [e.reason]} for e in results.unresolved]
+        totals = {k: c.dispatched_calls for k, c in (("extraction", extract), ("writer", writer), ("form", form))}
+        return {"postings": [*rows.values(), *unresolved], "resolution_applied": list(report.applied),
+                "resolution_skipped": {k: list(v) for k, v in report.skipped.items()},
+                "recommendations": [asdict(r) for r in report.recommendations], "calls": {
+                    **totals, "recommendations": writer.dispatched_calls - before, "total": sum(totals.values())}}
+    finally:
+        box.close()
 
 
 def _read_file(path: Path, limit: int) -> bytes:
@@ -310,6 +383,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     container: JobSearchContainer | None = None
     try:
         settings = AppSettings()
+        if args.action == "run":
+            print(json.dumps(asyncio.run(_run(args, settings, ports=build_run_ports(settings, _ROLES))), indent=2))
+            return 0
         container = build_job_search_container(settings)
         service = container.service
         if args.action == "preferences-create":
@@ -365,47 +441,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(outcome.model_dump_json())
             return 0
-        if args.action in ("apply", "final-review", "resolve"):
-            forms = build_forms_container(
-                settings, container.db, pause=_terminal_pause, review=_terminal_final_review
-            )
-            if args.action == "final-review":
-                if args.set is not None:
-                    print(forms.gate.set_review(args.set == "on"))
-                print(json.dumps({"final_review": forms.gate.reviewing()}))
-                return 0
-            if args.action == "resolve":
-                inputs = _resolve_inputs(
-                    service.list_results(args.preferences_id), forms, build_tailoring_container(settings, container.db)
-                )
-                report = asyncio.run(_resolve(settings, build_resolve_service(settings, container.db, forms), inputs))
-                print(json.dumps({
-                    "applied": list(report.applied), "skipped": {k: list(v) for k, v in report.skipped.items()},
-                    "recommendations": [asdict(r) for r in report.recommendations],
-                }))  # fmt: skip
-                return 0
-            if notice := forms.gate.notice():
-                print(notice, file=sys.stderr)
-            results = service.list_results(args.preferences_id)
-            ready = {job.job_id: job for job in results.prepared}
-            todo = [ready[e.job_id] for e in results.ready if e.route == "advance" and e.job_id in ready]
-            done = asyncio.run(_apply_all(settings, forms, build_tailoring_container(settings, container.db), todo))
-            print(json.dumps({r.status: list(r.reasons) for r in done}))
+        if args.action == "final-review":
+            forms = build_forms_container(settings, container.db, pause=_terminal_pause, review=_terminal_final_review)
+            gate = forms.gate
+            if args.set is not None:
+                print(gate.set_review(args.set == "on"))
+            print(json.dumps({"final_review": gate.reviewing()}))
             return 0
-        if args.action in ("tailor", "document-review"):
+        if args.action == "document-review":
             documents = build_tailoring_container(settings, container.db)
-            if args.action == "document-review":
-                if args.set is not None:
-                    documents.repo.set_document_review(args.set == "on")
-                print(json.dumps({"document_review": documents.repo.document_review()}))
-                return 0
-            results = service.list_results(args.preferences_id)
-            jobs = {job.job_id: job for job in results.prepared}
-            items = [(jobs[e.job_id], e.route) for e in results.ready if e.route is not None and e.job_id in jobs]
-            handed = asyncio.run(
-                documents.service.deliver(items, _terminal_review, lambda pair: print(_handoff_line(pair)))
-            )
-            print(json.dumps({"handed_off": sum(d.status == "handed_off" for d in handed), "held": len(handed)}))
+            if args.set is not None:
+                documents.repo.set_document_review(args.set == "on")
+            print(json.dumps({"document_review": documents.repo.document_review()}))
             return 0
         print(json.dumps(_results_payload(service.list_results(args.preferences_id))))
         return 0

@@ -94,6 +94,7 @@ class FormService:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
                 await page.fill(field.id, str(wanted[field.id]))
         ask = [f for f in snapshot.fields if wanted.get(f.id) is None and askable(f)]
+        refused: dict[str, str] = {}
         if ask:
             terms = requirement_terms(job.requirements.requirements) if job.requirements else ()
             request = FormRequest(
@@ -103,11 +104,14 @@ class FormService:
             )  # fmt: skip
             answers = await self.port.answer(request)
             for field in ask:
+                if answers.get(field.id, "").startswith("ERROR:"):
+                    refused[field.id] = answers[field.id][6:]
+                    continue
                 value = valid_answer(field, answers.get(field.id))
                 if value is not None:
                     await page.fill(field.id, value)
                     wanted[field.id] = value
-        return route_page(await page.snapshot(), wanted)
+        return route_page(await page.snapshot(), wanted, refused)
 
     def _park(self, job: Job, pair: DocumentPair, step: int, reasons: tuple[str, ...]) -> ApplyResult:
         """Keep what Stage 05 needs: posting, document revisions, the open questions and the step to resume at."""
@@ -153,7 +157,7 @@ class FormService:
 
     async def apply(self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str) -> ApplyResult:
         candidate, uploaded = self._candidate(), False
-        site = urlparse(job.aliases[0].url).hostname or ""
+        site = urlparse(job.apply_page).hostname or ""
         for step in range(MAX_PAGES):
             snapshot = await page.snapshot()
             if detect_challenge(snapshot):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -53,7 +53,7 @@ from job_automation.jobs.contracts import (
 from job_automation.jobs.policies import AuthorizationFact, Qualification, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.resolve.service import ResolveService
-from job_automation.shared.llm import LLMPort
+from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
@@ -84,6 +84,11 @@ class BenchmarkArmExecutors:
     job_extractor: LLMJobRequirementsExtractor
     observer: CountingLLMPort
     trace_events: list[TraceEvent]
+
+
+def build_run_ports(settings: AppSettings, roles: Sequence[ModelRole]) -> dict[ModelRole, LLMPort]:
+    lock = job_locks(settings.app_data_root)[1]  # the run driver's roles share one inference slot
+    return {role: SerializedLLMPort(OllamaLLMAdapter(settings, role), lock) for role in roles}
 
 
 def _shared_extraction_port(

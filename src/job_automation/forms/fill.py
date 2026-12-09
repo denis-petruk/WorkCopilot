@@ -131,7 +131,7 @@ def valid_answer(field: FormField, value: str | None) -> str | None:
     return value.strip() if len(value) <= MAX_ANSWER_CHARS else None
 
 
-def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None]) -> PageRoute:
+def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str]) -> PageRoute:
     """Skip beats park beats continue. A required field is judged on the value actually read back."""
     errors: list[str] = []
     missing: list[str] = []
@@ -141,6 +141,8 @@ def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None]) -> PageRou
         want = wanted.get(field.id)
         if field.error or (want is not None and field.value != want):
             errors.append(f"ERROR:{field.label}")
+        elif field.id in refused and not field.value.strip():
+            errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
         elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
             missing.append(f"MISSING:{field.label}")
     if errors:
