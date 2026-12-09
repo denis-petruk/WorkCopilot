@@ -42,14 +42,16 @@ class _Dom(HTMLParser):
         self.labels: dict[str, str] = {}
         self.frames: list[str] = []
         self.markers: list[str] = []
+        self.texts: dict[str, str] = {}  # element id -> its text, for aria-errormessage
         self.final = self.auth = False
-        self._label = self._select = ""
+        self._label = self._select = self._text = ""
         self.feed(html)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
         self.markers += [a["id"]] if "id" in a else []
         self.markers += a.get("class", "").split()
+        self._text = a.get("id", "")
         self.final |= tag == "form" and "data-final" in a
         self.auth |= tag == "form" and "data-auth" in a
         if tag == "iframe":
@@ -60,12 +62,15 @@ class _Dom(HTMLParser):
             kind = {"checkbox": "checkbox", "file": "file"}.get(a.get("type", ""), tag if tag != "input" else "text")
             self.fields[a["id"]] = {"kind": kind, "required": "required" in a, "options": [],
                                     "value": a.get("value", ""),
-                                    "error": a.get("aria-invalid") == "true"}  # fmt: skip
+                                    "error": a.get("aria-invalid") == "true",
+                                    "message": a.get("aria-errormessage", "")}  # fmt: skip
             self._select = a["id"] if tag == "select" else ""
         elif tag == "option" and self._select:
             self.fields[self._select]["options"].append(a.get("value", ""))
 
     def handle_data(self, data: str) -> None:
+        if self._text:
+            self.texts.setdefault(self._text, data.strip())
         if self._label and data.strip():
             self.labels[self._label] = data.strip()
             self._label = ""
@@ -107,6 +112,7 @@ class HtmlPage:
             FormField(
                 id=i, label=dom.labels.get(i, i), kind=_kind(f["kind"]), required=f["required"],
                 options=tuple(f["options"]), value=self.values.get(i, f["value"]), error=f["error"],
+                message=dom.texts.get(f["message"], ""),
             )
             for i, f in dom.fields.items()
         )  # fmt: skip
@@ -215,6 +221,7 @@ async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
             route_ok = route.route == expected["route"] and set(expected.get("reasons", route.reasons)) == set(
                 route.reasons
             )
+            route_ok &= list(expected.get("details", route.details)) == list(route.details)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         final = {f.id: f.value for f in (await page.snapshot()).fields}
     wanted: dict[str, str] = expected.get("values", {})

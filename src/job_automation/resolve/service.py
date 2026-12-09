@@ -100,6 +100,7 @@ class Recommendation:
 class Report:
     applied: tuple[str, ...] = ()
     skipped: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    details: dict[str, tuple[str, ...]] = field(default_factory=dict)  # page-text reasons beside skip codes
     recommendations: tuple[Recommendation, ...] = ()
 
 
@@ -176,7 +177,7 @@ class ResolveService:
         item: Parked,
         ask: Callable[[Question], str],
         session: Callable[[Parked], AbstractAsyncContextManager[tuple[PagePort, str]]],
-    ) -> tuple[str, tuple[str, ...]]:
+    ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
         """Run one posting to applied or skipped; questions the form newly reveals are asked at once."""
         async with session(item) as (page, resume):
             reasons: tuple[str, ...] = ()
@@ -185,10 +186,10 @@ class ResolveService:
                 reasons = result.reasons or (result.status.upper(),)
                 missing = [r.partition(":")[2] for r in reasons if r.startswith("MISSING:")]
                 if result.status != "parked" or not missing:
-                    return result.status, reasons
+                    return result.status, reasons, result.details
                 for code in self._ask_labels(item, missing, ask):
                     self._ask_country(code, ask)
-        return "skipped", ("UNRESOLVED", *reasons)
+        return "skipped", ("UNRESOLVED", *reasons), ()
 
     async def run(
         self,
@@ -216,7 +217,7 @@ class ResolveService:
         applied: list[str] = []
         joined = list(pool)
         for item in selected:
-            status, reasons = await self._finish(item, ask, session)
+            status, reasons, report.details[item.job.job_id] = await self._finish(item, ask, session)
             self.repo.unpark(item.job.job_id)
             if status == "applied":
                 applied.append(item.job.job_id)

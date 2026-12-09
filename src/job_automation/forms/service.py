@@ -54,6 +54,7 @@ class ParkStore(Protocol):
 class ApplyResult:
     status: Status
     reasons: tuple[str, ...] = ()
+    details: tuple[str, ...] = ()
 
 
 class FormService:
@@ -141,7 +142,7 @@ class FormService:
             route = await self.fill_page(job, page)  # changes: back to filling, then review again
             if route.route != "continue":
                 return (
-                    ApplyResult("skipped", route.reasons)
+                    ApplyResult("skipped", route.reasons, route.details)
                     if route.route == "skip"
                     else self._park(job, pair, step, route.reasons)
                 )
@@ -178,7 +179,7 @@ class FormService:
             route = await self.fill_page(job, page)
             if route.route != "continue":
                 return (
-                    ApplyResult("skipped", route.reasons)
+                    ApplyResult("skipped", route.reasons, route.details)
                     if route.route == "skip"
                     else self._park(job, pair, step, route.reasons)
                 )
