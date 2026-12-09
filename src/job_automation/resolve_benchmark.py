@@ -92,7 +92,7 @@ async def _run_case(case: dict[str, Any], candidate_data: dict[str, Any]) -> Cas
         yield pages[item.job.job_id], "resume.docx"
 
     with tempfile.TemporaryDirectory() as folder:
-        repo = FileFormRepository(Path(folder) / "data")
+        repo = FileFormRepository(Path(folder).resolve() / "data")
         forms = FormService(
             port=LLMFormAnswerer(forms_llm), candidate=lambda: holder["candidate"], repository=repo,
             gate=SubmissionGate(repo), pause=pause, review=review, answers=repo.answer,

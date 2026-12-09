@@ -210,7 +210,7 @@ async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
         return "submit"
 
     with tempfile.TemporaryDirectory() as folder:
-        repository = FileFormRepository(Path(folder) / "data")
+        repository = FileFormRepository(Path(folder).resolve() / "data")
         counting = CountingLLMPort(Recorded(case.get("responses", ())), record_requests=True)
         service = FormService(
             port=LLMFormAnswerer(counting), candidate=lambda: candidate, repository=repository,

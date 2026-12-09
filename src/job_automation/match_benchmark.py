@@ -177,7 +177,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
     warm = case.get("warm")
     postings = tuple(_posting(case, item) for item in case["postings"])
     with tempfile.TemporaryDirectory() as folder:
-        db = SQLiteDatabase(Path(folder) / "application.db")
+        db = SQLiteDatabase(Path(folder).resolve() / "application.db")
         db.apply_migrations()
         with db.transaction() as con:
             con.execute(
