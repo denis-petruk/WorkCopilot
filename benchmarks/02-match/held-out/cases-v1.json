@@ -24,15 +24,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -41,15 +36,10 @@
         {
          "kind": "skill",
          "name": "Kafka",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Kafka."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Kafka."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -111,15 +101,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -171,15 +156,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Python is a must"
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 999
       }
      ],
      "experience": []
@@ -196,15 +176,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       },
       {
        "importance": "preferred",
@@ -213,15 +188,10 @@
         {
          "kind": "skill",
          "name": "Terraform",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Nice to have: Terraform."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Nice to have: Terraform."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -282,15 +252,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Python is a must"
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 999
       }
      ],
      "experience": []
@@ -381,15 +346,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -451,15 +411,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -511,15 +466,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -528,15 +478,10 @@
         {
          "kind": "skill",
          "name": "Scala",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Scala."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Scala."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -596,15 +541,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -613,15 +553,10 @@
         {
          "kind": "skill",
          "name": "Kafka",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Kafka."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Kafka."
-       }
+       "line": 3
       },
       {
        "importance": "preferred",
@@ -630,15 +565,10 @@
         {
          "kind": "skill",
          "name": "Terraform",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Nice to have: Terraform."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Nice to have: Terraform."
-       }
+       "line": 4
       }
      ],
      "experience": []
@@ -709,15 +639,10 @@
         {
          "kind": "skill",
          "name": "Scala",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Scala."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Scala."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -726,15 +651,10 @@
         {
          "kind": "skill",
          "name": "Erlang",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Erlang."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Erlang."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -789,9 +709,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -802,15 +720,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -866,9 +779,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -879,15 +790,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -949,9 +855,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -962,15 +866,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -1033,9 +932,7 @@
        "value": "authorized to work in Canada",
        "country_code": "CA",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in Canada."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -1046,15 +943,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -1111,9 +1003,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 4
       }
      ],
      "professional": [
@@ -1124,15 +1014,10 @@
         {
          "kind": "skill",
          "name": "Java",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Java."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Java."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -1141,15 +1026,10 @@
         {
          "kind": "skill",
          "name": "Scala",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Scala."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Scala."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -1193,6 +1073,402 @@
     "jobs": 1,
     "routes": [
      "close"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-dense-v3",
+   "postings": [
+    {
+     "provider_id": "held-out-dense-v3"
+    }
+   ],
+   "description": "Senior Platform Engineer at Example Corp.\nRequired: authorized to work in Canada.\nRequired: Java.\nRequired: Kotlin.\nRequired: Spring.\nRequired: MySQL.\nRequired: RabbitMQ.\nRequired: Elasticsearch.\nRequired: React.\nRequired: TypeScript.\nRequired: Nginx.\nRequired: GCP.\nRequired: Jenkins.\nRequired: Ansible or Chef.\nNice to have: Helm.\nRequired: 4 years of distributed systems experience.\nRequired: 2 years of site reliability experience.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 2
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null
+        }
+       ],
+       "line": 3
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kotlin",
+         "minimum_years": null
+        }
+       ],
+       "line": 4
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Spring",
+         "minimum_years": null
+        }
+       ],
+       "line": 5
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "MySQL",
+         "minimum_years": null
+        }
+       ],
+       "line": 6
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "RabbitMQ",
+         "minimum_years": null
+        }
+       ],
+       "line": 7
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Elasticsearch",
+         "minimum_years": null
+        }
+       ],
+       "line": 8
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "React",
+         "minimum_years": null
+        }
+       ],
+       "line": 9
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "TypeScript",
+         "minimum_years": null
+        }
+       ],
+       "line": 10
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Nginx",
+         "minimum_years": null
+        }
+       ],
+       "line": 11
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "GCP",
+         "minimum_years": null
+        }
+       ],
+       "line": 12
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Jenkins",
+         "minimum_years": null
+        }
+       ],
+       "line": 13
+      },
+      {
+       "importance": "required",
+       "operator": "any_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Ansible",
+         "minimum_years": null
+        },
+        {
+         "kind": "skill",
+         "name": "Chef",
+         "minimum_years": null
+        }
+       ],
+       "line": 14
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Helm",
+         "minimum_years": null
+        }
+       ],
+       "line": 15
+      }
+     ],
+     "experience": [
+      {
+       "kind": "role",
+       "subject": "distributed systems",
+       "minimum_years": 4,
+       "importance": "required",
+       "line": 16
+      },
+      {
+       "kind": "role",
+       "subject": "site reliability",
+       "minimum_years": 2,
+       "importance": "required",
+       "line": 17
+      }
+     ]
+    }
+   ],
+   "supported": [
+    "Java",
+    "Kotlin",
+    "Spring",
+    "MySQL",
+    "RabbitMQ",
+    "Elasticsearch",
+    "React",
+    "TypeScript",
+    "Nginx",
+    "GCP",
+    "Jenkins",
+    "Ansible",
+    "Chef",
+    "Helm",
+    "distributed systems",
+    "site reliability"
+   ],
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:java",
+     "source_anchor": "Required: Java.",
+     "subject": "java",
+     "fact_type": "job_professional_group",
+     "expected_value": "java",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kotlin",
+     "source_anchor": "Required: Kotlin.",
+     "subject": "kotlin",
+     "fact_type": "job_professional_group",
+     "expected_value": "kotlin",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:spring",
+     "source_anchor": "Required: Spring.",
+     "subject": "spring",
+     "fact_type": "job_professional_group",
+     "expected_value": "spring",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:mysql",
+     "source_anchor": "Required: MySQL.",
+     "subject": "mysql",
+     "fact_type": "job_professional_group",
+     "expected_value": "mysql",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:rabbitmq",
+     "source_anchor": "Required: RabbitMQ.",
+     "subject": "rabbitmq",
+     "fact_type": "job_professional_group",
+     "expected_value": "rabbitmq",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:elasticsearch",
+     "source_anchor": "Required: Elasticsearch.",
+     "subject": "elasticsearch",
+     "fact_type": "job_professional_group",
+     "expected_value": "elasticsearch",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:react",
+     "source_anchor": "Required: React.",
+     "subject": "react",
+     "fact_type": "job_professional_group",
+     "expected_value": "react",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:typescript",
+     "source_anchor": "Required: TypeScript.",
+     "subject": "typescript",
+     "fact_type": "job_professional_group",
+     "expected_value": "typescript",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:nginx",
+     "source_anchor": "Required: Nginx.",
+     "subject": "nginx",
+     "fact_type": "job_professional_group",
+     "expected_value": "nginx",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:gcp",
+     "source_anchor": "Required: GCP.",
+     "subject": "gcp",
+     "fact_type": "job_professional_group",
+     "expected_value": "gcp",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:jenkins",
+     "source_anchor": "Required: Jenkins.",
+     "subject": "jenkins",
+     "fact_type": "job_professional_group",
+     "expected_value": "jenkins",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:ansible_chef",
+     "source_anchor": "Required: Ansible or Chef.",
+     "subject": "ansible,chef",
+     "fact_type": "job_professional_group",
+     "expected_value": "ansible + chef",
+     "category": "professional",
+     "group_operator": "any_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:helm",
+     "source_anchor": "Nice to have: Helm.",
+     "subject": "helm",
+     "fact_type": "job_professional_group",
+     "expected_value": "helm",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "exp:distributed_systems",
+     "source_anchor": "Required: 4 years of distributed systems experience.",
+     "subject": "distributed systems",
+     "fact_type": "job_experience",
+     "expected_value": "distributed systems (4 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    },
+    {
+     "claim_key": "exp:site_reliability",
+     "source_anchor": "Required: 2 years of site reliability experience.",
+     "subject": "site reliability",
+     "fact_type": "job_experience",
+     "expected_value": "site reliability (2 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
     ],
     "calls": 1
    }

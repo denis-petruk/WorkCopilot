@@ -33,19 +33,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -113,28 +108,21 @@
         "value": "authorized to work in the United States",
         "country_code": "US",
         "importance": "required",
-        "evidence": {
-         "quote": "Authorized to work in the United States."
-        }
+        "line": 1
        }
       ],
       "professional": [
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -203,19 +191,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -291,19 +274,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -395,19 +373,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -481,19 +454,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []
@@ -561,19 +529,14 @@
        {
         "importance": "required",
         "operator": "all_of",
-        "evidence": {
-         "quote": "Required: Python."
-        },
         "terms": [
          {
           "kind": "skill",
           "name": "Python",
-          "minimum_years": null,
-          "evidence": {
-           "quote": "Required: Python."
-          }
+          "minimum_years": null
          }
-        ]
+        ],
+        "line": 1
        }
       ],
       "experience": []

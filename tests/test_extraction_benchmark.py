@@ -362,7 +362,6 @@ def _make_valid_job_dto() -> object:
     from job_automation.infrastructure.llm.job_inference import (
         AdministrativeRequirementDTO,
         ExperienceRequirementDTO,
-        JobEvidenceDTO,
         JobRequirementsDTO,
         ProfessionalGroupDTO,
         ProfessionalTermDTO,
@@ -377,7 +376,7 @@ def _make_valid_job_dto() -> object:
                 value="authorized to work in Canada",
                 country_code="CA",
                 importance="required",
-                evidence=JobEvidenceDTO(quote="Candidates must be authorized to work in Canada."),
+                line=2,
             )
         ],
         professional=[
@@ -389,22 +388,14 @@ def _make_valid_job_dto() -> object:
                         kind="skill",
                         name="Python",
                         minimum_years=3.0,
-                        evidence=JobEvidenceDTO(
-                            quote="Required: 3 years of experience with Python and PostgreSQL."
-                        ),
                     ),
                     ProfessionalTermDTO(
                         kind="skill",
                         name="PostgreSQL",
                         minimum_years=3.0,
-                        evidence=JobEvidenceDTO(
-                            quote="Required: 3 years of experience with Python and PostgreSQL."
-                        ),
                     ),
                 ],
-                evidence=JobEvidenceDTO(
-                    quote="Required: 3 years of experience with Python and PostgreSQL."
-                ),
+                line=4,
             ),
             ProfessionalGroupDTO(
                 importance="preferred",
@@ -414,20 +405,14 @@ def _make_valid_job_dto() -> object:
                         kind="skill",
                         name="FastAPI",
                         minimum_years=None,
-                        evidence=JobEvidenceDTO(
-                            quote="Experience with FastAPI or Docker is a plus."
-                        ),
                     ),
                     ProfessionalTermDTO(
                         kind="skill",
                         name="Docker",
                         minimum_years=None,
-                        evidence=JobEvidenceDTO(
-                            quote="Experience with FastAPI or Docker is a plus."
-                        ),
                     ),
                 ],
-                evidence=JobEvidenceDTO(quote="Experience with FastAPI or Docker is a plus."),
+                line=7,
             ),
             ProfessionalGroupDTO(
                 importance="preferred",
@@ -437,10 +422,9 @@ def _make_valid_job_dto() -> object:
                         kind="skill",
                         name="OpenTelemetry",
                         minimum_years=None,
-                        evidence=JobEvidenceDTO(quote="Familiarity with OpenTelemetry tracing."),
                     )
                 ],
-                evidence=JobEvidenceDTO(quote="Familiarity with OpenTelemetry tracing."),
+                line=8,
             ),
         ],
         experience=[
@@ -449,9 +433,7 @@ def _make_valid_job_dto() -> object:
                 subject="backend engineering",
                 minimum_years=3.0,
                 importance="required",
-                evidence=JobEvidenceDTO(
-                    quote="Minimum 3 years of backend engineering experience."
-                ),
+                line=5,
             )
         ],
     )
@@ -697,7 +679,6 @@ def test_call_counting_pre_inference_retry_and_single_attempt(tmp_path: object) 
     from job_automation.extraction_benchmark import load_packaged_bundle, run_case_for_arm
     from job_automation.infrastructure.llm.job_inference import (
         AdministrativeRequirementDTO,
-        JobEvidenceDTO,
         JobRequirementsDTO,
     )
     from job_automation.infrastructure.llm.resume_parser import ResumeExtraction
@@ -807,7 +788,7 @@ def test_call_counting_pre_inference_retry_and_single_attempt(tmp_path: object) 
                         value="authorized to work in Canada",
                         country_code="CA",
                         importance="required",
-                        evidence=JobEvidenceDTO(quote="NON_VERBATIM_PARAPHRASE_NOT_IN_TEXT"),
+                        line=999,
                     )
                 ],
                 professional=[],
@@ -1302,7 +1283,6 @@ def _make_fake_port_for_all_held_out(model_name: str, *, counter: list[int] | No
 
     from job_automation.infrastructure.llm.job_inference import (
         ExperienceRequirementDTO,
-        JobEvidenceDTO,
         JobRequirementsDTO,
         ProfessionalGroupDTO,
         ProfessionalTermDTO,
@@ -1346,22 +1326,14 @@ def _make_fake_port_for_all_held_out(model_name: str, *, counter: list[int] | No
                                         kind="skill",
                                         name="Terraform",
                                         minimum_years=2.0,
-                                        evidence=JobEvidenceDTO(
-                                            quote="Must have 2 years of experience with Terraform or Pulumi."
-                                        ),
                                     ),
                                     ProfessionalTermDTO(
                                         kind="skill",
                                         name="Pulumi",
                                         minimum_years=2.0,
-                                        evidence=JobEvidenceDTO(
-                                            quote="Must have 2 years of experience with Terraform or Pulumi."
-                                        ),
                                     ),
                                 ],
-                                evidence=JobEvidenceDTO(
-                                    quote="Must have 2 years of experience with Terraform or Pulumi."
-                                ),
+                                line=3,
                             )
                         ],
                         experience=[
@@ -1370,9 +1342,7 @@ def _make_fake_port_for_all_held_out(model_name: str, *, counter: list[int] | No
                                 subject="cloud infrastructure",
                                 minimum_years=4.0,
                                 importance="required",
-                                evidence=JobEvidenceDTO(
-                                    quote="At least 4 years of cloud infrastructure experience required."
-                                ),
+                                line=4,
                             )
                         ],
                     )
