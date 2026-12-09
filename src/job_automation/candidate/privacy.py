@@ -392,6 +392,13 @@ def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
     return value, tuple(flags)
 
 
+def has_identifier_value(text: str) -> bool:
+    """An ID-shaped number, or a private label followed by a digit-bearing value (not a mere mention)."""
+    return any(p.search(text) for p in _HARD_PII_PATTERNS) or any(
+        re.match(r"[^\n]{0,12}?\d", text[m.end():]) for m in _PRIVATE_LABEL.finditer(text)
+    )
+
+
 def _line_ending(line: str) -> str:
     return line[len(line.rstrip("\r\n")):]
 
