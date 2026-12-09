@@ -124,7 +124,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         return script.pop(0)
 
     with tempfile.TemporaryDirectory() as folder:
-        repository = FileDocumentRepository(Path(folder) / "data")
+        repository = FileDocumentRepository(Path(folder).resolve() / "data")
         repository.set_document_review(not case.get("review_off", False))
         counting = CountingLLMPort(_Recorded(case["responses"]), record_requests=True)
         service = TailoringService(

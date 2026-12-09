@@ -88,7 +88,7 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
     for case in data["cases"]:
         with tempfile.TemporaryDirectory() as folder:
             started = time.perf_counter()
-            report, _ = drive(case, Path(folder))
+            report, _ = drive(case, Path(folder).resolve())
         postings = [p for p in report["postings"] if "calls" in p]
         rows.append({
             "route_ok": [p["outcome"] for p in report["postings"]] == case["expected"]["outcomes"],
