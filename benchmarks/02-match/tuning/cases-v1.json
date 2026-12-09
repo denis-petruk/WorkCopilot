@@ -24,15 +24,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -41,15 +36,10 @@
         {
          "kind": "skill",
          "name": "SQL",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: SQL."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: SQL."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -111,15 +101,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -171,15 +156,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Python is a must"
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 999
       }
      ],
      "experience": []
@@ -196,15 +176,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       },
       {
        "importance": "preferred",
@@ -213,15 +188,10 @@
         {
          "kind": "skill",
          "name": "Docker",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Nice to have: Docker."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Nice to have: Docker."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -282,15 +252,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Python is a must"
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 999
       }
      ],
      "experience": []
@@ -381,15 +346,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -451,15 +411,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -511,15 +466,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -528,15 +478,10 @@
         {
          "kind": "skill",
          "name": "Rust",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Rust."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Rust."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -596,15 +541,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -613,15 +553,10 @@
         {
          "kind": "skill",
          "name": "SQL",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: SQL."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: SQL."
-       }
+       "line": 3
       },
       {
        "importance": "preferred",
@@ -630,15 +565,10 @@
         {
          "kind": "skill",
          "name": "Docker",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Nice to have: Docker."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Nice to have: Docker."
-       }
+       "line": 4
       }
      ],
      "experience": []
@@ -709,15 +639,10 @@
         {
          "kind": "skill",
          "name": "Rust",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Rust."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Rust."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -726,15 +651,10 @@
         {
          "kind": "skill",
          "name": "Go",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Go."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Go."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -789,9 +709,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -802,15 +720,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -866,9 +779,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -879,15 +790,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -949,9 +855,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -962,15 +866,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -1033,9 +932,7 @@
        "value": "authorized to work in Canada",
        "country_code": "CA",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in Canada."
-       }
+       "line": 3
       }
      ],
      "professional": [
@@ -1046,15 +943,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       }
      ],
      "experience": []
@@ -1111,9 +1003,7 @@
        "value": "authorized to work in the United States",
        "country_code": "US",
        "importance": "required",
-       "evidence": {
-        "quote": "Required: authorized to work in the United States."
-       }
+       "line": 4
       }
      ],
      "professional": [
@@ -1124,15 +1014,10 @@
         {
          "kind": "skill",
          "name": "Python",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Python."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Python."
-       }
+       "line": 2
       },
       {
        "importance": "required",
@@ -1141,15 +1026,10 @@
         {
          "kind": "skill",
          "name": "Rust",
-         "minimum_years": null,
-         "evidence": {
-          "quote": "Required: Rust."
-         }
+         "minimum_years": null
         }
        ],
-       "evidence": {
-        "quote": "Required: Rust."
-       }
+       "line": 3
       }
      ],
      "experience": []
@@ -1193,6 +1073,402 @@
     "jobs": 1,
     "routes": [
      "close"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "tuning-dense-v3",
+   "postings": [
+    {
+     "provider_id": "tuning-dense-v3"
+    }
+   ],
+   "description": "Senior Platform Engineer at Example Corp.\nRequired: authorized to work in Canada.\nRequired: Python.\nRequired: SQL.\nRequired: Docker.\nRequired: Kafka.\nRequired: Redis.\nRequired: PostgreSQL.\nRequired: GraphQL.\nRequired: Linux.\nRequired: Git.\nRequired: AWS.\nRequired: gRPC.\nRequired: Terraform or Pulumi.\nNice to have: Kubernetes.\nRequired: 5 years of backend engineering experience.\nRequired: 3 years of platform engineering experience.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 2
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Python",
+         "minimum_years": null
+        }
+       ],
+       "line": 3
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "SQL",
+         "minimum_years": null
+        }
+       ],
+       "line": 4
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Docker",
+         "minimum_years": null
+        }
+       ],
+       "line": 5
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kafka",
+         "minimum_years": null
+        }
+       ],
+       "line": 6
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Redis",
+         "minimum_years": null
+        }
+       ],
+       "line": 7
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "PostgreSQL",
+         "minimum_years": null
+        }
+       ],
+       "line": 8
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "GraphQL",
+         "minimum_years": null
+        }
+       ],
+       "line": 9
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Linux",
+         "minimum_years": null
+        }
+       ],
+       "line": 10
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Git",
+         "minimum_years": null
+        }
+       ],
+       "line": 11
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "AWS",
+         "minimum_years": null
+        }
+       ],
+       "line": 12
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "gRPC",
+         "minimum_years": null
+        }
+       ],
+       "line": 13
+      },
+      {
+       "importance": "required",
+       "operator": "any_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Terraform",
+         "minimum_years": null
+        },
+        {
+         "kind": "skill",
+         "name": "Pulumi",
+         "minimum_years": null
+        }
+       ],
+       "line": 14
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kubernetes",
+         "minimum_years": null
+        }
+       ],
+       "line": 15
+      }
+     ],
+     "experience": [
+      {
+       "kind": "role",
+       "subject": "backend engineering",
+       "minimum_years": 5,
+       "importance": "required",
+       "line": 16
+      },
+      {
+       "kind": "role",
+       "subject": "platform engineering",
+       "minimum_years": 3,
+       "importance": "required",
+       "line": 17
+      }
+     ]
+    }
+   ],
+   "supported": [
+    "Python",
+    "SQL",
+    "Docker",
+    "Kafka",
+    "Redis",
+    "PostgreSQL",
+    "GraphQL",
+    "Linux",
+    "Git",
+    "AWS",
+    "gRPC",
+    "Terraform",
+    "Pulumi",
+    "Kubernetes",
+    "backend engineering",
+    "platform engineering"
+   ],
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:python",
+     "source_anchor": "Required: Python.",
+     "subject": "python",
+     "fact_type": "job_professional_group",
+     "expected_value": "python",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:sql",
+     "source_anchor": "Required: SQL.",
+     "subject": "sql",
+     "fact_type": "job_professional_group",
+     "expected_value": "sql",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:docker",
+     "source_anchor": "Required: Docker.",
+     "subject": "docker",
+     "fact_type": "job_professional_group",
+     "expected_value": "docker",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kafka",
+     "source_anchor": "Required: Kafka.",
+     "subject": "kafka",
+     "fact_type": "job_professional_group",
+     "expected_value": "kafka",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:redis",
+     "source_anchor": "Required: Redis.",
+     "subject": "redis",
+     "fact_type": "job_professional_group",
+     "expected_value": "redis",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:postgresql",
+     "source_anchor": "Required: PostgreSQL.",
+     "subject": "postgresql",
+     "fact_type": "job_professional_group",
+     "expected_value": "postgresql",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:graphql",
+     "source_anchor": "Required: GraphQL.",
+     "subject": "graphql",
+     "fact_type": "job_professional_group",
+     "expected_value": "graphql",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:linux",
+     "source_anchor": "Required: Linux.",
+     "subject": "linux",
+     "fact_type": "job_professional_group",
+     "expected_value": "linux",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:git",
+     "source_anchor": "Required: Git.",
+     "subject": "git",
+     "fact_type": "job_professional_group",
+     "expected_value": "git",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:aws",
+     "source_anchor": "Required: AWS.",
+     "subject": "aws",
+     "fact_type": "job_professional_group",
+     "expected_value": "aws",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:grpc",
+     "source_anchor": "Required: gRPC.",
+     "subject": "grpc",
+     "fact_type": "job_professional_group",
+     "expected_value": "grpc",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:pulumi_terraform",
+     "source_anchor": "Required: Terraform or Pulumi.",
+     "subject": "pulumi,terraform",
+     "fact_type": "job_professional_group",
+     "expected_value": "pulumi + terraform",
+     "category": "professional",
+     "group_operator": "any_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kubernetes",
+     "source_anchor": "Nice to have: Kubernetes.",
+     "subject": "kubernetes",
+     "fact_type": "job_professional_group",
+     "expected_value": "kubernetes",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "exp:backend_engineering",
+     "source_anchor": "Required: 5 years of backend engineering experience.",
+     "subject": "backend engineering",
+     "fact_type": "job_experience",
+     "expected_value": "backend engineering (5 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    },
+    {
+     "claim_key": "exp:platform_engineering",
+     "source_anchor": "Required: 3 years of platform engineering experience.",
+     "subject": "platform engineering",
+     "fact_type": "job_experience",
+     "expected_value": "platform engineering (3 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
     ],
     "calls": 1
    }

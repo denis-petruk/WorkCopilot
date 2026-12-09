@@ -82,7 +82,7 @@ def _valid_dto() -> JobRequirementsDTO:
                     "value": "authorized to work in Canada",
                     "country_code": "CA",
                     "importance": "required",
-                    "evidence": {"quote": "- Must be authorized to work in Canada."},
+                    "line": 3,
                 }
             ],
             "professional": [
@@ -94,16 +94,14 @@ def _valid_dto() -> JobRequirementsDTO:
                             "kind": "skill",
                             "name": "Python",
                             "minimum_years": 3,
-                            "evidence": {"quote": "- 3+ years of Python experience or Go experience."},
                         },
                         {
                             "kind": "skill",
                             "name": "Go",
                             "minimum_years": None,
-                            "evidence": {"quote": "- 3+ years of Python experience or Go experience."},
                         },
                     ],
-                    "evidence": {"quote": "- 3+ years of Python experience or Go experience."},
+                    "line": 2,
                 }
             ],
             "experience": [
@@ -112,7 +110,7 @@ def _valid_dto() -> JobRequirementsDTO:
                     "subject": None,
                     "minimum_years": 3,
                     "importance": "required",
-                    "evidence": {"quote": "- 3+ years of Python experience or Go experience."},
+                    "line": 2,
                 }
             ],
         }
@@ -193,14 +191,14 @@ def test_inconsistent_coverage_is_rejected(dto: JobRequirementsDTO) -> None:
         )
 
 
-def _with_quote(quote: str) -> JobRequirementsDTO:
+def _with_line(line: int) -> JobRequirementsDTO:
     data = _valid_dto().model_dump(mode="json")
-    data["experience"][0]["evidence"]["quote"] = quote
+    data["experience"][0]["line"] = line
     return JobRequirementsDTO.model_validate(data)
 
 
 def test_unsupported_evidence_is_rejected() -> None:
-    dto = _with_quote("A requirement that is not in the posting.")
+    dto = _with_line(999)
     with pytest.raises(InvalidJobRequirements):
         asyncio.run(
             _extractor(dto)[0].extract(
@@ -209,11 +207,11 @@ def test_unsupported_evidence_is_rejected() -> None:
         )
 
 
-def test_oversized_quote_fails_wire_validation() -> None:
+def test_line_must_be_positive() -> None:
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        _with_quote("x" * 501)
+        _with_line(0)
 
 
 def test_wrong_years_operator_and_importance_are_rejected() -> None:
@@ -367,7 +365,7 @@ def test_expansion_without_options_makes_no_model_call() -> None:
     assert port.requests == []
 
 
-def _single_char_dto(quote: str) -> JobRequirementsDTO:
+def _single_char_dto(line: int) -> JobRequirementsDTO:
     return JobRequirementsDTO.model_validate(
         {
             "schema_version": 1,
@@ -382,10 +380,9 @@ def _single_char_dto(quote: str) -> JobRequirementsDTO:
                             "kind": "skill",
                             "name": "C",
                             "minimum_years": None,
-                            "evidence": {"quote": quote},
                         }
                     ],
-                    "evidence": {"quote": quote},
+                    "line": line,
                 }
             ],
             "experience": [],
@@ -396,7 +393,7 @@ def _single_char_dto(quote: str) -> JobRequirementsDTO:
 def test_single_character_skill_names_are_accepted_only_as_standalone_words() -> None:
     supported_text = "Requirements\n- Experience with C required.\n"
     requirements = asyncio.run(
-        _extractor(_single_char_dto("- Experience with C required."))[0].extract(
+        _extractor(_single_char_dto(2))[0].extract(
             JobExtractionInput(job_id="job-1", job_revision=1, description=_description(supported_text))
         )
     )
@@ -405,7 +402,7 @@ def test_single_character_skill_names_are_accepted_only_as_standalone_words() ->
     cpp_text = "Requirements\n- Experience with C++ required.\n"
     with pytest.raises(InvalidJobRequirements):
         asyncio.run(
-            _extractor(_single_char_dto("- Experience with C++ required."))[0].extract(
+            _extractor(_single_char_dto(2))[0].extract(
                 JobExtractionInput(job_id="job-1", job_revision=1, description=_description(cpp_text))
             )
         )
@@ -426,16 +423,14 @@ def _importance_dto(group: str, experience: str) -> JobRequirementsDTO:
                             "kind": "skill",
                             "name": "Python",
                             "minimum_years": None,
-                            "evidence": {"quote": "- Python or Go required."},
                         },
                         {
                             "kind": "skill",
                             "name": "Go",
                             "minimum_years": None,
-                            "evidence": {"quote": "- Python or Go required."},
                         },
                     ],
-                    "evidence": {"quote": "- Python or Go required."},
+                    "line": 2,
                 }
             ],
             "experience": [
@@ -444,7 +439,7 @@ def _importance_dto(group: str, experience: str) -> JobRequirementsDTO:
                     "subject": None,
                     "minimum_years": 5,
                     "importance": experience,
-                    "evidence": {"quote": "- 5 years of experience required."},
+                    "line": 3,
                 }
             ],
         }
@@ -470,7 +465,7 @@ def test_exact_quotes_ending_in_a_sentence_period_are_accepted() -> None:
                     "value": "authorized to work in Canada",
                     "country_code": "CA",
                     "importance": "required",
-                    "evidence": {"quote": "- Must be authorized to work in Canada."},
+                    "line": 3,
                 }
             ],
             "professional": [
@@ -482,10 +477,9 @@ def test_exact_quotes_ending_in_a_sentence_period_are_accepted() -> None:
                             "kind": "skill",
                             "name": "Python",
                             "minimum_years": None,
-                            "evidence": {"quote": "- Experience with Python."},
                         }
                     ],
-                    "evidence": {"quote": "- Experience with Python."},
+                    "line": 2,
                 }
             ],
             "experience": [],
@@ -591,7 +585,7 @@ class _SeqPort:
 
 
 def _bad_dto() -> JobRequirementsDTO:
-    return _with_quote("not in the posting")
+    return _with_line(999)
 
 
 def _run(port: _SeqPort) -> Any:
@@ -612,7 +606,7 @@ def test_invalid_then_valid_two_calls_cached() -> None:  # S02-06
     assert len(port.requests) == 2
     repair = port.requests[1]
     assert "jobs:unsupported_evidence" in repair.messages[-1].content
-    assert "not in the posting" not in "".join(m.content for m in repair.messages[2:])
+    assert "valid numbered line" in repair.messages[-1].content
     assert repair.request_id != port.requests[0].request_id
 
 
@@ -646,8 +640,8 @@ def test_none_stated_no_repair() -> None:  # S02-06
     assert _run(port).coverage == "none_stated" and len(port.requests) == 1
 
 
-def test_prompt_version_is_v2() -> None:  # S02-06
-    assert JOB_REQUIREMENTS_VERSION == "jobs-extract-requirements-v2"
+def test_prompt_version_is_v3() -> None:  # S02-06
+    assert JOB_REQUIREMENTS_VERSION == "jobs-extract-requirements-v3"
 
 
 def test_repair_is_opt_in() -> None:  # S02-06
