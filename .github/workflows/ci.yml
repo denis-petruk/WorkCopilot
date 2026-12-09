@@ -25,7 +25,7 @@ jobs:
       - name: Verify lockfile
         run: uv lock --check
       - name: Sync locked environment
-        run: uv sync --locked --extra test --python "${{ matrix.python-version }}"
+        run: uv sync --locked --extra test --extra browser --python "${{ matrix.python-version }}"
       - name: Compile
         run: uv run --no-sync python -m compileall -q src tests
       - name: Test

@@ -36,7 +36,7 @@ The intake, skill-intelligence, and job-search workflow turns a résumé file in
 Use Python 3.11 or later. From the repository root, install the locked test environment:
 
 ```bash
-uv sync --locked --extra test
+uv sync --locked --extra test --extra browser
 ```
 
 Run the offline checks. The tests need no running Ollama instance or network access:
