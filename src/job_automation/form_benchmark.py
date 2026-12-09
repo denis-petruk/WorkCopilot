@@ -16,8 +16,6 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel
-
 from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
 from job_automation.extraction_benchmark import CountingLLMPort
@@ -26,8 +24,8 @@ from job_automation.forms.service import ApplyResult, FormService
 from job_automation.forms.submit import SubmissionGate
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
+from job_automation.match_benchmark import Recorded as Recorded
 from job_automation.match_benchmark import _mean
-from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.tailor_benchmark import build_candidate, build_job
 from job_automation.tailoring.documents import Document, DocumentPair
 
@@ -157,23 +155,12 @@ class HtmlPage:
         return True
 
 
+_KINDS: dict[str, FieldKind] = {"text": "text", "textarea": "textarea", "select": "select", "checkbox": "checkbox",
+                                "file": "file"}  # fmt: skip
+
+
 def _kind(raw: str) -> FieldKind:
-    return raw if raw in ("text", "textarea", "select", "checkbox", "file") else "text"  # type: ignore[return-value]
-
-
-class Recorded:
-    """Replays recorded form answers; the last one repeats."""
-
-    def __init__(self, responses: Sequence[dict[str, Any]]) -> None:
-        self.responses, self.used = list(responses), 0
-
-    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        item = self.responses[min(self.used, len(self.responses) - 1)] if self.responses else {"answers": []}
-        self.used += 1
-        return LLMResult(
-            request_id=request.request_id, parsed=schema.model_validate(item), model_name="recorded",
-            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
-        )  # fmt: skip
+    return _KINDS.get(raw, "text")
 
 
 def make_pair(job_id: str) -> DocumentPair:

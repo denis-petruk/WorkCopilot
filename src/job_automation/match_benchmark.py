@@ -24,11 +24,12 @@ from job_automation.extraction_benchmark import CountingLLMPort, aggregate_phase
 from job_automation.extraction_benchmark_evidence import (
     ComparisonResultRecord,
 )
-from job_automation.extraction_benchmark_facts import BenchmarkCaseRecord, score_job_requirements_extraction
-from job_automation.infrastructure.llm.job_inference import (
-    JobRequirementsDTO,
-    LLMJobRequirementsExtractor,
+from job_automation.extraction_benchmark_facts import (
+    BenchmarkCaseRecord,
+    JobRequirementsLike,
+    score_job_requirements_extraction,
 )
+from job_automation.infrastructure.llm.job_inference import JobRequirementsDTO, LLMJobRequirementsExtractor
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.contracts import BoardSearchResult, LookupCoverage, SearchQuery
@@ -70,22 +71,19 @@ class _Authorization:
     requires_sponsorship: bool | None = None
 
 
-class _RecordedLLM:
-    """Replays recorded model responses in order; the last one repeats."""
+class Recorded:
+    """Replays recorded model responses in order for every benchmark; the last one repeats (none: no answers)."""
 
     def __init__(self, responses: Sequence[dict[str, Any]]) -> None:
-        self.responses = list(responses)
-        self.used = 0
+        self.responses, self.used = list(responses), 0
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        item = self.responses[min(self.used, len(self.responses) - 1)]
+        item = self.responses[min(self.used, len(self.responses) - 1)] if self.responses else {"answers": []}
         self.used += 1
         return LLMResult(
-            request_id=request.request_id,
-            parsed=JobRequirementsDTO.model_validate(item),
-            model_name="recorded",
+            request_id=request.request_id, parsed=schema.model_validate(item), model_name="recorded",
             usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
-        )
+        )  # fmt: skip
 
 
 class _Search:
@@ -164,10 +162,10 @@ def _reference(case: dict[str, Any]) -> BenchmarkCaseRecord | None:
     return BenchmarkCaseRecord.model_validate_json(json.dumps(record))
 
 
-def _accuracy(reference: BenchmarkCaseRecord | None, output: object) -> float | None:
+def _accuracy(reference: BenchmarkCaseRecord | None, output: JobRequirementsLike | None) -> float | None:
     if reference is None or output is None:
         return None
-    return score_job_requirements_extraction(reference, output).accuracy  # type: ignore[arg-type]
+    return score_job_requirements_extraction(reference, output).accuracy
 
 
 async def _run_case(case: dict[str, Any]) -> CaseResult:
@@ -185,7 +183,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
                 "payload_json, created_at, updated_at) VALUES ('candidate', 2, 0, 'draft', 1, '{}', 'now', 'now')"
             )
         repository = SQLiteJobRepository(db)
-        counting = CountingLLMPort(_RecordedLLM(case["responses"]), record_requests=True)
+        counting = CountingLLMPort(Recorded(case["responses"]), record_requests=True)
 
         def build(llm: CountingLLMPort, found: tuple[ProviderPosting, ...]) -> JobSearchService:
             return JobSearchService(
@@ -203,7 +201,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         preferences = service.create_preferences(_payload(case))
         if warm:
             await service.search_jobs(preferences.preferences_id, 1)
-            counting = CountingLLMPort(_RecordedLLM(case["responses"]), record_requests=True)
+            counting = CountingLLMPort(Recorded(case["responses"]), record_requests=True)
             service = build(counting, postings)
         started = time.perf_counter()
         await service.search_jobs(preferences.preferences_id, 1)
@@ -216,7 +214,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         if run is not None and results.ready:
             requirements = repository.read_ready(run, results.ready[0].job_id).requirements
             final = None if requirements is None else requirements.requirements
-    jobs = len(results.ready) + len(results.unresolved)
+    jobs, first = len(results.ready) + len(results.unresolved), counting.first_parsed
     return CaseResult(
         case_id=case["case_id"],
         route_ok=routes == sorted(expected["routes"]),
@@ -224,7 +222,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         jobs_ok=jobs == expected["jobs"] if case.get("dedupe") else None,
         jobs=jobs,
         calls=counting.dispatched_calls,
-        first_accuracy=_accuracy(reference, counting.first_parsed),
+        first_accuracy=_accuracy(reference, first if isinstance(first, JobRequirementsDTO) else None),
         final_accuracy=_accuracy(reference, final),
         elapsed_ms=elapsed_ms,
         prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),

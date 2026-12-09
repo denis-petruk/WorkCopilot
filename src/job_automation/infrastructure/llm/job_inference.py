@@ -515,9 +515,6 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
             LLMMessage(role="system", content=_REQUIREMENTS_RULES, cacheable=True),
             LLMMessage(role="user", content=f"<{_DESC_TAG}>\n{numbered}\n</{_DESC_TAG}>"),
         )
-        output_budget = _output_budget(
-            messages, max_tokens=self.max_tokens, context_limit=self.context_limit
-        )
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         self.repaired = False
         for attempt in range(2):
@@ -531,7 +528,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
                 model_role="MODEL_EXTRACT",
                 priority=LLMPriority.APPLICATION,
                 timeout_s=self.timeout_s,
-                max_tokens=output_budget,
+                max_tokens=_output_budget(messages, max_tokens=self.max_tokens, context_limit=self.context_limit),
                 context_limit=self.context_limit,
             )
             try:

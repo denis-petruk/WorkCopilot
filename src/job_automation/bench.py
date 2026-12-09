@@ -23,7 +23,7 @@ STAGES: dict[str, _Stage] = {
     "02-match": (
         "match_benchmark", "infrastructure.llm.job_inference:JOB_REQUIREMENTS_VERSION", "facts_final",
         "calls_per_posting", "deterministic_share",
-        lambda h: h["route_accuracy"] == 1.0 and h["calls_within_budget"] == 1.0, ("_RecordedLLM", "MODEL_EXTRACT"),
+        lambda h: h["route_accuracy"] == 1.0 and h["calls_within_budget"] == 1.0, ("Recorded", "MODEL_EXTRACT"),
     ),
     "03-tailor": (
         "tailor_benchmark", "infrastructure.llm.tailoring:TAILORING_VERSION", "evidence_coverage",

@@ -140,7 +140,9 @@ class ResolveService:
         """Ask only the missing country facts and save each answer to the profile as soon as it is given."""
         profile = self._profile()
         entry = next((e for e in profile.work_authorizations if e.country_code == code), None)
-        name = pycountry.countries.lookup(code).name
+        if (country := pycountry.countries.get(alpha_2=code)) is None:
+            return  # an unknown code is not a question anyone can answer
+        name = country.name
         if entry is None:
             entry = WorkAuthorization(
                 country_code=code, authorized=_yes(ask(Question(PROFILE, f"Authorized to work in {name}?"))),

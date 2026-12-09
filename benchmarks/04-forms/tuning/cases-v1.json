@@ -477,6 +477,20 @@
     true,
     false
    ]
+  },
+  {
+   "case_id": "t-legal-state-code",
+   "pages": [
+    "<form><label for=\"au\">Are you authorized to work in California (CA)?</label><select id=\"au\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "reasons": [
+     "MISSING:Are you authorized to work in California (CA)?"
+    ],
+    "values": {},
+    "calls": 0
+   }
   }
  ]
 }

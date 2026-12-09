@@ -250,6 +250,87 @@
     ],
     "max_calls": 6
    }
+  },
+  {
+   "case_id": "t-revision-limit-no-submit",
+   "args": [
+    "--title",
+    "Python Developer",
+    "--location",
+    "CA"
+   ],
+   "postings": [
+    {
+     "id": "e1",
+     "title": "Senior Python Developer",
+     "company": "Example Corp",
+     "description": "Required: Python.",
+     "apply_url": "https://boards.greenhouse.io/example/jobs/e1?gh_jid=e1",
+     "pages": [
+      "<form data-final><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"why\">Why us?</label><textarea id=\"why\" required></textarea></form>"
+     ]
+    }
+   ],
+   "responses": {
+    "MODEL_EXTRACT": [
+     {
+      "schema_version": 1,
+      "coverage": "requirements_found",
+      "administrative": [],
+      "professional": [
+       {
+        "importance": "required",
+        "operator": "all_of",
+        "terms": [
+         {
+          "kind": "skill",
+          "name": "Python",
+          "minimum_years": null
+         }
+        ],
+        "line": 1
+       }
+      ],
+      "experience": []
+     }
+    ],
+    "MODEL_WRITER": [
+     {
+      "resume": {
+       "summary": "Backend developer.",
+       "positions": []
+      },
+      "letter": "I build Python services."
+     }
+    ],
+    "MODEL_FORM": [
+     {
+      "answers": [
+       {
+        "id": "why",
+        "value": "Your product."
+       }
+      ]
+     }
+    ]
+   },
+   "inputs": [
+    "l",
+    "shorter",
+    "l",
+    "shorter",
+    "l",
+    "shorter",
+    "l",
+    "shorter",
+    "y"
+   ],
+   "expected": {
+    "outcomes": [
+     "revision_limit"
+    ],
+    "max_calls": 5
+   }
   }
  ]
 }

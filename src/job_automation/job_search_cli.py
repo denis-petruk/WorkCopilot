@@ -139,6 +139,7 @@ async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["
 def _resume_file(root: Path, job_id: str, text: str) -> str:
     """The approved résumé text as a .docx the browser can upload."""
     path = root / "documents" / job_id / "resume.docx"
+    path.parent.mkdir(parents=True, exist_ok=True)
     document = docx.Document()
     for line in text.splitlines():
         document.add_paragraph(line.lstrip("# "))
@@ -231,7 +232,7 @@ async def _run(
     extract, writer, form = (CountingLLMPort(ports[role]) for role in _ROLES)
     limit = args.max_postings or settings.run_max_postings
     box = build_job_search_container(settings, llm_port=extract, search_port=search_port,
-                                     should_end=lambda: limit is not None and extract.dispatched_calls >= limit)
+                                     should_end=lambda: limit is not None and len(box.service._cache) >= limit)
     try:
         service, db = box.service, box.db
         forms = build_forms_container(settings, db, pause=_terminal_pause, review=_terminal_final_review, llm_port=form)
@@ -258,11 +259,13 @@ async def _run(
             if entry.route == "advance" and args.ats and not any(t and t in host for t in args.ats.split(",")):
                 row["outcome"] = "ats_filtered"
             elif entry.route == "advance":
-                await documents.service.deliver([(job, "advance")], _terminal_review, lambda p: print(_handoff_line(p)))
-                if stored := documents.repo.latest(job.job_id):
-                    async with open_page(settings, job, stored[0].resume.text) as (page, path):
-                        done = await forms.service.apply(job, stored[0], page, path)
-                    row["outcome"], row["reasons"] = done.status, list(done.reasons)
+                for d in await documents.service.deliver([(job, "advance")], _terminal_review,
+                                                         lambda p: print(_handoff_line(p))):  # only approved pairs
+                    row["outcome"] = d.status
+                    if d.status == "handed_off":
+                        async with open_page(settings, job, d.pair.resume.text) as (page, path):
+                            done = await forms.service.apply(job, d.pair, page, path)
+                        row["outcome"], row["reasons"] = done.status, list(done.reasons)
             row["calls"]["tailoring"] += writer.dispatched_calls - before[0]
             row["calls"]["form"] += form.dispatched_calls - before[1]
 

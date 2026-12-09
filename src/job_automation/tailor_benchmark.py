@@ -16,8 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel
-
 from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
 from job_automation.extraction_benchmark import CountingLLMPort
@@ -33,14 +31,15 @@ from job_automation.jobs.models import (
     JobRequirementsSnapshot,
     JobSourceKey,
 )
-from job_automation.match_benchmark import _mean
-from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
+from job_automation.match_benchmark import Recorded, _mean
 from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import Decision, TailoringService
 
 CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "03-tailor"
 SPLITS = ("tuning", "held-out")
 _UNSUPPORTED = {"unsupported_number", "unsupported_employer"}
+
+_Recorded = Recorded  # the 03-tailor live stub name (bench.py)
 
 
 @dataclass
@@ -55,23 +54,6 @@ class CaseResult:
     coverage: float | None
     elapsed_ms: float
     prompts: tuple[str, ...]
-
-
-class _Recorded:
-    """Replays recorded writer responses in order; the last one repeats."""
-
-    def __init__(self, responses: Sequence[dict[str, Any]]) -> None:
-        self.responses, self.used = list(responses), 0
-
-    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        item = self.responses[min(self.used, len(self.responses) - 1)]
-        self.used += 1
-        return LLMResult(
-            request_id=request.request_id,
-            parsed=schema.model_validate(item),
-            model_name="recorded",
-            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
-        )
 
 
 def build_candidate(data: dict[str, Any]) -> Candidate:
