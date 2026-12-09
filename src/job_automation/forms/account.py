@@ -92,9 +92,10 @@ class AccountService:
         if known is not None:
             return await self._login(site, known[0], known[1], page)
         ref, secret = f"job-automation:{site}", secrets.token_urlsafe(18)
-        self.keys.set(ref, secret)
-        self.accounts.save_account(site, email, ref)
         result = await page.auth("register", email, secret)
+        if result in ("ok", "verify"):  # saved only once the site accepted the account
+            self.keys.set(ref, secret)
+            self.accounts.save_account(site, email, ref)
         if result == "verify":
             return await self._verify(site, page)
         if result == "mfa":

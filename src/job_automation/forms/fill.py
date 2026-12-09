@@ -38,12 +38,16 @@ def _sensitive(label: str) -> bool:
     return any(p.search(text) for p in (_HARD, _EEO, _AUTH, _SPONSOR, _CONSENT))
 
 
+_ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words
+
+
 def country_codes(label: str) -> list[str]:
-    """ISO codes of every country the question names, by code or common name."""
+    """ISO codes of every country the question names, by name or an unambiguous alias."""
     return [
         c.alpha_2
         for c in pycountry.countries
-        if re.search(rf"\b{c.alpha_2}\b", label) or re.search(rf"\b{re.escape(c.name)}\b", label, re.IGNORECASE)
+        if re.search(rf"\b{re.escape(c.name)}\b", label, re.IGNORECASE)
+        or any(re.search(rf"(?<!\w){re.escape(a)}(?!\w)", label) for a in _ALIASES.get(c.alpha_2, ()))
     ]
 
 

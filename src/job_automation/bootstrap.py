@@ -253,10 +253,6 @@ def _candidate_evidence(
     return evidence
 
 
-def _noop() -> None:
-    """Close nothing when the caller supplied the search port."""
-
-
 def build_job_search_container(
     settings: AppSettings,
     *,
@@ -277,8 +273,7 @@ def build_job_search_container(
     search: JobSearchPort
     close: Callable[[], None]
     if search_port is not None:
-        search = search_port
-        close = _noop
+        search, close = search_port, lambda: None  # the caller owns its search port
     else:
         adapter = JobSpyAdapter(
             timeout_s=settings.job_lookup_timeout_s,

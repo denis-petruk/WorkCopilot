@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from playwright.async_api import Page, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from job_automation.forms.page import FormField, PageSnapshot, detect_challenge
 
@@ -15,14 +16,15 @@ _SNAPSHOT = """() => {
   document.querySelectorAll('input,select,textarea').forEach((el, n) => {
     if (['hidden', 'submit', 'button', 'password'].includes(el.type)) return;
     el.dataset.jaId = el.dataset.jaId || ('f' + n);
-    const lab = (el.id && document.querySelector(`label[for="${el.id}"]`)) || el.closest('label');
+    const box = ['checkbox', 'radio'].includes(el.type);
+    const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
     out.push({
-      id: el.dataset.jaId, kind: el.type === 'file' ? 'file' : el.type === 'checkbox' ? 'checkbox'
+      id: el.dataset.jaId, kind: el.type === 'file' ? 'file' : box ? 'checkbox'
         : el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
       label: ((lab && lab.innerText) || el.getAttribute('aria-label') || el.placeholder || el.name || '').trim(),
       required: el.required || el.getAttribute('aria-required') === 'true',
       options: el.tagName === 'SELECT' ? [...el.options].map(o => o.text.trim()).filter(t => t) : [],
-      value: el.type === 'checkbox' ? String(el.checked) : el.type === 'file' ? (el.files[0] ? el.files[0].name : '')
+      value: box ? String(el.checked) : el.type === 'file' ? (el.files[0] ? el.files[0].name : '')
         : el.tagName === 'SELECT' ? (el.value ? el.selectedOptions[0].text.trim() : '')
         : el.value,
       error: el.getAttribute('aria-invalid') === 'true',
@@ -52,8 +54,13 @@ class PlaywrightPage:
         """A visible Chromium window with a private profile so the human can take over the live tab."""
         runtime = await async_playwright().start()
         context = await runtime.chromium.launch_persistent_context(str(profile), headless=False)
-        page = context.pages[0] if context.pages else await context.new_page()
-        await page.goto(url)
+        try:
+            page = context.pages[0] if context.pages else await context.new_page()
+            await page.goto(url)
+        except BaseException:
+            await context.close()
+            await runtime.stop()
+            raise
         return cls(page), runtime
 
     async def snapshot(self) -> PageSnapshot:
@@ -67,7 +74,7 @@ class PlaywrightPage:
 
     async def fill(self, field_id: str, value: str) -> None:
         target = self.page.locator(f'[data-ja-id="{field_id}"]')
-        kind = await target.evaluate("e => e.type === 'checkbox' ? 'checkbox' : e.tagName.toLowerCase()")
+        kind = await target.evaluate("e => /^(checkbox|radio)$/.test(e.type) ? 'checkbox' : e.tagName.toLowerCase()")
         if kind == "checkbox":
             await target.set_checked(value == "true")
         elif kind == "select":
@@ -92,7 +99,7 @@ class PlaywrightPage:
     async def submitted(self) -> bool:
         try:
             await self.page.get_by_text(_DONE).first.wait_for(timeout=15_000)
-        except Exception:  # noqa: BLE001 - no confirmation seen is an answer, not an error
+        except PlaywrightTimeoutError:  # no confirmation seen is an answer; a closed page is an error
             return False
         return True
 
@@ -128,4 +135,6 @@ class PlaywrightPage:
         await self.page.locator("input[name*=code i],input[name*=token i],input[type=text]").first.fill(code)
         await self.page.get_by_role("button", name=re.compile(r"verify|confirm|continue|submit", re.I)).first.click()
         await self.page.wait_for_load_state("networkidle")
-        return True
+        if re.search(r"invalid|incorrect|expired|wrong code", (await self.page.inner_text("body")).casefold()):
+            return False
+        return not await self.page.locator("input[name*=code i],input[name*=token i]").count()

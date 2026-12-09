@@ -477,6 +477,20 @@
     true,
     false
    ]
+  },
+  {
+   "case_id": "h-legal-yes-no-state",
+   "pages": [
+    "<form><label for=\"au\">Authorized to work IN California (CA)? (YES/NO)</label><select id=\"au\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "reasons": [
+     "MISSING:Authorized to work IN California (CA)? (YES/NO)"
+    ],
+    "values": {},
+    "calls": 0
+   }
   }
  ]
 }
