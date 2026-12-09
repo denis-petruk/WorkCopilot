@@ -265,7 +265,7 @@ async def _run(
                     if d.status == "handed_off":
                         async with open_page(settings, job, d.pair.resume.text) as (page, path):
                             done = await forms.service.apply(job, d.pair, page, path)
-                        row["outcome"], row["reasons"] = done.status, list(done.reasons)
+                        row.update(outcome=done.status, reasons=list(done.reasons), details=list(done.details))
             row["calls"]["tailoring"] += writer.dispatched_calls - before[0]
             row["calls"]["form"] += form.dispatched_calls - before[1]
 
@@ -279,7 +279,8 @@ async def _run(
         inputs = _resolve_inputs(service.list_results(prefs.preferences_id), forms, documents)
         report = await _resolve(settings, resolve, inputs, open_page=open_page)
         for j in rows.keys() & {*report.applied, *report.skipped}:  # form parks finished here: never run again
-            rows[j].update(outcome=("applied", "skipped")[j in report.skipped], reasons=[*report.skipped.get(j, ())])
+            rows[j].update(outcome=("applied", "skipped")[j in report.skipped], reasons=[*report.skipped.get(j, ())],
+                           details=[*report.details.get(j, ())])
         for entry in service.list_results(prefs.preferences_id).ready:  # answered parks re-route, same score, 0 calls
             if rows.get(entry.job_id, {}).get("outcome") == "parked":
                 await handle(entry)
@@ -287,6 +288,7 @@ async def _run(
         totals = {k: c.dispatched_calls for k, c in (("extraction", extract), ("writer", writer), ("form", form))}
         return {"postings": [*rows.values(), *unresolved], "resolution_applied": list(report.applied),
                 "resolution_skipped": {k: list(v) for k, v in report.skipped.items()},
+                "resolution_details": {k: list(v) for k, v in report.details.items() if v},
                 "recommendations": [asdict(r) for r in report.recommendations], "calls": {
                     **totals, "recommendations": writer.dispatched_calls - before, "total": sum(totals.values())}}
     finally:

@@ -491,6 +491,25 @@
     "values": {},
     "calls": 0
    }
+  },
+  {
+   "case_id": "t-page-error-reason",
+   "pages": [
+    "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required aria-invalid=\"true\" aria-errormessage=\"ph-e\"><span id=\"ph-e\">Enter a valid phone number</span></form>"
+   ],
+   "expected": {
+    "route": "skip",
+    "reasons": [
+     "ERROR:Phone"
+    ],
+    "details": [
+     "Phone: Enter a valid phone number"
+    ],
+    "values": {
+     "fn": "Mina"
+    },
+    "calls": 0
+   }
   }
  ]
 }

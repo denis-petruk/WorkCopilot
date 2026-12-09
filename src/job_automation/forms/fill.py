@@ -30,6 +30,7 @@ Route = Literal["continue", "park", "skip"]
 class PageRoute:
     route: Route
     reasons: tuple[str, ...] = ()
+    details: tuple[str, ...] = ()  # "<label>: <why>" per ERROR; page text, never sent to a model
 
 
 def _sensitive(label: str) -> bool:
@@ -138,6 +139,7 @@ def valid_answer(field: FormField, value: str | None) -> str | None:
 def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str]) -> PageRoute:
     """Skip beats park beats continue. A required field is judged on the value actually read back."""
     errors: list[str] = []
+    details: list[str] = []
     missing: list[str] = []
     for field in snapshot.fields:
         if not field.required:
@@ -145,10 +147,14 @@ def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: d
         want = wanted.get(field.id)
         if field.error or (want is not None and field.value != want):
             errors.append(f"ERROR:{field.label}")
+            why = " ".join(field.message.split())[:120]
+            why = why or ("marked invalid by the page" if field.error else "value did not stay after filling")
+            details.append(f"{field.label}: {why}")
         elif field.id in refused and not field.value.strip():
             errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
+            details.append(f"{field.label}: {refused[field.id]}")
         elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
             missing.append(f"MISSING:{field.label}")
     if errors:
-        return PageRoute("skip", tuple(errors))
+        return PageRoute("skip", tuple(errors), tuple(details))
     return PageRoute("park", tuple(missing)) if missing else PageRoute("continue")

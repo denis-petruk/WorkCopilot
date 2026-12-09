@@ -19,6 +19,7 @@ class FormField(DomainModel):
     options: tuple[str, ...] = ()
     value: str = ""
     error: bool = False
+    message: str = ""
 
 
 class PageSnapshot(DomainModel):

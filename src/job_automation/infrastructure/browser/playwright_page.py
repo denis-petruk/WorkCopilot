@@ -28,6 +28,9 @@ _SNAPSHOT = """() => {
         : el.tagName === 'SELECT' ? (el.value ? el.selectedOptions[0].text.trim() : '')
         : el.value,
       error: el.getAttribute('aria-invalid') === 'true',
+      message: el.validationMessage || [el.getAttribute('aria-errormessage'), el.getAttribute('aria-describedby')]
+        .flatMap(n => (n || '').split(' ')).map(n => document.getElementById(n)).filter(e => e)
+        .map(e => e.innerText).join(' ').slice(0, 500),
     });
   });
   const marks = [...document.querySelectorAll('[id],[class]')].flatMap(e => [e.id, ...e.classList])
