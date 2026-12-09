@@ -488,9 +488,8 @@ def test_results_show_identity_cache_score_eligibility_route(
 
 # --- Stage 07 run driver -------------------------------------------------------------------------------------------
 
-_PY = {"importance": "required", "operator": "all_of", "evidence": {"quote": "Required: Python."},
-       "terms": [{"kind": "skill", "name": "Python", "minimum_years": None,
-                  "evidence": {"quote": "Required: Python."}}]}  # fmt: skip
+_PY = {"importance": "required", "operator": "all_of", "line": 1,
+       "terms": [{"kind": "skill", "name": "Python", "minimum_years": None}]}  # fmt: skip
 _FORM = ('<form data-final><label for="fn">First name</label><input id="fn" type="text" required>'
          '<label for="em">Email</label><input id="em" type="text" required>'
          '<label for="why">Why us?</label><textarea id="why" required></textarea></form>')  # fmt: skip
@@ -582,7 +581,7 @@ def test_run_unknown_eligibility_parks_then_resumes_with_original_score(tmp_path
 
     us: dict[str, object] = {"kind": "work_authorization", "value": "authorized to work in the United States",
                              "country_code": "US", "importance": "required",
-                             "evidence": {"quote": "Authorized to work in the United States."}}  # fmt: skip
+                             "line": 1}  # fmt: skip
     posting = {**_posting("u1"), "description": "Required: Python. Authorized to work in the United States."}
     case = _case(posting, inputs=["y", "n", "a", "y"])
     case["responses"]["MODEL_EXTRACT"] = [_requirements(us)]  # type: ignore[index]
