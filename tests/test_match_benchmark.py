@@ -54,3 +54,25 @@ def test_summary_reports_selection_fallback_and_partials() -> None:
     metrics = summarize(run_benchmark("held-out"))
     assert 0.0 < metrics["fallback_share"] < 1.0
     assert metrics["partial_count"] >= 1
+
+
+def _long_fallback(tmp_path: Path, catalog: list[str]) -> Path:
+    data = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))
+    case = next(c for c in data["cases"] if c["case_id"] == "tuning-long-fallback")
+    folder = tmp_path / "-".join(catalog or ["none"]) / "tuning"
+    folder.mkdir(parents=True)
+    (folder / "cases-v1.json").write_text(json.dumps({**data, "cases": [{**case, "catalog": catalog}]}))
+    return folder.parent
+
+
+def test_draft_uses_case_catalog_not_supported_skills(tmp_path: Path) -> None:  # FS10-01
+    [with_catalog] = run_benchmark("tuning", _long_fallback(tmp_path, ["Docker", "Redis"]))
+    [without] = run_benchmark("tuning", _long_fallback(tmp_path, []))
+    assert '"name":"Docker"' in with_catalog.prompts[-1]
+    assert '"name":"Docker"' not in without.prompts[-1]
+
+
+def test_summary_reports_draft_accuracy_from_the_catalog(tmp_path: Path) -> None:  # FS10-02
+    with_catalog = summarize(run_benchmark("tuning", _long_fallback(tmp_path, ["Docker", "Redis"])))
+    without = summarize(run_benchmark("tuning", _long_fallback(tmp_path, [])))
+    assert 0.0 <= without["draft_accuracy"] < with_catalog["draft_accuracy"] <= 1.0
