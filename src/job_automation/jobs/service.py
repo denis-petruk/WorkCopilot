@@ -254,6 +254,7 @@ class JobSearchService:
         self.should_end = should_end
         self._cache: dict[str, Literal["hit", "fresh", "repaired"]] = {}
         self._apply_url: dict[str, str] = {}
+        self.partial: dict[str, JobRequirements] = {}
         self.clock = clock if clock is not None else (lambda: datetime.now(UTC))
         self.max_model_chars = max_model_chars
         self.chunk_size = chunk_size
@@ -730,7 +731,9 @@ class JobSearchService:
             return None, "model_timeout"
         except LLMContextOverflow:
             return None, "description_too_large_for_model"
-        except IncompleteJobRequirements:
+        except IncompleteJobRequirements as exc:
+            if exc.partial is not None:
+                self.partial[job.job_id] = exc.partial
             return None, "incomplete_requirements"
         except (InvalidJobRequirements, LLMSchemaError, ValidationError):
             return None, "invalid_requirements"
@@ -740,14 +743,14 @@ class JobSearchService:
             return None, "model_unavailable"
         return requirements, None
 
-    def _with_requirements(self, job: Job, requirements: JobRequirements) -> Job:
+    def _with_requirements(self, job: Job, requirements: JobRequirements, suffix: str = "") -> Job:
         assert job.description is not None and self.extraction is not None
         snapshot = JobRequirementsSnapshot(
             source=job.description.source,
             description_sha256=job.description.sha256,
             sanitizer_version=job.description.sanitizer_version,
             prompt_version=self.extraction.prompt_version,
-            model_contract=self.extraction.model_contract,
+            model_contract=self.extraction.model_contract + suffix,
             requirements=requirements,
         )
         return job.model_copy(update={"requirements": snapshot})
@@ -806,6 +809,8 @@ class JobSearchService:
                 return False
             updated_job, requirements, reason = await self._resolve(job)
             if requirements is None:
+                if (partial := self.partial.get(entry.job_id)) is not None:
+                    updated_job = self._with_requirements(updated_job, partial, suffix="|partial")
                 updated_entry = entry.model_copy(update={"extraction_status": "unresolved", "reason": reason})
             else:
                 updated_job = self._with_requirements(updated_job, requirements)
@@ -849,6 +854,7 @@ class JobSearchService:
         today = self.clock().date()
         self._cache.clear()
         self._apply_url.clear()
+        self.partial.clear()
         discovery = await self._discover(preferences)
         if not discovery.usable:
             return RunJobSearch(

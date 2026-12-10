@@ -1565,3 +1565,68 @@ def test_employer_text_ignores_redirect_to_linkedin() -> None:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
     port = HttpEmployerText(max_bytes=10_000, client=client)
     assert asyncio.run(port.fetch_text("https://jobs.example.com/apply/1")) is None
+
+
+# S10-06
+def test_incomplete_partial_is_stored_but_never_reused_or_scored(tmp_path: Path) -> None:
+    import sqlite3  # noqa: PLC0415
+
+    from job_automation.jobs.contracts import IncompleteJobRequirements  # noqa: PLC0415
+
+    search = _Search({"Python Developer": (_posting("indeed", "pt1"),)})
+    error = IncompleteJobRequirements("jobs:incomplete_requirements")
+    error.partial = _reqs("Python")
+    service = _match_service(tmp_path, search, _Scripted(error))
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    results = service.list_results(preferences.preferences_id)
+    assert [e.reason for e in results.unresolved] == ["incomplete_requirements"] and not results.ready
+    with sqlite3.connect(tmp_path / "application.db") as con:
+        stored = con.execute("SELECT requirements_json FROM jobs").fetchone()[0]
+    assert stored is not None and "|partial" in stored
+
+    retry = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, retry, seed=False)
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert len(retry.calls) == 1
+    assert [e.cache for e in service.list_results(preferences.preferences_id).ready] == ["fresh"]
+
+
+def test_run_report_shows_partial_counts_only_for_a_valid_draft(tmp_path: Path) -> None:
+    import importlib  # noqa: PLC0415
+
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    cli = importlib.import_module("test_job_search_cli")
+    incomplete = {"schema_version": 1, "coverage": "incomplete", "administrative": [], "professional": [],
+                  "experience": []}  # fmt: skip
+    case = cli._case({**cli._posting("p1"), "description": "We need 5+ years of Python."}, cli._posting("p2"))
+    case["responses"]["MODEL_EXTRACT"] = [incomplete, incomplete]
+    case["inputs"] = []
+    report, _ = drive(case, tmp_path)
+    assert len(report["postings"]) == 2
+    assert {"administrative": 0, "professional": 0, "experience": 1} in [p.get("partial") for p in report["postings"]]
+
+
+def test_job_search_extractor_receives_catalog_names_and_aliases(tmp_path: Path) -> None:  # S10-04
+    from job_automation.bootstrap import build_job_search_container
+    from job_automation.config import AppSettings
+    from job_automation.infrastructure.llm.job_inference import LLMJobRequirementsExtractor
+    from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
+    from job_automation.skills.models import CanonicalSkill
+
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    settings.app_data_root.mkdir(parents=True)
+    seeded = SQLiteDatabase(settings.app_data_root / "application.db")
+    seeded.apply_migrations()
+    SQLiteSkillRepository(seeded).upsert_skill(
+        CanonicalSkill(skill_id="sk-synthetic", canonical_name="Synthetic Tool", aliases=("Synth Alias",))
+    )
+    container = build_job_search_container(settings, search_port=_Search({}))
+    try:
+        extractor = container.service.extraction
+        assert isinstance(extractor, LLMJobRequirementsExtractor)
+        assert "Synthetic Tool" in extractor.skill_names
+        assert "Synth Alias" in extractor.skill_names
+    finally:
+        container.close()
