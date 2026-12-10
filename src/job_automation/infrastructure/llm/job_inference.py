@@ -259,14 +259,18 @@ def _number_lines(text: str) -> tuple[list[str], str]:
     return lines, "\n".join(f"{n}: {line}" for n, line in enumerate(lines, 1))
 
 
+def _heading(line: str) -> re.Match[str] | None:
+    short = len(line) <= 60 and not line.startswith("- ") and line[-1] not in ".!?;"
+    return _HEADING.search(line) if short else None
+
+
 def _select(lines: list[str], text: str, skill_names: tuple[str, ...]) -> dict[str, list[tuple[int, str]]]:
     if len(text) <= _FULL_TEXT_CHARS:
         return {"[full]": list(enumerate(lines, 1))} if lines else {}
     section = ""
     ranked: list[tuple[int, int, str, str]] = []
     for number, line in enumerate(lines, 1):
-        short = len(line) <= 60 and not line.startswith("- ") and line[-1] not in ".!?;"
-        if short and (heading := _HEADING.search(line)):
+        if heading := _heading(line):
             section = "" if heading.lastgroup == "drop" else str(heading.lastgroup)
             continue
         sentence = line.removeprefix("- ")
@@ -304,11 +308,12 @@ def _draft(selected: dict[str, list[tuple[int, str]]], skill_names: tuple[str, .
     professional: list[ProfessionalGroupDTO] = []
     experience: list[ExperienceRequirementDTO] = []
     for label, sentences in selected.items():
-        importance: Literal["required", "preferred"] = "preferred" if label.startswith("[preferred") else "required"
         for number, sentence in sentences:
             cues = {match.group().casefold() for match in _SIGNAL.finditer(sentence)}
             if cues & set(_REQUIRED_CUES) and cues & set(_PREFERRED_CUES):
                 continue
+            preferred = label.startswith("[preferred") or (label == "[full]" and bool(cues & set(_PREFERRED_CUES)))
+            importance: Literal["required", "preferred"] = "preferred" if preferred else "required"
             if years := _YEARS.search(sentence):
                 experience.append(
                     ExperienceRequirementDTO(
@@ -632,6 +637,7 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
 
     async def extract(self, request: JobExtractionInput) -> JobRequirements:
         text = request.description.text
+        self.repaired = False
         if len(text) > self.max_chars:
             raise JobDescriptionTooLarge("jobs:description_too_large_for_model")
         lines, _ = _number_lines(text)
@@ -655,7 +661,6 @@ class LLMJobRequirementsExtractor(JobExtractionPort):
             ),
         )
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        self.repaired = False
         for attempt in range(2):
             llm_request = LLMRequest(
                 request_id=RequestId(

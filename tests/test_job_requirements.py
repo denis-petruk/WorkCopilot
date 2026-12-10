@@ -862,3 +862,18 @@ def test_incomplete_output_with_an_invalid_draft_has_no_partial(monkeypatch: pyt
             )
         )
     assert raised.value.partial is None
+
+
+def test_short_text_draft_takes_importance_from_each_sentence_cue() -> None:  # S10-04
+    text = "Backend engineer.\nPython is required.\nKafka is a plus."
+    groups = {g.line: g.importance for g in _draft_from(text, ("Python", "Kafka")).professional}
+    assert groups == {2: "required", 3: "preferred"}
+
+
+def test_zero_call_job_after_a_repaired_job_is_not_marked_repaired() -> None:  # S10-03
+    extractor = LLMJobRequirementsExtractor(_SeqPort(LLMSchemaError("jobs:schema"), _valid_dto()), repair=True)
+    asyncio.run(extractor.extract(JobExtractionInput(job_id="job-1", job_revision=1, description=_description())))
+    assert extractor.repaired
+    cueless = _description("\n".join(["We ship weekly and value kindness."] * 60))
+    asyncio.run(extractor.extract(JobExtractionInput(job_id="job-2", job_revision=1, description=cueless)))
+    assert not extractor.repaired

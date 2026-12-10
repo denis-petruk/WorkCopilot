@@ -254,7 +254,7 @@ class JobSearchService:
         self.should_end = should_end
         self._cache: dict[str, Literal["hit", "fresh", "repaired"]] = {}
         self._apply_url: dict[str, str] = {}
-        self._partial: dict[str, JobRequirements] = {}
+        self.partial: dict[str, JobRequirements] = {}
         self.clock = clock if clock is not None else (lambda: datetime.now(UTC))
         self.max_model_chars = max_model_chars
         self.chunk_size = chunk_size
@@ -733,7 +733,7 @@ class JobSearchService:
             return None, "description_too_large_for_model"
         except IncompleteJobRequirements as exc:
             if exc.partial is not None:
-                self._partial[job.job_id] = exc.partial
+                self.partial[job.job_id] = exc.partial
             return None, "incomplete_requirements"
         except (InvalidJobRequirements, LLMSchemaError, ValidationError):
             return None, "invalid_requirements"
@@ -809,7 +809,7 @@ class JobSearchService:
                 return False
             updated_job, requirements, reason = await self._resolve(job)
             if requirements is None:
-                if (partial := self._partial.get(entry.job_id)) is not None:
+                if (partial := self.partial.get(entry.job_id)) is not None:
                     updated_job = self._with_requirements(updated_job, partial, suffix="|partial")
                 updated_entry = entry.model_copy(update={"extraction_status": "unresolved", "reason": reason})
             else:
@@ -854,7 +854,7 @@ class JobSearchService:
         today = self.clock().date()
         self._cache.clear()
         self._apply_url.clear()
-        self._partial.clear()
+        self.partial.clear()
         discovery = await self._discover(preferences)
         if not discovery.usable:
             return RunJobSearch(

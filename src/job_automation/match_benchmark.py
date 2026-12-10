@@ -31,9 +31,9 @@ from job_automation.extraction_benchmark_facts import (
 )
 from job_automation.infrastructure.llm.job_inference import (
     _FULL_TEXT_CHARS,
-    _HEADING,
     JobRequirementsDTO,
     LLMJobRequirementsExtractor,
+    _heading,
     _number_lines,
 )
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
@@ -180,7 +180,7 @@ def _fallback(text: str) -> bool | None:
     """True when a long description has no keep/pref heading, so selection falls back to keywords only."""
     if len(text) <= _FULL_TEXT_CHARS:
         return None
-    heads = (_HEADING.search(x) for x in _number_lines(text)[0] if len(x) <= 60 and x[-1] not in ".!?;")
+    heads = (_heading(x) for x in _number_lines(text)[0])
     return not any(h and h.lastgroup != "drop" for h in heads)
 
 

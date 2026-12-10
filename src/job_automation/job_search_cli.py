@@ -284,9 +284,12 @@ async def _run(
         for entry in service.list_results(prefs.preferences_id).ready:  # answered parks re-route, same score, 0 calls
             if rows.get(entry.job_id, {}).get("outcome") == "parked":
                 await handle(entry)
-        unresolved = [{"job_id": e.job_id, "outcome": "unresolved", "reasons": [e.reason],
-                       **({"partial": {k: len(getattr(p, k)) for k in ("administrative", "professional", "experience")}}
-                          if (p := service._partial.get(e.job_id)) else {})} for e in results.unresolved]  # fmt: skip
+        kinds = ("administrative", "professional", "experience")
+        unresolved = [
+            {"job_id": e.job_id, "outcome": "unresolved", "reasons": [e.reason]}
+            | ({"partial": {k: len(getattr(p, k)) for k in kinds}} if (p := service.partial.get(e.job_id)) else {})
+            for e in results.unresolved
+        ]
         totals = {k: c.dispatched_calls for k, c in (("extraction", extract), ("writer", writer), ("form", form))}
         return {"postings": [*rows.values(), *unresolved], "resolution_applied": list(report.applied),
                 "resolution_skipped": {k: list(v) for k, v in report.skipped.items()},
