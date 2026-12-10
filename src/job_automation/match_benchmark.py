@@ -29,7 +29,13 @@ from job_automation.extraction_benchmark_facts import (
     JobRequirementsLike,
     score_job_requirements_extraction,
 )
-from job_automation.infrastructure.llm.job_inference import JobRequirementsDTO, LLMJobRequirementsExtractor
+from job_automation.infrastructure.llm.job_inference import (
+    _FULL_TEXT_CHARS,
+    _HEADING,
+    JobRequirementsDTO,
+    LLMJobRequirementsExtractor,
+    _number_lines,
+)
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.contracts import BoardSearchResult, LookupCoverage, SearchQuery
@@ -62,6 +68,8 @@ class CaseResult:
     final_accuracy: float | None
     elapsed_ms: float | None
     prompts: tuple[str, ...]
+    fallback: bool | None = None
+    partial: bool = False
 
 
 @dataclass
@@ -168,6 +176,14 @@ def _accuracy(reference: BenchmarkCaseRecord | None, output: JobRequirementsLike
     return score_job_requirements_extraction(reference, output).accuracy
 
 
+def _fallback(text: str) -> bool | None:
+    """True when a long description has no keep/pref heading, so selection falls back to keywords only."""
+    if len(text) <= _FULL_TEXT_CHARS:
+        return None
+    heads = (_HEADING.search(x) for x in _number_lines(text)[0] if len(x) <= 60 and x[-1] not in ".!?;")
+    return not any(h and h.lastgroup != "drop" for h in heads)
+
+
 async def _run_case(case: dict[str, Any]) -> CaseResult:
     expected = case["expected"]
     supported = {name.casefold() for name in case.get("supported", ())}
@@ -190,7 +206,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
                 repository=repository,
                 search=_Search(found),
                 lease=_Lease(),
-                extraction=LLMJobRequirementsExtractor(llm, repair=True),
+                extraction=LLMJobRequirementsExtractor(llm, repair=True, skill_names=tuple(case.get("supported", ()))),
                 clock=lambda: _NOW,
                 evidence=lambda: (lambda q: q.name.casefold() in supported, authorizations),
             )
@@ -209,6 +225,8 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         results = service.list_results(preferences.preferences_id)
         routes = sorted([e.route or "skip" for e in results.ready] + ["skip" for _ in results.unresolved])
         reference = _reference(case)
+        with db.transaction(write=False) as con:
+            partial = con.execute("SELECT 1 FROM jobs WHERE requirements_json LIKE '%|partial%'").fetchone() is not None
         run = repository.current_run(preferences.preferences_id)
         final = None
         if run is not None and results.ready:
@@ -226,6 +244,8 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         final_accuracy=_accuracy(reference, final),
         elapsed_ms=elapsed_ms,
         prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),
+        fallback=_fallback(case["description"]),
+        partial=partial,
     )
 
 
@@ -257,6 +277,8 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "deterministic_share": round(sum(r.jobs for r in piped if r.calls == 0) / jobs, 4) if jobs else 0.0,
         "p50_ms": round(statistics.median([r.elapsed_ms or 0.0 for r in piped]), 2) if piped else 0.0,
         "calls_within_budget": _mean([float(r.calls_ok) for r in results]),
+        "fallback_share": _mean([float(r.fallback) for r in results if r.fallback is not None]),
+        "partial_count": float(sum(r.partial for r in results)),
     }
 
 
@@ -287,6 +309,8 @@ _ROWS = (
     ("deterministic share", "deterministic_share"),
     ("p50 ms", "p50_ms"),
     ("calls within budget", "calls_within_budget"),
+    ("fallback share", "fallback_share"),
+    ("partial count", "partial_count"),
 )
 
 

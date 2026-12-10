@@ -1532,6 +1532,635 @@
      "drop"
     ]
    }
+  },
+  {
+   "case_id": "tuning-long-headed",
+   "postings": [
+    {
+     "provider_id": "tuning-long-headed"
+    }
+   ],
+   "description": "Backend Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nRequired: PostgreSQL.\nRequired: authorized to work in Canada.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 20
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Python",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "PostgreSQL",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:python",
+     "source_anchor": "Required: Python.",
+     "subject": "python",
+     "fact_type": "job_professional_group",
+     "expected_value": "python",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:postgresql",
+     "source_anchor": "Required: PostgreSQL.",
+     "subject": "postgresql",
+     "fact_type": "job_professional_group",
+     "expected_value": "postgresql",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ]
+  },
+  {
+   "case_id": "tuning-long-fallback",
+   "postings": [
+    {
+     "provider_id": "tuning-long-fallback"
+    }
+   ],
+   "description": "Data Engineer at Harbor Analytics.\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. \nCandidates must know Docker.\nRedis is a plus.\nThe role requires 3 years of data pipeline work.\n",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Docker",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Redis",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": [
+      {
+       "kind": "role",
+       "subject": "data pipeline",
+       "minimum_years": 3.0,
+       "importance": "required",
+       "line": 20
+      }
+     ]
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:docker",
+     "source_anchor": "Candidates must know Docker.",
+     "subject": "docker",
+     "fact_type": "job_professional_group",
+     "expected_value": "docker",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:redis",
+     "source_anchor": "Redis is a plus.",
+     "subject": "redis",
+     "fact_type": "job_professional_group",
+     "expected_value": "redis",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "exp:data_pipeline",
+     "source_anchor": "The role requires 3 years of data pipeline work.",
+     "subject": "data pipeline",
+     "fact_type": "job_experience",
+     "expected_value": "data pipeline (3 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "tuning-long-any-of",
+   "postings": [
+    {
+     "provider_id": "tuning-long-any-of"
+    }
+   ],
+   "description": "Infrastructure Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Terraform or Docker.\nRequired: Go.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "any_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Docker",
+         "minimum_years": null
+        },
+        {
+         "kind": "skill",
+         "name": "Terraform",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Go",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:docker_terraform",
+     "source_anchor": "Required: Terraform or Docker.",
+     "subject": "docker,terraform",
+     "fact_type": "job_professional_group",
+     "expected_value": "docker + terraform",
+     "category": "professional",
+     "group_operator": "any_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:go",
+     "source_anchor": "Required: Go.",
+     "subject": "go",
+     "fact_type": "job_professional_group",
+     "expected_value": "go",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "tuning-long-preferred",
+   "postings": [
+    {
+     "provider_id": "tuning-long-preferred"
+    }
+   ],
+   "description": "Platform Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nNice to have\nKafka.\nRedis.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Python",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kafka",
+         "minimum_years": null
+        }
+       ],
+       "line": 20
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Redis",
+         "minimum_years": null
+        }
+       ],
+       "line": 21
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:python",
+     "source_anchor": "Required: Python.",
+     "subject": "python",
+     "fact_type": "job_professional_group",
+     "expected_value": "python",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:kafka",
+     "source_anchor": "Kafka.",
+     "subject": "kafka",
+     "fact_type": "job_professional_group",
+     "expected_value": "kafka",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "prof:redis",
+     "source_anchor": "Redis.",
+     "subject": "redis",
+     "fact_type": "job_professional_group",
+     "expected_value": "redis",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "tuning-long-admin-about",
+   "postings": [
+    {
+     "provider_id": "tuning-long-admin-about"
+    }
+   ],
+   "description": "Analytics Engineer at Harbor Analytics.\nAbout Harbor Analytics\nOur company has served logistics planners for 10 years. Harbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: authorized to work in Canada.\nRequired: bachelor degree.\nRequired: Python.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 19
+      },
+      {
+       "kind": "degree",
+       "value": "bachelor degree",
+       "country_code": null,
+       "importance": "required",
+       "line": 20
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Python",
+         "minimum_years": null
+        }
+       ],
+       "line": 21
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:degree",
+     "source_anchor": "Required: bachelor degree.",
+     "subject": "degree:",
+     "fact_type": "job_administrative",
+     "expected_value": "bachelor degree",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:python",
+     "source_anchor": "Required: Python.",
+     "subject": "python",
+     "fact_type": "job_professional_group",
+     "expected_value": "python",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "close"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ]
+  },
+  {
+   "case_id": "tuning-long-override",
+   "postings": [
+    {
+     "provider_id": "tuning-long-override"
+    }
+   ],
+   "description": "Streaming Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRedis is not needed, but Kafka is mandatory.\nRequired: Go.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Kafka",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Go",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:kafka",
+     "source_anchor": "Redis is not needed, but Kafka is mandatory.",
+     "subject": "kafka",
+     "fact_type": "job_professional_group",
+     "expected_value": "kafka",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:go",
+     "source_anchor": "Required: Go.",
+     "subject": "go",
+     "fact_type": "job_professional_group",
+     "expected_value": "go",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "tuning-long-incomplete",
+   "postings": [
+    {
+     "provider_id": "tuning-long-incomplete"
+    }
+   ],
+   "description": "Support Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nRequired: Docker.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "incomplete",
+     "administrative": [],
+     "professional": [],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:python",
+     "source_anchor": "Required: Python.",
+     "subject": "python",
+     "fact_type": "job_professional_group",
+     "expected_value": "python",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:docker",
+     "source_anchor": "Required: Docker.",
+     "subject": "docker",
+     "fact_type": "job_professional_group",
+     "expected_value": "docker",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 1
+   }
   }
  ]
 }

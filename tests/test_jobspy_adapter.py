@@ -766,3 +766,62 @@ def test_same_title_distinct_requisitions_two_apply_keys() -> None:
     result = asyncio.run(JobSpyAdapter(runner=_Runner(LookupRows(rows=rows))).search(_query()))
     keys = {identity_fingerprint(p) for p in result.postings}
     assert len(keys) == 2 and None not in keys
+
+
+_BLOCK_HTML = (
+    "<p><strong>About</strong> us</p><h2>Requirements</h2>"
+    "<ul><li>5+ years of <b>Python</b> or Go</li><li>AWS</li></ul>"
+)
+_BLOCK_LINES = ["About us", "Requirements", "- 5+ years of Python or Go", "- AWS"]
+
+
+def test_html_description_keeps_block_lines() -> None:  # S10-01
+    text, issue = sanitize_description(_BLOCK_HTML, max_bytes=4096)
+    assert issue is None and text is not None
+    assert [line for line in text.splitlines() if line] == _BLOCK_LINES
+
+
+def test_prettified_html_description_keeps_inline_tags_on_one_line() -> None:  # S10-01
+    from bs4 import BeautifulSoup
+
+    text, issue = sanitize_description(BeautifulSoup(_BLOCK_HTML, "html.parser").prettify(), max_bytes=4096)
+    assert issue is None and text is not None
+    assert [line for line in text.splitlines() if line] == _BLOCK_LINES
+
+
+def test_tag_free_description_keeps_its_line_breaks() -> None:  # S10-01
+    assert sanitize_description("Requirements\n- Python\n- Go", max_bytes=4096) == (
+        "Requirements\n- Python\n- Go",
+        None,
+    )
+
+
+def test_scrape_requests_html_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:  # S10-01
+    import jobspy
+
+    from job_automation.infrastructure.jobspy_adapter import _scrape
+
+    seen: dict[str, object] = {}
+
+    class _Frame:
+        attrs: dict[str, object] = {}
+
+        def to_dict(self, orient: str) -> list[dict[str, object]]:
+            del orient
+            return []
+
+    def fake_scrape(**kwargs: object) -> _Frame:
+        seen.update(kwargs)
+        return _Frame()
+
+    monkeypatch.setattr(jobspy, "scrape_jobs", fake_scrape)
+    _scrape(
+        {
+            "title": "Python Developer",
+            "location": "Toronto, ON, Canada",
+            "country_indeed": "Canada",
+            "is_remote": False,
+            "providers": ["indeed"],
+        }
+    )
+    assert seen["description_format"] == "html"

@@ -169,6 +169,8 @@ class InvalidJobRequirements(JobExtractionError):
 class IncompleteJobRequirements(JobExtractionError):
     """The employer's requirements cannot be read completely."""
 
+    partial: JobRequirements | None = None
+
 
 class JobDescriptionTooLarge(JobExtractionError):
     """A safely stored description exceeds the model input bound."""

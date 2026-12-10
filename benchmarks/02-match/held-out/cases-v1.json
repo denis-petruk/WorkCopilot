@@ -1532,6 +1532,635 @@
      "drop"
     ]
    }
+  },
+  {
+   "case_id": "held-out-long-headed",
+   "postings": [
+    {
+     "provider_id": "held-out-long-headed"
+    }
+   ],
+   "description": "Systems Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nRequired: CockroachDB.\nRequired: authorized to work in Canada.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 20
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Rust",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "CockroachDB",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:rust",
+     "source_anchor": "Required: Rust.",
+     "subject": "rust",
+     "fact_type": "job_professional_group",
+     "expected_value": "rust",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:cockroachdb",
+     "source_anchor": "Required: CockroachDB.",
+     "subject": "cockroachdb",
+     "fact_type": "job_professional_group",
+     "expected_value": "cockroachdb",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ]
+  },
+  {
+   "case_id": "held-out-long-fallback",
+   "postings": [
+    {
+     "provider_id": "held-out-long-fallback"
+    }
+   ],
+   "description": "Data Platform Engineer at Quillstone Logistics.\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. \nCandidates must know Podman.\nMemcached is a plus.\nThe role requires 3 years of data platform work.\n",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Podman",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Memcached",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": [
+      {
+       "kind": "role",
+       "subject": "data platform",
+       "minimum_years": 3.0,
+       "importance": "required",
+       "line": 20
+      }
+     ]
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:podman",
+     "source_anchor": "Candidates must know Podman.",
+     "subject": "podman",
+     "fact_type": "job_professional_group",
+     "expected_value": "podman",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:memcached",
+     "source_anchor": "Memcached is a plus.",
+     "subject": "memcached",
+     "fact_type": "job_professional_group",
+     "expected_value": "memcached",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "exp:data_platform",
+     "source_anchor": "The role requires 3 years of data platform work.",
+     "subject": "data platform",
+     "fact_type": "job_experience",
+     "expected_value": "data platform (3 years)",
+     "unit": "years",
+     "category": "experience",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-long-any-of",
+   "postings": [
+    {
+     "provider_id": "held-out-long-any-of"
+    }
+   ],
+   "description": "Cloud Infrastructure Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Pulumi or Podman.\nRequired: Elixir.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "any_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Podman",
+         "minimum_years": null
+        },
+        {
+         "kind": "skill",
+         "name": "Pulumi",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Elixir",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:podman_pulumi",
+     "source_anchor": "Required: Pulumi or Podman.",
+     "subject": "podman,pulumi",
+     "fact_type": "job_professional_group",
+     "expected_value": "podman + pulumi",
+     "category": "professional",
+     "group_operator": "any_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:elixir",
+     "source_anchor": "Required: Elixir.",
+     "subject": "elixir",
+     "fact_type": "job_professional_group",
+     "expected_value": "elixir",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-long-preferred",
+   "postings": [
+    {
+     "provider_id": "held-out-long-preferred"
+    }
+   ],
+   "description": "Reliability Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nNice to have\nPulsar.\nMemcached.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Rust",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Pulsar",
+         "minimum_years": null
+        }
+       ],
+       "line": 20
+      },
+      {
+       "importance": "preferred",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Memcached",
+         "minimum_years": null
+        }
+       ],
+       "line": 21
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:rust",
+     "source_anchor": "Required: Rust.",
+     "subject": "rust",
+     "fact_type": "job_professional_group",
+     "expected_value": "rust",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:pulsar",
+     "source_anchor": "Pulsar.",
+     "subject": "pulsar",
+     "fact_type": "job_professional_group",
+     "expected_value": "pulsar",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    },
+    {
+     "claim_key": "prof:memcached",
+     "source_anchor": "Memcached.",
+     "subject": "memcached",
+     "fact_type": "job_professional_group",
+     "expected_value": "memcached",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "preferred"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-long-admin-about",
+   "postings": [
+    {
+     "provider_id": "held-out-long-admin-about"
+    }
+   ],
+   "description": "Insights Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nOur company has served dispatch desks for 10 years. Quillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: authorized to work in Canada.\nRequired: bachelor degree.\nRequired: Rust.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [
+      {
+       "kind": "work_authorization",
+       "value": "authorized to work in Canada",
+       "country_code": "CA",
+       "importance": "required",
+       "line": 19
+      },
+      {
+       "kind": "degree",
+       "value": "bachelor degree",
+       "country_code": null,
+       "importance": "required",
+       "line": 20
+      }
+     ],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Rust",
+         "minimum_years": null
+        }
+       ],
+       "line": 21
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "admin:CA",
+     "source_anchor": "Required: authorized to work in Canada.",
+     "subject": "work_authorization:CA",
+     "fact_type": "job_administrative",
+     "expected_value": "authorized to work in Canada (CA)",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "admin:degree",
+     "source_anchor": "Required: bachelor degree.",
+     "subject": "degree:",
+     "fact_type": "job_administrative",
+     "expected_value": "bachelor degree",
+     "category": "administrative",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:rust",
+     "source_anchor": "Required: Rust.",
+     "subject": "rust",
+     "fact_type": "job_professional_group",
+     "expected_value": "rust",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "close"
+    ],
+    "calls": 1
+   },
+   "authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false
+    }
+   ]
+  },
+  {
+   "case_id": "held-out-long-override",
+   "postings": [
+    {
+     "provider_id": "held-out-long-override"
+    }
+   ],
+   "description": "Event Systems Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nMemcached is not needed, but Pulsar is mandatory.\nRequired: Elixir.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Pulsar",
+         "minimum_years": null
+        }
+       ],
+       "line": 18
+      },
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Elixir",
+         "minimum_years": null
+        }
+       ],
+       "line": 19
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:pulsar",
+     "source_anchor": "Memcached is not needed, but Pulsar is mandatory.",
+     "subject": "pulsar",
+     "fact_type": "job_professional_group",
+     "expected_value": "pulsar",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:elixir",
+     "source_anchor": "Required: Elixir.",
+     "subject": "elixir",
+     "fact_type": "job_professional_group",
+     "expected_value": "elixir",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "advance"
+    ],
+    "calls": 1
+   }
+  },
+  {
+   "case_id": "held-out-long-incomplete",
+   "postings": [
+    {
+     "provider_id": "held-out-long-incomplete"
+    }
+   ],
+   "description": "Operations Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nRequired: Podman.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "incomplete",
+     "administrative": [],
+     "professional": [],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir"
+   ],
+   "reference_claims": [
+    {
+     "claim_key": "prof:rust",
+     "source_anchor": "Required: Rust.",
+     "subject": "rust",
+     "fact_type": "job_professional_group",
+     "expected_value": "rust",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    },
+    {
+     "claim_key": "prof:podman",
+     "source_anchor": "Required: Podman.",
+     "subject": "podman",
+     "fact_type": "job_professional_group",
+     "expected_value": "podman",
+     "category": "professional",
+     "group_operator": "all_of",
+     "importance": "required"
+    }
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 1
+   }
   }
  ]
 }

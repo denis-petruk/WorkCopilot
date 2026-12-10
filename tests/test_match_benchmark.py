@@ -47,3 +47,10 @@ def test_reference_answers_not_in_prompts() -> None:
                 canaries += 1
                 assert all(canary not in prompt for prompt in results[case["case_id"]].prompts)
     assert canaries >= 4
+
+
+def test_summary_reports_selection_fallback_and_partials() -> None:
+    """S10-06"""
+    metrics = summarize(run_benchmark("held-out"))
+    assert 0.0 < metrics["fallback_share"] < 1.0
+    assert metrics["partial_count"] >= 1

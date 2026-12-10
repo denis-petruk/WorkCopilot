@@ -248,7 +248,7 @@ def _scrape(payload: dict[str, object]) -> dict[str, object]:
             results_wanted=sys.maxsize,
             fetch_description=True,
             enforce_annual_salary=False,
-            description_format="plain",
+            description_format="html",
             country_indeed=str(payload["country_indeed"]),
             verbose=None,
         )
@@ -522,6 +522,8 @@ def _strip_hidden_blocks(raw: str) -> str:
 
 def _plain_text(raw: str) -> str:
     value = _strip_hidden_blocks(raw)
+    if _HTML_TAG.search(value):
+        value = " ".join(value.split())
     value = _LIST_TAG.sub("\n- ", value)
     value = _BREAK_TAG.sub("\n", value)
     value = _MARKDOWN_LINK.sub(lambda match: match.group(1), value)

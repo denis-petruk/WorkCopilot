@@ -124,6 +124,7 @@ def build_job_requirements_extractor(
     llm_port: LLMPort | None = None,
     trace_publisher: TracePublisher | None = None,
     repair: bool = False,
+    skill_names: tuple[str, ...] = (),
 ) -> LLMJobRequirementsExtractor:
     return LLMJobRequirementsExtractor(
         llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
@@ -135,6 +136,7 @@ def build_job_requirements_extractor(
         model_name=settings.model_extract.strip() or "local-extract",
         temperature=settings.ollama_temperature,
         repair=repair,
+        skill_names=skill_names,
     )
 
 
@@ -288,11 +290,14 @@ def build_job_search_container(
         trace_publisher=trace_publisher,
         model_name=model_name,
     )
+    catalog = SQLiteSkillRepository(database).load_catalog()
+    skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     extraction = extraction_port or build_job_requirements_extractor(
         settings,
         llm_port=shared_llm,
         trace_publisher=trace_publisher,
         repair=True,
+        skill_names=skill_names,
     )
     repo = SQLiteJobRepository(database)
     service = JobSearchService(
