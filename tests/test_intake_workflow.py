@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import getpass
 import json
 import sys
 from collections.abc import Awaitable, Callable
@@ -25,6 +24,7 @@ from job_automation.candidate.intake_contracts import (
 )
 from job_automation.candidate.models import (
     AmbiguityResolution,
+    Candidate,
     ConflictResolution,
     Location,
     PersonalInfo,
@@ -597,168 +597,186 @@ def test_injected_extraction_scrubs_raw_pii_from_extraction_notices(
         assert secret not in capture.out + capture.err
 
 
-def test_cli_gaps_refuses_non_tty_stdin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    monkeypatch.setattr(
-        intake_cli,
-        "build_intake_container",
-        lambda settings: build_intake_container(settings, llm_port=_ExtractionPort(), clock=lambda: _NOW),
-    )
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    assert intake_cli.main(["gaps"]) == 1
-    capture = capsys.readouterr()
-    assert capture.out == ""
-    assert capture.err == "intake: interactive_requires_tty\n"
-
-
-def test_cli_gaps_interactive_order_skip_dob_routing_and_no_auto_confirm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    port = _ExtractionPort()
-    port.payload = {
-        **_extraction_payload(),
-        "first_name": None,
-        "last_name": None,
-        "location_country": None,
-        "experience": [{
-            "company": "Synthetic Studio",
-            "title": "Engineer",
-            "location": "EMEA",
-            "start_date": "2022-01",
-            "end_date": "2024-01",
-            "highlights": ["Delivered the synthetic fixture."],
-            "skills": ["Python"],
-        }],
-    }
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    monkeypatch.setattr(
-        intake_cli,
-        "build_intake_container",
-        lambda settings: build_intake_container(settings, llm_port=port, clock=lambda: _NOW),
-    )
-    resume_path = tmp_path / "synthetic.txt"
-    resume_path.write_bytes(_RESUME)
-    assert intake_cli.main(["ingest", "--resume-file", str(resume_path)]) == 0
-    ingested = json.loads(capsys.readouterr().out)
-    initial_rev = ingested["candidate"]["revision"]
-
-    prompts_seen: list[str] = []
-
-    def fake_input_skip(prompt: str = "") -> str:
-        prompts_seen.append(prompt)
-        return ""
-
-    def fake_getpass_skip(prompt: str = "") -> str:
-        prompts_seen.append(prompt)
-        return ""
-
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", fake_input_skip)
-    monkeypatch.setattr(getpass, "getpass", fake_getpass_skip)
-    assert intake_cli.main(["gaps", "--expected-revision", str(initial_rev)]) == 0
-    skip_capture = capsys.readouterr()
-    skipped_out = json.loads(skip_capture.out)
-    assert skipped_out["candidate"]["revision"] == initial_rev
-    assert [p.split(" (")[0] for p in prompts_seen] == [
-        "First name",
-        "Last name",
-        "Country",
-        "Email",
-        "Phone number",
-        "Date of birth",
-    ]
-    assert "1." in skip_capture.err and "location_unparsed" in skip_capture.err
-
-    answers = iter(["", "Example", "Canada"])
-    private_answers = iter([_EMAIL, _PHONE, _DOB])
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(private_answers))
-    assert intake_cli.main(["gaps", "--expected-revision", str(initial_rev)]) == 0
-    raw_out = capsys.readouterr().out
-    for secret in (_DOB, _EMAIL, _PHONE):
-        assert secret not in raw_out
-    updated = json.loads(raw_out)
-    assert updated["candidate"]["revision"] == initial_rev + 2
-    assert updated["candidate"]["intake_status"] == "in_review"
-    assert updated["candidate"]["personal_info"]["last_name"] == "Example"
-    assert updated["candidate"]["personal_info"]["location"]["country"] == "Canada"
-    assert updated["review"]["upfront_facts_reviewed"] is True
-    assert any(
-        g["field_key"] == "personal_info.first_name" and g["reason"] == "required_fact_missing"
-        for g in updated["review"]["gaps"]
-    )
-
-    settings = AppSettings(app_data_root=tmp_path / "application")
-    stored = build_intake_container(settings, llm_port=port, clock=lambda: _NOW).service.get_active_state()
-    assert stored is not None
-    assert stored[0].personal_info.date_of_birth == date.fromisoformat(_DOB)
-
-
-def test_gaps_non_tty_does_not_initialize_container(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-
-    def forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError("container initialized")
-
-    monkeypatch.setattr(intake_cli, "build_intake_container", forbidden)
-    assert intake_cli.main(["gaps"]) == 1
-
-
-def test_gaps_private_prompts_and_untrusted_detail(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_gaps_asks_only_missing_without_tty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IFP-01: only missing fields and work authorization are prompted, echoed via input()."""
     from types import SimpleNamespace
     from typing import cast
 
     from job_automation.candidate.intake_contracts import IntakeReviewState
-    from job_automation.candidate.models import Candidate, IntakeGap
+    from job_automation.candidate.models import IntakeGap
 
-    candidate = Candidate(candidate_id="synthetic")
-    review = IntakeReviewState(base_revision=0, gaps=(
-        IntakeGap(gap_id="email", field_key="personal_info.email", reason="local_fact_missing", blocking=False),
-        IntakeGap(gap_id="phone", field_key="personal_info.phone_number", reason="local_fact_missing", blocking=False),
-        IntakeGap(
-            gap_id="other", field_key="employment", reason="location_unparsed", blocking=False, detail="\x1b[2J\nspoof",
-        ),
+    candidate = Candidate(candidate_id="synthetic", revision=0, personal_info=PersonalInfo(
+        last_name="Example", email=_EMAIL,
     ))
-    service = SimpleNamespace(get_active_state=lambda: (candidate, review))
-    prompts: list[str] = []
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    def private_input(prompt: str) -> str:
-        prompts.append(prompt)
-        return ""
-
-    monkeypatch.setattr(getpass, "getpass", private_input)
-    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("private prompt echoed"))
-    assert intake_cli._run_interactive_gaps(cast(IntakeContainer, SimpleNamespace(service=service)), None) == 0
-    assert [p.split(" (")[0] for p in prompts] == ["Email", "Phone number"]
-    assert "\x1b" not in capsys.readouterr().err
-
-
-def test_gaps_rejects_intervening_write_after_dob(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-    from typing import cast
-
-    from job_automation.candidate.intake_contracts import IntakeReviewState
-    from job_automation.candidate.models import Candidate, IntakeGap
-
-    candidate = Candidate(candidate_id="synthetic", revision=0)
-    submitted = candidate.model_copy(update={"revision": 1})
-    changed = candidate.model_copy(update={"revision": 2})
     review = IntakeReviewState(base_revision=0, gaps=(
-        IntakeGap(gap_id="name", field_key="personal_info.first_name", reason="required_fact_missing", blocking=True),
+        IntakeGap(gap_id="first", field_key="personal_info.first_name", reason="required_fact_missing", blocking=True),
         IntakeGap(gap_id="dob", field_key="personal_info.date_of_birth", reason="local_fact_missing", blocking=False),
     ))
-    states = iter([(candidate, review), (changed, review)])
-    service = SimpleNamespace(
-        get_active_state=lambda: next(states),
-        submit_upfront_facts=lambda command: submitted,
-        apply_review_edits=lambda command: pytest.fail("intervening update overwritten"),
-    )
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt: "Mina")
-    monkeypatch.setattr(getpass, "getpass", lambda prompt: "1995-04-12")
+    saved: list[UpfrontPersonalFactsCommand] = []
+
+    def submit(command: UpfrontPersonalFactsCommand) -> Candidate:
+        saved.append(command)
+        return candidate
+
+    service = SimpleNamespace(get_active_state=lambda: (candidate, review), submit_upfront_facts=submit)
+    prompts: list[str] = []
+    feed = iter(["Mina", _DOB, "Canada", "y", "n", "", "y"])
+
+    def scripted(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return next(feed)
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr("builtins.input", scripted)
+    assert intake_cli._run_interactive_gaps(cast(IntakeContainer, SimpleNamespace(service=service)), None) == 0
+    assert [p.split(" [")[0].removesuffix(": ") for p in prompts] == [
+        "First name", "Date of birth (YYYY-MM-DD)", "Work authorization country (Enter to finish)",
+        "Authorized to work?", "Needs sponsorship?", "Work authorization country (Enter to finish)", "Save?",
+    ]
+    assert len(saved) == 1
+    assert saved[0].personal_info is not None
+    assert saved[0].personal_info.first_name == "Mina"
+    assert saved[0].application_profile is not None
+    assert saved[0].application_profile.work_authorizations[0].country_code == "CA"
+
+
+def _form_service(tmp_path: Path, port: _ExtractionPort | None = None) -> CandidateIntakeService:
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    service = build_intake_container(settings, llm_port=port or _ExtractionPort(), clock=lambda: _NOW).service
+    service.submit_upfront_facts(UpfrontPersonalFactsCommand(
+        personal_info=PersonalInfo(
+            first_name="Mina", last_name="Example", email=_EMAIL,
+            location=Location(city="Toronto", country="Canada"),
+        ),
+    ))
+    return service
+
+
+def _script(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
+    feed = iter(answers)
+
+    def ask(prompt: str = "") -> str:
+        try:
+            return next(feed)
+        except StopIteration:
+            raise EOFError from None
+
+    monkeypatch.setattr("builtins.input", ask)
+
+
+def _stored(service: CandidateIntakeService) -> Candidate:
+    state = service.get_active_state()
+    assert state is not None
+    return state[0]
+
+
+_ALL_FIELDS = ["first_name", "last_name", "email", "phone", "city", "country", "date_of_birth"]
+
+
+def test_profile_form_saves_after_yes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """IFP-02, IFP-03: saved only after y; authorization is a human_confirmed row."""
+    service = _form_service(tmp_path)
+    before = _stored(service).revision
+    _script(monkeypatch, ["", "", "", _PHONE, "", "", _DOB, "Canada", "y", "n", "", "y"])
+    assert intake_cli._run_form(service, _ALL_FIELDS, True) == 0
+    after = _stored(service)
+    assert after.revision == before + 1
+    assert after.personal_info.phone_number == _PHONE
+    assert after.personal_info.date_of_birth == date.fromisoformat(_DOB)
+    auth = after.application_profile.work_authorizations[0]
+    assert (auth.country_code, auth.authorized, auth.source) == ("CA", True, "human_confirmed")
+    from job_automation.jobs.pipeline import JobModel
+    from job_automation.jobs.policies import match_job
+
+    held = tuple(after.application_profile.work_authorizations)
+    assert match_job(JobModel(countries=("CA",)), (lambda item: True, held)).route == "proceed"
+
+
+def test_profile_form_no_saves_nothing(  # IFP-02
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    service = _form_service(tmp_path)
+    before = _stored(service).revision
+    _script(monkeypatch, ["", "", "", _PHONE, "", "", "", "", "n"])
+    assert intake_cli._run_form(service, _ALL_FIELDS, True) == 0
+    assert "intake: not_saved" in capsys.readouterr().err
+    assert _stored(service).revision == before
+
+    def eof(prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+    assert intake_cli._run_form(service, _ALL_FIELDS, True) == 0
+    assert _stored(service).revision == before
+
+
+def test_profile_form_enter_keeps_dash_clears(  # IFP-01
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = _form_service(tmp_path)
+    _script(monkeypatch, ["", "", "-", "y"])
+    assert intake_cli._run_form(service, ["first_name", "last_name", "email"], False) == 0
+    info = _stored(service).personal_info
+    assert (info.first_name, info.last_name, info.email) == ("Mina", "Example", None)
+    assert info.location is not None and info.location.city == "Toronto"
+
+
+def test_profile_form_reasks_invalid_field(  # IFP-01
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    service = _form_service(tmp_path)
+    _script(monkeypatch, ["bad", "new@example.invalid", "y"])
+    assert intake_cli._run_form(service, ["email"], False) == 0
+    err = capsys.readouterr().err
+    assert "invalid: personal_info.email:invalid" in err and "bad" not in err.replace("invalid", "")
+    assert _stored(service).personal_info.email == "new@example.invalid"
+    _script(monkeypatch, ["a", "b", "c", "y"])
+    assert intake_cli._run_form(service, ["email"], False) == 0
+    assert _stored(service).personal_info.email == "new@example.invalid"
+
+
+def test_upfront_without_source_runs_form_and_stops_on_no(  # IFP-04
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    service = _form_service(tmp_path)
+    before = _stored(service).revision
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setattr(intake_cli, "build_intake_container", lambda settings: SimpleNamespace(service=service))
+    _script(monkeypatch, ["", "", "", "", "", "", "", "", "n"])
+    assert intake_cli.main(["upfront"]) == 0
+    assert "intake: not_saved" in capsys.readouterr().err
+    assert _stored(service).revision == before
+
+
+def test_work_auth_reasks_until_answered_and_caps_bad_country(  # IFP-02
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = _form_service(tmp_path)
+    _script(monkeypatch, ["Narnia", "Narnia", "Narnia", "y"])
+    assert intake_cli._run_form(service, [], True) == 0
+    assert not _stored(service).application_profile.work_authorizations
+    _script(monkeypatch, ["Canada", "maybe", "y", "", "", "y"])
+    assert intake_cli._run_form(service, [], True) == 0
+    assert _stored(service).application_profile.work_authorizations[0].authorized is True
+    before = _stored(service).revision
+    _script(monkeypatch, ["Canada", "maybe"])  # EOF while unanswered cancels
+    assert intake_cli._run_form(service, [], True) == 0
+    assert _stored(service).revision == before
+    _script(monkeypatch, ["Canada", "x", "x", "x", "y"])  # unanswered yes/no is capped, nothing saved
+    assert intake_cli._run_form(service, [], True) == 0
+    assert _stored(service).revision == before
+
+
+def test_form_stale_revision_and_no_llm_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # IFP-05
+    port = _ExtractionPort()
+    service = _form_service(tmp_path, port)
+    current = _stored(service).revision
+    _script(monkeypatch, ["", "y"])
     with pytest.raises(StaleRevisionError):
-        intake_cli._run_interactive_gaps(cast(IntakeContainer, SimpleNamespace(service=service)), None)
+        intake_cli._run_form(service, ["email"], False, current + 1)
+    assert _stored(service).revision == current
+    _script(monkeypatch, ["", "y"])
+    assert intake_cli._run_form(service, ["email"], False) == 0
+    assert port.calls == []

@@ -219,7 +219,10 @@ _NEXT = {
     "no_postings": "No new posting passed; run again later or change the title or location.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
-    "not_ready": "Finish intake first: python -m job_automation.intake_cli upfront, ingest, gaps, confirm.",
+    "not_ready": (
+        "Finish intake first: python -m job_automation profile, or python -m job_automation.intake_cli ingest,"
+        " python -m job_automation gaps, python -m job_automation.intake_cli confirm."
+    ),
 }
 
 

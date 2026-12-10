@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import docx
 from pydantic import BaseModel, ValidationError
 
+from job_automation import intake_cli
 from job_automation.bootstrap import (
     FormsContainer,
     JobSearchContainer,
@@ -82,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
         entry = actions.add_parser(action, allow_abbrev=False)
         entry.add_argument("--preferences-id", required=True)
     actions.add_parser("preferences-list", allow_abbrev=False)
+    actions.add_parser("profile", allow_abbrev=False, help="Enter or update your facts (intake form).")
+    actions.add_parser("gaps", allow_abbrev=False, help="Fill the missing intake facts.")
     search = actions.add_parser("search", allow_abbrev=False)
     search.add_argument("--preferences-id", required=True)
     search.add_argument("--expected-revision", type=_revision, required=True)
@@ -391,6 +394,8 @@ def _handoff_line(pair: DocumentPair) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.action in ("profile", "gaps"):
+        return intake_cli.main(["upfront"] if args.action == "profile" else ["gaps"])
     container: JobSearchContainer | None = None
     try:
         settings = AppSettings()

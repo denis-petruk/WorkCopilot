@@ -161,7 +161,7 @@ def test_not_ready_stops_before_search() -> None:  # FRF-02
     ports = replace(fakes.ports(), ready=lambda: "run:no_candidate")
     report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
     assert (report.stopped, report.jobspy_requests, fakes.queries, fakes.recorded) == ("error", 0, [], [])
-    assert "run:no_candidate" in report.error and "intake_cli" in report.next_step
+    assert "run:no_candidate" in report.error and "job_automation profile" in report.next_step
 
 
 def test_error_keeps_exception_message() -> None:  # FRF-03

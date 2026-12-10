@@ -286,3 +286,27 @@ def test_env_example_lists_every_settings_field() -> None:
         alias = field.validation_alias
         names = set(getattr(alias, "choices", ())) | {f"JOB_AGENT_{name.upper()}"}
         assert names & keys, name
+
+
+def test_cli_upfront_prompt_flag_is_removed() -> None:  # IFP-04
+    parser = intake_cli.build_parser()
+    assert parser.parse_args(["upfront"]).action == "upfront"
+    for argv in (["upfront", "--prompt"], ["review", "--prompt"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(argv)
+
+
+def test_short_commands_route_to_intake_forms(monkeypatch: pytest.MonkeyPatch) -> None:  # IFP-04
+    """profile and gaps are the upfront form and the gap form in python -m job_automation."""
+    from job_automation import job_search_cli  # noqa: PLC0415
+
+    calls: list[list[str]] = []
+
+    def capture(argv: list[str]) -> int:
+        calls.append(argv)
+        return 0
+
+    monkeypatch.setattr(intake_cli, "main", capture)
+    assert job_search_cli.main(["profile"]) == 0
+    assert job_search_cli.main(["gaps"]) == 0
+    assert calls == [["upfront"], ["gaps"]]
