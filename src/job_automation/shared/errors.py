@@ -76,8 +76,8 @@ class ScannedDocumentNeedsOCRError(DocumentDecodeError):
 
 
 class ExtractionInvalid(DomainError):
-    """The job model output was unusable: ``schema``, ``verbatim`` or ``llm``."""
+    """The job model output was unusable: ``schema``, ``llm`` or ``empty``; ``raw`` is the model answer if any."""
 
-    def __init__(self, code: Literal["schema", "verbatim", "llm"]) -> None:
+    def __init__(self, code: Literal["schema", "llm", "empty"], raw: str | None = None) -> None:
         super().__init__(f"extraction_invalid:{code}")
-        self.code = code
+        self.code, self.raw = code, raw

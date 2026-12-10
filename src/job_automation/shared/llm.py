@@ -111,6 +111,8 @@ class LLMTimeout(LLMError):
 class LLMSchemaError(LLMError):
     """Model output failed structured schema validation."""
 
+    raw_text: str | None = None
+
 
 class LLMCancelled(LLMError):
     """Inference request was cancelled."""

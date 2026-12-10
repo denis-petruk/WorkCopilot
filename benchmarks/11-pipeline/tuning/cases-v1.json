@@ -386,6 +386,62 @@
    "outcomes": [
     "duplicate"
    ]
+  },
+  {
+   "id": "drop-section-then-colon-heading",
+   "candidate": {
+    "skills": {
+     "Angular": 4
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "example-soft",
+     "description": "Why Example Soft\nBenefits & Growth\n- Paid vacation, a yearly learning budget and a home office allowance for every synthetic team member\n- Flexible hours and a friendly culture across our example offices\nRole Summary:\nYou will build and maintain synthetic single-page web applications for example clients in finance and retail.\nYou will work with designers and backend developers to ship features every two weeks.\nKey Accountabilities:\n- Build reusable front-end components and keep them tested\n- Review pull requests and mentor junior developers on the example team\n- A minimum of 3 years Angular Development\n- Must be authorized to work in Canada",
+     "page": null,
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": 3,
+      "required_skills": [
+       {
+        "name": "Angular",
+        "min_years": 3
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- A minimum of 3 years Angular Development",
+       "- Must be authorized to work in Canada"
+      ]
+     },
+     "chunks": {
+      "requirements": "- A minimum of 3 years Angular Development",
+      "about_company": "",
+      "skills": ""
+     },
+     "fields": {
+      "requirements": [
+       "- A minimum of 3 years Angular Development",
+       "- Must be authorized to work in Canada"
+      ],
+      "min_years": 3
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
   }
  ]
 }

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -68,3 +69,15 @@ def test_build_pipeline_ports_is_offline(tmp_path: Path, monkeypatch: pytest.Mon
 def test_build_pipeline_ports_needs_title_and_location(tmp_path: Path, title: str, location: str) -> None:  # S11-09
     with pytest.raises(ValueError, match="run:title_and_location_required"):
         bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title=title, location=location)
+
+
+def test_ready_reports_missing_candidate_and_catalog(tmp_path: Path) -> None:  # FRF-02
+    ports = bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
+    assert ports.ready() == "run:no_candidate"
+    candidate = SimpleNamespace(intake_status="ready")
+    empty = SimpleNamespace(skills=())
+    ready = bootstrap._ready(
+        cast(Any, SimpleNamespace(get_active_candidate=lambda: (candidate, None))),
+        cast(Any, SimpleNamespace(load_catalog=lambda: empty)),
+    )
+    assert ready() == "run:empty_skill_catalog"

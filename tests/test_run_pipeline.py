@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from job_automation.jobs.contracts import SearchQuery
@@ -18,6 +18,7 @@ from job_automation.jobs.pipeline import (
     run_pipeline,
 )
 from job_automation.shared.errors import ExtractionInvalid
+from job_automation.tailoring.documents import TailoringError
 
 FULL = "Requirements\n- 3+ years of Python\n" + "Synthetic platform work for example customers. " * 15
 QUERY = SearchQuery(
@@ -70,7 +71,7 @@ class _Fakes:
     async def extract(self, chunks: JobChunks) -> JobModel:
         self.extracted.append(chunks.requirements)
         if "bad-extraction" in chunks.requirements:
-            raise ExtractionInvalid("verbatim")
+            raise ExtractionInvalid("schema", "{not json")
         countries = ("US",) if "match-fail" in chunks.requirements else ("CA",)
         return JobModel(countries=countries, required_skills=(SkillReq(name="Python"),))
 
@@ -153,3 +154,29 @@ def test_tailoring_error_stops_without_recording_the_posting() -> None:  # S11-0
     report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
     assert (report.stopped, report.error, report.last_step, fakes.recorded) == ("error", "RuntimeError", "tailor", [])
     assert fakes.files[("", "report.json")]["stopped"] == "error"
+
+
+def test_not_ready_stops_before_search() -> None:  # FRF-02
+    fakes = _Fakes(_fixture())
+    ports = replace(fakes.ports(), ready=lambda: "run:no_candidate")
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert (report.stopped, report.jobspy_requests, fakes.queries, fakes.recorded) == ("error", 0, [], [])
+    assert "run:no_candidate" in report.error and "intake_cli" in report.next_step
+
+
+def test_error_keeps_exception_message() -> None:  # FRF-03
+    fakes = _Fakes([posting("good")])
+
+    async def tailor(job: Job) -> dict[str, str]:
+        raise TailoringError("tailoring:missing_inputs")
+
+    report = asyncio.run(run_pipeline(replace(fakes.ports(), tailor=tailor), max_requests=3, backoff=0.0))
+    assert report.error == "TailoringError: tailoring:missing_inputs"
+
+
+def test_extraction_code_and_raw_answer_are_saved() -> None:  # FRF-04
+    fakes = _Fakes([posting("bad-extraction", FULL + "bad-extraction")])
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    outcome = report.postings[0]
+    assert (outcome.reason, outcome.detail) == ("extraction_invalid", "schema")
+    assert fakes.files[(outcome.key, "extract_raw.txt")] == "{not json"

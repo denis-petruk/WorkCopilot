@@ -258,6 +258,18 @@ def _candidate_evidence(
     return evidence
 
 
+def _ready(candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository) -> Callable[[], str | None]:
+    """Why ``run`` cannot start yet: no confirmed candidate or an empty skill catalog."""
+
+    def ready() -> str | None:
+        found = candidates.get_active_candidate()
+        if found is None or found[0].intake_status != "ready":
+            return "run:no_candidate"
+        return None if skills.load_catalog().skills else "run:empty_skill_catalog"
+
+    return ready
+
+
 def build_job_search_container(
     settings: AppSettings,
     *,
@@ -498,4 +510,5 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         ),
         tailor=tailor,
         write=write,
+        ready=_ready(SQLiteCandidateRepository(database), SQLiteSkillRepository(database)),
     )

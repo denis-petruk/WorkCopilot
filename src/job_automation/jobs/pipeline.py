@@ -25,7 +25,7 @@ from job_automation.jobs.models import (
     ProviderPosting,
 )
 from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, match_job
-from job_automation.shared.errors import ExtractionInvalid
+from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid
 from job_automation.shared.ids import stable_id
 
 SkipReason = Literal[
@@ -88,6 +88,7 @@ class PostingOutcome(DomainModel):
     key: str
     last_step: Step
     reason: SkipReason | None = None
+    detail: str = ""
 
 
 class RunReport(DomainModel):
@@ -209,6 +210,7 @@ class PipelinePorts:
     tailor: Callable[[Job], Awaitable[dict[str, str]]]  # document file name -> text
     write: Callable[[str, str, object], None]  # (posting key or "", file name, JSON data or text)
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
+    ready: Callable[[], str | None] = lambda: None  # a not-ready reason such as "run:no_candidate"
 
 
 _SKIPS = frozenset(get_args(SkipReason))
@@ -217,6 +219,7 @@ _NEXT = {
     "no_postings": "No new posting passed; run again later or change the title or location.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
+    "not_ready": "Finish intake first: python -m job_automation.intake_cli upfront, ingest, gaps, confirm.",
 }
 
 
@@ -274,12 +277,16 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
     batch_seen: set[str] = set()
     calls, stopped, error, key = 0, "no_postings", "", ""
     step: Step = "search"
-    evidence = None
+    evidence, next_step = None, ""
     try:
+        if (not_ready := ports.ready()) is not None:
+            next_step = _NEXT["not_ready"]
+            raise CandidateNotReadyError(not_ready)
         async for posting in batches:
             identity = posting_key(posting)
             key = hashlib.sha256(identity.encode()).hexdigest()[:12]
             step = "precheck"
+            detail = ""
             reason = precheck(posting, batch_seen, ports.seen([identity]), ports.applied)
             if reason is None:
                 step = "jd"
@@ -293,8 +300,10 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                 step, calls = "extract", calls + 1
                 try:
                     model = await ports.extractor.extract(chunks)
-                except ExtractionInvalid:
-                    reason = "extraction_invalid"
+                except ExtractionInvalid as exc:
+                    reason, detail = "extraction_invalid", exc.code
+                    if exc.raw:
+                        ports.write(key, "extract_raw.txt", exc.raw)
             if reason is None:
                 ports.write(key, "job.json", model.model_dump(mode="json"))
                 step, evidence = "match", evidence or ports.evidence()
@@ -307,7 +316,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                 for name, text in (await ports.tailor(job)).items():
                     ports.write(key, name, text)
                 step, stopped = "tailored", "after_tailoring"
-            outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason))
+            outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
             ports.record(identity, posting.apply_url, "skipped" if reason else "tailored", reason, ports.run_id)
             if stopped == "after_tailoring":
                 break
@@ -315,6 +324,8 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
             stopped = "request_cap" if batches.capped else "no_postings"
     except Exception as exc:  # JobSpy or tailoring failure: stop, the posting stays unrecorded
         stopped, error = "error", type(exc).__name__
+        if isinstance(exc, DomainError):  # coded messages only; other errors can carry input text or URLs
+            error = f"{error}: {str(exc)[:200]}"
     report = RunReport(
         run_id=ports.run_id,
         last_step=step,
@@ -323,7 +334,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
         postings=tuple(outcomes),
         jobspy_requests=batches.requests,
         model_calls=calls,
-        next_step=_NEXT[stopped].format(run=ports.run_id, key=key),
+        next_step=next_step or _NEXT[stopped].format(run=ports.run_id, key=key),
     )
     ports.write("", "report.json", report.model_dump(mode="json"))
     return report
