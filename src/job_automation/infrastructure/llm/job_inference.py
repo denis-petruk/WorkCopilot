@@ -362,7 +362,9 @@ def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
         mapped, heading = _jd_heading(line)
         if mapped or heading:
             key = mapped or ("requirements" if heading and heading.lastgroup != "drop" else None)
-        elif key == "unheaded":
+        elif key is None and line.endswith(":") and _short(line[:-1]):
+            key = "unheaded"  # an unmapped "X:" heading ends a dropped section
+        if key == "unheaded":
             signal = _YEARS.search(line) or _SIGNAL.search(line) or any(r.search(line) for r in _ADMIN.values())
             sections.setdefault("requirements" if signal else "unlabeled", []).append(line)
             continue
@@ -867,16 +869,18 @@ class LLMJobModelExtractor:
             )
         except LLMCancelled:
             raise
-        except (LLMSchemaError, ValidationError):
-            raise ExtractionInvalid("schema") from None
+        except (LLMSchemaError, ValidationError) as exc:
+            raise ExtractionInvalid("schema", getattr(exc, "raw_text", None)) from None
         except LLMError:
             raise ExtractionInvalid("llm") from None
         if not isinstance(result.parsed, JobModel):
-            raise ExtractionInvalid("schema")
-        source = "\n".join(chunks.model_dump().values())
-        if any(not item.strip() or item not in source for item in result.parsed.requirements):
-            raise ExtractionInvalid("verbatim")
-        return result.parsed
+            raise ExtractionInvalid("schema", result.raw_text)
+        source = " ".join("\n".join(chunks.model_dump().values()).split())
+        kept = tuple(item for item in result.parsed.requirements if item.strip() and " ".join(item.split()) in source)
+        model = result.parsed.model_copy(update={"requirements": kept})  # reworded lines are dropped, not fatal
+        if not (model.required_skills or model.preferred_skills or kept or model.min_years is not None):
+            raise ExtractionInvalid("empty", result.raw_text)
+        return model
 
 
 __all__ = [

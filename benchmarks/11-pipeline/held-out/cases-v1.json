@@ -261,12 +261,7 @@
       "sponsorship": "",
       "clearance_required": false,
       "min_years": null,
-      "required_skills": [
-       {
-        "name": "Python",
-        "min_years": null
-       }
-      ],
+      "required_skills": [],
       "preferred_skills": [],
       "requirements": [
        "Strong Python skills and SQL"
@@ -362,12 +357,7 @@
       "sponsorship": "",
       "clearance_required": false,
       "min_years": null,
-      "required_skills": [
-       {
-        "name": "Python",
-        "min_years": null
-       }
-      ],
+      "required_skills": [],
       "preferred_skills": [],
       "requirements": [
        "Strong Python skills and SQL"

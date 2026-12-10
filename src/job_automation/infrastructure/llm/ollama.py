@@ -192,20 +192,17 @@ def _classify_ollama_response_error(exc: ollama.ResponseError, role: ModelRole) 
 def _parse_structured(result: Any, schema: type[BaseModel]) -> tuple[BaseModel, Any]:
     if isinstance(result, dict) and "parsed" in result:
         payload, raw_message = result.get("parsed"), result.get("raw")
-        if payload is None:
-            raise LLMSchemaError(f"structured output failed {schema.__name__} parsing")
     else:
         payload, raw_message = result, result
-
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except ValueError as exc:
-            raise LLMSchemaError(f"structured output failed {schema.__name__} validation") from exc
+    error = LLMSchemaError(f"structured output failed {schema.__name__} validation")
+    error.raw_text = _extract_raw_text(raw_message, result)  # kept so a skipped posting can be explained
+    if payload is None:
+        error.args = (f"structured output failed {schema.__name__} parsing",)
+        raise error
     try:
-        return schema.model_validate(payload), raw_message
+        return schema.model_validate(json.loads(payload) if isinstance(payload, str) else payload), raw_message
     except (ValidationError, TypeError, ValueError) as exc:
-        raise LLMSchemaError(f"structured output failed {schema.__name__} validation") from exc
+        raise error from exc
 
 
 def _extract_raw_text(raw_message: Any, result: Any) -> str | None:

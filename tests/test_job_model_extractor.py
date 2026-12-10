@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor
+from job_automation.infrastructure.llm.ollama import _parse_structured
 from job_automation.jobs.pipeline import JobChunks, JobModel
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.llm import (
@@ -78,8 +80,6 @@ def test_requirements_stay_verbatim_and_absent_fields_empty() -> None:  # S11-07
     [
         (_Port({"title": "x", "unexpected": 1}), "schema"),
         (_Port(error=LLMError("down")), "llm"),
-        (_Port(payload(requirements=["Strong ledger skills"])), "verbatim"),
-        (_Port(payload(requirements=[" "])), "verbatim"),
         (_Port(payload(preferred_skills=[" "])), "schema"),
     ],
 )
@@ -141,3 +141,26 @@ def test_unlabeled_requirement_passes_verbatim_check() -> None:  # FEP-04
     port = _Port(payload(requirements=["Must hold a valid Canadian work permit."]))
     model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
     assert model.requirements == ("Must hold a valid Canadian work permit.",)
+
+
+def test_empty_model_is_invalid() -> None:  # FRF-03
+    port = _Port({})
+    with pytest.raises(ExtractionInvalid) as error:
+        asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
+    assert (error.value.code, len(port.requests)) == ("empty", 1)
+
+
+def test_non_verbatim_requirement_is_dropped() -> None:  # FRF-04
+    chunks = JobChunks(requirements="Requirements\n-\n3+ years of Python\n- Strong SQL")
+    port = _Port(payload(requirements=["- 3+ years of Python", "Strong ledger skills", " "]))
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert model.requirements == ("- 3+ years of Python",)
+
+
+def test_schema_failure_keeps_the_raw_answer() -> None:  # FRF-04
+    with pytest.raises(LLMSchemaError) as schema_error:
+        _parse_structured({"parsed": None, "raw": SimpleNamespace(content='{"title": 1')}, JobModel)
+    port = _Port(error=schema_error.value)
+    with pytest.raises(ExtractionInvalid) as error:
+        asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
+    assert (error.value.code, error.value.raw) == ("schema", '{"title": 1')
