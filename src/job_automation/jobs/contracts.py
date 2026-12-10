@@ -107,6 +107,7 @@ class SearchQuery(DomainModel):
     city: str | None = None
     work_mode: Literal["onsite", "hybrid", "remote"]
     providers: tuple[Literal["indeed", "linkedin"], ...]
+    offset: int = Field(0, ge=0)
 
 
 class LookupCoverage(DomainModel):

@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from job_automation.jobs.contracts import Eligibility, Route, Score
@@ -26,6 +26,9 @@ from job_automation.jobs.models import (
     WorkAuthorizationAssumption,
 )
 from job_automation.shared.ids import stable_id
+
+if TYPE_CHECKING:
+    from job_automation.jobs.pipeline import JobModel, MatchResult
 
 
 def normalize_label(value: str) -> str:
@@ -656,6 +659,35 @@ def work_eligibility(
         if ok is None:
             result = "unknown"
     return result
+
+
+def match_job(
+    model: JobModel,
+    evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
+) -> MatchResult:
+    """S11 rule: first hard fail (country, clearance, skill years) or coverage below 60% skips; else proceed."""
+    from job_automation.jobs.pipeline import MatchResult
+
+    supported, authorizations = evidence
+    allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
+    if any(code.strip().upper() not in allowed for code in model.countries):
+        visa = model.sponsorship == "not_offered"
+        return MatchResult(route="skip", reason="hard_visa" if visa else "hard_country", coverage=0.0)
+    if model.clearance_required:
+        return MatchResult(route="skip", reason="hard_clearance", coverage=0.0)
+    unchecked: tuple[str, ...] = ("min_years",) if model.min_years is not None else ()
+    held = 0
+    for skill in model.required_skills:
+        bare = supported(Qualification("skill", skill.name, "required"))
+        if skill.min_years is None:
+            unchecked += (skill.name,)
+        elif bare and not supported(Qualification("skill", skill.name, "required", Decimal(str(skill.min_years)))):
+            return MatchResult(route="skip", reason="hard_years", coverage=0.0, unchecked=unchecked)
+        held += bare
+    coverage = held / len(model.required_skills) if model.required_skills else 1.0
+    if coverage < 0.6:
+        return MatchResult(route="skip", reason="skills_below_60", coverage=coverage, unchecked=unchecked)
+    return MatchResult(route="proceed", coverage=coverage, unchecked=unchecked)
 
 
 def route(score: float, eligibility: Eligibility) -> Route:

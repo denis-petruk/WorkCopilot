@@ -1,0 +1,155 @@
+"""Bounded run loop up to the first tailored posting (S11-02, S11-09)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any
+
+from job_automation.jobs.contracts import SearchQuery
+from job_automation.jobs.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
+from job_automation.jobs.pipeline import (
+    JobChunks,
+    JobModel,
+    PageRead,
+    PipelinePorts,
+    SkillReq,
+    posting_key,
+    run_pipeline,
+)
+from job_automation.shared.errors import ExtractionInvalid
+
+FULL = "Requirements\n- 3+ years of Python\n" + "Synthetic platform work for example customers. " * 15
+QUERY = SearchQuery(
+    query_ordinal=0, title="Python Developer", country_code="CA", work_mode="remote", providers=("indeed",)
+)
+
+
+def posting(name: str, description: str | None = FULL) -> ProviderPosting:
+    return ProviderPosting(
+        alias=JobAlias(
+            source=JobSourceKey(provider="indeed", provider_job_id=name),
+            url=f"https://www.indeed.com/viewjob?jk={name}",
+        ),
+        facts=JobPostingFacts(title="Python Developer", company=f"Example {name}", remote_country_codes=()),
+        description=description,
+        description_issue=None if description else "missing",
+        apply_url=f"https://jobs.example.test/{name}",
+    )
+
+
+@dataclass(frozen=True)
+class _Auth:
+    country_code: str
+    authorized: bool = True
+    requires_sponsorship: bool | None = False
+
+
+class _Fakes:
+    def __init__(self, postings: list[ProviderPosting], *, tailor_error: bool = False) -> None:
+        self.postings, self.tailor_error = postings, tailor_error
+        self.queries: list[SearchQuery] = []
+        self.urls: list[str] = []
+        self.extracted: list[str] = []
+        self.tailored: list[Job] = []
+        self.recorded: list[tuple[str, str, str | None]] = []
+        self.files: dict[tuple[str, str], Any] = {}
+        self.applied_names = {"applied"}
+        self.seen_keys = {posting_key(posting("seen-before")): "skipped"}
+
+    async def search(self, query: SearchQuery) -> list[ProviderPosting]:
+        self.queries.append(query)
+        return self.postings[query.offset : query.offset + 10]
+
+    async def read(self, url: str) -> PageRead:
+        self.urls.append(url)
+        if url.endswith("dead"):
+            return PageRead(status=404, final_url=url)
+        return PageRead(status=200, final_url=url, blocks=("Welcome\nSearch jobs",))
+
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        self.extracted.append(chunks.requirements)
+        if "bad-extraction" in chunks.requirements:
+            raise ExtractionInvalid("verbatim")
+        countries = ("US",) if "match-fail" in chunks.requirements else ("CA",)
+        return JobModel(countries=countries, required_skills=(SkillReq(name="Python"),))
+
+    async def tailor(self, job: Job) -> dict[str, str]:
+        self.tailored.append(job)
+        if self.tailor_error:
+            raise RuntimeError("writer down")
+        return {"resume.txt": "Synthetic résumé", "letter.txt": "Synthetic letter"}
+
+    def ports(self) -> PipelinePorts:
+        async def no_sleep(_: float) -> None:
+            return None
+
+        return PipelinePorts(
+            run_id="run-1",
+            query=QUERY,
+            search=self.search,
+            seen=lambda keys: {k: v for k, v in self.seen_keys.items() if k in keys},
+            record=lambda fp, url, outcome, reason, run: self.recorded.append((fp, outcome, reason)),
+            applied=lambda item: item.alias.source.provider_job_id in self.applied_names,
+            jd_page=self,
+            locate_jd=lambda read: "jd_unreachable" if (read.status or 0) >= 400 else "jd_not_found",
+            chunk=lambda text: JobChunks(requirements=text),
+            extractor=self,
+            evidence=lambda: ((lambda q: True), (_Auth("CA"),)),
+            tailor=self.tailor,
+            write=lambda key, name, data: self.files.__setitem__((key, name), data),
+            sleep=no_sleep,
+        )
+
+
+def _fixture() -> list[ProviderPosting]:
+    return [
+        posting("seen-before"),
+        posting("applied"),
+        posting("dead", None),
+        posting("no-jd", "Too short"),
+        posting("bad-extraction", FULL + "bad-extraction"),
+        posting("match-fail", FULL + "match-fail"),
+        posting("match-fail", FULL + "match-fail"),
+        posting("good"),
+        posting("never-reached"),
+    ]
+
+
+def test_s11_09_run_stops_at_the_first_tailored_posting() -> None:  # S11-09, S11-02
+    fakes = _Fakes(_fixture())
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert [(o.last_step, o.reason) for o in report.postings] == [
+        ("precheck", "duplicate"),
+        ("precheck", "applied"),
+        ("jd", "jd_unreachable"),
+        ("jd", "jd_not_found"),
+        ("extract", "extraction_invalid"),
+        ("match", "hard_country"),
+        ("precheck", "duplicate"),
+        ("tailored", None),
+    ]
+    assert (report.stopped, report.last_step, report.jobspy_requests, report.model_calls) == (
+        "after_tailoring", "tailored", 1, 4
+    )
+    assert (len(fakes.queries), len(fakes.extracted), len(fakes.tailored)) == (1, 3, 1)
+    assert fakes.urls == ["https://jobs.example.test/dead", "https://jobs.example.test/no-jd"]
+    good = report.postings[-1].key
+    assert {name for key, name in fakes.files if key == good} == {
+        "jd.json", "chunks.json", "job.json", "match.json", "resume.txt", "letter.txt"
+    }
+    assert fakes.files[("", "report.json")]["stopped"] == "after_tailoring"
+    assert good in report.next_step and fakes.recorded[-1][1:] == ("tailored", None)
+
+
+def test_duplicates_and_applied_never_reach_browser_or_model() -> None:  # S11-02
+    fakes = _Fakes([posting("seen-before"), posting("applied")])
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert (fakes.urls, fakes.extracted, report.model_calls, report.stopped) == ([], [], 0, "no_postings")
+
+
+def test_tailoring_error_stops_without_recording_the_posting() -> None:  # S11-09
+    fakes = _Fakes([posting("good")], tailor_error=True)
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert (report.stopped, report.error, report.last_step, fakes.recorded) == ("error", "RuntimeError", "tailor", [])
+    assert fakes.files[("", "report.json")]["stopped"] == "error"

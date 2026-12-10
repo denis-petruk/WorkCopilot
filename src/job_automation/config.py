@@ -40,6 +40,8 @@ class AppSettings(BaseSettings):
     max_job_model_chars: int = Field(default=12_000, ge=1)
     job_extraction_max_tokens: int = Field(default=1500, ge=1)
     job_lookup_timeout_s: float = Field(default=120.0, gt=0)
+    jobspy_max_requests: int = Field(default=3, ge=1)
+    jobspy_backoff_seconds: float = Field(default=2.0, ge=0)
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
     llm_num_ctx: int = Field(
