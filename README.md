@@ -1,6 +1,21 @@
 # WorkCopilot (`job_automation`)
 
-WorkCopilot is a local-first tool for individual job seekers who want to organize their career history, maintain a canonical skill graph, search job boards against saved preferences, and extract structured job requirements for verified applications. The current prototype covers **Stage 1 — Resume Intake & Candidate (`schema_version = 3`)**, **Stage 2 — Skill Catalog & Qualification Resolution**, **Stage 3 — Job Search & `JobPreferences`**, and **Stage 4 — Job Requirements Extraction**.
+WorkCopilot is a local-first tool for individual job seekers who want to organize their career history, maintain a canonical skill graph, search job boards against saved preferences, and extract structured job requirements for verified applications. It runs the whole path locally: résumé intake, job search and matching, document tailoring, form filling up to a final review before submission, and resolution of parked postings.
+
+## Current Project State
+
+| Stage | Status |
+|---|---|
+| Intake, skill catalog, job search, requirement extraction | on `main`, offline tests and CI green |
+| Matching and routing (`bench 02-match`) | on `main`; live benchmark on Ollama not yet recorded |
+| Document tailoring and review (`bench 03-tailor`) | on `main`; live writer prompt not yet checked |
+| Forms, accounts and submission with final review (`bench 04-forms`) | on `main`; real ATS sites not yet verified |
+| Parked-posting resolution and recommendations (`bench 05-resolve`) | on `main` |
+| Single run driver `python -m job_automation run` (`bench 07-run`) | on `main`; first live run: all 21 postings failed extraction, fix in progress |
+
+In progress: clearer form error reasons, fewer personal-data false positives in postings, and keeping line breaks in job descriptions so line-numbered requirement evidence works on live postings.
+
+How to run: install below, copy `.env.example` to `.env`, then `python -m job_automation run --max-postings 10`. Offline checks: `pytest -q` and `python -m job_automation.bench all`.
 
 ## What Works Today
 
@@ -23,7 +38,7 @@ The intake, skill-intelligence, and job-search workflow turns a résumé file in
 
 14. **Single run driver:** `python -m job_automation run [--title T] [--location L] [--max-postings N] [--ats greenhouse,lever,ashby]` loads `./.env` (every setting is listed in [.env.example](.env.example)), asks the work-authorization questions once per covered country with no saved facts, then searches and takes one posting at a time through matching, tailoring and the form to the final submission review. Postings with score 60 or more and unknown eligibility are parked and offered in issue resolution, required fields the resolver cannot answer, the page marks invalid or that lose their value skip the posting, and the report lists outcomes, skip reasons, each failed field's label with its reason (`details`, using the page's own validation text when it has one) and model calls per posting. The offline [07-run benchmark](benchmarks/07-run) runs with `python -m job_automation.bench 07-run`.
 
-**Prototype limits:** The prototype supports one local candidate and runs through `python -m job_automation.intake_cli` and `python -m job_automation.job_search_cli`. The offline test suite uses typed fake ports, synthetic rows, and temporary SQLite databases (zero live JobSpy HTTP or Ollama calls), while live extraction, skill-relation proposal, and job search require local Ollama and network access to supported boards. Because JobSpy 1.5.0 exposes only `is_remote` (leaving `work_from_home_type` unpopulated), `JobSpyAdapter` projects `is_remote=False` as `"onsite"` (non-remote), so a `hybrid` scope admits both `hybrid` and `onsite` postings matching the selected city, region, and country (`remote` stays strict and `work_mode=None` stays rejected). Multi-word `title_level` inputs (such as `Lead Senior Engineer`) fall back to the first target level for that lookup. **Stages 5–8** remain on the roadmap: compatibility matching/ranking, factual tailoring, Playwright browser automation, FastAPI/SSE, the installed `job-agent` command, and the desktop UI.
+**Prototype limits:** The prototype supports one local candidate and runs through `python -m job_automation.intake_cli` and `python -m job_automation.job_search_cli`. The offline test suite uses typed fake ports, synthetic rows, and temporary SQLite databases (zero live JobSpy HTTP or Ollama calls), while live extraction, skill-relation proposal, and job search require local Ollama and network access to supported boards. Because JobSpy 1.5.0 exposes only `is_remote` (leaving `work_from_home_type` unpopulated), `JobSpyAdapter` projects `is_remote=False` as `"onsite"` (non-remote), so a `hybrid` scope admits both `hybrid` and `onsite` postings matching the selected city, region, and country (`remote` stays strict and `work_mode=None` stays rejected). Multi-word `title_level` inputs (such as `Lead Senior Engineer`) fall back to the first target level for that lookup. Still on the roadmap: FastAPI/SSE, an installed `job-agent` command and a desktop UI.
 
 ## Engineering Highlights
 
