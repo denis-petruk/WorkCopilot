@@ -1592,6 +1592,17 @@
     "Pulumi",
     "Elixir"
    ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:rust",
@@ -1697,6 +1708,17 @@
     "Pulumi",
     "Elixir"
    ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:podman",
@@ -1793,6 +1815,17 @@
     "Pulumi",
     "Elixir"
    ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:podman_pulumi",
@@ -1885,6 +1918,17 @@
     "Pulsar",
     "Pulumi",
     "Elixir"
+   ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
    ],
    "reference_claims": [
     {
@@ -1979,6 +2023,17 @@
     "Pulsar",
     "Pulumi",
     "Elixir"
+   ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
    ],
    "reference_claims": [
     {
@@ -2076,6 +2131,17 @@
     "Pulumi",
     "Elixir"
    ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:pulsar",
@@ -2131,6 +2197,17 @@
     "Pulsar",
     "Pulumi",
     "Elixir"
+   ],
+   "catalog": [
+    "Rust",
+    "CockroachDB",
+    "Podman",
+    "Memcached",
+    "Pulsar",
+    "Pulumi",
+    "Elixir",
+    "Nomad",
+    "Flink"
    ],
    "reference_claims": [
     {

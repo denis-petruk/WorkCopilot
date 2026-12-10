@@ -1592,6 +1592,17 @@
     "Terraform",
     "Go"
    ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:python",
@@ -1697,6 +1708,17 @@
     "Terraform",
     "Go"
    ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:docker",
@@ -1793,6 +1815,17 @@
     "Terraform",
     "Go"
    ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:docker_terraform",
@@ -1885,6 +1918,17 @@
     "Kafka",
     "Terraform",
     "Go"
+   ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
    ],
    "reference_claims": [
     {
@@ -1979,6 +2023,17 @@
     "Kafka",
     "Terraform",
     "Go"
+   ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
    ],
    "reference_claims": [
     {
@@ -2076,6 +2131,17 @@
     "Terraform",
     "Go"
    ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
+   ],
    "reference_claims": [
     {
      "claim_key": "prof:kafka",
@@ -2131,6 +2197,17 @@
     "Kafka",
     "Terraform",
     "Go"
+   ],
+   "catalog": [
+    "Python",
+    "PostgreSQL",
+    "Docker",
+    "Redis",
+    "Kafka",
+    "Terraform",
+    "Go",
+    "Kubernetes",
+    "Airflow"
    ],
    "reference_claims": [
     {

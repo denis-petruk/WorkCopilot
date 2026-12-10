@@ -33,8 +33,10 @@ from job_automation.infrastructure.llm.job_inference import (
     _FULL_TEXT_CHARS,
     JobRequirementsDTO,
     LLMJobRequirementsExtractor,
+    _draft,
     _heading,
     _number_lines,
+    _select,
 )
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -70,6 +72,7 @@ class CaseResult:
     prompts: tuple[str, ...]
     fallback: bool | None = None
     partial: bool = False
+    draft_accuracy: float | None = None
 
 
 @dataclass
@@ -187,6 +190,7 @@ def _fallback(text: str) -> bool | None:
 async def _run_case(case: dict[str, Any]) -> CaseResult:
     expected = case["expected"]
     supported = {name.casefold() for name in case.get("supported", ())}
+    catalog = tuple(case.get("catalog", case.get("supported", ())))
     authorizations = [_Authorization(**item) for item in case.get("authorizations", ())]
     warm = case.get("warm")
     postings = tuple(_posting(case, item) for item in case["postings"])
@@ -206,7 +210,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
                 repository=repository,
                 search=_Search(found),
                 lease=_Lease(),
-                extraction=LLMJobRequirementsExtractor(llm, repair=True, skill_names=tuple(case.get("supported", ()))),
+                extraction=LLMJobRequirementsExtractor(llm, repair=True, skill_names=catalog),
                 clock=lambda: _NOW,
                 evidence=lambda: (lambda q: q.name.casefold() in supported, authorizations),
             )
@@ -233,6 +237,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
             requirements = repository.read_ready(run, results.ready[0].job_id).requirements
             final = None if requirements is None else requirements.requirements
     jobs, first = len(results.ready) + len(results.unresolved), counting.first_parsed
+    lines, _ = _number_lines(case["description"])
     return CaseResult(
         case_id=case["case_id"],
         route_ok=routes == sorted(expected["routes"]),
@@ -246,6 +251,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),
         fallback=_fallback(case["description"]),
         partial=partial,
+        draft_accuracy=_accuracy(reference, _draft(_select(lines, case["description"], catalog), catalog)),
     )
 
 
@@ -279,6 +285,7 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "calls_within_budget": _mean([float(r.calls_ok) for r in results]),
         "fallback_share": _mean([float(r.fallback) for r in results if r.fallback is not None]),
         "partial_count": float(sum(r.partial for r in results)),
+        "draft_accuracy": _mean([r.draft_accuracy for r in results if r.draft_accuracy is not None]),
     }
 
 
@@ -311,6 +318,7 @@ _ROWS = (
     ("calls within budget", "calls_within_budget"),
     ("fallback share", "fallback_share"),
     ("partial count", "partial_count"),
+    ("draft accuracy", "draft_accuracy"),
 )
 
 
