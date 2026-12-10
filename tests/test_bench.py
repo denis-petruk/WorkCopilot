@@ -11,7 +11,7 @@ from job_automation.bench import main
 def test_all_prints_one_passing_row_per_stage(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["all"]) == 0
     rows = capsys.readouterr().out.splitlines()[1:]
-    assert [r.split()[0] for r in rows] == ["02-match", "03-tailor", "04-forms", "05-resolve", "07-run"]
+    assert [r.split()[0] for r in rows] == ["02-match", "03-tailor", "04-forms", "05-resolve", "07-run", "11-pipeline"]
     assert all(r.endswith("PASS") for r in rows)
 
 

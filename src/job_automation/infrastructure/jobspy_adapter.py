@@ -14,7 +14,6 @@ import logging
 import math
 import multiprocessing
 import re
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -99,6 +98,7 @@ class LookupRequest:
     work_mode: Literal["onsite", "hybrid", "remote"]
     providers: tuple[Provider, ...]
     timeout_s: float
+    offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +193,7 @@ def _request_payload(request: LookupRequest) -> dict[str, object]:
         "country_indeed": _country_name(request.country_code),
         "is_remote": request.work_mode == "remote",
         "providers": list(request.providers),
+        "offset": request.offset,
     }
 
 
@@ -227,8 +228,8 @@ def _scrape(payload: dict[str, object]) -> dict[str, object]:
     """Child-side blocking scrape; imports the pinned library lazily."""
     from jobspy import scrape_jobs
 
-    providers = payload["providers"]
-    assert isinstance(providers, list)
+    providers, offset = payload["providers"], payload.get("offset", 0)
+    assert isinstance(providers, list) and isinstance(offset, int)
     logger = logging.getLogger("jobspy")
     capture = _WarningCapture()
     saved_handlers, saved_propagate, saved_level = (
@@ -245,7 +246,8 @@ def _scrape(payload: dict[str, object]) -> dict[str, object]:
             search_term=str(payload["title"]),
             location=str(payload["location"]),
             is_remote=bool(payload["is_remote"]),
-            results_wanted=sys.maxsize,
+            results_wanted=10,
+            offset=offset,
             fetch_description=True,
             enforce_annual_salary=False,
             description_format="html",
@@ -842,6 +844,7 @@ class JobSpyAdapter:
             work_mode=query.work_mode,
             providers=tuple(query.providers),
             timeout_s=self._timeout_s,
+            offset=query.offset,
         )
         if isinstance(self._runner, ChildProcessLookupRunner):
             generation = self._runner.begin_call()

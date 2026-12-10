@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -17,14 +18,17 @@ from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.account import AccountService
 from job_automation.forms.service import FormError, FormService
 from job_automation.forms.submit import SubmissionGate
+from job_automation.infrastructure.browser.jd_page import PlaywrightJDPage, locate_jd
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.employer_text import HttpEmployerText
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.job_inference import (
+    LLMJobModelExtractor,
     LLMJobQueryExpansion,
     LLMJobRequirementsExtractor,
+    chunk_jd,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.recommend import LLMRecommender
@@ -43,17 +47,21 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
+from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.jobs.contracts import (
     JobExtractionPort,
     JobQueryExpansionPort,
     JobSearchPort,
+    SearchQuery,
 )
-from job_automation.jobs.policies import AuthorizationFact, Qualification, normalize_label
+from job_automation.jobs.models import Job, ProviderPosting
+from job_automation.jobs.pipeline import PipelinePorts
+from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.resolve.service import ResolveService
-from job_automation.shared.llm import LLMPort, ModelRole
+from job_automation.shared.llm import LLMPort
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
@@ -84,11 +92,6 @@ class BenchmarkArmExecutors:
     job_extractor: LLMJobRequirementsExtractor
     observer: CountingLLMPort
     trace_events: list[TraceEvent]
-
-
-def build_run_ports(settings: AppSettings, roles: Sequence[ModelRole]) -> dict[ModelRole, LLMPort]:
-    lock = job_locks(settings.app_data_root)[1]  # the run driver's roles share one inference slot
-    return {role: SerializedLLMPort(OllamaLLMAdapter(settings, role), lock) for role in roles}
 
 
 def _shared_extraction_port(
@@ -415,3 +418,84 @@ def build_tailoring_container(
 
     writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     return TailoringContainer(TailoringService(port=writer, repository=repo, candidate=candidate), repo)
+
+
+def _pipeline_query(title: str, location: str) -> SearchQuery:
+    """``CC`` searches remote; ``City, Region, CC`` searches onsite there. LinkedIn is never a source."""
+    parts = [part.strip() for part in location.split(",")]
+    if not title.strip() or not parts[-1] or len(parts) not in (1, 3):
+        raise ValueError("run:title_and_location_required")
+    onsite = len(parts) == 3
+    return SearchQuery(
+        query_ordinal=0,
+        title=title.strip(),
+        country_code=parts[-1].upper(),
+        city=parts[0] if onsite else None,
+        region=parts[1] if onsite else None,
+        work_mode="onsite" if onsite else "remote",
+        providers=("indeed",),
+    )
+
+
+def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) -> PipelinePorts:
+    """Adapters for ``run_pipeline``; nothing here touches the network until the run starts."""
+    query = _pipeline_query(title or settings.run_title, location or settings.run_location)
+    database = SQLiteDatabase(settings.app_data_root / "application.db")
+    database.apply_migrations()
+    _, inference_lock = job_locks(settings.app_data_root)
+    history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
+    catalog = SQLiteSkillRepository(database).load_catalog()
+    skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
+    tailoring = build_tailoring_container(settings, database)
+    run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S")
+    root = settings.app_data_root / "output" / run_id
+
+    async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
+        adapter = JobSpyAdapter(
+            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes
+        )
+        try:
+            return (await adapter.search(request)).postings
+        finally:
+            adapter.close()
+
+    def applied(posting: ProviderPosting) -> bool:
+        fingerprint = identity_fingerprint(posting)
+        found = jobs.identity_candidates((posting.alias.source,), (fingerprint,) if fingerprint else ())
+        return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
+
+    async def tailor(job: Job) -> dict[str, str]:
+        pair = await tailoring.service.tailor(job, "advance")
+        if pair is None:
+            raise ValueError("run:tailoring_skipped")
+        return {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
+
+    def write(key: str, name: str, data: object) -> None:
+        folder = root / key if key else root
+        private_directory(folder)
+        text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
+        (folder / name).write_text(text, encoding="utf-8")
+
+    return PipelinePorts(
+        run_id=run_id,
+        query=query,
+        search=search,
+        seen=history.seen,
+        record=history.record,
+        applied=applied,
+        jd_page=PlaywrightJDPage(),
+        locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
+        chunk=lambda text: chunk_jd(text, skill_names),
+        extractor=LLMJobModelExtractor(
+            _shared_extraction_port(settings, llm_port=None, lock=inference_lock),
+            max_tokens=settings.job_extraction_max_tokens,
+            context_limit=settings.llm_num_ctx,
+            timeout_s=settings.llm_timeout_s,
+            model_name=settings.model_extract.strip() or "local-extract",
+        ),
+        evidence=_candidate_evidence(
+            SQLiteCandidateRepository(database), SkillCatalogService(SQLiteSkillRepository(database)), utc_now
+        ),
+        tailor=tailor,
+        write=write,
+    )

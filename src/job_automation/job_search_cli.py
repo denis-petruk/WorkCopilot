@@ -26,8 +26,8 @@ from job_automation.bootstrap import (
     TailoringContainer,
     build_forms_container,
     build_job_search_container,
+    build_pipeline_ports,
     build_resolve_service,
-    build_run_ports,
     build_tailoring_container,
 )
 from job_automation.config import AppSettings
@@ -36,6 +36,7 @@ from job_automation.forms.page import PagePort
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, ListJobResults, RunJobSearch
 from job_automation.jobs.models import Job, JobPreferencesPayload, SearchScope, SearchTarget
+from job_automation.jobs.pipeline import run_pipeline
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
@@ -393,9 +394,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     container: JobSearchContainer | None = None
     try:
         settings = AppSettings()
-        if args.action == "run":
-            print(json.dumps(asyncio.run(_run(args, settings, ports=build_run_ports(settings, _ROLES))), indent=2))
-            return 0
+        if args.action == "run":  # bounded pipeline up to tailoring; ``_run`` stays for the form stage
+            ports = build_pipeline_ports(settings, title=args.title, location=args.location)
+            limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
+            report = asyncio.run(run_pipeline(ports, max_requests=limit, backoff=backoff))
+            path = settings.app_data_root / "output" / report.run_id / "report.json"
+            print(json.dumps({"report": str(path), "stopped": report.stopped, "next_step": report.next_step}))
+            return 1 if report.stopped == "error" else 0
         container = build_job_search_container(settings)
         service = container.service
         if args.action == "preferences-create":

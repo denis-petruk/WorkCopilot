@@ -647,6 +647,7 @@ def test_authorization_assumptions_never_reach_providers_or_model(tmp_path: Path
         "city",
         "work_mode",
         "providers",
+        "offset",
     }
     assert "assumes_authorized" not in search.queries[0].model_dump_json()
     assert set(extraction.inputs[0].model_dump()) == {"job_id", "job_revision", "description"}

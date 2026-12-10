@@ -87,7 +87,7 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
 
 def test_skill_catalog_tables_are_owned_by_the_second_migration() -> None:
     migrations = _SOURCE / "infrastructure" / "storage" / "migrations"
-    first, second, third = sorted(migrations.glob("0*.sql"))
+    first, second, third, *_ = sorted(migrations.glob("0*.sql"))
     assert "create table job_preferences" in third.read_text(encoding="utf-8").casefold()
     assert "skill" not in first.read_text(encoding="utf-8").casefold()
     stage_two = second.read_text(encoding="utf-8").casefold()

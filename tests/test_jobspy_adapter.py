@@ -825,3 +825,42 @@ def test_scrape_requests_html_descriptions(monkeypatch: pytest.MonkeyPatch) -> N
         }
     )
     assert seen["description_format"] == "html"
+
+
+def test_scrape_requests_ten_with_offset(monkeypatch: pytest.MonkeyPatch) -> None:  # S11-01
+    import jobspy
+
+    from job_automation.infrastructure.jobspy_adapter import _request_payload, _scrape
+
+    seen: dict[str, object] = {}
+
+    class _Frame:
+        attrs: dict[str, object] = {}
+
+        def to_dict(self, orient: str) -> list[dict[str, object]]:
+            del orient
+            return []
+
+    def fake_scrape(**kwargs: object) -> _Frame:
+        seen.update(kwargs)
+        return _Frame()
+
+    monkeypatch.setattr(jobspy, "scrape_jobs", fake_scrape)
+    runner = _Runner(LookupRows())
+    asyncio.run(JobSpyAdapter(runner=runner).search(_query(offset=10)))
+    _scrape(_request_payload(runner.requests[0]))
+    assert (seen["results_wanted"], seen["offset"]) == (10, 10)
+
+
+def test_settings_jobspy_defaults() -> None:
+    from job_automation.config import AppSettings
+
+    settings = AppSettings()
+    assert (settings.jobspy_max_requests, settings.jobspy_backoff_seconds) == (3, 2.0)
+
+
+def test_negative_offset_is_rejected() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _query(offset=-1)

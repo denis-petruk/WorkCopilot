@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 
 class DomainError(Exception):
     """Base error for domain and infrastructure failures."""
@@ -71,3 +73,11 @@ class EncryptedDocumentError(DocumentDecodeError):
 
 class ScannedDocumentNeedsOCRError(DocumentDecodeError):
     """The document needs OCR before import."""
+
+
+class ExtractionInvalid(DomainError):
+    """The job model output was unusable: ``schema``, ``verbatim`` or ``llm``."""
+
+    def __init__(self, code: Literal["schema", "verbatim", "llm"]) -> None:
+        super().__init__(f"extraction_invalid:{code}")
+        self.code = code

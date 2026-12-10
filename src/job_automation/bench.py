@@ -46,6 +46,9 @@ STAGES: dict[str, _Stage] = {
     ),
     "07-run": ("run_benchmark", "infrastructure.llm.form_answers:FORM_VERSION", "route_accuracy", "calls_per_posting",
                "deterministic_share", lambda h: h["route_accuracy"] == 1.0 and h["calls_within_budget"] == 1.0, None),
+    "11-pipeline": ("pipeline_benchmark", "infrastructure.llm.job_inference:JOB_MODEL_VERSION", "route_accuracy",
+                    "calls_per_posting", "deterministic_share",
+                    lambda h: importlib.import_module("job_automation.pipeline_benchmark").passes(h), None),
 }  # fmt: skip
 
 

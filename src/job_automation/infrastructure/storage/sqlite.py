@@ -14,7 +14,10 @@ from pathlib import Path
 
 from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
 
-_MIGRATIONS = ("0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql")
+_MIGRATIONS = (
+    "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
+    "0004_stage11_pipeline.sql",
+)
 
 
 def private_directory(path: Path) -> None:

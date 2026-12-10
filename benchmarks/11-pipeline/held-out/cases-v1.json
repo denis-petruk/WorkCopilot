@@ -1,0 +1,707 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "id": "no-jd-page",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "no-jd",
+     "description": null,
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Welcome to our careers site",
+       "Search jobs\nNo results"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "jd_not_found"
+   ]
+  },
+  {
+   "id": "login-wall",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "login-wall",
+     "description": null,
+     "page": {
+      "status": 200,
+      "final_url": "https://jobs.example.test/users/sign_in",
+      "blocks": [
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- Experience with Django\nBenefits\n- Dental plan"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "jd_blocked"
+   ]
+  },
+  {
+   "id": "missing-sections",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "missing-sections",
+     "description": "Requirements…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Requirements\n- 3+ years of Python\n- SQL\nTech stack\n- Python, SQL"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 3
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 3+ years of Python",
+       "- SQL"
+      ]
+     },
+     "chunks": {
+      "about_company": "",
+      "responsibilities": "",
+      "requirements": "- SQL",
+      "skills": "Python, SQL"
+     },
+     "fields": {
+      "countries": [],
+      "sponsorship": ""
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
+  },
+  {
+   "id": "dense-jd",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "dense",
+     "description": "We are hiring for a friendly team building synthetic tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\n5+ years of Python required.\nYou must be able to work in Canada.",
+     "page": null,
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": 5,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 5
+       },
+       {
+        "name": "Django",
+        "min_years": 4
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "5+ years of Python required.",
+       "You must be able to work in Canada."
+      ]
+     },
+     "chunks": {
+      "requirements": "5+ years of Python required.",
+      "about_company": ""
+     },
+     "fields": {
+      "min_years": 5.0
+     }
+    }
+   ],
+   "outcomes": [
+    "hard_years"
+   ]
+  },
+  {
+   "id": "applied",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [
+    "applied"
+   ],
+   "postings": [
+    {
+     "id": "applied",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
+     "page": null,
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "applied"
+   ]
+  },
+  {
+   "id": "extraction-invalid",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "bad-extraction",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience\n- Flexible hours",
+     "page": null,
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "Strong Python skills and SQL"
+      ]
+     },
+     "chunks": {
+      "requirements": "- 2+ years of Python"
+     },
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "extraction_invalid"
+   ]
+  },
+  {
+   "id": "s11-09-run",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [
+    "seen-before"
+   ],
+   "applied": [
+    "applied"
+   ],
+   "postings": [
+    {
+     "id": "seen-before",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
+     "page": null,
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "applied",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
+     "page": null,
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "dead",
+     "description": null,
+     "page": {
+      "status": 404,
+      "final_url": null,
+      "blocks": [],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "no-jd",
+     "description": null,
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Welcome to our careers site",
+       "Search jobs\nNo results"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": null,
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "bad-extraction",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience\n- Flexible hours",
+     "page": null,
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "Strong Python skills and SQL"
+      ]
+     },
+     "chunks": {
+      "requirements": "- 2+ years of Python"
+     },
+     "fields": {}
+    },
+    {
+     "id": "truncated",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience...",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- Experience with Django\nVisa sponsorship is not offered\nBenefits\n- Dental plan"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "US"
+      ],
+      "sponsorship": "not_offered",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 4+ years of Python"
+      ]
+     },
+     "chunks": {
+      "requirements": "- 4+ years of Python"
+     },
+     "fields": {
+      "sponsorship": "not_offered",
+      "countries": [
+       "US"
+      ]
+     }
+    },
+    {
+     "id": "truncated",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience...",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- Experience with Django\nVisa sponsorship is not offered\nBenefits\n- Dental plan"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "US"
+      ],
+      "sponsorship": "not_offered",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 4+ years of Python"
+      ]
+     },
+     "chunks": {
+      "requirements": "- 4+ years of Python"
+     },
+     "fields": {
+      "sponsorship": "not_offered",
+      "countries": [
+       "US"
+      ]
+     }
+    },
+    {
+     "id": "description-only",
+     "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
+     "page": null,
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 2
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 2+ years of Python",
+       "- SQL experience"
+      ]
+     },
+     "chunks": {
+      "about_company": "Example Labs",
+      "responsibilities": "- Build data pipelines",
+      "requirements": "- SQL experience"
+     },
+     "fields": {
+      "countries": [
+       "CA"
+      ]
+     }
+    },
+    {
+     "id": "greenhouse",
+     "description": "Senior Python Developer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- Experience with Django\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "",
+      "company": "",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 4+ years of Python",
+       "- Experience with Django"
+      ]
+     },
+     "chunks": {
+      "requirements": "- 4+ years of Python",
+      "responsibilities": "About the role",
+      "about_company": "",
+      "keywords": "Django, Python"
+     },
+     "fields": {
+      "countries": [
+       "CA"
+      ],
+      "requirements": [
+       "- 4+ years of Python",
+       "- Experience with Django"
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    "duplicate",
+    "applied",
+    "jd_unreachable",
+    "jd_not_found",
+    "extraction_invalid",
+    "hard_visa",
+    "duplicate",
+    "tailored"
+   ]
+  },
+  {
+   "id": "unlabeled-requirement",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "unlabeled-requirement",
+     "description": "Data Engineer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Data Engineer\nYou will join a small synthetic analytics team.\nComfortable writing SQL daily.\nRequirements\n- 3+ years of Python\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "Data Engineer",
+      "company": "",
+      "countries": [],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 3
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "Comfortable writing SQL daily.",
+       "- 3+ years of Python"
+      ]
+     },
+     "chunks": {
+      "unlabeled": "Comfortable writing SQL daily.",
+      "requirements": "- 3+ years of Python"
+     },
+     "fields": {
+      "title": "Data Engineer",
+      "requirements": [
+       "Comfortable writing SQL daily.",
+       "- 3+ years of Python"
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
+  },
+  {
+   "id": "unlabeled-benefits-only",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "unlabeled-benefits-only",
+     "description": "Platform Engineer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Platform Engineer\nWe offer a synthetic gym pass and remote Fridays.\nRequirements\n- 4+ years of Python\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "Platform Engineer",
+      "company": "",
+      "countries": [],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 4+ years of Python"
+      ]
+     },
+     "chunks": {
+      "unlabeled": "We offer a synthetic gym pass",
+      "requirements": "- 4+ years of Python"
+     },
+     "fields": {
+      "requirements": [
+       "- 4+ years of Python"
+      ],
+      "preferred_skills": []
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
+  }
+ ]
+}
