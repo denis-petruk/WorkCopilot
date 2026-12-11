@@ -74,6 +74,7 @@ from job_automation.jobs.policies import route as route_for
 from job_automation.shared.errors import CandidateNotFoundError, DomainError, StaleRevisionError
 from job_automation.shared.ids import stable_id
 from job_automation.shared.llm import (
+    LLMCancelled,
     LLMContextOverflow,
     LLMError,
     LLMSchemaError,
@@ -405,6 +406,8 @@ class JobSearchService:
             ]
             try:
                 proposal = await self.expansion.propose(request)
+            except LLMCancelled:
+                raise
             except LLMTimeout:
                 status = "model_timeout"
             except JobExpansionError:
@@ -727,6 +730,8 @@ class JobSearchService:
                     job_id=job.job_id, job_revision=job.revision, description=job.description
                 )
             )
+        except LLMCancelled:
+            raise
         except LLMTimeout:
             return None, "model_timeout"
         except LLMContextOverflow:
@@ -886,7 +891,7 @@ class JobSearchService:
             return self._result(run, discovery, counters, phase)
         try:
             settled = await self._prepare(run)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, LLMCancelled):
             self._interrupt(run)
             raise
         if not settled:
@@ -956,7 +961,7 @@ class JobSearchService:
             counters = _Counters(filtered=stored.filtered, terminal=stored.terminal, held=stored.held)
             try:
                 settled = await self._prepare(run)
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, LLMCancelled):
                 self._interrupt(run)
                 raise
             if not settled:

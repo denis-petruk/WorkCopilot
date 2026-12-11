@@ -51,7 +51,7 @@ from job_automation.jobs.models import (
 from job_automation.jobs.policies import fingerprint
 from job_automation.jobs.service import JobSearchService
 from job_automation.shared.errors import PersistenceError, StaleRevisionError
-from job_automation.shared.llm import LLMTimeout
+from job_automation.shared.llm import LLMCancelled, LLMTimeout
 
 _FIXED = datetime(2026, 1, 5, 12, tzinfo=UTC)
 
@@ -393,6 +393,17 @@ def test_interruption_preserves_committed_prefix_and_resume_uses_no_provider(tmp
     assert outcome.status == "complete" and outcome.ready_count == 3
     assert len(search.queries) == queries_after_interruption
     assert len(resumed_extraction.calls) == 3
+
+
+def test_model_cancellation_interrupts_the_run_instead_of_marking_the_posting(tmp_path: Path) -> None:
+    search = _Search({"Python Developer": (_posting("indeed", "m1"), _posting("indeed", "m2"))})
+    service, repo, _ = _service(tmp_path, search, extraction=_Extraction(error=LLMCancelled("stop")))
+    preferences = service.create_preferences(_payload())
+    with pytest.raises(LLMCancelled):
+        asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    run = repo.current_run(preferences.preferences_id)
+    assert run is not None and run.phase == "interrupted_preparing"
+    assert [entry.extraction_status for entry in repo.list_entries(run)] == ["pending", "pending"]
 
 
 def test_preference_replacement_revokes_visibility_and_fences_resume(tmp_path: Path) -> None:
