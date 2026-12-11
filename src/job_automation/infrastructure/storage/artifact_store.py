@@ -46,9 +46,10 @@ def _dir_identity(path: Path) -> tuple[int, int]:
 
 class LocalFileArtifactStore:
     def __init__(self, app_data_root: Path, *, grace_seconds: int = 3600) -> None:
-        self._root = app_data_root.absolute()
-        if not self._root.is_absolute() or ".." in self._root.parts:
+        raw = app_data_root.absolute()
+        if not raw.is_absolute() or ".." in raw.parts:
             raise PathTraversalError("artifact:unsafe_directory")
+        self._root = raw.resolve()  # the descent below refuses symlinks, so a symlinked data root must be resolved
         self._grace_seconds = grace_seconds
         for directory in (self._root, self._root / "artifacts", self._root / _MASTER):
             private_directory(directory)
@@ -61,11 +62,8 @@ class LocalFileArtifactStore:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         with ExitStack() as descriptors:
             try:
-                directory = os.open("/", flags)
+                directory = os.open(self._root, flags)
                 descriptors.callback(os.close, directory)
-                for component in self._root.parts[1:]:
-                    directory = os.open(component, flags, dir_fd=directory)
-                    descriptors.callback(os.close, directory)
                 root_info = os.fstat(directory)
                 if (
                     not stat.S_ISDIR(root_info.st_mode)

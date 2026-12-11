@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from job_automation.bench import stage_main
-from job_automation.extraction_benchmark_facts import (
+from job_automation.benchmarks.facts import (
     BenchmarkCaseRecord,
     JobRequirementsLike,
     score_job_requirements_extraction,
@@ -45,7 +45,7 @@ from job_automation.jobs.service import JobSearchService
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.shared.llm_counting import CountingLLMPort
 
-CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "02-match"
+CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "02-match"
 SPLITS = ("tuning", "held-out")
 _NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
 

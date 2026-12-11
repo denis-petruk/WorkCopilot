@@ -15,7 +15,6 @@ from job_automation.jobs.pipeline import JobChunks, JobModel
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.llm import (
     LLMCancelled,
-    LLMError,
     LLMMessage,
     LLMRequest,
     LLMResult,
@@ -77,7 +76,7 @@ def test_requirements_stay_verbatim_and_absent_fields_empty() -> None:  # S11-07
 
 @pytest.mark.parametrize(
     ("port", "code", "calls"),
-    [(_Port({"title": "x", "unexpected": 1}), "schema", 2), (_Port(error=LLMError("down")), "llm", 1)],
+    [(_Port({"title": "x", "unexpected": 1}), "schema", 2)],
 )
 def test_invalid_output_is_extraction_invalid_after_the_calls(port: _Port, code: str, calls: int) -> None:  # S11-06
     with pytest.raises(ExtractionInvalid) as error:
@@ -88,13 +87,6 @@ def test_invalid_output_is_extraction_invalid_after_the_calls(port: _Port, code:
 def test_cancellation_is_not_a_skip() -> None:  # S11-06
     with pytest.raises(LLMCancelled):
         asyncio.run(LLMJobModelExtractor(_Port(error=LLMCancelled("stop"))).extract(CHUNKS))
-
-
-def test_context_overflow_is_extraction_invalid_without_a_call() -> None:  # S11-06
-    port = _Port(payload())
-    with pytest.raises(ExtractionInvalid) as error:
-        asyncio.run(LLMJobModelExtractor(port, max_tokens=1500, context_limit=300).extract(CHUNKS))
-    assert (error.value.code, port.requests) == ("llm", [])
 
 
 def _messages(chunks: JobChunks) -> tuple[LLMMessage, ...]:

@@ -10,10 +10,11 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar, cast
 from urllib.parse import urlsplit
@@ -31,15 +32,25 @@ from job_automation.bootstrap import (
     build_job_search_container,
     build_pipeline_ports,
     build_resolve_service,
+    build_run_form_stage,
     build_tailoring_container,
+    document_files,
 )
 from job_automation.candidate.intake_contracts import ConfirmReadyCommand
 from job_automation.config import AppSettings
 from job_automation.forms.page import PagePort
+from job_automation.forms.service import FormError
 from job_automation.infrastructure.credentials import KeyringStore
-from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, ListJobResults, RunJobSearch
+from job_automation.jobs.contracts import (
+    BoardSearchResult,
+    JobSearchPort,
+    JobSearchResultEntry,
+    ListJobResults,
+    RunJobSearch,
+    SearchQuery,
+)
 from job_automation.jobs.models import Job, JobPreferencesPayload, SearchScope, SearchTarget
-from job_automation.jobs.pipeline import run_pipeline
+from job_automation.jobs.pipeline import FormOutcome, FormStatus, PipelinePorts, run_pipeline
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
@@ -49,7 +60,7 @@ from job_automation.tailoring.service import Decision
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
-_ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
+ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
 
 
 @dataclass(frozen=True)
@@ -60,7 +71,7 @@ class CliPorts:
     search: JobSearchPort | None = None
 
     def __post_init__(self) -> None:
-        if missing := [role for role in _ROLES if role not in self.llm]:
+        if missing := [role for role in ROLES if role not in self.llm]:
             raise MissingRolesError(f"ports:missing_roles:{','.join(missing)}")
 
 
@@ -129,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-postings", type=_revision, default=None)
     run.add_argument("--ats", default="", help="Comma-separated hosts to apply on, e.g. greenhouse,lever,ashby.")
     run.add_argument("--apply", action="store_true", help=argparse.SUPPRESS)
+    run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
     extract = actions.add_parser("extract", allow_abbrev=False, help="Ingest a résumé and confirm the profile.")
     extract.add_argument("--resume-file", type=Path, required=True)
     extract.add_argument("--yes", action="store_true", help="Confirm the profile without asking.")
@@ -138,22 +150,38 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class ReviewCancelled(DomainError):
+    """The operator ended a review without an answer (end of input); nothing is submitted."""
+
+    def __init__(self) -> None:
+        super().__init__("review:cancelled")
+
+
+def _ask(prompt: str) -> str:
+    try:
+        return input(prompt)
+    except EOFError:
+        raise ReviewCancelled from None
+
+
 async def _terminal_review(pair: DocumentPair) -> Decision:
     """Show both documents and pause the run until the operator decides."""
     print(f"\n=== RESUME (r{pair.resume.revision}) flags={list(pair.resume.flags)} ===\n{pair.resume.text}")
     print(f"\n=== LETTER (r{pair.letter.revision}) flags={list(pair.letter.flags)} ===\n{pair.letter.text}\n")
     while True:
-        choice = input("[a]pprove, change [r]esume, change [l]etter: ").strip().lower()[:1]
+        choice = _ask("[a]pprove, change [r]esume, change [l]etter: ").strip().lower()[:1]
         if choice == "a":
             return Decision("approve")
         if choice in ("r", "l"):
-            return Decision("revise", "resume" if choice == "r" else "letter", input("What should change? ").strip())
+            return Decision("revise", "resume" if choice == "r" else "letter", _ask("What should change? ").strip())
 
 
-async def _terminal_pause(reason: str) -> bool:
+async def _terminal_pause(reason: str, *, user: str) -> bool:
     """Freeze the whole run for the human. Mailbox authorization stores an app password in the Keychain."""
     if reason == "MAIL_AUTHORIZATION":
-        user = AppSettings().mail_user
+        if not user:
+            print("mail:user_missing", file=sys.stderr)
+            return False
         secret = getpass.getpass(f"First-time mailbox access: app password for {user} (blank to cancel): ")
         if secret:
             KeyringStore().set(f"job-automation:mail:{user}", secret)
@@ -169,7 +197,7 @@ async def _terminal_pause(reason: str) -> bool:
 async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
     print("\n=== FINAL REVIEW ===\n" + "\n".join(f"{label}: {value}" for label, value in rows))
     while True:
-        choice = input("[y]es submit, [c]hange (edit the open page, then it is re-checked): ").strip().lower()[:1]
+        choice = _ask("[y]es submit, [c]hange (edit the open page, then it is re-checked): ").strip().lower()[:1]
         if choice in ("y", "c"):
             return "submit" if choice == "y" else "changes"
 
@@ -186,13 +214,15 @@ def _resume_file(root: Path, job_id: str, text: str) -> str:
 
 
 @asynccontextmanager
-async def _browser(settings: AppSettings, job: Job, resume_text: str) -> AsyncIterator[tuple[PagePort, str]]:
-    """The job's page in a persistent browser profile plus its résumé file; closed on exit."""
+async def _browser(
+    settings: AppSettings, job: Job, resume_text: str, *, resume_pdf: Path | None = None
+) -> AsyncIterator[tuple[PagePort, str]]:
+    """The job's page in a persistent browser profile plus its résumé file (the given PDF, else a .docx)."""
     from job_automation.infrastructure.browser.playwright_page import PlaywrightPage  # noqa: PLC0415
 
     page, runtime = await PlaywrightPage.launch(job.apply_page, settings.app_data_root / "browser_profile")
     try:
-        yield page, _resume_file(settings.app_data_root, job.job_id, resume_text)
+        yield page, str(resume_pdf) if resume_pdf else _resume_file(settings.app_data_root, job.job_id, resume_text)
     finally:
         await page.page.context.close()
         await runtime.stop()
@@ -248,13 +278,19 @@ async def _resolve(
 
 
 def _setup_ask(question: Question) -> str:
-    """Work-authorization setup; for Canada, Enter confirms authorized and no sponsorship."""
+    """Work-authorization setup; for Canada, Enter confirms authorized and no sponsorship. Only y/n is a fact.
+
+    End of input raises ``EOFError`` so nothing is written: an empty answer would be saved as "not authorized".
+    """
     default = ("n" if "sponsorship" in question.label else "y") if "Canada" in question.label else ""
-    answer = input(f"[{question.scope}] {question.label} " + (f"[{default}] " if default else "")).strip().lower()[:1]
-    return answer or default if (answer or default) in ("y", "n") else _setup_ask(question)  # only y/n is a fact
+    while True:
+        answer = input(f"[{question.scope}] {question.label} " + (f"[{default}] " if default else ""))
+        answer = answer.strip().lower()[:1] or default
+        if answer in ("y", "n"):
+            return answer
 
 
-def _run_payload(title: str, location: str) -> JobPreferencesPayload:
+def run_payload(title: str, location: str) -> JobPreferencesPayload:
     parts = [part.strip() for part in location.split(",")]
     scopes = [SearchScope(country_code=parts[-1].upper(), work_mode="remote")]
     if len(parts) == 3:
@@ -262,24 +298,83 @@ def _run_payload(title: str, location: str) -> JobPreferencesPayload:
     return JobPreferencesPayload(schema_version=1, targets=(SearchTarget(title=title),), scopes=tuple(scopes))
 
 
+async def _apply_one(
+    settings: AppSettings, job: Job, *, forms: FormsContainer, documents: TailoringContainer, open_page: Any,
+    files: Callable[[DocumentPair], tuple[Path, str]] | None = None,
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """Review the tailored pair, open the page, fill and submit behind the gate: (status, reasons, details).
+
+    ``files`` turns the approved pair into the PDF paths to upload (résumé path, letter path).
+    """
+    from playwright.async_api import Error as PlaywrightError  # noqa: PLC0415
+
+    try:
+        deliveries = await documents.service.deliver(
+            [(job, "advance")], _terminal_review, lambda p: print(_handoff_line(p))
+        )
+        for delivery in deliveries:  # one posting in, at most one delivery out; only an approved pair goes on
+            if delivery.status != "handed_off":
+                return delivery.status, (), ()
+            resume_pdf, letter = files(delivery.pair) if files else (None, None)
+            extra = {} if resume_pdf is None else {"resume_pdf": resume_pdf}
+            async with open_page(settings, job, delivery.pair.resume.text, **extra) as (page, path):
+                done = await forms.service.apply(job, delivery.pair, page, path, letter)
+            return done.status, done.reasons, done.details
+    except ReviewCancelled:
+        return "cancelled", (), ()
+    except PlaywrightError as exc:
+        raise FormError(f"form:browser:{type(exc).__name__}") from exc
+    return "held", (), ()
+
+
+def _form_status(status: str) -> FormStatus:
+    """The three outcomes the run report keeps; every other status is parked for the human."""
+    return status if status in ("applied", "parked", "cancelled") else "parked"  # type: ignore[return-value]
+
+
+def _pipeline_form(
+    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
+    open_page: Any = _browser,
+) -> Callable[[Job, str], Awaitable[FormOutcome]]:
+    """The ``run`` form stage: the same review, fill and gate as ``--apply``, on the files the run just wrote."""
+
+    async def form(job: Job, key: str) -> FormOutcome:
+        folder = settings.app_data_root / "output" / ports.run_id / key
+
+        def files(pair: DocumentPair) -> tuple[Path, str]:
+            made = document_files(pair, company=job.posting.company, role=job.posting.title)
+            for name, data in made.items():  # a revised pair replaces the first draft on disk
+                ports.write(key, name, data)
+            return folder / "resume.pdf", str(folder / "letter.pdf")
+
+        status, reasons, _ = await _apply_one(
+            settings, job, forms=forms, documents=documents, open_page=open_page, files=files
+        )
+        kind = _form_status(status)
+        return FormOutcome(kind, reasons if kind == status else (status, *reasons))
+
+    return form
+
+
 async def _run(
     args: argparse.Namespace, settings: AppSettings, *, ports: dict[ModelRole, LLMPort],
     search_port: JobSearchPort | None = None, open_page: Any = _browser,
 ) -> dict[str, object]:  # fmt: skip
     """Setup, search, each ready posting in queue order to its outcome, resolution, resumed parks, report. 0 calls."""
-    extract, writer, form = (CountingLLMPort(ports[role]) for role in _ROLES)
+    extract, writer, form = (CountingLLMPort(ports[role]) for role in ROLES)
     limit = args.max_postings or settings.run_max_postings
     box = build_job_search_container(settings, llm_port=extract, search_port=search_port,
-                                     should_end=lambda: limit is not None and len(box.service._cache) >= limit)
+                                     should_end=lambda: limit is not None and box.service.cached_count() >= limit)
     try:
         service, db = box.service, box.db
-        forms = build_forms_container(settings, db, pause=_terminal_pause, review=_terminal_final_review, llm_port=form)
+        pause = partial(_terminal_pause, user=settings.mail_user)
+        forms = build_forms_container(settings, db, pause=pause, review=_terminal_final_review, llm_port=form)
         documents = build_tailoring_container(settings, db, llm_port=writer)
         resolve = build_resolve_service(settings, db, forms, llm_port=writer)
         if notice := forms.gate.notice():
             print(notice, file=sys.stderr)
         title, location = args.title or settings.run_title, args.location or settings.run_location
-        payload = _run_payload(title, location) if title and location else None
+        payload = run_payload(title, location) if title and location else None
         saved = [p for p in service.list_preferences() if payload in (None, p.payload)]
         if payload is None and len(saved) != 1:
             raise ValueError("run:preferences_ambiguous")  # no flags: exactly one saved search is used
@@ -297,13 +392,10 @@ async def _run(
             if entry.route == "advance" and args.ats and not any(t and t in host for t in args.ats.split(",")):
                 row["outcome"] = "ats_filtered"
             elif entry.route == "advance":
-                for d in await documents.service.deliver([(job, "advance")], _terminal_review,
-                                                         lambda p: print(_handoff_line(p))):  # only approved pairs
-                    row["outcome"] = d.status
-                    if d.status == "handed_off":
-                        async with open_page(settings, job, d.pair.resume.text) as (page, path):
-                            done = await forms.service.apply(job, d.pair, page, path)
-                        row.update(outcome=done.status, reasons=list(done.reasons), details=list(done.details))
+                status, reasons, details = await _apply_one(
+                    settings, job, forms=forms, documents=documents, open_page=open_page
+                )
+                row.update(outcome=status, reasons=list(reasons), details=list(details))
             row["calls"]["tailoring"] += writer.dispatched_calls - before[0]
             row["calls"]["form"] += form.dispatched_calls - before[1]
 
@@ -441,7 +533,7 @@ def _extract(
 ) -> int:
     """Ingest a résumé, show the draft, then confirm it ready once upfront facts are reviewed (asks unless --yes)."""
     try:
-        raw = intake_cli._read_file(args.resume_file, settings.max_resume_bytes, private=False)
+        raw = intake_cli.read_file(args.resume_file, settings.max_resume_bytes, private=False)
     except OSError:
         print("extract: invalid_input", file=sys.stderr)
         return 1
@@ -465,9 +557,16 @@ def _extract(
     return 0
 
 
+class _NoSearch:
+    """``tailor`` reads saved results only; a search here would be a bug, and no JobSpy adapter is built."""
+
+    async def search(self, query: SearchQuery) -> BoardSearchResult:
+        raise RuntimeError("tailor:search_unused")
+
+
 def _tailor(args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None) -> int:
     """Tailor documents for the ready advance postings of one saved search; prints a handoff line per pair."""
-    container = build_job_search_container(settings)
+    container = build_job_search_container(settings, search_port=_NoSearch())
     try:
         documents = build_tailoring_container(settings, container.db, llm_port=llm_port)
         saved = container.service.list_preferences()
@@ -503,8 +602,12 @@ def main(argv: Sequence[str] | None = None, *, ports: CliPorts | None = None) ->
             return _extract(args, settings, llm_port=None if ports is None else ports.llm["MODEL_EXTRACT"])
         if args.action == "tailor":
             return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
-        if args.action == "run":  # bounded pipeline up to tailoring; ``_run`` stays for the form stage
+        if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
             pipeline = build_pipeline_ports(settings, title=args.title, location=args.location)
+            if not args.no_form:
+                pause = partial(_terminal_pause, user=settings.mail_user)
+                forms, documents = build_run_form_stage(settings, pause=pause, review=_terminal_final_review)
+                pipeline = replace(pipeline, form=_pipeline_form(settings, pipeline, forms=forms, documents=documents))
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
             report = asyncio.run(run_pipeline(pipeline, max_requests=limit, backoff=backoff))
             path = settings.app_data_root / "output" / report.run_id / "report.json"
@@ -571,7 +674,8 @@ def main(argv: Sequence[str] | None = None, *, ports: CliPorts | None = None) ->
             print(outcome.model_dump_json())
             return 0
         if args.action == "final-review":
-            forms = build_forms_container(settings, container.db, pause=_terminal_pause, review=_terminal_final_review)
+            pause = partial(_terminal_pause, user=settings.mail_user)
+            forms = build_forms_container(settings, container.db, pause=pause, review=_terminal_final_review)
             gate = forms.gate
             if args.set is not None:
                 print(gate.set_review(args.set == "on"))
@@ -597,4 +701,7 @@ def main(argv: Sequence[str] | None = None, *, ports: CliPorts | None = None) ->
 
 
 if __name__ == "__main__":
+    from job_automation.config import load_env_files
+
+    load_env_files()
     raise SystemExit(main())

@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Annotated, Literal, Protocol, get_args
+from typing import Annotated, Literal, Protocol, TypeGuard, get_args
 from urllib.parse import urlsplit
 
 from pydantic import ConfigDict, Field, StringConstraints
@@ -28,7 +28,7 @@ from job_automation.jobs.models import (
     ProviderPosting,
 )
 from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, match_job
-from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid
+from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
 from job_automation.shared.ids import stable_id
 
 SkipReason = Literal[
@@ -44,7 +44,8 @@ SkipReason = Literal[
     "hard_years",
     "skills_below_60",
 ]
-Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored"]
+Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
+FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
 PAGE_SIZE = 10
 _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 _TOKEN = re.compile(r"[a-z0-9+#.]+")
@@ -98,12 +99,23 @@ class PostingOutcome(DomainModel):
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class FormOutcome:
+    """What the form stage did with one posting: submitted, parked for the human, or cancelled at the review."""
+
+    status: FormStatus
+    reasons: tuple[str, ...] = ()
+
+
 class RunReport(DomainModel):
     run_id: str
     last_step: Step
-    stopped: Literal["after_tailoring", "no_postings", "request_cap", "error"]
+    stopped: Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error"]
+    form_status: FormStatus = "not_run"
+    form_reasons: tuple[str, ...] = ()
     error: str = ""
     postings: tuple[PostingOutcome, ...] = ()
+    documents: tuple[str, ...] = ()  # "<posting key>/<file name>" of every document written
     jobspy_requests: int = 0
     model_calls: int = 0
     next_step: str
@@ -214,15 +226,32 @@ class PipelinePorts:
     chunk: Callable[[str], JobChunks]
     extractor: JobModelExtractor
     evidence: Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
-    tailor: Callable[[Job], Awaitable[dict[str, str]]]  # document file name -> text
+    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes]]]  # document file name -> text or PDF bytes
     write: Callable[[str, str, object], None]  # (posting key or "", file name, JSON data or text)
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
     ready: Callable[[], str | None] = lambda: None  # a not-ready reason such as "run:no_candidate"
+    form: Callable[[Job, str], Awaitable[FormOutcome]] | None = None  # the apply stage; None stops after tailoring
+    close: Callable[[], None] = lambda: None  # releases the run's resources, called once in ``finally``
 
 
-_SKIPS = frozenset(get_args(SkipReason))
+_SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
+_Stopped = Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error"]
+
+
+def _is_skip(value: str) -> TypeGuard[SkipReason]:
+    return value in _SKIPS
+
+
 _NEXT = {
     "after_tailoring": "Review the résumé and cover letter in output/{run}/{key}/.",
+    "after_form:applied": "Submitted. The files that were sent are in output/{run}/{key}/.",
+    "after_form:parked": (
+        "Parked: finish this application yourself. The reasons are in report.json; files: output/{run}/{key}/."
+    ),
+    "after_form:cancelled": (
+        "You cancelled at the review, so nothing was submitted and the posting is not recorded;"
+        " the next run offers it again."
+    ),
     "no_postings": "No new posting passed; run again later or change the title or location.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
@@ -407,11 +436,14 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
 
 
 async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
-    """One bounded batch, one posting at a time, until the first tailored posting. At most 2 model calls each."""
+    """One bounded batch, one posting at a time, until the first tailored posting."""
     batches = Batches(ports.search, ports.query, max_requests=max_requests, backoff=backoff, sleep=ports.sleep)
     outcomes: list[PostingOutcome] = []
+    documents: list[str] = []
     batch_seen: set[str] = set()
-    calls, stopped, error, key = 0, "no_postings", "", ""
+    calls, error, key = 0, "", ""
+    form = FormOutcome("not_run")
+    stopped: _Stopped = "no_postings"
     step: Step = "search"
     evidence, next_step = None, ""
     try:
@@ -427,7 +459,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
             if reason is None:
                 step = "jd"
                 jd = await resolve_jd(posting, ports.jd_page, ports.locate_jd)
-                reason = jd if jd in _SKIPS else None  # type: ignore[assignment]
+                reason = jd if _is_skip(jd) else None
             if reason is None:
                 facts = posting.facts
                 ports.write(key, "jd.json", {"title": facts.title, "company": facts.company, "text": jd})
@@ -449,28 +481,38 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
             if reason is None:
                 job = _tailoring_job(posting, jd, model)
                 step, calls = "tailor", calls + 1
-                for name, text in (await ports.tailor(job)).items():
-                    ports.write(key, name, text)
+                for name, data in (await ports.tailor(job)).items():
+                    ports.write(key, name, data)
+                    documents.append(f"{key}/{name}")
                 step, stopped = "tailored", "after_tailoring"
+                if ports.form is not None:
+                    step = "form"
+                    form = await ports.form(job, key)
+                    stopped = "after_form"
             outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
-            ports.record(identity, posting.apply_url, "skipped" if reason else "tailored", reason, ports.run_id)
-            if stopped == "after_tailoring":
+            if form.status != "cancelled":  # a cancelled posting is offered again on the next run
+                ports.record(identity, posting.apply_url, "skipped" if reason else "tailored", reason, ports.run_id)
+            if stopped in ("after_tailoring", "after_form"):
                 break
         else:
             stopped = "request_cap" if batches.capped else "no_postings"
-    except Exception as exc:  # JobSpy or tailoring failure: stop, the posting stays unrecorded
-        stopped, error = "error", type(exc).__name__
-        if isinstance(exc, DomainError):  # coded messages only; other errors can carry input text or URLs
-            error = f"{error}: {str(exc)[:200]}"
+    except (DomainError, ValueError, OSError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
+        stopped, error = "error", error_text(exc)
+    finally:
+        ports.close()
+    next_key = f"after_form:{form.status}" if stopped == "after_form" else stopped
     report = RunReport(
         run_id=ports.run_id,
         last_step=step,
-        stopped=stopped,  # type: ignore[arg-type]
+        stopped=stopped,
+        form_status=form.status,
+        form_reasons=form.reasons,
         error=error,
         postings=tuple(outcomes),
+        documents=tuple(documents),
         jobspy_requests=batches.requests,
         model_calls=calls,
-        next_step=next_step or _NEXT[stopped].format(run=ports.run_id, key=key),
+        next_step=next_step or _NEXT[next_key].format(run=ports.run_id, key=key),
     )
     ports.write("", "report.json", report.model_dump(mode="json"))
     return report

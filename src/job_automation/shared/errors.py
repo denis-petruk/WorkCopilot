@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 
@@ -15,12 +16,6 @@ class CandidateInvariantError(DomainError):
 
 class CandidateNotReadyError(DomainError):
     """The Candidate cannot cross a readiness boundary."""
-
-
-class HardPIIBlockedError(DomainError):
-    """A sensitive question must be handled locally."""
-
-    needs_human = True
 
 
 class SkillCatalogInvariantError(DomainError):
@@ -76,8 +71,18 @@ class ScannedDocumentNeedsOCRError(DocumentDecodeError):
 
 
 class ExtractionInvalid(DomainError):
-    """The job model output was unusable: ``schema``, ``llm`` or ``empty``; ``raw`` is the model answer if any."""
+    """The job model output was unusable: ``schema``, ``context_overflow``, ``llm`` or ``empty``."""
 
-    def __init__(self, code: Literal["schema", "llm", "empty"], raw: str | None = None) -> None:
+    def __init__(self, code: Literal["schema", "context_overflow", "llm", "empty"], raw: str | None = None) -> None:
         super().__init__(f"extraction_invalid:{code}")
         self.code, self.raw = code, raw
+
+
+_URL = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
+_EMAIL = re.compile(r"\S+@\S+\.\S+")
+
+
+def error_text(exc: BaseException, limit: int = 200) -> str:
+    """One line ``Type: message`` that is safe to log: addresses and links are masked, then capped."""
+    text = _EMAIL.sub("<email>", _URL.sub("<url>", str(exc)))
+    return f"{type(exc).__name__}: {' '.join(text.split())}"[:limit]

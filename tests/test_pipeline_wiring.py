@@ -40,7 +40,7 @@ def test_run_calls_the_pipeline_not_the_old_driver(
     monkeypatch.setattr(job_search_cli, "build_pipeline_ports", build)
     monkeypatch.setattr(job_search_cli, "run_pipeline", run)
     monkeypatch.setattr(job_search_cli, "_run", old)
-    assert job_search_cli.main(["run", "--title", "Python Developer", "--location", "CA"]) == code
+    assert job_search_cli.main(["run", "--no-form", "--title", "Python Developer", "--location", "CA"]) == code
     assert (seen["build"], seen["run"]) == (("Python Developer", "CA"), "ports")
     printed = json.loads(capsys.readouterr().out)
     assert printed["stopped"] == stopped and printed["report"].endswith("run-1/report.json")

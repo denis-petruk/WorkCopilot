@@ -1,0 +1,174 @@
+"""JSONL trace sink and LLM tracing wrapper under ``<app_data_root>/traces/``."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.shared.llm import LLMPort, LLMRequest, LLMResult, ModelRole
+from job_automation.shared.llm_trace import TraceEvent, TracePublisher
+
+
+def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]) -> None:
+    """Append one JSON line to today's owner-only trace file (best-effort)."""
+    try:
+        private_directory(traces_dir)
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        path = traces_dir / f"{day}.jsonl"
+        line = (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
+        with lock:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            try:
+                os.write(fd, line)
+            finally:
+                os.close(fd)
+    except OSError:
+        return
+
+
+def _compact_event(event: TraceEvent) -> dict[str, Any]:
+    """Flatten a typed TraceEvent into a concise, human-inspectable JSONL record."""
+    data = event.model_dump(mode="json", exclude_none=True)
+    ctx = data.get("context", {})
+    record: dict[str, Any] = {
+        "ts": data.get("occurred_at_utc"),
+        "event": data.get("event_type"),
+        "workflow": ctx.get("workflow_name"),
+        "node": ctx.get("node_name"),
+        "trace_id": ctx.get("trace_id"),
+    }
+    if "identity" in data:
+        ident = data["identity"]
+        record["role"] = ident.get("model_role")
+        record["model"] = ident.get("returned_model") or ident.get("requested_model")
+        record["prompt_id"] = ident.get("prompt_id")
+        if ident.get("prompt_version"):
+            record["prompt_version"] = ident["prompt_version"]
+        record["schema_id"] = ident.get("schema_id")
+    if "metrics" in data:
+        metrics = data["metrics"]
+        if metrics.get("prompt_eval_count") is not None:
+            record["prompt_tokens"] = metrics["prompt_eval_count"]
+        if metrics.get("eval_count") is not None:
+            record["completion_tokens"] = metrics["eval_count"]
+        elapsed = metrics.get("client_elapsed_ns") or metrics.get("total_duration_ns")
+        if elapsed is not None:
+            record["elapsed_ms"] = round(elapsed / 1_000_000, 1)
+    if "outcome" in data:
+        record["outcome"] = data["outcome"]
+    if "error" in data:
+        record["error"] = data["error"].get("code")
+    if "status" in data:
+        record["status"] = data["status"]
+    return record
+
+
+class JsonlTraceSink:
+    """Thread-safe, owner-only JSONL sink for ``TracePublisher``."""
+
+    def __init__(self, app_data_root: Path) -> None:
+        self._dir = app_data_root / "traces"
+        self._lock = threading.Lock()
+
+    @property
+    def traces_dir(self) -> Path:
+        return self._dir
+
+    def __call__(self, event: TraceEvent, /) -> None:
+        _append_jsonl(self._dir, self._lock, _compact_event(event))
+
+    def record_direct(self, record: dict[str, Any]) -> None:
+        _append_jsonl(self._dir, self._lock, record)
+
+
+class TracingLLMPort:
+    """Wrap any ``LLMPort`` so writer, form, and recommendation calls are recorded to JSONL traces."""
+
+    def __init__(
+        self,
+        inner: LLMPort,
+        sink: JsonlTraceSink,
+        *,
+        workflow: str,
+        role: ModelRole,
+        model: str,
+    ) -> None:
+        self._inner = inner
+        self._sink = sink
+        self._workflow = workflow
+        self._role = role
+        self._model = model
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        started = time.perf_counter()
+        base: dict[str, Any] = {
+            "ts": datetime.now(UTC).isoformat(),
+            "workflow": self._workflow,
+            "node": schema.__name__,
+            "role": self._role,
+            "model": self._model or self._role,
+            "schema_id": schema.__name__,
+        }
+        try:
+            result = await self._inner.invoke(request, schema)
+        except BaseException as exc:
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            self._sink.record_direct({
+                **base,
+                "event": "call.failed",
+                "elapsed_ms": elapsed_ms,
+                "error": type(exc).__name__,
+            })
+            raise
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        self._sink.record_direct({
+            **base,
+            "event": "call.completed",
+            "model": result.model_name or base["model"],
+            "prompt_tokens": result.usage.prompt_tokens,
+            "completion_tokens": result.usage.completion_tokens,
+            "elapsed_ms": elapsed_ms,
+        })
+        return result
+
+
+def build_trace_sink(app_data_root: Path) -> JsonlTraceSink:
+    return JsonlTraceSink(app_data_root)
+
+
+def build_trace_publisher(app_data_root: Path) -> TracePublisher:
+    return TracePublisher(JsonlTraceSink(app_data_root))
+
+
+def read_recent_traces(app_data_root: Path, *, limit: int = 30) -> list[dict[str, Any]]:
+    """Return up to ``limit`` most recent trace records (newest first)."""
+    traces_dir = app_data_root / "traces"
+    if not traces_dir.is_dir():
+        return []
+    files = sorted(traces_dir.glob("*.jsonl"), reverse=True)
+    collected: list[dict[str, Any]] = []
+    for path in files:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for raw in reversed(lines):
+            if not raw.strip():
+                continue
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                collected.append(parsed)
+                if len(collected) >= limit:
+                    return collected
+    return collected

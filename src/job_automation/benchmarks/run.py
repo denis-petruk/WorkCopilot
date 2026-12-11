@@ -16,17 +16,17 @@ from unittest import mock
 
 from job_automation import job_search_cli
 from job_automation.bench import stage_main
+from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
+from job_automation.benchmarks.forms import HtmlPage, Recorded
+from job_automation.benchmarks.match import _mean, _Search
+from job_automation.benchmarks.tailor import build_candidate
 from job_automation.config import AppSettings
-from job_automation.form_benchmark import CASES_ROOT as FORM_CASES
-from job_automation.form_benchmark import HtmlPage, Recorded
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.match_benchmark import _mean, _Search
 from job_automation.shared.llm import LLMPort, ModelRole
-from job_automation.tailor_benchmark import build_candidate
 
-CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "07-run"
+CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "07-run"
 SPLITS = ("tuning", "held-out")
 _BOARD = "https://www.indeed.com/viewjob?jk="
 _CANDIDATE = json.loads((FORM_CASES / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]

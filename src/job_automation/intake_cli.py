@@ -30,6 +30,7 @@ from job_automation.candidate.models import (
     Location,
     PersonalInfo,
     WorkAuthorization,
+    plausible_person_name,
 )
 from job_automation.candidate.service import CandidateIntakeService
 from job_automation.config import AppSettings
@@ -81,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--resume-file", type=Path, required=True)
     ingest.add_argument("--expected-revision", type=_revision)
     confirm = actions.add_parser("confirm", allow_abbrev=False)
-    confirm.add_argument("--expected-revision", type=_revision, required=True)
+    confirm.add_argument("--expected-revision", type=_revision)
     gaps = actions.add_parser("gaps", allow_abbrev=False)
     gaps.add_argument("--expected-revision", type=_revision)
     actions.add_parser("status", allow_abbrev=False)
@@ -94,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_file(path: Path, limit: int, *, private: bool) -> bytes:
+def read_file(path: Path, limit: int, *, private: bool) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK
     if private:
         flags |= os.O_NOFOLLOW
@@ -112,7 +113,7 @@ def _read_command(args: argparse.Namespace, model: type[_Command], limit: int) -
     path: Path | None = args.input_file
     data: str | bytes
     if path is not None:
-        data = _read_file(path, limit, private=True)
+        data = read_file(path, limit, private=True)
     else:
         data = sys.stdin.buffer.read(limit + 1)
         if len(data) > limit:
@@ -229,6 +230,8 @@ def _parse_field(key: str, raw: str) -> str | date:
             value = date.fromisoformat(raw)
             PersonalInfo.model_validate({"date_of_birth": value})
             return value
+        if key in ("first_name", "last_name") and not plausible_person_name(raw):
+            raise ValueError("name")
         parsed = getattr(PersonalInfo.model_validate({attr: raw}), attr)
         if isinstance(parsed, str):
             return parsed
@@ -407,18 +410,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             service.apply_review_edits(_read_command(args, ReviewPatchCommand, settings.max_resume_bytes))
         elif args.action == "ingest":
             path: Path = args.resume_file
-            raw_bytes = _read_file(path, settings.max_resume_bytes, private=False)
+            raw_bytes = read_file(path, settings.max_resume_bytes, private=False)
+            expected = args.expected_revision
+            if expected is None:
+                current = service.get_active_state()
+                expected = current[0].revision if current is not None else None
             asyncio.run(
                 service.ingest_and_extract_resume(
-                    raw_bytes=raw_bytes, filename=path.name, expected_revision=args.expected_revision,
+                    raw_bytes=raw_bytes, filename=path.name, expected_revision=expected,
                 ),
             )
         elif args.action == "confirm":
             state = service.get_active_state()
             if state is None:
                 raise CandidateNotFoundError("candidate:not_found")
+            revision = args.expected_revision if args.expected_revision is not None else state[0].revision
             service.confirm_candidate_ready(
-                ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=args.expected_revision),
+                ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=revision),
             )
         elif args.action == "gaps":
             return _run_interactive_gaps(container, args.expected_revision)
@@ -433,4 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from job_automation.config import load_env_files
+
+    load_env_files()
     raise SystemExit(main())

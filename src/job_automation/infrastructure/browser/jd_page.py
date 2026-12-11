@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -10,6 +11,7 @@ from job_automation.forms.page import PageSnapshot, detect_challenge
 from job_automation.infrastructure.jobspy_adapter import sanitize_description
 from job_automation.infrastructure.llm.job_inference import is_jd_heading
 from job_automation.jobs.pipeline import PageRead, SkipReason
+from job_automation.shared.errors import DomainError
 
 _LOGIN = re.compile(r"(?:^|[/_.-])(?:log-?in|sign[-_]?in|sso|o?auth)(?=$|[/_.-])", re.IGNORECASE)
 
@@ -29,21 +31,32 @@ def _default_launcher() -> Any:
 
 
 class PlaywrightJDPage:
-    def __init__(self, launcher: Any = _default_launcher) -> None:
+    def __init__(self, launcher: Any = _default_launcher, *, timeout_s: float = 30.0) -> None:
         self._launcher = launcher
+        self._timeout_ms = int(timeout_s * 1000)
 
     async def read(self, url: str) -> PageRead:
-        """A fresh headless browser per call; any driver, launch or navigation error reads as status 0."""
+        """A fresh headless browser per call; a navigation error reads as status 0, a launch error stops the run."""
+        from playwright.async_api import Error as PlaywrightError  # noqa: PLC0415
+
         try:
             async with self._launcher() as runtime:
-                browser = await runtime.chromium.launch(headless=True)
                 try:
-                    page = await (await browser.new_context()).new_page()
-                    response = await page.goto(url)
+                    browser = await runtime.chromium.launch(headless=True)
+                except PlaywrightError as exc:
+                    raise DomainError("browser:launch_failed") from exc
+                context = None
+                try:
+                    context = await browser.new_context()
+                    page = await context.new_page()
+                    response = await page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
                     raw = await page.evaluate(_READ)
                 finally:
+                    if context is not None:
+                        await context.close()
                     await browser.close()
-        except Exception:
+        except PlaywrightError as exc:  # Error covers TimeoutError; import errors and bugs propagate
+            print(f"jd_page:{type(exc).__name__}", file=sys.stderr)
             return PageRead(status=0, final_url=url)
         snapshot = PageSnapshot(frames=tuple(raw["frames"]), markers=tuple(raw["markers"]))
         return PageRead(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from job_automation.job_search_cli import _ROLES, CliPorts
+from job_automation.job_search_cli import ROLES, CliPorts
 from job_automation.jobs.contracts import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.shared.llm import LLMError, LLMRequest, LLMResult, UsageSnapshot
@@ -69,4 +69,4 @@ class FakeJobSearch:
 
 def offline_ports(*, apply_url: str = "http://127.0.0.1/apply") -> CliPorts:
     llm = ScriptedLLM()
-    return CliPorts(llm={role: llm for role in _ROLES}, search=FakeJobSearch(apply_url))
+    return CliPorts(llm={role: llm for role in ROLES}, search=FakeJobSearch(apply_url))

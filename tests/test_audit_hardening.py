@@ -15,9 +15,13 @@ from typing import Any
 import httpx
 import pytest
 
-from job_automation import bootstrap, form_benchmark, job_search_cli, match_benchmark, tailor_benchmark
+from job_automation import bootstrap, job_search_cli
+from job_automation.benchmarks import forms as form_benchmark
+from job_automation.benchmarks import match as match_benchmark
+from job_automation.benchmarks import tailor as tailor_benchmark
+from job_automation.benchmarks.forms import HtmlPage
+from job_automation.benchmarks.run import CASES_ROOT, drive
 from job_automation.candidate.models import ApplicationProfile
-from job_automation.form_benchmark import HtmlPage
 from job_automation.forms.account import AccountService, Purpose
 from job_automation.forms.fill import country_codes
 from job_automation.infrastructure import employer_text, mail
@@ -26,7 +30,6 @@ from job_automation.infrastructure.browser.playwright_page import PlaywrightPage
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.llm.tailoring import _tag
 from job_automation.resolve.service import ResolveService
-from job_automation.run_benchmark import CASES_ROOT, drive
 
 _RUN: dict[str, Any] = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))
 
@@ -76,7 +79,7 @@ class _FakePage:
     def get_by_text(self, _: Any) -> _Loc:
         return _Loc(self)
 
-    async def wait_for_load_state(self, _: str) -> None:
+    async def wait_for_load_state(self, _: str, **__: Any) -> None:
         return None
 
     async def inner_text(self, _: str) -> str:
@@ -169,7 +172,7 @@ def _mail(subject: str, *, plain: str = "", html: str = "") -> bytes:
 class _Box:
     searched: list[str] = []
 
-    def __init__(self, _: str) -> None:
+    def __init__(self, _: str, **__: Any) -> None:
         self.messages = [_mail("Verify your email", html="<p>Your code is <b>654321</b></p>"),
                          _mail("Verify your account", plain="Thanks for signing up.")]  # fmt: skip
 
@@ -219,7 +222,7 @@ def test_launch_closes_context_and_runtime_when_navigation_fails(monkeypatch: py
     events: list[str] = []
 
     class _Tab:
-        async def goto(self, _: str) -> None:
+        async def goto(self, _: str, **__: Any) -> None:
             raise RuntimeError("net::ERR_NAME_NOT_RESOLVED")
 
     class _Context:

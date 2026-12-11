@@ -1,0 +1,169 @@
+"""Résumé and letter PDFs: deterministic, readable, and refused when they would not fit."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import stat
+from collections.abc import Awaitable, Mapping
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from pypdf import PdfReader
+from test_run_pipeline import _Fakes, posting
+
+from job_automation import bootstrap
+from job_automation.config import AppSettings
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.jobs.pipeline import PipelinePorts, run_pipeline
+from job_automation.tailoring.documents import Document, DocumentPair
+
+TEXT = "\n".join(
+    [
+        "# Pat Doe", "pat@example.com | 555-0100 | Harbor City, HC", "", "## Summary",
+        "Synthetic engineer & tester.", "",
+        "## Skills", "Languages: Go, SQL", "Tools: Docker", "", "## Experience",
+        "**Engineer**, Harbor Tools (2020 – present)", "- Built synthetic ledgers " + "with careful testing " * 6,
+        "- Cut load time by 30%", "", "## Projects", "**Ledger Lab**", "- A small ledger", "", "## Certifications",
+        "Data Workshop", "", "## Education", "BSc, Computing, Harbor College",
+    ]
+)
+LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
+_TODAY = date(2026, 12, 11)
+
+
+def _text(data: bytes) -> str:
+    return "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(data)).pages)
+
+
+def _fonts(data: bytes) -> set[str]:
+    found: set[str] = set()
+    for page in PdfReader(io.BytesIO(data)).pages:
+        resources = cast(Any, page.get("/Resources"))
+        fonts = resources.get("/Font") if resources else None
+        if fonts:
+            found |= {str(f.get_object()["/BaseFont"]) for f in fonts.values()}
+    return found
+
+
+def test_resume_pdf_is_structured_deterministic_times() -> None:
+    first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
+    assert first == second and first.startswith(b"%PDF") and len(PdfReader(io.BytesIO(first)).pages) == 1
+    text = _text(first)
+    for part in ("Pat Doe", "pat@example.com · 555-0100 · Harbor City, HC", "SUMMARY", "SKILLS", "Languages: Go, SQL",
+                 "EXPERIENCE", "Engineer · Harbor Tools", "2020 – present", "PROJECTS", "Ledger Lab", "CERTIFICATIONS",
+                 "EDUCATION", "BSc, Computing, Harbor College", "tester."):
+        assert part in text, part
+    assert "**" not in text and "## " not in text
+    fonts = _fonts(first)
+    assert fonts and all("Times" in f for f in fonts) and not any("Helvetica" in f for f in fonts)
+    assert render_resume_pdf(TEXT + "\nExtra") != first
+
+
+def test_letter_pdf_has_header_date_company_greeting_signoff() -> None:
+    data = render_letter_pdf(LETTER, TEXT, company="Harbor & Co", role="Dev", today=_TODAY)
+    text = _text(data)
+    assert text.startswith("Pat Doe") and "December 11, 2026" in text and "Harbor & Co · Dev" in text
+    assert "Dear Hiring Team," in text and text.rstrip().endswith("Sincerely,\nPat Doe")
+    assert text.count("Sincerely") == 1 and len(PdfReader(io.BytesIO(data)).pages) == 1
+    bare = _text(render_letter_pdf("One short paragraph.", TEXT, company="X", role="Y", today=_TODAY))
+    assert "Dear Hiring Team," in bare and "Sincerely," in bare
+
+
+def test_resume_shrinks_gently_then_refuses_a_second_page() -> None:
+    extra = "\n".join(f"- Extra bullet number {i} " + "word " * 12 for i in range(14))
+    longer = TEXT.replace("- Cut load time by 30%", extra)
+    assert len(PdfReader(io.BytesIO(render_resume_pdf(longer))).pages) == 1  # shrinks to fit
+    with pytest.raises(ValueError, match="run:pdf_failed:too_long"):
+        render_resume_pdf(TEXT + "\n" + "\n".join(f"- Filler {i} " + "word " * 12 for i in range(120)))
+
+
+@pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
+def test_pdf_bad_input_raises(text: str, kind: str) -> None:
+    with pytest.raises(ValueError, match=f"run:pdf_failed:{kind}"):
+        render_resume_pdf(text)
+
+
+_JOB = cast(Any, SimpleNamespace(posting=SimpleNamespace(company="Harbor", title="Dev")))
+
+
+def _pair(resume: str = TEXT, letter: str = LETTER) -> DocumentPair:
+    return DocumentPair(
+        job_id="job-1",
+        resume=Document(kind="resume", revision=1, text=resume, flags=()),
+        letter=Document(kind="letter", revision=1, text=letter, flags=()),
+    )
+
+
+def _ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pair: DocumentPair) -> PipelinePorts:
+    async def tailor(job: object, route: str) -> DocumentPair:
+        return pair
+
+    container = SimpleNamespace(service=SimpleNamespace(tailor=tailor))
+    monkeypatch.setattr(bootstrap, "build_tailoring_container", lambda settings, database: container)
+    return bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
+
+
+def test_run_writes_two_pdfs_and_txt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = _ports(tmp_path, monkeypatch, _pair())
+    files = asyncio.run(_collect(ports.tailor(_JOB)))
+    assert sorted(files) == ["letter.pdf", "letter.txt", "resume.pdf", "resume.txt"]
+    fakes = _Fakes([posting("good")])
+    fakes.ports()  # the fake port set also accepts bytes
+    for name, data in files.items():
+        ports.write("abc", name, data)
+    folder = tmp_path / "output" / ports.run_id / "abc"
+    assert sorted(p.name for p in folder.iterdir()) == sorted(files)
+    assert all(stat.S_IMODE((folder / n).stat().st_mode) == 0o600 for n in files)
+    assert "Synthetic letter" in _text((folder / "letter.pdf").read_bytes())
+    report = asyncio.run(
+        run_pipeline(replace(fakes.ports(), tailor=_bytes_tailor), max_requests=3, backoff=0.0)
+    )
+    key = report.postings[0].key
+    assert report.documents == (f"{key}/resume.pdf", f"{key}/resume.txt")
+    assert json.loads(json.dumps(report.model_dump(mode="json")))["documents"]
+
+
+async def _collect(awaitable: Awaitable[Mapping[str, str | bytes]]) -> Mapping[str, str | bytes]:
+    return await awaitable
+
+
+async def _bytes_tailor(job: object) -> dict[str, str | bytes]:
+    return {"resume.pdf": b"%PDF-1.4 synthetic", "resume.txt": "Synthetic"}
+
+
+def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = _ports(tmp_path, monkeypatch, _pair(resume=TEXT + "\n- filler " * 400))
+    with pytest.raises(ValueError, match="run:pdf_failed:too_long"):
+        asyncio.run(_collect(ports.tailor(_JOB)))
+    fakes = _Fakes([posting("good")])
+
+    async def failing(job: object) -> dict[str, str | bytes]:
+        raise ValueError("run:pdf_failed:too_long")
+
+    report = asyncio.run(run_pipeline(replace(fakes.ports(), tailor=failing), max_requests=3, backoff=0.0))
+    assert (report.stopped, report.documents, fakes.recorded) == ("error", (), [])
+    assert "run:pdf_failed:too_long" in report.error
+    assert not [name for key, name in fakes.files if name.endswith((".txt", ".pdf")) and key]
+
+
+def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
+    from job_automation.benchmarks.tailor import CASES_ROOT, build_candidate
+    from job_automation.tailoring.documents import ResumeParts, check, render_resume, select_evidence
+
+    case = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["cases"][0]
+    candidate = build_candidate(case["candidate"])
+    facts = select_evidence(candidate, ["Python"])
+    text = render_resume(facts, ResumeParts(summary="Backend developer.", positions=()))
+    lines = text.splitlines()
+    assert lines[0].startswith("# ") and lines[lines.index("## Summary") + 1] == "Backend developer."
+    assert lines.index("## Skills") < lines.index("## Experience")
+    pdf = render_resume_pdf(text)
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == 1 and facts.header[0] in _text(pdf)
+    assert "although i have not" not in check("I am qualified.", kind="letter", allowed="")
+    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", allowed="")

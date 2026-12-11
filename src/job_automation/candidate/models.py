@@ -32,6 +32,13 @@ from job_automation.shared.errors import CandidateInvariantError, CandidateNotRe
 from job_automation.skills.models import CandidateSkill
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+_PERSON_NAME = re.compile(r"[^\W\d_](?:[^\W\d_]|[ '\u2019.\-])*")
+
+
+def plausible_person_name(value: str | None) -> bool:
+    """Letters, spaces, hyphens, apostrophes and dots only: rejects pasted commands, paths and numbers."""
+    text = (value or "").strip()
+    return 0 < len(text) <= 60 and _PERSON_NAME.fullmatch(text) is not None
 SchemaVersion = Literal[3]
 IntakeStatus = Literal["draft", "in_review", "ready"]
 EntityKind = Literal["employment", "position", "project", "skill", "education", "credential", "language", "link"]

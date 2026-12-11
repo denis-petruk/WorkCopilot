@@ -4,17 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import NoReturn, cast, overload
+from typing import cast, overload
 from urllib.parse import unquote, unquote_plus
 
 import pycountry
 
-from job_automation.shared.errors import HardPIIBlockedError
-
-HARD_PII_CATEGORIES = frozenset({
-    "ssn", "sin", "dob", "date_of_birth", "passport", "gov_id", "driver_license",
-    "criminal_history", "criminal_record", "credit_score", "drug_tests", "security_clearance",
-})
 PLACEHOLDER_HARD_PII = "[REDACTED_HARD_PII]"
 PLACEHOLDER_CONTACT = "[REDACTED_CONTACT]"
 
@@ -783,9 +777,3 @@ def sanitize_redacted_values(value: object) -> object:
             if (cleaned := sanitize_redacted_values(item)) is not None or item is None
         }
     return value
-
-
-def guard_no_hard_pii(category: str) -> NoReturn:
-    normalized = re.sub(r"[^a-z0-9]+", "_", category.strip().lower())
-    reason = normalized if normalized in HARD_PII_CATEGORIES else "unrecognized_category"
-    raise HardPIIBlockedError(f"hard_pii_blocked:{reason}")

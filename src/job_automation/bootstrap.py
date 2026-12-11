@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 
 from job_automation.candidate.intake_contracts import IntakeReviewState, ReviewPatchCommand
@@ -20,6 +23,7 @@ from job_automation.forms.submit import SubmissionGate
 from job_automation.infrastructure.browser.jd_page import PlaywrightJDPage, locate_jd
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.employer_text import HttpEmployerText
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
@@ -49,6 +53,11 @@ from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
+from job_automation.infrastructure.trace_sink import (
+    TracingLLMPort,
+    build_trace_publisher,
+    build_trace_sink,
+)
 from job_automation.jobs.contracts import (
     JobQueryExpansionPort,
     JobSearchPort,
@@ -59,10 +68,11 @@ from job_automation.jobs.pipeline import JobModelExtractor, PipelinePorts
 from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.resolve.service import ResolveService
-from job_automation.shared.llm import LLMPort
+from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
+from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import TailoringService
 
 
@@ -93,12 +103,25 @@ def _shared_extraction_port(
     return SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_EXTRACT"), lock)
 
 
+def default_trace_publisher(settings: AppSettings) -> TracePublisher | None:
+    return build_trace_publisher(settings.app_data_root) if settings.trace_enabled else None
+
+
+def _traced_llm(
+    settings: AppSettings, llm: LLMPort, *, workflow: str, role: ModelRole, model: str
+) -> LLMPort:
+    if not settings.trace_enabled:
+        return llm
+    return TracingLLMPort(llm, build_trace_sink(settings.app_data_root), workflow=workflow, role=role, model=model)
+
+
 def build_extraction_pipeline(
     settings: AppSettings,
     *,
     llm_port: LLMPort | None = None,
     trace_publisher: TracePublisher | None = None,
 ) -> LLMResumeParser:
+    publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     return LLMResumeParser(
         llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
         max_chars=settings.max_extract_chars,
@@ -106,7 +129,7 @@ def build_extraction_pipeline(
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
-        trace_publisher=trace_publisher,
+        trace_publisher=publisher,
         model_name=settings.model_extract.strip() or "local-extract",
     )
 
@@ -122,6 +145,7 @@ def build_intake_container(
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
     model_name = settings.model_extract.strip() or "local-extract"
+    publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     skill_repo = SQLiteSkillRepository(database)
@@ -133,7 +157,7 @@ def build_intake_container(
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
             max_retries=settings.max_extract_retries,
-            trace_publisher=trace_publisher,
+            trace_publisher=publisher,
             model_name=model_name,
         ),
     )
@@ -142,7 +166,7 @@ def build_intake_container(
         repository=repo,
         artifact_store=LocalFileArtifactStore(settings.app_data_root, grace_seconds=grace),
         decoder=LocalDocumentDecoder(max_bytes=settings.max_resume_bytes, max_pages=settings.max_resume_pages),
-        extractor=build_extraction_pipeline(settings, llm_port=shared_llm, trace_publisher=trace_publisher),
+        extractor=build_extraction_pipeline(settings, llm_port=shared_llm, trace_publisher=publisher),
         max_extract_chars=settings.max_extract_chars,
         clock=clock,
     )
@@ -189,11 +213,11 @@ def _candidate_evidence(
 
 
 def _ready(candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository) -> Callable[[], str | None]:
-    """Why ``run`` cannot start yet: no confirmed candidate or an empty skill catalog."""
+    """Why ``run`` cannot start yet: no candidate loaded or an empty skill catalog."""
 
     def ready() -> str | None:
         found = candidates.get_active_candidate()
-        if found is None or found[0].intake_status != "ready":
+        if found is None:
             return "run:no_candidate"
         return None if skills.load_catalog().skills else "run:empty_skill_catalog"
 
@@ -216,6 +240,7 @@ def build_job_search_container(
     database.apply_migrations()
     search_lock, inference_lock = job_locks(settings.app_data_root)
     model_name = settings.model_extract.strip() or "local-extract"
+    publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     search: JobSearchPort
     close: Callable[[], None]
@@ -232,7 +257,7 @@ def build_job_search_container(
         shared_llm,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
-        trace_publisher=trace_publisher,
+        trace_publisher=publisher,
         model_name=model_name,
     )
     catalog = SQLiteSkillRepository(database).load_catalog()
@@ -242,7 +267,7 @@ def build_job_search_container(
         max_tokens=settings.job_extraction_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
-        trace_publisher=trace_publisher,
+        trace_publisher=publisher,
         model_name=model_name,
     )
     repo = SQLiteJobRepository(database)
@@ -291,7 +316,10 @@ def build_forms_container(
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
-    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock)
+    base_llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock)
+    llm = _traced_llm(
+        settings, base_llm, workflow="forms", role="MODEL_FORM", model=settings.model_form or "local-form"
+    )
     repo = FileFormRepository(settings.app_data_root)
     gate = SubmissionGate(repo)
     candidates = SQLiteCandidateRepository(database)
@@ -316,7 +344,10 @@ def build_resolve_service(
 ) -> ResolveService:
     """Recommendations use the writer model behind the shared slot; country answers go to the confirmed profile."""
     _, inference_lock = job_locks(settings.app_data_root)
-    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    base_llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    llm = _traced_llm(
+        settings, base_llm, workflow="resolve", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+    )
     candidates = SQLiteCandidateRepository(database)
 
     def active() -> Candidate | None:
@@ -353,7 +384,10 @@ def build_tailoring_container(
 ) -> TailoringContainer:
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
-    llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    base_llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    llm = _traced_llm(
+        settings, base_llm, workflow="tailoring", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+    )
     repo = FileDocumentRepository(settings.app_data_root)
     candidates = SQLiteCandidateRepository(database)
 
@@ -382,6 +416,57 @@ def _pipeline_query(title: str, location: str) -> SearchQuery:
     )
 
 
+def build_run_form_stage(
+    settings: AppSettings,
+    *,
+    pause: Callable[[str], Awaitable[bool]],
+    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
+) -> tuple[FormsContainer, TailoringContainer]:
+    """The form and tailoring services ``run`` hands its tailored posting to, on the same app database."""
+    database = SQLiteDatabase(settings.app_data_root / "application.db")
+    return (
+        build_forms_container(settings, database, pause=pause, review=review),
+        build_tailoring_container(settings, database),
+    )
+
+
+def document_files(pair: DocumentPair, *, company: str, role: str, today: date | None = None) -> dict[str, str | bytes]:
+    """The four files of one tailored posting: the text of each document and its PDF."""
+    letter = render_letter_pdf(
+        pair.letter.text, pair.resume.text, company=company, role=role, today=today or date.today()
+    )
+    return {
+        "resume.txt": pair.resume.text,
+        "letter.txt": pair.letter.text,
+        "resume.pdf": render_resume_pdf(pair.resume.text),
+        "letter.pdf": letter,
+    }
+
+
+def _write_private(path: Path, data: str | bytes) -> None:
+    """Owner-only atomic write; a symlink at the target path is refused."""
+    if path.is_symlink():
+        raise OSError("write:symlink_refused")
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    fd, tmp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as output:
+            output.write(raw)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+_SEARCH_DOWN = frozenset({"unavailable", "timeout", "rate_limited", "needs_human"})
+
+
 def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) -> PipelinePorts:
     """Adapters for ``run_pipeline``; nothing here touches the network until the run starts."""
     query = _pipeline_query(title or settings.run_title, location or settings.run_location)
@@ -392,16 +477,26 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     tailoring = build_tailoring_container(settings, database)
-    run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S")
+    run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     root = settings.app_data_root / "output" / run_id
+    adapters: list[JobSpyAdapter] = []  # one per run, created on the first search
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
-        adapter = JobSpyAdapter(
-            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes
-        )
-        try:
-            return (await adapter.search(request)).postings
-        finally:
+        if not adapters:
+            adapters.append(
+                JobSpyAdapter(
+                    timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes
+                )
+            )
+        result = await adapters[0].search(request)
+        statuses = {item.status for item in result.coverage}
+        if not result.postings and statuses and statuses <= _SEARCH_DOWN:
+            detail = f" ({adapters[0].last_error})" if adapters[0].last_error else ""
+            raise ValueError(f"run:search_unavailable:{sorted(statuses)[0]}{detail}")
+        return result.postings
+
+    def close() -> None:
+        for adapter in adapters:
             adapter.close()
 
     def applied(posting: ProviderPosting) -> bool:
@@ -409,17 +504,24 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         found = jobs.identity_candidates((posting.alias.source,), (fingerprint,) if fingerprint else ())
         return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
 
-    async def tailor(job: Job) -> dict[str, str]:
+    async def tailor(job: Job) -> dict[str, str | bytes]:
         pair = await tailoring.service.tailor(job, "advance")
         if pair is None:
             raise ValueError("run:tailoring_skipped")
-        return {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
+        posting = job.posting
+        return document_files(pair, company=posting.company, role=posting.title)  # PDFs render before any write
+
+    created = False
 
     def write(key: str, name: str, data: object) -> None:
+        nonlocal created
+        if not created:
+            private_directory(root, exist_ok=False)  # a run folder is never shared with another run
+            created = True
         folder = root / key if key else root
         private_directory(folder)
-        text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
-        (folder / name).write_text(text, encoding="utf-8")
+        text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
+        _write_private(folder / name, text)
 
     return PipelinePorts(
         run_id=run_id,
@@ -436,6 +538,7 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
             max_tokens=settings.job_extraction_max_tokens,
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
+            trace_publisher=default_trace_publisher(settings),
             model_name=settings.model_extract.strip() or "local-extract",
         ),
         evidence=_candidate_evidence(
@@ -444,4 +547,5 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         tailor=tailor,
         write=write,
         ready=_ready(SQLiteCandidateRepository(database), SQLiteSkillRepository(database)),
+        close=close,
     )

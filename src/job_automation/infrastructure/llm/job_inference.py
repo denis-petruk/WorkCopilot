@@ -374,7 +374,7 @@ class LLMJobQueryExpansion(JobQueryExpansionPort):
 
 
 class LLMJobModelExtractor:
-    """Exactly one structured call per posting; invalid output is a skip."""
+    """Up to two structured calls per posting; invalid output or context overflow is a skip, other LLM errors stop."""
 
     def __init__(
         self,
@@ -410,8 +410,8 @@ class LLMJobModelExtractor:
                 max_tokens=_output_budget(messages, max_tokens=self.max_tokens, context_limit=self.context_limit),
                 context_limit=self.context_limit,
             )
-        except LLMError:
-            raise ExtractionInvalid("llm") from None
+        except LLMContextOverflow:
+            raise ExtractionInvalid("context_overflow") from None
         code: Literal["schema", "empty"] = "schema"
         raw: str | None = None
         parsed: BaseModel | None
@@ -436,8 +436,8 @@ class LLMJobModelExtractor:
             except (LLMSchemaError, ValidationError) as exc:
                 raw = getattr(exc, "raw_text", None)
                 parsed = _salvaged(raw)
-            except LLMError:
-                raise ExtractionInvalid("llm") from None
+            except LLMContextOverflow:
+                raise ExtractionInvalid("context_overflow") from None
             if not isinstance(parsed, JobModel):
                 code = "schema"
                 continue

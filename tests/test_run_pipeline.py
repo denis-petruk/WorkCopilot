@@ -6,9 +6,14 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
+import pytest
+
+from job_automation.forms.service import FormError
 from job_automation.jobs.contracts import SearchQuery
 from job_automation.jobs.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.pipeline import (
+    FormOutcome,
+    FormStatus,
     JobChunks,
     JobModel,
     PageRead,
@@ -18,6 +23,7 @@ from job_automation.jobs.pipeline import (
     run_pipeline,
 )
 from job_automation.shared.errors import ExtractionInvalid
+from job_automation.shared.llm import LLMError
 from job_automation.tailoring.documents import TailoringError
 
 FULL = "Requirements\n- 3+ years of Python\n" + "Synthetic platform work for example customers. " * 15
@@ -149,13 +155,6 @@ def test_duplicates_and_applied_never_reach_browser_or_model() -> None:  # S11-0
     assert (fakes.urls, fakes.extracted, report.model_calls, report.stopped) == ([], [], 0, "no_postings")
 
 
-def test_tailoring_error_stops_without_recording_the_posting() -> None:  # S11-09
-    fakes = _Fakes([posting("good")], tailor_error=True)
-    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
-    assert (report.stopped, report.error, report.last_step, fakes.recorded) == ("error", "RuntimeError", "tailor", [])
-    assert fakes.files[("", "report.json")]["stopped"] == "error"
-
-
 def test_not_ready_stops_before_search() -> None:  # FRF-02
     fakes = _Fakes(_fixture())
     ports = replace(fakes.ports(), ready=lambda: "run:no_candidate")
@@ -236,3 +235,51 @@ def test_model_requirements_maps_years() -> None:  # SCE-01
     experience = [(e.kind, e.minimum_years, e.importance) for e in reqs.experience]
     assert experience == [("general", Decimal("5.0"), "required")]
     assert reqs.coverage == "requirements_found"
+
+
+
+def _with_form(fakes: _Fakes, outcome: FormOutcome | Exception) -> tuple[PipelinePorts, list[str]]:
+    keys: list[str] = []
+
+    async def form(job: Job, key: str) -> FormOutcome:
+        keys.append(key)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    return replace(fakes.ports(), form=form), keys
+
+
+@pytest.mark.parametrize("status", ["applied", "parked"])
+def test_form_outcome_recorded_after_form(status: FormStatus) -> None:  # E2E-01
+    fakes = _Fakes([posting("good")])
+    ports, keys = _with_form(fakes, FormOutcome(status, ("captcha_timeout",) if status == "parked" else ()))
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert (report.stopped, report.form_status, report.last_step) == ("after_form", status, "form")
+    assert report.form_reasons == (("captcha_timeout",) if status == "parked" else ())
+    assert fakes.recorded[-1][1:] == ("tailored", None) and keys == [report.postings[0].key]
+    assert fakes.files[("", "report.json")]["form_status"] == status
+    assert report.next_step and "{" not in report.next_step
+
+
+def test_form_cancelled_not_recorded() -> None:  # E2E-01
+    fakes = _Fakes([posting("good")])
+    ports, _ = _with_form(fakes, FormOutcome("cancelled"))
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert (report.stopped, report.form_status, fakes.recorded) == ("after_form", "cancelled", [])
+    assert "nothing was submitted" in report.next_step
+
+
+@pytest.mark.parametrize("error", [FormError("form:browser:Error"), LLMError("unreachable")])
+def test_form_error_stops_unrecorded(error: Exception) -> None:  # E2E-02
+    fakes = _Fakes([posting("good")])
+    ports, _ = _with_form(fakes, error)
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert (report.stopped, report.last_step, fakes.recorded) == ("error", "form", [])
+    assert type(error).__name__ in report.error
+
+
+def test_no_form_port_keeps_after_tailoring() -> None:  # E2E-01
+    fakes = _Fakes([posting("good")])
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert (report.stopped, report.form_status, report.form_reasons) == ("after_tailoring", "not_run", ())

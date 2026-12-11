@@ -26,8 +26,9 @@ from job_automation.jobs.pipeline import PageRead, PipelinePorts, RunReport, pos
 from job_automation.jobs.policies import Qualification
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 
-CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "11-pipeline"
+CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "11-pipeline"
 SPLITS = ("tuning", "held-out")
+BASELINE = CASES_ROOT / "baseline.json"  # ``{"p50_ms": ...}``: a reference only, wall time differs per machine
 _CATALOG = ("Python", "Django", "SQL", "Go", "AWS", "Kubernetes", "Rust")
 _QUERY = SearchQuery(query_ordinal=0, title="Developer", country_code="CA", work_mode="remote", providers=("indeed",))
 _URL = "https://jobs.example.test/"
@@ -160,6 +161,14 @@ def _share(pairs: Sequence[list[int]]) -> float:
     return round(sum(p[0] for p in pairs) / total, 4) if total else 1.0
 
 
+def _baseline_p50() -> float:
+    """The recorded p50, or 0.0 when there is no usable baseline (never a failure)."""
+    try:
+        return round(float(json.loads(BASELINE.read_text(encoding="utf-8"))["p50_ms"]), 2)
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     postings = sum(r["postings"] for r in rows) or 1
     return {
@@ -172,6 +181,7 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
         "jobspy_requests_per_run": max((r["requests"] for r in rows), default=0),
         "deterministic_share": round(sum(r["deterministic"] for r in rows) / postings, 4),
         "p50_ms": round(statistics.median([r["ms"] for r in rows]), 2) if rows else 0.0,
+        "baseline_p50_ms": _baseline_p50(),
     }
 
 
@@ -184,6 +194,6 @@ def passes(h: dict[str, float]) -> bool:
 
 _ROWS = tuple((k.replace("_", " "), k) for k in (
     "route_accuracy", "jd_found", "chunk_accuracy", "extraction_accuracy", "calls_per_posting",
-    "jobspy_requests_per_run", "deterministic_share", "p50_ms",
+    "jobspy_requests_per_run", "deterministic_share", "p50_ms", "baseline_p50_ms",
 ))  # fmt: skip
 main = stage_main("11-pipeline")

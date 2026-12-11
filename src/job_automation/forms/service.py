@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -19,6 +20,7 @@ from job_automation.tailoring.documents import DocumentPair, requirement_terms, 
 MAX_PAGES = 15
 MAX_CHANGES = 3
 Status = Literal["applied", "unconfirmed", "parked", "skipped", "blocked"]
+_LETTER = re.compile(r"cover|letter", re.IGNORECASE)
 
 
 class FormError(DomainError):
@@ -156,8 +158,10 @@ class FormService:
         self.gate.confirm(job.job_id)
         return ApplyResult("applied")
 
-    async def apply(self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str) -> ApplyResult:
-        candidate, uploaded = self._candidate(), False
+    async def apply(
+        self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
+    ) -> ApplyResult:
+        candidate, uploaded, letter_sent = self._candidate(), False, False
         site = urlparse(job.apply_page).hostname or ""
         for step in range(MAX_PAGES):
             snapshot = await page.snapshot()
@@ -172,10 +176,15 @@ class FormService:
                 if not access.ok:
                     return ApplyResult("skipped", (access.reason,))
                 continue
-            upload = next((f for f in snapshot.fields if f.kind == "file"), None)
+            files = [f for f in snapshot.fields if f.kind == "file"]
+            letter = next((f for f in files if _LETTER.search(f.label)), None) if letter_path else None
+            upload = next((f for f in files if f is not letter), None)  # the résumé never goes to the letter field
             if upload is not None and not uploaded:
                 await page.upload(upload.id, resume_path)
                 uploaded = True
+            if letter is not None and letter_path and not letter_sent:
+                await page.upload(letter.id, letter_path)
+                letter_sent = True
             route = await self.fill_page(job, page)
             if route.route != "continue":
                 return (

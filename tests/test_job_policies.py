@@ -517,7 +517,6 @@ from job_automation.jobs.models import (  # noqa: E402
 )
 from job_automation.jobs.policies import (  # noqa: E402
     Qualification,
-    needs_profile_question,
     route,
     score_requirements,
     weight,
@@ -620,9 +619,8 @@ def test_unknown_foreign_parks_at_60() -> None:
     assert route(60.0, "unknown") == "park"
 
 
-def test_unknown_foreign_close_at_55_with_question() -> None:
+def test_unknown_foreign_close_at_55() -> None:
     assert route(55.0, "unknown") == "close"
-    assert needs_profile_question("close", "unknown") and not needs_profile_question("close", "met")
 
 
 def test_canada_assumption_authorized() -> None:

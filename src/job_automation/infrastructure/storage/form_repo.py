@@ -86,7 +86,7 @@ class FileFormRepository(FileDocumentRepository):
 
     def save_answer(self, scope: str, label: str, value: str) -> None:
         path = self._file("answers", _slug(scope))
-        self._write(path, {**(self._read(path) or {}), normalize_label(label): value})
+        self._update(path, lambda row: row.__setitem__(normalize_label(label), value), unreadable="forms:unreadable")
 
     def account(self, site: str) -> tuple[str, str] | None:
         row = self._read(self._file("accounts", site))

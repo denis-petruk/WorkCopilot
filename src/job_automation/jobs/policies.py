@@ -673,6 +673,12 @@ def match_job(
     if any(code.strip().upper() not in allowed for code in model.countries):
         visa = model.sponsorship == "not_offered"
         return MatchResult(route="skip", reason="hard_visa" if visa else "hard_country", coverage=0.0)
+    posted = {code.strip().upper() for code in model.countries}
+    if model.sponsorship == "not_offered" and any(
+        fact.authorized and fact.requires_sponsorship is True and fact.country_code.strip().upper() in posted
+        for fact in authorizations
+    ):
+        return MatchResult(route="skip", reason="hard_visa", coverage=0.0)
     if model.clearance_required:
         return MatchResult(route="skip", reason="hard_clearance", coverage=0.0)
     unchecked: tuple[str, ...] = ("min_years",) if model.min_years is not None else ()
@@ -696,7 +702,3 @@ def route(score: float, eligibility: Eligibility) -> Route:
     if score < 60:
         return "close"
     return "park" if eligibility == "unknown" else "advance"
-
-
-def needs_profile_question(decided: Route, eligibility: Eligibility) -> bool:
-    return decided == "close" and eligibility == "unknown"

@@ -48,6 +48,14 @@ _AUTH_BUTTON = re.compile(r"sign|log|create|register|reset|continue|submit", re.
 _DONE = re.compile(r"thank you|application (was )?(received|submitted|sent)", re.IGNORECASE)
 
 
+async def _settle(page: Page) -> None:
+    """Wait for the DOM with a bounded timeout, never for network silence or an artificial sleep."""
+    try:
+        await page.wait_for_load_state("domcontentloaded", timeout=5_000)
+    except PlaywrightTimeoutError:
+        pass
+
+
 class PlaywrightPage:
     def __init__(self, page: Page) -> None:
         self.page = page
@@ -56,12 +64,14 @@ class PlaywrightPage:
     async def launch(cls, url: str, profile: Path) -> tuple[PlaywrightPage, Any]:
         """A visible Chromium window with a private profile so the human can take over the live tab."""
         runtime = await async_playwright().start()
-        context = await runtime.chromium.launch_persistent_context(str(profile), headless=False)
+        context = None
         try:
+            context = await runtime.chromium.launch_persistent_context(str(profile), headless=False)
             page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto(url)
+            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
         except BaseException:
-            await context.close()
+            if context is not None:
+                await context.close()
             await runtime.stop()
             raise
         return cls(page), runtime
@@ -87,14 +97,14 @@ class PlaywrightPage:
 
     async def upload(self, field_id: str, path: str) -> None:
         await self.page.locator(f'[data-ja-id="{field_id}"]').set_input_files(path)
-        await self.page.wait_for_load_state("networkidle")
+        await _settle(self.page)
 
     async def _click(self, pattern: re.Pattern[str]) -> None:
         await self.page.get_by_role("button", name=pattern).first.click()
 
     async def advance(self) -> None:
         await self._click(_NEXT)
-        await self.page.wait_for_load_state("networkidle")
+        await _settle(self.page)
 
     async def submit(self) -> None:
         await self._click(_FINAL)
@@ -121,7 +131,7 @@ class PlaywrightPage:
         if code:
             await page.locator("input[name*=code i],input[name*=token i]").first.fill(code)
         await page.get_by_role("button", name=_AUTH_BUTTON).first.click()
-        await page.wait_for_load_state("networkidle")
+        await _settle(page)
         text = (await page.inner_text("body")).casefold()
         if re.search(r"two-factor|authenticator app|2-step|multi-factor", text):
             return "mfa"
@@ -137,7 +147,7 @@ class PlaywrightPage:
     async def enter_code(self, code: str) -> bool:
         await self.page.locator("input[name*=code i],input[name*=token i],input[type=text]").first.fill(code)
         await self.page.get_by_role("button", name=re.compile(r"verify|confirm|continue|submit", re.I)).first.click()
-        await self.page.wait_for_load_state("networkidle")
+        await _settle(self.page)
         if re.search(r"invalid|incorrect|expired|wrong code", (await self.page.inner_text("body")).casefold()):
             return False
         return not await self.page.locator("input[name*=code i],input[name*=token i]").count()

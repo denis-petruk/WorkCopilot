@@ -1,0 +1,38 @@
+# Changelog
+
+Every meaningful change to `job_automation` is recorded here with **what** changed, **why** it was needed, and **how** it was verified. New features follow strict TDD: a failing test is written first, and tests are never altered to force a broken implementation to pass.
+
+---
+
+## [Unreleased] — 2026-12-11
+
+### Added
+- **Pandas-backed benchmark analytics & SVG charts (`src/job_automation/benchmarks/charts.py`)**:
+  - *What*: Added `build_metrics_frame` and `render_benchmark_charts` powered by `pandas.DataFrame`, exporting `benchmarks/metrics_latest.csv` and two vector SVG charts (`benchmarks/charts/benchmark_accuracy_and_determinism.svg`, `benchmarks/charts/llm_calls_and_latency.svg`) automatically during `python -m job_automation.bench all --update-docs`.
+  - *Why*: Makes per-stage accuracy, deterministic share, LLM call budgets, and offline p50 latency immediately readable for reviewers and engineers without requiring external plotting servers or manual chart edits.
+  - *Verification*: Written test-first in `tests/test_benchmark_charts.py` (5 tests covering DataFrame validation, NaN handling, CSV round-trip, valid XML/SVG output, and XML escaping).
+- **Single-file interactive terminal app & 1-step CLI (`src/job_automation/app.py`)**:
+  - *What*: Unified entry point (`python -m job_automation`) launching an interactive terminal menu (résumé load, profile view/edit, job search & tailoring, benchmark runner, trace viewer, DB reset) plus direct 1-step CLI commands (`load`, `run`, `traces`, `bench`, `reset`).
+  - *Why*: Replaced a multi-step manual workflow (`ingest` -> `profile` -> `gaps` -> `status` -> `confirm --expected-revision N` -> `run`) that blocked everyday local use and quick testing.
+  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
+- **Owner-only JSONL LLM tracing (`src/job_automation/infrastructure/trace_sink.py`)**:
+  - *What*: Wired `JsonlTraceSink` and `TracingLLMPort` in `bootstrap.py` across all model roles (`MODEL_EXTRACT`, `MODEL_WRITER`, `MODEL_FORM`), writing `0o600` metadata-only traces to `<app_data_root>/traces/YYYY-MM-DD.jsonl` (toggleable via `JOB_AGENT_TRACE`).
+  - *Why*: Provides full observability into model tags, prompt versions, token counts, latency, and error codes while never logging hard PII or credentials.
+  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
+
+### Changed
+- **Benchmarks package reorganization (`src/job_automation/benchmarks/`)**:
+  - *What*: Moved 7 root-level `*_benchmark.py` modules into `src/job_automation/benchmarks/` (`facts.py`, `match.py`, `tailor.py`, `forms.py`, `resolve.py`, `run.py`, `pipeline.py`) and updated `bench.py` to auto-refresh `benchmarks/README.md` with deduplicated prompt revision history.
+  - *Why*: Keeps the top-level package clean and separates evaluation harnesses cleanly from production domain and infrastructure modules.
+- **Direct résumé readiness (`src/job_automation/bootstrap.py`, `src/job_automation/intake_cli.py`)**:
+  - *What*: Removed the mandatory `intake_status == "ready"` gate before running search/tailoring and made `--expected-revision` optional on `ingest`/`confirm`.
+  - *Why*: A loaded résumé is immediately usable without repetitive manual confirmation loops.
+
+### Fixed
+- **Engineering audit & static gate hardening**:
+  - Replaced hardcoded `asyncio.sleep(0.5)` in `PlaywrightPage._settle()` with explicit `wait_for_load_state("domcontentloaded", timeout=5_000)`.
+  - Fixed `ArtifactStore._directory()` to open `self._root` directly with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` and `(st_dev, st_ino)` checks, fixing 38 sandboxed `PathTraversalError` failures while preserving symlink/TOCTOU protection.
+  - Guarded global `rl_config.canvas_basefontname` in `pdf_writer.py` with `_FONT_LOCK = threading.Lock()`.
+  - Made `bootstrap._write_private()` atomic (`mkstemp` + `fchmod(0o600)` + `fsync` + `os.replace`, refusing symlinks).
+  - Removed unused `langchain` dependency from `pyproject.toml` and duplicate `_NoSearchPort` class in `job_search_cli.py`.
+  - Resolved `ruff` and strict `mypy` issues across `src/` and `tests/`.

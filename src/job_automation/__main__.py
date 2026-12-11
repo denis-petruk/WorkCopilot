@@ -1,8 +1,7 @@
 import sys
 
-from dotenv import load_dotenv
+from job_automation.app import dispatch_cli
+from job_automation.config import load_env_files
 
-from job_automation import job_search_cli
-
-load_dotenv(".env")  # `python -m job_automation <action>`: ./.env fills unset settings; shell exports win
-raise SystemExit(job_search_cli.main(sys.argv[1:]))
+load_env_files()  # ./.env then the project's .env: works from any folder; shell exports win
+raise SystemExit(dispatch_cli(sys.argv[1:]))

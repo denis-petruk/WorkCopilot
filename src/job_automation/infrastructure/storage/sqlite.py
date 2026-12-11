@@ -20,15 +20,17 @@ _MIGRATIONS = (
 )
 
 
-def private_directory(path: Path) -> None:
-    """Create a directory owned by the current user without following symlinks."""
+def private_directory(path: Path, *, exist_ok: bool = True) -> None:
+    """Create a directory owned by the current user without following symlinks; ``exist_ok=False`` is exclusive."""
     try:
         if path.absolute() != path.resolve():
             raise PathTraversalError("storage:unsafe_directory")
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, parents=True, exist_ok=exist_ok)
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise PathTraversalError("storage:unsafe_directory")
+    except FileExistsError:
+        raise
     except (OSError, RuntimeError, ValueError):
         raise PathTraversalError("storage:invalid_directory") from None
 
