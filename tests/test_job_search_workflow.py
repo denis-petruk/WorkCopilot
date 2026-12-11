@@ -1376,6 +1376,29 @@ def test_search_cancelled_extraction_propagates_without_unresolved_row(tmp_path:
     assert service.list_results(preferences.preferences_id).unresolved == ()
 
 
+def test_llm_cancelled_extraction_interrupts_the_run_and_resumes(tmp_path: Path) -> None:
+    """SCE-04"""
+    search = _Search(
+        {"Python Developer": (_posting("indeed", "c1"), _posting("indeed", "c2"), _posting("indeed", "c3"))}
+    )
+    cancelling = _Scripted(_reqs("Python"), LLMCancelled("stop"))
+    service = _match_service(tmp_path, search, cancelling)
+    preferences = service.create_preferences(_payload())
+    with pytest.raises(LLMCancelled):
+        asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    interrupted = service.repository.current_run(preferences.preferences_id)
+    assert interrupted is not None and interrupted.phase == "interrupted_preparing"
+    assert len(service.repository.list_entries(interrupted)) == 3
+    queries_after_interruption = len(search.queries)
+
+    resumed_extraction = _Scripted(_reqs("Python"))
+    resumed = _match_service(tmp_path, search, resumed_extraction, seed=False)
+    outcome = asyncio.run(resumed.resume_search(preferences.preferences_id, 1, interrupted.run_id))
+    assert outcome.status == "complete" and outcome.ready_count == 3
+    assert len(search.queries) == queries_after_interruption
+    assert len(resumed_extraction.calls) == 2
+
+
 def test_empty_requirements_fetch_employer_once_then_skip_reason(tmp_path: Path) -> None:
     """S02-07"""
     search = _Search({"Python Developer": (_direct("m3"),)})
