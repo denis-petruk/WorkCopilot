@@ -128,7 +128,7 @@ class OllamaLLMAdapter(LLMPort):
     def _build_runnable(self, name: str, schema: type[BaseModel], request: LLMRequest) -> Any:
         num_ctx = min(self._settings.llm_num_ctx, request.context_limit)
         num_predict = min(request.max_tokens, self._settings.ollama_num_predict)
-        temperature = self.temperature()
+        temperature = self.temperature() if request.temperature is None else request.temperature
         keep_alive = self._settings.ollama_keep_alive
         reasoning = self._settings.ollama_reasoning
         cache_key: _RunnableCacheKey = (

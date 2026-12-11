@@ -88,7 +88,7 @@ def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
     port = _FakeLLMPort()
     asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     messages = port.calls[0][0].resolved_messages()
-    assert port.calls[0][0].cache_key == "resume-extraction-v10"
+    assert port.calls[0][0].cache_key == "resume-extraction-v11"
     assert messages[0].role == "system" and messages[0].cacheable
     assert all(message.cacheable for message in messages[:-1])
     assert messages[-1].role == "user" and not messages[-1].cacheable
@@ -213,7 +213,8 @@ def test_extract_retries_timeout_once_and_sanitizes_failure() -> None:
     with pytest.raises(LLMTimeout, match="^resume:timeout$"):
         asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     assert len(port.calls) == 2
-    assert port.calls[0][0] == port.calls[1][0]
+    assert port.calls[0][0].temperature is None  # EQ-04: only the retry samples at 0.3, same prompt
+    assert port.calls[1][0] == port.calls[0][0].model_copy(update={"temperature": 0.3})
 
 
 def test_extract_does_not_retry_provider_context_overflow() -> None:
@@ -470,3 +471,26 @@ def test_extract_scrubs_url_query_assignment_label_and_wrapped_value_before_fake
     assert "[REDACTED_HARD_PII]" in prompt
     assert "Skills\nPython" in prompt
     assert "example.org/profile" in prompt
+
+
+def test_rules_and_example_cover_tools_named_in_bullets() -> None:  # EQ-04
+    port = _FakeLLMPort()
+    asyncio.run(LLMResumeParser(port).extract(_SOURCE))
+    messages = port.calls[0][0].resolved_messages()
+    assert "also as a top-level skill" in messages[0].content and "dependency injection" in messages[0].content
+    example = json.loads(messages[2].content)
+    assert {"GitHub Actions", "CI/CD", "REST"} <= set(example["experience"][0]["skills"])
+    assert {s["name"] for s in example["skills"]} >= {"GitHub Actions", "CI/CD", "REST"}
+
+
+def test_a_partly_invalid_answer_keeps_its_valid_items_without_a_retry() -> None:  # EQ-05
+    answer = _complete_response() | {"skills": [{"name": "Go"}, {"name": " "}], "experience": [{"company": "x"}]}
+
+    def invalid(_request: LLMRequest, schema: type[BaseModel]) -> BaseModel:
+        error = LLMSchemaError("schema")
+        error.raw_text = json.dumps(answer)
+        raise error
+
+    port = _FakeLLMPort(invalid)
+    got = asyncio.run(LLMResumeParser(port).extract(_SOURCE))
+    assert [s.name for s in got.skills or []] == ["Go"] and got.experience == [] and len(port.calls) == 1

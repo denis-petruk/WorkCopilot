@@ -17,7 +17,7 @@ def test_runner_reports_metrics_offline(tmp_path: Path, capsys: pytest.CaptureFi
         assert isinstance(metrics[name], float)
     assert 0.0 <= metrics["deterministic_share"] <= 1.0 and metrics["p50_ms"] >= 0.0
     assert metrics["calls_within_budget"] == 1.0
-    assert metrics["calls_per_posting"] <= 1.0 and metrics["facts_final"] >= 0.76
+    assert metrics["facts_final"] >= 0.76
 
     code = main(["--save-dir", str(tmp_path / "out")])
     shown = capsys.readouterr().out

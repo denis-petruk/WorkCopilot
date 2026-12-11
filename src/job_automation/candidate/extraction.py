@@ -41,9 +41,13 @@ from job_automation.candidate.privacy import (
 )
 from job_automation.shared.errors import CandidateInvariantError
 from job_automation.shared.ids import stable_id
+from job_automation.shared.llm import salvage
 
 NoticeKind = Literal["position", "project", "education", "resume"]
 _PRESENT_VALUES = {"present", "current"}
+_SKILLS_HEADING = re.compile(r"[^:,;]{0,24}\bskills?\b[^:,;]{0,24}", re.IGNORECASE)
+_TOP_LEVEL_COMMA = re.compile(r"[;,](?![^()]*\))")
+_ENTRY_FIELDS = ("experience", "projects", "education", "credentials")
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +291,41 @@ def coursework_skill_names(coursework: Sequence[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _section_items(body: str) -> list[str]:
+    """Split one skills line into names: ``,`` ``;`` `` and `` split, ``A/B`` splits when each part has 3+ chars,
+    parenthesised detail becomes its own skill (digits mean a duration or version, so that detail is dropped)."""
+    names: list[str] = []
+    for part in _TOP_LEVEL_COMMA.split(body):
+        for item in re.split(r"\s+and\s+", part.strip().rstrip(".")):
+            detail = re.fullmatch(r"(.+?)\s*\((.*)\)", item.strip())
+            extra = [d for d in _TOP_LEVEL_COMMA.split(detail[2]) if not re.search(r"\d", d)] if detail else []
+            pieces = [detail[1], *extra] if detail else [item]
+            for piece in pieces:
+                halves = [h.strip() for h in piece.split("/")]
+                names.extend(halves if len(halves) > 1 and all(len(h) >= 3 for h in halves) else [piece.strip()])
+    return [name for name in names if 0 < len(name) <= 40]
+
+
+def section_skills(source_text: str) -> tuple[tuple[str, str], ...]:
+    """Every skill listed in a skills section of the source, as (name, category): the line label, else the heading."""
+    found: dict[str, tuple[str, str]] = {}
+    heading = ""
+    for raw in source_text.splitlines():
+        line = raw.strip().lstrip("-•*").strip()
+        label, colon, rest = line.partition(":")
+        if _SKILLS_HEADING.fullmatch(label.strip()):
+            category, body = label.strip(), rest
+            heading = "" if rest.strip() else category  # "Skills: a, b" is one line; a bare heading opens a section
+        elif heading and line and (colon or re.search(r"[,;]", line) or raw.lstrip()[:1] in "-•*"):
+            category, body = (label.strip(), rest) if colon else (heading, line)
+        else:
+            heading = ""
+            continue
+        for name in _section_items(body):
+            found.setdefault(match_text(name), (name, category))
+    return tuple(found.values())
+
+
 def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: str) -> NormalizedExtraction:
     """Apply deterministic corrections the model cannot be trusted to make."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
@@ -303,10 +342,20 @@ def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: 
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
     _filter_links(data, "resume", 0, notices, source_text)
-    try:
-        normalized = ExtractedResume.model_validate(data)
-    except ValidationError:
-        raise CandidateInvariantError("candidate:invalid_extracted_field") from None
+    listed = {match_text(str(row.get("name", ""))) for row in _rows(data.get("skills"))}  # entry skills merge later
+    missing = [
+        {"name": name, "source_category": category}
+        for name, category in section_skills(source_text)
+        if match_text(name) not in listed
+    ]
+    if missing:
+        data["skills"] = [*_rows(data.get("skills")), *missing]
+    normalized = salvage(ExtractedResume, data)  # one bad item or field is dropped, not the whole résumé
+    if normalized is None or (
+        any(data.get(field) for field in (*_ENTRY_FIELDS, "skills"))
+        and not any(getattr(normalized, field) for field in (*_ENTRY_FIELDS, "skills"))
+    ):
+        raise CandidateInvariantError("candidate:invalid_extracted_field")
     return NormalizedExtraction(normalized, tuple(notices))
 
 

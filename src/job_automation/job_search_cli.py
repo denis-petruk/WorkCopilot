@@ -10,9 +10,10 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar, cast
 from urllib.parse import urlsplit
@@ -26,11 +27,13 @@ from job_automation.bootstrap import (
     JobSearchContainer,
     TailoringContainer,
     build_forms_container,
+    build_intake_container,
     build_job_search_container,
     build_pipeline_ports,
     build_resolve_service,
     build_tailoring_container,
 )
+from job_automation.candidate.intake_contracts import ConfirmReadyCommand
 from job_automation.config import AppSettings
 from job_automation.forms.page import PagePort
 from job_automation.infrastructure.credentials import KeyringStore
@@ -38,7 +41,7 @@ from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, L
 from job_automation.jobs.models import Job, JobPreferencesPayload, SearchScope, SearchTarget
 from job_automation.jobs.pipeline import run_pipeline
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
-from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
+from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.documents import DocumentPair
@@ -47,6 +50,30 @@ from job_automation.tailoring.service import Decision
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
 _ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
+
+
+@dataclass(frozen=True)
+class CliPorts:
+    """Injected ports; ``main`` uses them instead of live adapters."""
+
+    llm: Mapping[ModelRole, LLMPort]
+    search: JobSearchPort | None = None
+
+    def __post_init__(self) -> None:
+        if missing := [role for role in _ROLES if role not in self.llm]:
+            raise MissingRolesError(f"ports:missing_roles:{','.join(missing)}")
+
+
+class MissingRolesError(DomainError):
+    """Injected ports lack a model role."""
+
+
+class NoPreferencesError(DomainError):
+    """No saved search matches."""
+
+
+class AmbiguousPreferencesError(DomainError):
+    """Several saved searches match and none was chosen."""
 
 
 class _PrivateInputParser(argparse.ArgumentParser):
@@ -101,6 +128,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument("--max-postings", type=_revision, default=None)
     run.add_argument("--ats", default="", help="Comma-separated hosts to apply on, e.g. greenhouse,lever,ashby.")
+    run.add_argument("--apply", action="store_true", help=argparse.SUPPRESS)
+    extract = actions.add_parser("extract", allow_abbrev=False, help="Ingest a résumé and confirm the profile.")
+    extract.add_argument("--resume-file", type=Path, required=True)
+    extract.add_argument("--yes", action="store_true", help="Confirm the profile without asking.")
+    tailor = actions.add_parser("tailor", allow_abbrev=False, help="Draft documents for ready postings.")
+    tailor.add_argument("--preferences-id", default="")
+    tailor.add_argument("--max-postings", type=_revision, default=None)
     return parser
 
 
@@ -299,6 +333,21 @@ async def _run(
         box.close()
 
 
+def _run_apply(args: argparse.Namespace, settings: AppSettings, ports: CliPorts | None) -> int:
+    """Form stage: ``_run`` on injected ports; writes the report under the data root and prints its path."""
+    if ports is None or ports.search is None:
+        print("run:apply_needs_ports", file=sys.stderr)
+        return 2
+    report = asyncio.run(_run(args, settings, ports=dict(ports.llm), search_port=ports.search))
+    out = settings.app_data_root / "output"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"apply-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.json"
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as sink:
+        sink.write(json.dumps(report, default=str))
+    print(json.dumps({"report": str(path)}))
+    return 0
+
+
 def _read_file(path: Path, limit: int) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
     with os.fdopen(os.open(path, flags), "rb") as source:
@@ -387,21 +436,86 @@ def _handoff_line(pair: DocumentPair) -> str:
     return "HANDOFF " + json.dumps({"job_id": pair.job_id, **refs})
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _extract(
+    args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None, confirm: Callable[[str], str] = input,
+) -> int:
+    """Ingest a résumé, show the draft, then confirm it ready once upfront facts are reviewed (asks unless --yes)."""
+    try:
+        raw = intake_cli._read_file(args.resume_file, settings.max_resume_bytes, private=False)
+    except OSError:
+        print("extract: invalid_input", file=sys.stderr)
+        return 1
+    service = build_intake_container(settings, llm_port=llm_port).service
+    asyncio.run(service.ingest_and_extract_resume(raw_bytes=raw, filename=args.resume_file.name))
+    intake_cli._show_state(service.get_active_state())
+    if not args.yes and confirm("Save profile? [y/N]: ").strip().lower() not in ("y", "yes"):
+        print("extract: not_saved", file=sys.stderr)
+        return 0
+    state = service.get_active_state()
+    candidate, review = state if state is not None else (None, None)
+    if candidate is None or review is None:
+        raise CandidateNotReadyError("candidate:review_missing")
+    if not review.upfront_facts_reviewed:  # never confirmed from model output: the owner supplies them
+        print("extract: upfront_facts_pending (run profile, then confirm)", file=sys.stderr)
+        return 0
+    service.confirm_candidate_ready(
+        ConfirmReadyCommand(candidate_id=candidate.candidate_id, expected_revision=candidate.revision),
+    )
+    intake_cli._show_state(service.get_active_state())
+    return 0
+
+
+def _tailor(args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None) -> int:
+    """Tailor documents for the ready advance postings of one saved search; prints a handoff line per pair."""
+    container = build_job_search_container(settings)
+    try:
+        documents = build_tailoring_container(settings, container.db, llm_port=llm_port)
+        saved = container.service.list_preferences()
+        ids = [p.preferences_id for p in saved if args.preferences_id in ("", p.preferences_id)]
+        if not ids:
+            raise NoPreferencesError("tailor:no_preferences")
+        if len(ids) > 1:
+            raise AmbiguousPreferencesError("tailor:preferences_ambiguous")
+        results = container.service.list_results(ids[0])
+        jobs = {job.job_id: job for job in results.prepared}
+        items = [(jobs[e.job_id], e.route) for e in results.ready if e.route == "advance" and e.job_id in jobs]
+        items = items[: args.max_postings or settings.run_max_postings]
+        done = asyncio.run(documents.service.deliver(items, _terminal_review, lambda p: print(_handoff_line(p))))
+        print(f"handed off: {sum(d.status == 'handed_off' for d in done)} of {len(done)} tailored")
+        return 0
+    finally:
+        container.close()
+
+
+def main(argv: Sequence[str] | None = None, *, ports: CliPorts | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.action in ("profile", "gaps"):
         return intake_cli.main(["upfront"] if args.action == "profile" else ["gaps"])
     container: JobSearchContainer | None = None
     try:
         settings = AppSettings()
+        if args.action == "run" and args.apply:
+            return _run_apply(args, settings, ports)
+        if args.action == "run" and ports is not None:
+            print("run:offline_needs_apply", file=sys.stderr)
+            return 2
+        if args.action == "extract":
+            return _extract(args, settings, llm_port=None if ports is None else ports.llm["MODEL_EXTRACT"])
+        if args.action == "tailor":
+            return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
         if args.action == "run":  # bounded pipeline up to tailoring; ``_run`` stays for the form stage
-            ports = build_pipeline_ports(settings, title=args.title, location=args.location)
+            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location)
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
-            report = asyncio.run(run_pipeline(ports, max_requests=limit, backoff=backoff))
+            report = asyncio.run(run_pipeline(pipeline, max_requests=limit, backoff=backoff))
             path = settings.app_data_root / "output" / report.run_id / "report.json"
             print(json.dumps({"report": str(path), "stopped": report.stopped, "next_step": report.next_step}))
             return 1 if report.stopped == "error" else 0
-        container = build_job_search_container(settings)
+        if ports is None:
+            container = build_job_search_container(settings)
+        else:
+            container = build_job_search_container(
+                settings, llm_port=ports.llm["MODEL_EXTRACT"], search_port=ports.search
+            )
         service = container.service
         if args.action == "preferences-create":
             preferences = service.create_preferences(_read_command(args, JobPreferencesPayload))

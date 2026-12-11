@@ -47,6 +47,9 @@ SkipReason = Literal[
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored"]
 PAGE_SIZE = 10
 _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
+_TOKEN = re.compile(r"[a-z0-9+#.]+")
+_ALTERNATIVES = re.compile(r"\b(?:or|one of|any of|such as)\b|\be\.g\.", re.IGNORECASE)
+_EVIDENCE_CHUNKS = ("requirements", "skills", "unlabeled", "responsibilities")
 
 
 class JobChunks(DomainModel):
@@ -230,29 +233,91 @@ _NEXT = {
 }
 
 
+def _tokens(value: str) -> tuple[str, ...]:
+    """Tokenize words while dropping sentence-final dots but keeping .NET.
+
+    A quote that ends in a period must validate the same as the same quote
+    without one: an exact evidence excerpt is often a complete sentence.
+    """
+    tokens: list[str] = []
+    for raw in _TOKEN.findall(value.casefold()):
+        token = raw.strip(".")
+        if not token:
+            continue
+        if raw.startswith(".") and raw[1:2].isalnum():
+            token = "." + token
+        tokens.append(token)
+    return tuple(tokens)
+
+
+def _supports_name(quote: str, name: str) -> bool:
+    required = _tokens(name)
+    quoted = set(_tokens(quote))
+    return bool(required) and all(token in quoted for token in required)
+
+
 def _years(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
 
+def _naming(name: str) -> Callable[[str], bool]:
+    return lambda line: _supports_name(line, name)
+
+
+def _shortest(lines: Sequence[str], match: Callable[[str], bool]) -> str | None:
+    return min((line for line in lines if match(line)), key=len, default=None)
+
+
+def _stating_years(value: float) -> Callable[[str], bool]:
+    pattern = re.compile(rf"(?<![\d.]){value:g}\+?\s*(?:years|yrs)", re.IGNORECASE)
+    return lambda line: pattern.search(line) is not None
+
+
+def _years_quote(model: JobModel, years: float) -> str:
+    return (_shortest(model.requirements, _stating_years(years)) or f"{years:g}+ years of experience")[:500]
+
+
+def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:
+    """Add the shortest verbatim chunk line for each skill and the min-years number no requirement line supports."""
+    lines = [r.strip() for key in _EVIDENCE_CHUNKS for r in getattr(chunks, key).splitlines() if r.strip()]
+    wanted = [_naming(name) for name in (*(s.name for s in model.required_skills), *model.preferred_skills)]
+    if model.min_years is not None:
+        wanted.append(_stating_years(model.min_years))
+    found = tuple(model.requirements)
+    for match in wanted:
+        if _shortest(found, match) is None and (line := _shortest(lines, match)) is not None:
+            found += (line,)
+    return model.model_copy(update={"requirements": found})
+
+
 def model_requirements(model: JobModel) -> JobRequirements:
-    """The extracted skills as requirement groups; shared by the run and search paths."""
+    """The extracted skills as requirement groups; shared by the run and search paths.
+
+    Skill evidence is the shortest requirement line naming the skill; skills of one importance that share a
+    line with an alternatives cue ("A, B or C", "such as A, B") form one ``any_of`` group.
+    """
     lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
         ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
         ("preferred", tuple((name, None) for name in model.preferred_skills)),
     )
+    grouped: dict[tuple[str, str], list[ProfessionalTerm]] = {}
+    for importance, items in lists:
+        for name, years in items:
+            line = _shortest(model.requirements, _naming(name))
+            quote = (line or name)[:500]
+            term = ProfessionalTerm(
+                kind="skill", name=name, minimum_years=_years(years), evidence=JobEvidence(quote=quote)
+            )
+            alternatives = line is not None and _ALTERNATIVES.search(line) is not None
+            grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{name}"), []).append(term)
     groups = tuple(
         ProfessionalGroup(
-            importance=importance,
-            operator="all_of",
-            terms=(
-                ProfessionalTerm(
-                    kind="skill", name=name, minimum_years=_years(years), evidence=JobEvidence(quote=name[:500])
-                ),
-            ),
-            evidence=JobEvidence(quote=name[:500]),
+            importance="required" if key[0] == "required" else "preferred",
+            operator="any_of" if len(terms) > 1 else "all_of",
+            terms=tuple(terms),
+            evidence=terms[0].evidence,
         )
-        for importance, items in lists
-        for name, years in items
+        for key, terms in grouped.items()
     )
     administrative: list[AdministrativeRequirement] = []
     for raw in model.countries:
@@ -292,7 +357,7 @@ def model_requirements(model: JobModel) -> JobRequirements:
         (
             ExperienceRequirement(
                 kind="general", minimum_years=_years(model.min_years), importance="required",
-                evidence=JobEvidence(quote=f"{model.min_years:g}+ years of experience"),
+                evidence=JobEvidence(quote=_years_quote(model, model.min_years)),
             ),
         )
         if model.min_years is not None

@@ -149,10 +149,6 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     return "\n".join(lines)
 
 
-def written_text(parts: ResumeParts) -> str:
-    return "\n".join((parts.summary, *(b for p in parts.positions for b in p.bullets)))
-
-
 def _known_org(captured: str, known: str) -> bool:
     """A capitalised run after at/for/with/from may trail into the next word ("Harbor Tools I"): accept any prefix."""
     words = captured.split()

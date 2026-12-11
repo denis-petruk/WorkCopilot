@@ -1,0 +1,117 @@
+"""Seeded synthetic corpus for stage 16: layouts and shapes only, no real posting or résumé text."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from random import Random
+
+SKILLS = (
+    "Python", "Java", "Go", "Rust", "Kotlin", "Ruby", "PHP", "Scala", "TypeScript", "SQL", "PostgreSQL", "MySQL",
+    "MongoDB", "Redis", "Kafka", "RabbitMQ", "Docker", "Kubernetes", "Terraform", "Ansible", "AWS", "GCP", "Azure",
+    "React", "Vue", "Angular", "Django", "Flask", "FastAPI", "Spring", "GraphQL", "Jenkins", "Linux", "Celery",
+)  # fmt: skip
+_ALTERNATIVES = (
+    ("Experience with {0}, {1} or {2}", 3), ("Frameworks such as {0}, {1}", 2),
+    ("At least one of: {0}, {1}, {2}", 3), ("Proficiency in {0} or {1}", 2),
+)  # fmt: skip
+_COMPOUND = {  # résumé skills-section item -> the skills it must become
+    "Git/GitHub": ("Git", "GitHub"), "HTML/CSS": ("HTML", "CSS"), "CI/CD": ("CI/CD",), "UI/UX": ("UI/UX",),
+    "SQL and NoSQL": ("SQL", "NoSQL"), "Docker (Compose)": ("Docker", "Compose"),
+}  # fmt: skip
+_BULLETS = (
+    ("Automated releases with GitHub Actions and CI/CD", ("GitHub Actions", "CI/CD")),
+    ("Designed REST services and used dependency injection", ("REST", "dependency injection")),
+    ("Wrote contract tests and ran load tests with Locust", ("contract tests", "Locust")),
+)
+
+
+@dataclass(frozen=True)
+class Posting:
+    key: str
+    text: str
+    answers: tuple[object, ...]  # recorded model answers: the first, then the one a retry gets
+    any_of: tuple[tuple[str, ...], ...]  # expected alternatives groups
+
+
+@dataclass(frozen=True)
+class Resume:
+    key: str
+    text: str
+    answer: dict[str, object]
+    section: tuple[str, ...]  # every skill the skills section lists (compounds split)
+    bullets: tuple[str, ...]  # skills named only in bullets
+
+
+@dataclass(frozen=True)
+class Corpus:
+    postings: tuple[Posting, ...]
+    resumes: tuple[Resume, ...]
+
+
+def _posting(i: int, rng: Random) -> Posting:
+    s = rng.sample(SKILLS, 8)
+    template, count = rng.choice(_ALTERNATIVES)
+    optional = i % 5 == 0  # the alternatives sit in a nice-to-have line
+    alternatives = template.format(*s)
+    if optional:
+        alternatives = "Nice to have: " + alternatives[0].lower() + alternatives[1:]
+    prefix = "- " if i % 2 == 0 else ""
+    lines = [prefix + t for t in (alternatives, f"4+ years of {s[3]}", f"Strong knowledge of {s[4]} and {s[5]}", f"{s[6]} is a plus")]
+    head = [f"Role JOB-{i:04d}", f"Company Acme {i}"]
+    if i % 3:
+        text = [*head, "About us", f"Acme {i} builds tools.", "Requirements", *lines, "Responsibilities", "Build services."]
+    else:
+        text = [*head, *lines]
+    alternatives_group = s[:count]
+    required: list[dict[str, object]] = [{"name": s[3], "min_years": 4}, {"name": s[4]}, {"name": s[5]}]
+    preferred = [s[6]]
+    (preferred if optional else required).extend(alternatives_group if optional else [{"name": n} for n in alternatives_group])
+    answer: dict[str, object] = {
+        "title": f"Role JOB-{i:04d}", "company": f"Acme {i}", "min_years": 4,
+        "required_skills": required, "preferred_skills": preferred, "requirements": lines,
+    }  # fmt: skip
+    if i % 9 == 4:  # a reworded line: dropped, never fatal
+        answer["requirements"] = [*lines, "Candidates ought to be seasoned engineers"]
+    if i % 13 == 6:  # one invalid skill item among valid ones
+        required.append({"name": "  "})
+    answers: tuple[object, ...] = (answer,)
+    if i % 100 in (24, 75):  # an unusable first answer: only a retry recovers
+        answers = ({"required_skills": "none", "title": 5}, answer)
+    return Posting(f"JOB-{i:04d}", "\n".join(text), answers, (tuple(alternatives_group),))
+
+
+def _resume(i: int, rng: Random) -> Resume:
+    items = [*rng.sample(SKILLS, 5), *rng.sample(sorted(_COMPOUND), 2)]
+    names = tuple(n for item in items for n in _COMPOUND.get(item, (item,)))
+    layout = i % 3
+    if layout == 0:
+        skills = ["Technical Skills", f"Languages: {', '.join(items[:3])}", f"Tools: {', '.join(items[3:])}"]
+    elif layout == 1:
+        skills = [f"Skills: {'; '.join(items)}"]
+    else:
+        skills = ["Skills", ", ".join(items)]
+    chosen = rng.sample(_BULLETS, 2)
+    bullets = tuple(n for _, named in chosen for n in named)
+    text = [f"Pat Doe {i}", *skills, "Experience", f"Acme {i} - Developer, 2019-01 - Present", *(f"- {t}" for t, _ in chosen)]
+    answer: dict[str, object] = {
+        "first_name": f"Pat{i}",
+        "skills": [{"name": n, "source_category": "Skills"} for k, n in enumerate(names) if k % 3 == 0],
+        "experience": [
+            {
+                "company": f"Acme {i}", "title": "Developer", "start_date": "2019-01", "end_date": "Present",
+                "skills": list(bullets), "highlights": [t for t, _ in chosen],
+            }
+        ],
+    }  # fmt: skip
+    if i % 7 == 3:  # a bad date: loses one field, not the role
+        answer["experience"][0]["start_date"] = 2019  # type: ignore[index]
+    if i % 5 == 2:  # a blank skill among valid ones
+        answer["skills"].append({"name": " "})  # type: ignore[attr-defined]
+    return Resume(f"RES-{i:04d}", "\n".join(text), answer, names, bullets)
+
+
+def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corpus:
+    return Corpus(
+        tuple(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)),
+        tuple(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
+    )
