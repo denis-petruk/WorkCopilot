@@ -32,10 +32,12 @@ from job_automation.shared.llm import (
     LLMSchemaError,
     LLMTimeout,
     LLMUnsupportedCapability,
+    salvage,
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-RESUME_EXTRACTION_VERSION = "resume-extraction-v10"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v11"
+_RETRY_TEMPERATURE = 0.3
 _RESUME_TAG = "untrusted_resume_data"
 _UNTRUSTED_RESUME_TAG_RE = re.compile(r"<\s*((?:/\s*)?untrusted_resume_data)\b[^<>]*>", re.IGNORECASE)
 _FEW_SHOT_PATH = Path(__file__).with_name("resume_few_shot.json")
@@ -54,7 +56,9 @@ or summary after an em dash, en dash, or colon into description. Put each entry'
 highlights, keeping the action, outcome and measurements together. List skills individually: section skills are
 plain strings and only the top-level skills carry a source category. Populate each entry's skills array with every
 skill explicitly mentioned in its project tech stack or bullets, position bullets, education coursework, or
-credential description. Never infer unstated skills.
+credential description. Read every bullet for each tool, framework, library, practice or protocol it names (CI/CD,
+REST, GitHub Actions, dependency injection, a load-testing tool): list it on that entry and also as a top-level skill,
+even when a Skills section exists and even when the name is capitalised oddly. Never infer unstated skills.
 Keep institution, program and credential separate; you may fill credential when clearly implied by the program and
 institution, and mark a completion stated as expected with end_date_status="expected". Only record an issued date
 for a completed credential. List explicitly stated human languages, proficiency and interests. Include a link only
@@ -119,6 +123,18 @@ class ResumeExtraction(ExtractedResume):
         return schema
 
 
+def _salvaged(error: Exception) -> ExtractedResume | None:
+    try:
+        data = json.loads(getattr(error, "raw_text", None) or "")
+    except ValueError:
+        return None
+    kept = salvage(ResumeExtraction, data)
+    if kept is None:
+        return None
+    raw = kept.model_dump(exclude_unset=True, exclude={"complete"})
+    return ExtractedResume.model_validate(sanitize_redacted_values(raw))
+
+
 class LLMResumeParser:
     def __init__(
         self,
@@ -176,6 +192,8 @@ class LLMResumeParser:
             context_limit=self.context_limit,
         )
         for retry in range(self.max_retries + 1):
+            if retry:  # a repeat at the same sampling would repeat the invalid answer
+                request = request.model_copy(update={"temperature": _RETRY_TEMPERATURE})
             with observe_inference(self.trace_publisher) as attempt:
                 started = perf_counter_ns()
                 if attempt:
@@ -219,6 +237,8 @@ class LLMResumeParser:
                         code = "transport"
                     if attempt:
                         attempt.fail(code, elapsed_ns=perf_counter_ns() - started)
+                    if (salvaged := _salvaged(exc)) is not None:  # keep the valid items of a partly invalid answer
+                        return salvaged
                     if retry == self.max_retries:
                         if isinstance(exc, ValidationError):
                             raise LLMSchemaError("resume:invalid_structure") from None

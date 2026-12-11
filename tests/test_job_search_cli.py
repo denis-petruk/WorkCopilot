@@ -506,8 +506,8 @@ def test_run_eligible_stops_at_final_review_with_calls(tmp_path: Path) -> None:
     assert report["calls"]["total"] == 3
 
 
-def test_run_invalid_extraction_skips_with_reason_and_no_second_call(tmp_path: Path) -> None:
-    """S07-01: invalid model output is skipped with extraction_invalid; the run pays one extraction call, no repair."""
+def test_run_invalid_extraction_skips_with_reason_after_one_retry(tmp_path: Path) -> None:
+    """S07-01: invalid model output is retried once, then skipped with extraction_invalid; never repaired."""
     from job_automation.run_benchmark import drive  # noqa: PLC0415
 
     case = _case(_posting("i1"))
@@ -515,7 +515,7 @@ def test_run_invalid_extraction_skips_with_reason_and_no_second_call(tmp_path: P
     report, _ = drive(case, tmp_path)
     [posting] = report["postings"]
     assert (posting["outcome"], posting["reasons"]) == ("unresolved", ["extraction_invalid"])
-    assert report["calls"]["extraction"] == 1
+    assert report["calls"]["extraction"] == 2
 
 
 def test_run_max_postings_two_then_report(tmp_path: Path) -> None:

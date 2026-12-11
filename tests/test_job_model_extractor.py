@@ -76,17 +76,13 @@ def test_requirements_stay_verbatim_and_absent_fields_empty() -> None:  # S11-07
 
 
 @pytest.mark.parametrize(
-    ("port", "code"),
-    [
-        (_Port({"title": "x", "unexpected": 1}), "schema"),
-        (_Port(error=LLMError("down")), "llm"),
-        (_Port(payload(preferred_skills=[" "])), "schema"),
-    ],
+    ("port", "code", "calls"),
+    [(_Port({"title": "x", "unexpected": 1}), "schema", 2), (_Port(error=LLMError("down")), "llm", 1)],
 )
-def test_invalid_output_is_extraction_invalid_after_one_call(port: _Port, code: str) -> None:  # S11-06
+def test_invalid_output_is_extraction_invalid_after_the_calls(port: _Port, code: str, calls: int) -> None:  # S11-06
     with pytest.raises(ExtractionInvalid) as error:
         asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
-    assert (error.value.code, len(port.requests)) == (code, 1)
+    assert (error.value.code, len(port.requests)) == (code, calls)
 
 
 def test_cancellation_is_not_a_skip() -> None:  # S11-06
@@ -137,13 +133,6 @@ def test_prompt_lists_hint_per_chunk_key() -> None:  # SCE-02
     assert all(f"{key}: {hint}" in system for key, hint in CHUNK_HINTS.items())
 
 
-def test_invalid_output_raises_once_no_second_call() -> None:  # SCE-04
-    port = _Port({"title": "x", "unexpected": 1})
-    with pytest.raises(ExtractionInvalid):
-        asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
-    assert len(port.requests) == 1
-
-
 def test_rules_name_every_job_model_field() -> None:  # FEP-01
     system = _messages(CHUNKS)[0]
     assert system.role == "system"
@@ -171,7 +160,7 @@ def test_empty_model_is_invalid() -> None:  # FRF-03
     port = _Port({})
     with pytest.raises(ExtractionInvalid) as error:
         asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
-    assert (error.value.code, len(port.requests)) == ("empty", 1)
+    assert (error.value.code, len(port.requests)) == ("empty", 2)
 
 
 def test_non_verbatim_requirement_is_dropped() -> None:  # FRF-04

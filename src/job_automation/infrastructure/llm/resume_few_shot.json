@@ -1,7 +1,7 @@
 {
   "full": [
     {
-      "resume": "Mina Example\nExperience\nBuilder, Example Lab, 2022-01 to 2023-04\n- Used Python to cut report processing by 20%.\nLanguages: French (conversational)",
+      "resume": "Mina Example\nExperience\nBuilder, Example Lab, 2022-01 to 2023-04\n- Used Python to cut report processing by 20%.\n- Shipped releases through GitHub Actions CI/CD and a REST API.\n- Load-tested the API with k6 and wrote Pact consumer tests.\nLanguages: French (conversational)",
       "output": {
         "first_name": "Mina",
         "middle_name": null,
@@ -17,15 +17,43 @@
             "start_date": "2022-01",
             "end_date": "2023-04",
             "skills": [
-              "Python"
+              "Python",
+              "GitHub Actions",
+              "CI/CD",
+              "REST",
+              "k6",
+              "Pact"
             ],
             "highlights": [
-              "Used Python to cut report processing by 20%."
+              "Used Python to cut report processing by 20%.",
+              "Shipped releases through GitHub Actions CI/CD and a REST API.",
+              "Load-tested the API with k6 and wrote Pact consumer tests."
             ]
           }
         ],
         "projects": [],
-        "skills": [],
+        "skills": [
+          {
+            "name": "GitHub Actions",
+            "source_category": null
+          },
+          {
+            "name": "CI/CD",
+            "source_category": null
+          },
+          {
+            "name": "REST",
+            "source_category": null
+          },
+          {
+            "name": "k6",
+            "source_category": null
+          },
+          {
+            "name": "Pact",
+            "source_category": null
+          }
+        ],
         "education": [],
         "credentials": [],
         "languages": [
@@ -85,6 +113,10 @@
           {
             "name": "SQL",
             "source_category": "Databases"
+          },
+          {
+            "name": "SQLite",
+            "source_category": null
           }
         ],
         "education": [

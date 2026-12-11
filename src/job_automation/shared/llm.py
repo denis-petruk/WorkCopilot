@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
+from contextlib import suppress
 from enum import IntEnum
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
 from job_automation.shared.errors import DomainError
 from job_automation.shared.ids import RequestId
@@ -70,6 +72,7 @@ class LLMRequest(BaseModel):
     timeout_s: float = Field(gt=0)
     context_limit: int = Field(default=8192, ge=1)
     seed: StrictInt | None = None
+    temperature: float | None = None  # overrides the adapter's configured temperature for this request
     stream_ttft: bool = False
 
     @model_validator(mode="after")
@@ -83,6 +86,36 @@ class LLMRequest(BaseModel):
         if self.messages:
             return self.messages
         return (LLMMessage(role="user", content=self.prompt, cacheable=False),)
+
+
+M = TypeVar("M", bound=BaseModel)
+
+
+def salvage(model: type[M], data: object) -> M | None:
+    """Validate ``data``; on failure drop each invalid leaf, then its list item (at most 3 passes), and retry.
+
+    ``None`` when the root itself is unusable, so one bad item never fails a whole extraction.
+    """
+    data = copy.deepcopy(data)
+    for step in range(4):
+        try:
+            return model.model_validate(data)
+        except ValidationError as exc:
+            errors = exc.errors()
+        paths: set[tuple[str | int, ...]] = set()
+        for error in errors:
+            path = tuple(error["loc"])
+            indexes = [n for n, part in enumerate(path) if isinstance(part, int)]
+            paths.add(path[: indexes[-1] + 1] if indexes and (step or error["type"] == "missing") else path)
+        if step == 3 or () in paths:
+            return None
+        for path in sorted(paths, key=lambda p: tuple(x if isinstance(x, int) else -1 for x in p), reverse=True):
+            with suppress(KeyError, IndexError, TypeError):
+                parent = data
+                for part in path[:-1]:
+                    parent = parent[part]  # type: ignore[index]
+                del parent[path[-1]]  # type: ignore[attr-defined]
+    return None
 
 
 class LLMResult(BaseModel):

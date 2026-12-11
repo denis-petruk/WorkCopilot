@@ -1,6 +1,6 @@
 """One benchmark runner: ``python -m job_automation.bench all|<stage> [--live] [--compare A B]``.
 
-Offline by default (recorded model output). ``--live`` swaps the recorded model for local Ollama on stages 02-04.
+Offline by default (recorded model output). ``--live`` swaps the recorded model for local Ollama on stages 02-04 and 16.
 """
 
 from __future__ import annotations
@@ -8,13 +8,16 @@ from __future__ import annotations
 import argparse
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 
 from job_automation.shared.llm import ModelRole
 
@@ -39,6 +42,19 @@ def _write_private(path: Path, data: bytes) -> None:
         raise SystemExit("benchmark: --save-dir must be outside git")
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
         handle.write(data)
+
+
+def _module(name: str) -> ModuleType:
+    """A package module by name, or a stage file under ``benchmarks/`` by its path from the repository root."""
+    if "/" not in name:
+        return importlib.import_module(f"job_automation.{name}")
+    key = "bench_" + Path(name).parent.name.replace("-", "_") + "_" + Path(name).stem
+    if key not in sys.modules:
+        spec = importlib.util.spec_from_file_location(key, _ROOT / name)
+        assert spec is not None and spec.loader is not None
+        sys.modules[key] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules[key])
+    return sys.modules[key]
 
 
 # stage: (module, prompt version, accuracy, calls/item, deterministic share, held-out pass rule, live (stub, role))
@@ -73,6 +89,9 @@ STAGES: dict[str, _Stage] = {
     "11-pipeline": ("pipeline_benchmark", "infrastructure.llm.job_inference:JOB_MODEL_VERSION", "route_accuracy",
                     "calls_per_posting", "deterministic_share",
                     lambda h: importlib.import_module("job_automation.pipeline_benchmark").passes(h), None),
+    "16-extraction": ("benchmarks/16-extraction/stage.py", "infrastructure.llm.job_inference:JOB_MODEL_VERSION",
+                      "any_of_accuracy", "calls_per_item", None,
+                      lambda h: _module("benchmarks/16-extraction/stage.py").passes(h), ("_llm", "MODEL_EXTRACT")),
 }  # fmt: skip
 
 
@@ -84,7 +103,7 @@ def _use_live(stage: str) -> None:
         raise SystemExit(f"--live is not supported for {stage}")
     stub, role = live
     setattr(
-        importlib.import_module(f"job_automation.{STAGES[stage][0]}"),
+        _module(STAGES[stage][0]),
         stub,
         lambda _responses: OllamaLLMAdapter(AppSettings(), role),
     )
@@ -93,7 +112,7 @@ def _use_live(stage: str) -> None:
 def _run(stage: str, args: argparse.Namespace) -> tuple[dict[str, dict[str, float]], bool]:
     module, version, *_, gate, _live = STAGES[stage]
     path, name = version.split(":")
-    mod = importlib.import_module(f"job_automation.{module}")
+    mod = _module(module)
     if args.live:
         _use_live(stage)
     summary = {s: mod.summarize(mod.run_benchmark(s, args.cases)) for s in mod.SPLITS}
