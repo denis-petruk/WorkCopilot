@@ -16,7 +16,7 @@ WorkCopilot is a local-first tool for individual job seekers who want to organiz
 
 In progress: clearer form error reasons, fewer personal-data false positives in postings, and keeping line breaks in job descriptions so line-numbered requirement evidence works on live postings.
 
-How to run: install below, copy `.env.example` to `.env`, then `python -m job_automation run --title "Data Engineer" --location US` (or `--location "City, Region, CC"` for onsite). Offline checks: `pytest -q` and `python -m job_automation.bench all`.
+How to run: install below, copy `.env.example` to `.env`, then `python -m job_automation run --title "Data Engineer" --location US` (or `--location "City, Region, CC"` for onsite). Offline checks: `pytest -q` and `python -m job_automation.bench all`. Single steps: `python -m job_automation extract --resume-file CV.pdf` (confirm the profile; upfront facts are confirmed with `intake_cli upfront` and `confirm`) and `python -m job_automation tailor [--preferences-id ID] [--max-postings N]`.
 
 ## What Works Today
 
