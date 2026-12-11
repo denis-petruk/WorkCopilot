@@ -9,11 +9,9 @@ from pydantic import Field, model_validator
 from job_automation.jobs.models import (
     DomainModel,
     Job,
-    JobDescription,
     JobFingerprint,
     JobPreferences,
     JobPreferencesPayload,
-    JobRequirements,
     JobSourceKey,
     ProviderPosting,
     SearchTarget,
@@ -46,6 +44,7 @@ UnresolvedReason = Literal[
     "description_too_large_for_model",
     "incomplete_requirements",
     "invalid_requirements",
+    "extraction_invalid",
     "model_unavailable",
     "model_timeout",
     "job_changed",
@@ -79,7 +78,7 @@ class JobSearchResultEntry(DomainModel):
     score: float | None = None
     gaps: tuple[str, ...] = ()
     eligibility: Eligibility | None = None
-    cache: Literal["hit", "fresh", "repaired"] | None = None
+    cache: Literal["hit", "fresh"] | None = None
 
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
@@ -153,39 +152,8 @@ class JobQueryExpansionPort(Protocol):
     async def propose(self, request: ExpansionRequest) -> ExpansionProposal: ...
 
 
-class JobExtractionInput(DomainModel):
-    job_id: str = Field(min_length=1)
-    job_revision: int = Field(gt=0)
-    description: JobDescription
-
-
-class JobExtractionError(DomainError):
-    """A job description cannot produce validated requirements."""
-
-
-class InvalidJobRequirements(JobExtractionError):
-    """Model output is internally inconsistent or unsupported by its own evidence."""
-
-
-class IncompleteJobRequirements(JobExtractionError):
-    """The employer's requirements cannot be read completely."""
-
-    partial: JobRequirements | None = None
-
-
-class JobDescriptionTooLarge(JobExtractionError):
-    """A safely stored description exceeds the model input bound."""
-
-
 class JobExpansionError(DomainError):
     """A title-expansion proposal cannot be used."""
-
-
-class JobExtractionPort(Protocol):
-    prompt_version: str
-    model_contract: str
-
-    async def extract(self, request: JobExtractionInput) -> JobRequirements: ...
 
 
 class ExpansionOutcome(DomainModel):

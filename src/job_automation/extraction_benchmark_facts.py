@@ -11,24 +11,7 @@ from typing import Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from job_automation.candidate.intake_contracts import ExtractedResume
-
 SCORER_VERSION = "factual-scorer-v1"
-
-SUPPORTED_RESUME_FIELDS: tuple[str, ...] = (
-    "experience.company",
-    "experience.title",
-    "experience.start_date",
-    "experience.end_date",
-    "experience.highlights",
-    "education.institution",
-    "education.program",
-    "education.credential",
-    "credentials.name",
-    "credentials.issuer",
-    "credentials.date",
-    "skills.name",
-)
 
 SUPPORTED_JOB_FIELDS: tuple[str, ...] = (
     "coverage",
@@ -126,21 +109,6 @@ class BenchmarkCaseRecord(_StrictModel):
         keys = [claim.claim_key for claim in self.reference_claims]
         if len(keys) != len(set(keys)):
             raise ValueError("duplicate_claim_key")
-        return self
-
-
-class BenchmarkCaseBundle(_StrictModel):
-    schema_version: Literal[1]
-    split: Literal["tuning", "held_out"]
-    dataset_id: str = Field(min_length=1)
-    dataset_revision: str = Field(min_length=1)
-    cases: tuple[BenchmarkCaseRecord, ...] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def _validate_unique_case_ids(self) -> Self:
-        ids = [case.case_id for case in self.cases]
-        if len(ids) != len(set(ids)):
-            raise ValueError("duplicate_case_id")
         return self
 
 
@@ -299,79 +267,6 @@ def _dedupe_claims(claims: Sequence[ProjectedClaim]) -> tuple[ProjectedClaim, ..
             seen.add(key)
             unique.append(claim)
     return tuple(unique)
-
-
-def project_resume_claims(output: ExtractedResume) -> tuple[ProjectedClaim, ...]:
-    """Project an ExtractedResume into normalized atomic claims."""
-    projected: list[ProjectedClaim] = []
-    for exp in output.experience or ():
-        company_key = normalize_text(exp.company)
-        projected.append(
-            ProjectedClaim(
-                entity_key=company_key,
-                fact_type="employment_company",
-                value=exp.company,
-            )
-        )
-        projected.append(
-            ProjectedClaim(
-                entity_key=company_key,
-                fact_type="employment_role",
-                value=exp.title,
-            )
-        )
-        if exp.start_date or exp.end_date:
-            date_val = f"{exp.start_date or ''} to {exp.end_date or ''}".strip()
-            projected.append(
-                ProjectedClaim(
-                    entity_key=company_key,
-                    fact_type="employment_dates",
-                    value=date_val,
-                )
-            )
-        for highlight in exp.highlights or ():
-            if highlight.strip():
-                num, unit = _extract_numeric_unit(highlight)
-                projected.append(
-                    ProjectedClaim(
-                        entity_key=company_key,
-                        fact_type="employment_highlight",
-                        value=highlight,
-                        numeric_value=num,
-                        unit=unit,
-                        is_free_text=True,
-                    )
-                )
-    for edu in output.education or ():
-        inst_key = normalize_text(edu.institution)
-        parts = [p for p in (edu.credential, edu.program) if p and p.strip()]
-        value = " in ".join(parts) if parts else edu.institution
-        projected.append(
-            ProjectedClaim(
-                entity_key=inst_key,
-                fact_type="education_credential",
-                value=value,
-            )
-        )
-    for cred in output.credentials or ():
-        cred_key = normalize_text(cred.name)
-        projected.append(
-            ProjectedClaim(
-                entity_key=cred_key,
-                fact_type="certification",
-                value=cred.name,
-            )
-        )
-    for skill in output.skills or ():
-        skill_key = normalize_text(skill.name)
-        projected.append(
-            ProjectedClaim(
-                entity_key=skill_key,
-                fact_type="skill",
-                value=skill.name,
-            )
-        )
-    return _dedupe_claims(projected)
 
 
 def project_job_requirements_claims(output: JobRequirementsLike) -> tuple[ProjectedClaim, ...]:
@@ -673,29 +568,6 @@ def _score_claims(
     )
 
 
-def score_resume_extraction(
-    case: BenchmarkCaseRecord,
-    output: ExtractedResume | None,
-) -> FactualScoreSummary:
-    """Deterministically score an ExtractedResume against a BenchmarkCaseRecord."""
-    if output is None:
-        return FactualScoreSummary(
-            scorer_version=SCORER_VERSION,
-            status="unavailable",
-            matched_count=0,
-            missing_count=0,
-            changed_count=0,
-            invented_count=0,
-            misclassified_count=0,
-            needs_review_count=0,
-            accuracy=None,
-            findings=(),
-            projected_fields=SUPPORTED_RESUME_FIELDS,
-        )
-    observed = project_resume_claims(output)
-    return _score_claims(case.reference_claims, observed, SUPPORTED_RESUME_FIELDS)
-
-
 def score_job_requirements_extraction(
     case: BenchmarkCaseRecord,
     output: JobRequirementsLike | None,
@@ -721,21 +593,17 @@ def score_job_requirements_extraction(
 
 __all__ = [
     "SCORER_VERSION",
-    "SUPPORTED_RESUME_FIELDS",
     "SUPPORTED_JOB_FIELDS",
     "FactType",
     "FindingKind",
     "ScoreStatus",
     "BenchmarkClaimReference",
     "BenchmarkCaseRecord",
-    "BenchmarkCaseBundle",
     "ProjectedClaim",
     "FactualFinding",
     "FactualScoreSummary",
     "JobRequirementsLike",
     "normalize_text",
-    "project_resume_claims",
     "project_job_requirements_claims",
-    "score_resume_extraction",
     "score_job_requirements_extraction",
 ]

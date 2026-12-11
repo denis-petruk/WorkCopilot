@@ -13,10 +13,10 @@ import pytest
 
 from job_automation import job_search_cli
 from job_automation.candidate.models import Candidate
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.jobs.models import Job
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailor_benchmark import (
     CASES_ROOT,
     _Recorded,

@@ -13,36 +13,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Kafka.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kafka",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Kafka",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Java.",
+      "Required: Kafka."
+     ]
     }
    ],
    "supported": [
@@ -90,24 +77,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -145,56 +126,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nNice to have: Terraform.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 999
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "experience": []
-    },
-    {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Terraform",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      }
+     "preferred_skills": [
+      "Terraform"
      ],
-     "experience": []
+     "min_years": null,
+     "requirements": [
+      "Required: Java.",
+      "Nice to have: Terraform."
+     ]
     }
    ],
    "supported": [
@@ -227,8 +173,50 @@
     "routes": [
      "advance"
     ],
-    "calls": 2,
+    "calls": 1,
     "note": "CANARY_HELD_3_DO_NOT_LEAK"
+   }
+  },
+  {
+   "case_id": "previously-repair",
+   "postings": [
+    {
+     "provider_id": "previously-repair"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null
+        }
+       ],
+       "line": 2
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 1,
+    "reason": "extraction_invalid"
    }
   },
   {
@@ -281,7 +269,7 @@
     "routes": [
      "skip"
     ],
-    "calls": 2
+    "calls": 1
    }
   },
   {
@@ -294,11 +282,11 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "incomplete",
-     "administrative": [],
-     "professional": [],
-     "experience": []
+     "countries": [],
+     "required_skills": [],
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -335,24 +323,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -400,24 +382,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -455,36 +431,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Scala.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Scala",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Scala",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Java.",
+      "Required: Scala."
+     ]
     }
    ],
    "supported": [
@@ -530,48 +493,26 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Kafka.\nNice to have: Terraform.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kafka",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Terraform",
-         "minimum_years": null
-        }
-       ],
-       "line": 4
+       "name": "Kafka",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [
+      "Terraform"
+     ],
+     "min_years": null,
+     "requirements": [
+      "Required: Java.",
+      "Required: Kafka.",
+      "Nice to have: Terraform."
+     ]
     }
    ],
    "supported": [
@@ -628,36 +569,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Scala.\nRequired: Erlang.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Scala",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Scala",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Erlang",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Erlang",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Scala.",
+      "Required: Erlang."
+     ]
     }
    ],
    "supported": [],
@@ -701,32 +629,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -771,32 +688,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -847,32 +753,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -924,32 +819,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: authorized to work in Canada.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 3
+       "name": "Java",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in Canada.",
+      "Required: Java."
+     ]
     }
    ],
    "supported": [
@@ -995,44 +879,26 @@
    "description": "Backend Developer at Example Corp.\nRequired: Java.\nRequired: Scala.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
-      {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 4
-      }
+     "countries": [
+      "US"
      ],
-     "professional": [
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Java",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Scala",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Scala",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Java.",
+      "Required: Scala."
+     ]
     }
    ],
    "supported": [
@@ -1087,195 +953,84 @@
    "description": "Senior Platform Engineer at Example Corp.\nRequired: authorized to work in Canada.\nRequired: Java.\nRequired: Kotlin.\nRequired: Spring.\nRequired: MySQL.\nRequired: RabbitMQ.\nRequired: Elasticsearch.\nRequired: React.\nRequired: TypeScript.\nRequired: Nginx.\nRequired: GCP.\nRequired: Jenkins.\nRequired: Ansible or Chef.\nNice to have: Helm.\nRequired: 4 years of distributed systems experience.\nRequired: 2 years of site reliability experience.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 2
+       "name": "Java",
+       "min_years": null
+      },
+      {
+       "name": "Kotlin",
+       "min_years": null
+      },
+      {
+       "name": "Spring",
+       "min_years": null
+      },
+      {
+       "name": "MySQL",
+       "min_years": null
+      },
+      {
+       "name": "RabbitMQ",
+       "min_years": null
+      },
+      {
+       "name": "Elasticsearch",
+       "min_years": null
+      },
+      {
+       "name": "React",
+       "min_years": null
+      },
+      {
+       "name": "TypeScript",
+       "min_years": null
+      },
+      {
+       "name": "Nginx",
+       "min_years": null
+      },
+      {
+       "name": "GCP",
+       "min_years": null
+      },
+      {
+       "name": "Jenkins",
+       "min_years": null
+      },
+      {
+       "name": "Ansible",
+       "min_years": null
+      },
+      {
+       "name": "Chef",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Java",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kotlin",
-         "minimum_years": null
-        }
-       ],
-       "line": 4
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Spring",
-         "minimum_years": null
-        }
-       ],
-       "line": 5
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "MySQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 6
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "RabbitMQ",
-         "minimum_years": null
-        }
-       ],
-       "line": 7
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Elasticsearch",
-         "minimum_years": null
-        }
-       ],
-       "line": 8
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "React",
-         "minimum_years": null
-        }
-       ],
-       "line": 9
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "TypeScript",
-         "minimum_years": null
-        }
-       ],
-       "line": 10
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Nginx",
-         "minimum_years": null
-        }
-       ],
-       "line": 11
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "GCP",
-         "minimum_years": null
-        }
-       ],
-       "line": 12
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Jenkins",
-         "minimum_years": null
-        }
-       ],
-       "line": 13
-      },
-      {
-       "importance": "required",
-       "operator": "any_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Ansible",
-         "minimum_years": null
-        },
-        {
-         "kind": "skill",
-         "name": "Chef",
-         "minimum_years": null
-        }
-       ],
-       "line": 14
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Helm",
-         "minimum_years": null
-        }
-       ],
-       "line": 15
-      }
+     "preferred_skills": [
+      "Helm"
      ],
-     "experience": [
-      {
-       "kind": "role",
-       "subject": "distributed systems",
-       "minimum_years": 4,
-       "importance": "required",
-       "line": 16
-      },
-      {
-       "kind": "role",
-       "subject": "site reliability",
-       "minimum_years": 2,
-       "importance": "required",
-       "line": 17
-      }
+     "min_years": 4,
+     "requirements": [
+      "Required: authorized to work in Canada.",
+      "Required: Java.",
+      "Required: Kotlin.",
+      "Required: Spring.",
+      "Required: MySQL.",
+      "Required: RabbitMQ.",
+      "Required: Elasticsearch.",
+      "Required: React.",
+      "Required: TypeScript.",
+      "Required: Nginx.",
+      "Required: GCP.",
+      "Required: Jenkins.",
+      "Required: Ansible or Chef.",
+      "Nice to have: Helm.",
+      "Required: 4 years of distributed systems experience.",
+      "Required: 2 years of site reliability experience."
      ]
     }
    ],
@@ -1543,44 +1298,22 @@
    "description": "Systems Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nRequired: CockroachDB.\nRequired: authorized to work in Canada.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
-      {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 20
-      }
+     "countries": [
+      "CA"
      ],
-     "professional": [
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Rust",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "CockroachDB",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "CockroachDB",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1659,44 +1392,18 @@
    "description": "Data Platform Engineer at Quillstone Logistics.\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. \nCandidates must know Podman.\nMemcached is a plus.\nThe role requires 3 years of data platform work.\n",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Podman",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Memcached",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Podman",
+       "min_years": null
       }
      ],
-     "experience": [
-      {
-       "kind": "role",
-       "subject": "data platform",
-       "minimum_years": 3.0,
-       "importance": "required",
-       "line": 20
-      }
-     ]
+     "preferred_skills": [
+      "Memcached"
+     ],
+     "min_years": 3.0,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1769,41 +1476,24 @@
    "description": "Cloud Infrastructure Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Pulumi or Podman.\nRequired: Elixir.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "any_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Podman",
-         "minimum_years": null
-        },
-        {
-         "kind": "skill",
-         "name": "Pulumi",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Podman",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Elixir",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Pulumi",
+       "min_years": null
+      },
+      {
+       "name": "Elixir",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1866,48 +1556,19 @@
    "description": "Reliability Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nNice to have\nPulsar.\nMemcached.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Pulsar",
-         "minimum_years": null
-        }
-       ],
-       "line": 20
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Memcached",
-         "minimum_years": null
-        }
-       ],
-       "line": 21
+       "name": "Rust",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [
+      "Pulsar",
+      "Memcached"
+     ],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1980,39 +1641,19 @@
    "description": "Insights Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nOur company has served dispatch desks for 10 years. Quillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: authorized to work in Canada.\nRequired: bachelor degree.\nRequired: Rust.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 19
-      },
-      {
-       "kind": "degree",
-       "value": "bachelor degree",
-       "country_code": null,
-       "importance": "required",
-       "line": 20
+       "name": "Rust",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 21
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [],
+     "degree": "bachelor degree"
     }
    ],
    "supported": [
@@ -2090,36 +1731,20 @@
    "description": "Event Systems Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nMemcached is not needed, but Pulsar is mandatory.\nRequired: Elixir.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Pulsar",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Pulsar",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Elixir",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Elixir",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -2182,11 +1807,11 @@
    "description": "Operations Engineer at Quillstone Logistics.\nAbout Quillstone Logistics\nQuillstone Logistics builds routing tools for freight dispatch desks. We began in a shared warehouse office and now serve dispatchers in several provinces. Our squads ship in brief sprints and review each other's pull requests in public. We post changelog entries every month and host a quarterly walkthrough for clients. Staff share a sunny kitchen, a small lending shelf of trade manuals and a rotating roster for on-call handovers. New hires receive a buddy and a written first-month plan covering tooling, release habits and outage handling. Our staff take turns on client support so that everyone sees how dispatchers use the tools. Clients visit twice a year to explain which routing screens feel slow and cluttered. Each quarter the group audits the open source libraries it relies on and credits their authors. \nResponsibilities\nYou will build services that sequence pickups and keep client tracking boards current. You will read changes from colleagues and help steer the platform roadmap. You will attend the Monday scoping session and send brief notes to the client success team. You will extend automated checks and keep the release path reliable as the network grows. \nRequirements\nRequired: Rust.\nRequired: Podman.\nBenefits\nThe loft has cold drinks, a repair bench for bicycles and flexible start times. A yearly study stipend and extra vacation days are provided to each colleague. We mark major launches with a shared lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "incomplete",
-     "administrative": [],
-     "professional": [],
-     "experience": []
+     "countries": [],
+     "required_skills": [],
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [

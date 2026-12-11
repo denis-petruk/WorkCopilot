@@ -18,13 +18,7 @@ from job_automation.jobs.contracts import (
     ExpansionOption,
     ExpansionOutcome,
     ExpansionRequest,
-    IncompleteJobRequirements,
-    InvalidJobRequirements,
-    JobDescriptionTooLarge,
     JobExpansionError,
-    JobExtractionError,
-    JobExtractionInput,
-    JobExtractionPort,
     JobQueryExpansionPort,
     JobRepositoryPort,
     JobSearchPort,
@@ -53,6 +47,7 @@ from job_automation.jobs.models import (
     SearchScope,
     SearchTarget,
 )
+from job_automation.jobs.pipeline import JobChunks, JobModelExtractor, model_requirements, truncated
 from job_automation.jobs.policies import (
     AuthorizationFact,
     Qualification,
@@ -71,15 +66,9 @@ from job_automation.jobs.policies import (
     work_eligibility,
 )
 from job_automation.jobs.policies import route as route_for
-from job_automation.shared.errors import CandidateNotFoundError, DomainError, StaleRevisionError
+from job_automation.shared.errors import CandidateNotFoundError, DomainError, ExtractionInvalid, StaleRevisionError
 from job_automation.shared.ids import stable_id
-from job_automation.shared.llm import (
-    LLMContextOverflow,
-    LLMError,
-    LLMSchemaError,
-    LLMTimeout,
-    LLMUnsupportedCapability,
-)
+from job_automation.shared.llm import LLMCancelled, LLMError, LLMTimeout
 
 Provider = Literal["indeed", "linkedin"]
 Evidence = Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
@@ -232,7 +221,9 @@ class JobSearchService:
         repository: JobRepositoryPort,
         search: JobSearchPort,
         lease: SearchLeasePort,
-        extraction: JobExtractionPort | None = None,
+        chunk: Callable[[str], JobChunks] | None = None,
+        extractor: JobModelExtractor | None = None,
+        contract: str = "job-model",
         expansion: JobQueryExpansionPort | None = None,
         employer: EmployerTextPort | None = None,
         evidence: Evidence | None = None,
@@ -246,15 +237,16 @@ class JobSearchService:
         self.repository = repository
         self.search = search
         self.lease = lease
-        self.extraction = extraction
+        self.chunk = chunk
+        self.extractor = extractor
+        self.contract = contract
         self.expansion = expansion
         self.employer = employer
         # Match mode (evidence supplied): score postings, expand titles only when the queue is empty.
         self.evidence = evidence
         self.should_end = should_end
-        self._cache: dict[str, Literal["hit", "fresh", "repaired"]] = {}
+        self._cache: dict[str, Literal["hit", "fresh"]] = {}
         self._apply_url: dict[str, str] = {}
-        self.partial: dict[str, JobRequirements] = {}
         self.clock = clock if clock is not None else (lambda: datetime.now(UTC))
         self.max_model_chars = max_model_chars
         self.chunk_size = chunk_size
@@ -288,12 +280,9 @@ class JobSearchService:
 
     # Discovery -------------------------------------------------------------
     def _contract(self) -> str:
-        if self.extraction is None:
+        if self.extractor is None:
             return f"unavailable|sanitizer=1|max_chars={self.max_model_chars}"
-        return (
-            f"{self.extraction.prompt_version}|{self.extraction.model_contract}"
-            f"|sanitizer=1|max_chars={self.max_model_chars}"
-        )
+        return f"{self.contract}|sanitizer=1|max_chars={self.max_model_chars}"
 
     async def _lookup(
         self,
@@ -475,7 +464,7 @@ class JobSearchService:
         return None, "missing"
 
     def _reuse_requirements(self, owner: Job | None, description: JobDescription | None) -> JobRequirements | None:
-        if owner is None or description is None or self.extraction is None:
+        if owner is None or description is None or self.extractor is None:
             return None
         snapshot = owner.requirements
         if snapshot is None or owner.description is None:
@@ -484,8 +473,7 @@ class JobSearchService:
             owner.description.text == description.text
             and snapshot.description_sha256 == description.sha256
             and snapshot.sanitizer_version == description.sanitizer_version
-            and snapshot.prompt_version == self.extraction.prompt_version
-            and snapshot.model_contract == self.extraction.model_contract
+            and snapshot.model_contract == self.contract
         ):
             return snapshot.requirements
         return None
@@ -502,7 +490,7 @@ class JobSearchService:
             return "ready", None
         if len(description.text) > self.max_model_chars:
             return "unresolved", "description_too_large_for_model"
-        if self.extraction is None:
+        if self.extractor is None:
             return "unresolved", "model_unavailable"
         return "pending", None
 
@@ -717,48 +705,31 @@ class JobSearchService:
     async def _extract_job(self, job: Job) -> tuple[JobRequirements | None, UnresolvedReason | None]:
         if job.description is None:
             return None, "missing_description"
-        if self.extraction is None:
+        if self.extractor is None or self.chunk is None:
             return None, "model_unavailable"
         if len(job.description.text) > self.max_model_chars:
             return None, "description_too_large_for_model"
         try:
-            requirements = await self.extraction.extract(
-                JobExtractionInput(
-                    job_id=job.job_id, job_revision=job.revision, description=job.description
-                )
-            )
-        except LLMTimeout:
-            return None, "model_timeout"
-        except LLMContextOverflow:
-            return None, "description_too_large_for_model"
-        except IncompleteJobRequirements as exc:
-            if exc.partial is not None:
-                self.partial[job.job_id] = exc.partial
-            return None, "incomplete_requirements"
-        except (InvalidJobRequirements, LLMSchemaError, ValidationError):
-            return None, "invalid_requirements"
-        except JobDescriptionTooLarge:
-            return None, "description_too_large_for_model"
-        except (LLMUnsupportedCapability, LLMError, JobExtractionError):
-            return None, "model_unavailable"
-        return requirements, None
+            model = await self.extractor.extract(self.chunk(job.description.text))
+        except ExtractionInvalid:
+            return None, "extraction_invalid"
+        return model_requirements(model), None
 
-    def _with_requirements(self, job: Job, requirements: JobRequirements, suffix: str = "") -> Job:
-        assert job.description is not None and self.extraction is not None
+    def _with_requirements(self, job: Job, requirements: JobRequirements) -> Job:
+        assert job.description is not None
         snapshot = JobRequirementsSnapshot(
             source=job.description.source,
             description_sha256=job.description.sha256,
             sanitizer_version=job.description.sanitizer_version,
-            prompt_version=self.extraction.prompt_version,
-            model_contract=self.extraction.model_contract + suffix,
+            prompt_version=self.contract.split("|", 1)[0],  # the extraction version leads the contract
+            model_contract=self.contract,
             requirements=requirements,
         )
         return job.model_copy(update={"requirements": snapshot})
 
     async def _extract_counted(self, job: Job) -> tuple[JobRequirements | None, UnresolvedReason | None]:
         result = await self._extract_job(job)
-        repaired = bool(getattr(self.extraction, "repaired", False))
-        self._cache[job.job_id] = "repaired" if repaired else "fresh"
+        self._cache[job.job_id] = "fresh"
         return result
 
     async def _employer_description(self, job: Job) -> JobDescription | None:
@@ -776,25 +747,18 @@ class JobSearchService:
         )
 
     async def _resolve(self, job: Job) -> tuple[Job, JobRequirements | None, UnresolvedReason | None]:
-        cached = self._reuse_requirements(job, job.description)
-        if cached is None:
+        requirements = self._reuse_requirements(job, job.description)
+        reason: UnresolvedReason | None = None
+        if requirements is None:
+            # A cut-off posting text is replaced by the employer's before the single extraction call.
+            if job.description is not None and truncated(job.description.text):
+                fresh = await self._employer_description(job)
+                if fresh is not None:
+                    job = job.model_copy(update={"description": fresh, "requirements": None})
             requirements, reason = await self._extract_counted(job)
-        else:
-            requirements, reason = cached, None
         if requirements is None or not self._unscorable(requirements):
             return job, requirements, reason
-        job = self._with_requirements(job, requirements)
-        fresh_description = await self._employer_description(job)
-        if fresh_description is None:
-            return job, None, "no_scorable_qualifications"
-        fresh = job.model_copy(update={"description": fresh_description, "requirements": None})
-        requirements, reason = await self._extract_counted(fresh)
-        if requirements is None:
-            return job, None, reason
-        fresh = self._with_requirements(fresh, requirements)
-        if self._unscorable(requirements):
-            return fresh, None, "no_scorable_qualifications"
-        return fresh, requirements, None
+        return self._with_requirements(job, requirements), None, "no_scorable_qualifications"
 
     async def _prepare(self, run: JobSearchRun) -> bool:
         """Prepare every pending entry; return False when a fence stopped the run."""
@@ -809,8 +773,6 @@ class JobSearchService:
                 return False
             updated_job, requirements, reason = await self._resolve(job)
             if requirements is None:
-                if (partial := self.partial.get(entry.job_id)) is not None:
-                    updated_job = self._with_requirements(updated_job, partial, suffix="|partial")
                 updated_entry = entry.model_copy(update={"extraction_status": "unresolved", "reason": reason})
             else:
                 updated_job = self._with_requirements(updated_job, requirements)
@@ -854,7 +816,6 @@ class JobSearchService:
         today = self.clock().date()
         self._cache.clear()
         self._apply_url.clear()
-        self.partial.clear()
         discovery = await self._discover(preferences)
         if not discovery.usable:
             return RunJobSearch(
@@ -886,7 +847,7 @@ class JobSearchService:
             return self._result(run, discovery, counters, phase)
         try:
             settled = await self._prepare(run)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, LLMCancelled):
             self._interrupt(run)
             raise
         if not settled:
@@ -956,7 +917,7 @@ class JobSearchService:
             counters = _Counters(filtered=stored.filtered, terminal=stored.terminal, held=stored.held)
             try:
                 settled = await self._prepare(run)
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, LLMCancelled):
                 self._interrupt(run)
                 raise
             if not settled:

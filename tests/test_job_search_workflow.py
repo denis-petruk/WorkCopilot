@@ -19,9 +19,6 @@ from job_automation.jobs.contracts import (
     BoardSearchResult,
     ExpansionProposal,
     ExpansionRequest,
-    InvalidJobRequirements,
-    JobExtractionInput,
-    JobExtractionPort,
     JobSearchPort,
     JobSearchResultEntry,
     JobSearchRun,
@@ -34,24 +31,21 @@ from job_automation.jobs.models import (
     Job,
     JobAlias,
     JobCompensation,
-    JobEvidence,
     JobFingerprint,
     JobLocation,
     JobPostingFacts,
     JobPreferencesPayload,
-    JobRequirements,
     JobSourceKey,
-    ProfessionalGroup,
-    ProfessionalTerm,
     ProviderPosting,
     SearchScope,
     SearchTarget,
     TerminalJobRecord,
 )
+from job_automation.jobs.pipeline import JobChunks, JobModel, JobModelExtractor, SkillReq
 from job_automation.jobs.policies import fingerprint
 from job_automation.jobs.service import JobSearchService
-from job_automation.shared.errors import PersistenceError, StaleRevisionError
-from job_automation.shared.llm import LLMTimeout
+from job_automation.shared.errors import ExtractionInvalid, PersistenceError, StaleRevisionError
+from job_automation.shared.llm import LLMCancelled
 
 _FIXED = datetime(2026, 1, 5, 12, tzinfo=UTC)
 
@@ -99,26 +93,25 @@ class _ScopeSearch:
         )
 
 
-class _Extraction:
-    prompt_version = "jobs-extract-requirements-v1"
-    model_contract = "fake-model|ctx=8192|max=1500|v1"
+def _chunk(text: str) -> JobChunks:
+    return JobChunks(unlabeled=text)
 
+
+class _Extraction:
     def __init__(self, *, error: Exception | None = None, cancel_on_first: bool = False) -> None:
         self.error = error
         self.cancel_on_first = cancel_on_first
         self.calls: list[str] = []
-        self.inputs: list[JobExtractionInput] = []
+        self.inputs: list[JobChunks] = []
 
-    async def extract(self, request: JobExtractionInput) -> JobRequirements:
-        self.calls.append(request.job_id)
-        self.inputs.append(request)
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        self.calls.append(chunks.unlabeled)
+        self.inputs.append(chunks)
         if self.cancel_on_first and len(self.calls) == 1:
             raise asyncio.CancelledError()
         if self.error is not None:
             raise self.error
-        return JobRequirements(
-            schema_version=1, coverage="none_stated", administrative=(), professional=(), experience=()
-        )
+        return JobModel()
 
 
 class _Expansion:
@@ -219,7 +212,8 @@ def _service(
     tmp_path: Path,
     search: JobSearchPort,
     *,
-    extraction: JobExtractionPort | None = None,
+    extraction: JobModelExtractor | None = None,
+    contract: str = "fake-model",
     expansion: _Expansion | None = None,
     chunk_size: int = 32,
     max_model_chars: int = 12_000,
@@ -235,7 +229,9 @@ def _service(
         repository=repo,
         search=search,
         lease=lease or _Lease(),
-        extraction=extraction,
+        chunk=_chunk,
+        extractor=extraction,
+        contract=contract,
         expansion=expansion,
         clock=lambda: _FIXED,
         max_model_chars=max_model_chars,
@@ -339,8 +335,7 @@ def test_unchanged_rerun_reuses_validated_requirements_and_contract_changes_re_e
     assert cached.calls == []
 
     changed = _Extraction()
-    changed.model_contract = "other-model|ctx=8192|max=1500|v1"
-    third = _service(tmp_path, search, extraction=changed, seed=False)[0]
+    third = _service(tmp_path, search, extraction=changed, contract="other-model", seed=False)[0]
     asyncio.run(third.search_jobs(preferences.preferences_id, 1))
     assert len(changed.calls) == 2
 
@@ -379,10 +374,11 @@ def test_interruption_preserves_committed_prefix_and_resume_uses_no_provider(tmp
     queries_after_interruption = len(search.queries)
 
     wrong_contract = _Extraction()
-    wrong_contract.model_contract = "different-model|ctx=8192|max=1500|v1"
     with pytest.raises(SearchResumeUnavailable):
         asyncio.run(
-            _service(tmp_path, search, extraction=wrong_contract, seed=False)[0].resume_search(
+            _service(tmp_path, search, extraction=wrong_contract, contract="different-model", seed=False)[
+                0
+            ].resume_search(
                 preferences.preferences_id, 1, interrupted.run_id
             )
         )
@@ -444,14 +440,14 @@ def test_unresolved_reasons_are_typed_and_do_not_stop_the_next_entry(tmp_path: P
     missing = _posting("indeed", "u2", description=None, issue="missing")
     good = _posting("indeed", "u3")
     search = _Search({"Python Developer": (needs_human, missing, good)})
-    extraction = _Extraction(error=LLMTimeout("synthetic timeout"))
+    extraction = _Extraction(error=ExtractionInvalid("schema"))
     service, _, _ = _service(tmp_path, search, extraction=extraction)
     preferences = service.create_preferences(_payload())
     outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
     assert outcome.status == "partial" and outcome.unresolved_count == 3
     assert len(extraction.calls) == 1
     reasons = {entry.reason for entry in service.list_results(preferences.preferences_id).unresolved}
-    assert reasons == {"needs_human", "missing_description", "model_timeout"}
+    assert reasons == {"needs_human", "missing_description", "extraction_invalid"}
 
 
 def test_total_provider_failure_preserves_the_previous_current_run(tmp_path: Path) -> None:
@@ -554,7 +550,8 @@ def test_cancelled_discovery_preserves_the_previous_run(tmp_path: Path) -> None:
         repository=repo,
         search=_Cancelling(),
         lease=_Lease(),
-        extraction=_Extraction(),
+        chunk=_chunk,
+        extractor=_Extraction(),
         clock=lambda: _FIXED,
     )
     with pytest.raises(asyncio.CancelledError):
@@ -574,7 +571,8 @@ def test_write_failure_between_results_keeps_the_earlier_commit_and_resumes(tmp_
         repository=flaky,
         search=_Search({"Python Developer": postings}),
         lease=_Lease(),
-        extraction=extraction,
+        chunk=_chunk,
+        extractor=extraction,
         clock=lambda: _FIXED,
     )
     preferences = service.create_preferences(_payload())
@@ -591,7 +589,8 @@ def test_write_failure_between_results_keeps_the_earlier_commit_and_resumes(tmp_
         repository=flaky,
         search=_Search({"Python Developer": postings}),
         lease=_Lease(),
-        extraction=resumed_extraction,
+        chunk=_chunk,
+        extractor=resumed_extraction,
         clock=lambda: _FIXED,
     )
     outcome = asyncio.run(resumed.resume_search(preferences.preferences_id, 1, interrupted.run_id))
@@ -615,7 +614,8 @@ def test_failed_terminal_read_blocks_inference_without_writes(tmp_path: Path) ->
         repository=_Unreadable(db),
         search=_Search({"Python Developer": (_posting("indeed", "t-1"),)}),
         lease=_Lease(),
-        extraction=extraction,
+        chunk=_chunk,
+        extractor=extraction,
         clock=lambda: _FIXED,
     )
     preferences = service.create_preferences(_payload())
@@ -650,7 +650,7 @@ def test_authorization_assumptions_never_reach_providers_or_model(tmp_path: Path
         "offset",
     }
     assert "assumes_authorized" not in search.queries[0].model_dump_json()
-    assert set(extraction.inputs[0].model_dump()) == {"job_id", "job_revision", "description"}
+    assert set(extraction.inputs[0].model_dump()) == set(JobChunks.model_fields)
     assert "assumes_authorized" not in extraction.inputs[0].model_dump_json()
 
 
@@ -783,32 +783,13 @@ def test_partial_queue_cannot_resume(tmp_path: Path) -> None:
         )
 
 
-def test_model_context_overflow_is_reported_as_too_large(tmp_path: Path) -> None:
-    from job_automation.shared.llm import LLMContextOverflow
-
-    service, repo, _ = _service(
-        tmp_path,
-        _Search({"Python Developer": (_posting("indeed", "ctx-1"),)}),
-        extraction=_Extraction(error=LLMContextOverflow("jobs:context_budget_insufficient")),
-    )
-    preferences = service.create_preferences(_payload())
-    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert outcome.status == "partial" and outcome.unresolved_count == 1
-    run = repo.current_run(preferences.preferences_id)
-    assert run is not None
-    assert repo.list_entries(run)[0].reason == "description_too_large_for_model"
-
-
 class _ConcurrentWriter:
-    prompt_version = "jobs-extract-requirements-v1"
-    model_contract = "fake-model|ctx=8192|max=1500|v1"
-
     def __init__(self, path: Path) -> None:
         self.path = path
         self.calls = 0
 
-    async def extract(self, request: JobExtractionInput) -> JobRequirements:
-        del request
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        del chunks
         self.calls += 1
         connection = sqlite3.connect(self.path, timeout=1)
         try:
@@ -819,9 +800,7 @@ class _ConcurrentWriter:
             connection.commit()
         finally:
             connection.close()
-        return JobRequirements(
-            schema_version=1, coverage="none_stated", administrative=(), professional=(), experience=()
-        )
+        return JobModel()
 
 
 def test_a_second_sqlite_writer_commits_during_a_model_wait(tmp_path: Path) -> None:
@@ -846,7 +825,8 @@ def test_cleanup_preserves_terminal_identity_and_other_profile_results(tmp_path:
             repository=repo,
             search=search,
             lease=_Lease(),
-            extraction=_Extraction(),
+            chunk=_chunk,
+            extractor=_Extraction(),
             clock=lambda: _FIXED,
         )
 
@@ -1285,37 +1265,17 @@ def test_overlapping_hybrid_and_onsite_scopes_through_jobspy_produce_one_ready_j
 
 
 # --- Stage 02 match loop (S02-01, 04, 05, 06, 07, 10) ---------------------------------------------------------------
-def _ev(quote: str) -> JobEvidence:
-    return JobEvidence(quote=quote)
-
-
-def _reqs(*names: str) -> JobRequirements:
-    if not names:
-        return JobRequirements(
-            schema_version=1, coverage="none_stated", administrative=(), professional=(), experience=()
-        )
-    group = ProfessionalGroup(
-        importance="required",
-        operator="all_of",
-        terms=tuple(ProfessionalTerm(kind="skill", name=name, evidence=_ev(name)) for name in names),
-        evidence=_ev(" and ".join(names)),
-    )
-    return JobRequirements(
-        schema_version=1, coverage="requirements_found", administrative=(), professional=(group,), experience=()
-    )
+def _reqs(*names: str) -> JobModel:
+    return JobModel(required_skills=tuple(SkillReq(name=name) for name in names))
 
 
 class _Scripted:
-    prompt_version = "jobs-extract-requirements-v2"
-    model_contract = "fake-model|ctx=8192|max=1500|v2"
-
-    def __init__(self, *results: JobRequirements | Exception, repaired: bool = False) -> None:
+    def __init__(self, *results: JobModel | Exception) -> None:
         self.results = list(results)
-        self.repaired = repaired
         self.calls: list[str] = []
 
-    async def extract(self, request: JobExtractionInput) -> JobRequirements:
-        self.calls.append(request.description.text)
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        self.calls.append(chunks.unlabeled)
         item = self.results[min(len(self.calls), len(self.results)) - 1]
         if isinstance(item, Exception):
             raise item
@@ -1335,7 +1295,7 @@ class _Employer:
 def _match_service(
     tmp_path: Path,
     search: JobSearchPort,
-    extraction: JobExtractionPort,
+    extraction: JobModelExtractor,
     *,
     employer: _Employer | None = None,
     expansion: _Expansion | None = None,
@@ -1350,7 +1310,8 @@ def _match_service(
         repository=SQLiteJobRepository(db),
         search=search,
         lease=_Lease(),
-        extraction=extraction,
+        chunk=_chunk,
+        extractor=extraction,
         expansion=expansion,
         clock=lambda: _FIXED,
         employer=employer,
@@ -1380,19 +1341,62 @@ def test_cache_hit_zero_calls_and_fresh_then_hit_label(tmp_path: Path) -> None:
     assert [e.cache for e in service.list_results(preferences.preferences_id).ready] == ["hit"]
 
 
-def test_invalid_twice_run_only_skip_reason_and_reappears(tmp_path: Path) -> None:
-    """S02-01, S02-06"""
+def test_search_makes_one_extraction_call_per_posting(tmp_path: Path) -> None:
+    """SCE-01"""
+    search = _Search({"Python Developer": (_posting("indeed", "o1"), _posting("indeed", "o2"))})
+    extraction = _Scripted(_reqs("Python"))
+    service = _match_service(tmp_path, search, extraction)
+    preferences = service.create_preferences(_payload())
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert outcome.ready_count == 2 and len(extraction.calls) == 2
+
+
+def test_search_invalid_extraction_skips_without_second_call(tmp_path: Path) -> None:
+    """SCE-04"""
     search = _Search({"Python Developer": (_posting("indeed", "m2"),)})
-    failing = _Scripted(InvalidJobRequirements("jobs:invalid_requirements"))
+    failing = _Scripted(ExtractionInvalid("schema"), _reqs("Python"))
     service = _match_service(tmp_path, search, failing)
     preferences = service.create_preferences(_payload())
     outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert outcome.unresolved_count == 1
-    assert [e.reason for e in service.list_results(preferences.preferences_id).unresolved] == ["invalid_requirements"]
+    assert outcome.unresolved_count == 1 and len(failing.calls) == 1
+    assert [e.reason for e in service.list_results(preferences.preferences_id).unresolved] == ["extraction_invalid"]
     retry = _Scripted(_reqs("Python"))
     service = _match_service(tmp_path, search, retry, seed=False)
     asyncio.run(service.search_jobs(preferences.preferences_id, 1))
     assert len(retry.calls) == 1
+
+
+def test_search_cancelled_extraction_propagates_without_unresolved_row(tmp_path: Path) -> None:
+    """SCE-04"""
+    search = _Search({"Python Developer": (_posting("indeed", "m9"),)})
+    service = _match_service(tmp_path, search, _Scripted(LLMCancelled("stop")))
+    preferences = service.create_preferences(_payload())
+    with pytest.raises(LLMCancelled):
+        asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert service.list_results(preferences.preferences_id).unresolved == ()
+
+
+def test_llm_cancelled_extraction_interrupts_the_run_and_resumes(tmp_path: Path) -> None:
+    """SCE-04"""
+    search = _Search(
+        {"Python Developer": (_posting("indeed", "c1"), _posting("indeed", "c2"), _posting("indeed", "c3"))}
+    )
+    cancelling = _Scripted(_reqs("Python"), LLMCancelled("stop"))
+    service = _match_service(tmp_path, search, cancelling)
+    preferences = service.create_preferences(_payload())
+    with pytest.raises(LLMCancelled):
+        asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    interrupted = service.repository.current_run(preferences.preferences_id)
+    assert interrupted is not None and interrupted.phase == "interrupted_preparing"
+    assert len(service.repository.list_entries(interrupted)) == 3
+    queries_after_interruption = len(search.queries)
+
+    resumed_extraction = _Scripted(_reqs("Python"))
+    resumed = _match_service(tmp_path, search, resumed_extraction, seed=False)
+    outcome = asyncio.run(resumed.resume_search(preferences.preferences_id, 1, interrupted.run_id))
+    assert outcome.status == "complete" and outcome.ready_count == 3
+    assert len(search.queries) == queries_after_interruption
+    assert len(resumed_extraction.calls) == 2
 
 
 def test_empty_requirements_fetch_employer_once_then_skip_reason(tmp_path: Path) -> None:
@@ -1404,7 +1408,7 @@ def test_empty_requirements_fetch_employer_once_then_skip_reason(tmp_path: Path)
     preferences = service.create_preferences(_payload())
     asyncio.run(service.search_jobs(preferences.preferences_id, 1))
     assert employer.urls == ["https://careers.example.com/jobs/7"]
-    assert len(extraction.calls) == 2
+    assert extraction.calls == ["Employer page with different text. Python required."]
     assert [e.reason for e in service.list_results(preferences.preferences_id).unresolved] == [
         "no_scorable_qualifications"
     ]
@@ -1425,7 +1429,7 @@ def test_empty_requirements_same_employer_text_does_not_re_extract(tmp_path: Pat
 def test_empty_requirements_new_employer_text_with_requirements_is_scored(tmp_path: Path) -> None:
     """S02-07"""
     search = _Search({"Python Developer": (_direct("m5"),)})
-    extraction = _Scripted(_reqs(), _reqs("Python"))
+    extraction = _Scripted(_reqs("Python"))
     service = _match_service(tmp_path, search, extraction, employer=_Employer("Full employer text."))
     preferences = service.create_preferences(_payload())
     asyncio.run(service.search_jobs(preferences.preferences_id, 1))
@@ -1518,13 +1522,24 @@ def test_end_stops_new_postings_after_active(tmp_path: Path) -> None:
 def test_entry_has_route_score_gaps_eligibility_cache(tmp_path: Path) -> None:
     """S02-04"""
     search = _Search({"Python Developer": (_posting("indeed", "r1"),)})
-    service = _match_service(tmp_path, search, _Scripted(_reqs("Python", "SQL"), repaired=True))
+    service = _match_service(tmp_path, search, _Scripted(_reqs("Python", "SQL")))
     preferences = service.create_preferences(_payload())
     asyncio.run(service.search_jobs(preferences.preferences_id, 1))
     (entry,) = service.list_results(preferences.preferences_id).ready
     assert (entry.route, entry.score, entry.gaps, entry.eligibility, entry.cache) == (
-        "close", 50.0, ("SQL",), "met", "repaired"
+        "close", 50.0, ("SQL",), "met", "fresh"
     )
+
+
+def test_search_path_clearance_is_a_scored_license_gap(tmp_path: Path) -> None:
+    """SCE-01"""
+    search = _Search({"Python Developer": (_posting("indeed", "c1"),)})
+    model = JobModel(required_skills=(SkillReq(name="Python"),), clearance_required=True)
+    service = _match_service(tmp_path, search, _Scripted(model))
+    preferences = service.create_preferences(_payload())
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    (entry,) = service.list_results(preferences.preferences_id).ready
+    assert entry.gaps == ("security clearance",)
 
 
 def test_employer_text_fetch_sanitizes_and_degrades_to_none() -> None:
@@ -1568,51 +1583,10 @@ def test_employer_text_ignores_redirect_to_linkedin() -> None:
     assert asyncio.run(port.fetch_text("https://jobs.example.com/apply/1")) is None
 
 
-# S10-06
-def test_incomplete_partial_is_stored_but_never_reused_or_scored(tmp_path: Path) -> None:
-    import sqlite3  # noqa: PLC0415
-
-    from job_automation.jobs.contracts import IncompleteJobRequirements  # noqa: PLC0415
-
-    search = _Search({"Python Developer": (_posting("indeed", "pt1"),)})
-    error = IncompleteJobRequirements("jobs:incomplete_requirements")
-    error.partial = _reqs("Python")
-    service = _match_service(tmp_path, search, _Scripted(error))
-    preferences = service.create_preferences(_payload())
-    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    results = service.list_results(preferences.preferences_id)
-    assert [e.reason for e in results.unresolved] == ["incomplete_requirements"] and not results.ready
-    with sqlite3.connect(tmp_path / "application.db") as con:
-        stored = con.execute("SELECT requirements_json FROM jobs").fetchone()[0]
-    assert stored is not None and "|partial" in stored
-
-    retry = _Scripted(_reqs("Python"))
-    service = _match_service(tmp_path, search, retry, seed=False)
-    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert len(retry.calls) == 1
-    assert [e.cache for e in service.list_results(preferences.preferences_id).ready] == ["fresh"]
-
-
-def test_run_report_shows_partial_counts_only_for_a_valid_draft(tmp_path: Path) -> None:
-    import importlib  # noqa: PLC0415
-
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
-
-    cli = importlib.import_module("test_job_search_cli")
-    incomplete = {"schema_version": 1, "coverage": "incomplete", "administrative": [], "professional": [],
-                  "experience": []}  # fmt: skip
-    case = cli._case({**cli._posting("p1"), "description": "We need 5+ years of Python."}, cli._posting("p2"))
-    case["responses"]["MODEL_EXTRACT"] = [incomplete, incomplete]
-    case["inputs"] = []
-    report, _ = drive(case, tmp_path)
-    assert len(report["postings"]) == 2
-    assert {"administrative": 0, "professional": 0, "experience": 1} in [p.get("partial") for p in report["postings"]]
-
-
 def test_job_search_extractor_receives_catalog_names_and_aliases(tmp_path: Path) -> None:  # S10-04
     from job_automation.bootstrap import build_job_search_container
     from job_automation.config import AppSettings
-    from job_automation.infrastructure.llm.job_inference import LLMJobRequirementsExtractor
+    from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor
     from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
     from job_automation.skills.models import CanonicalSkill
 
@@ -1625,9 +1599,9 @@ def test_job_search_extractor_receives_catalog_names_and_aliases(tmp_path: Path)
     )
     container = build_job_search_container(settings, search_port=_Search({}))
     try:
-        extractor = container.service.extraction
-        assert isinstance(extractor, LLMJobRequirementsExtractor)
-        assert "Synthetic Tool" in extractor.skill_names
-        assert "Synth Alias" in extractor.skill_names
+        assert isinstance(container.service.extractor, LLMJobModelExtractor)
+        assert container.service.chunk is not None
+        keywords = container.service.chunk("We use Synthetic Tool and Synth Alias daily.").keywords
+        assert "Synthetic Tool" in keywords and "Synth Alias" in keywords
     finally:
         container.close()

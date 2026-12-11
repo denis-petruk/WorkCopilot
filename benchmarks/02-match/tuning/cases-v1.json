@@ -13,36 +13,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: SQL.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "SQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "SQL",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Python.",
+      "Required: SQL."
+     ]
     }
    ],
    "supported": [
@@ -90,24 +77,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -145,56 +126,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nNice to have: Docker.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 999
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "experience": []
-    },
-    {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Docker",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      }
+     "preferred_skills": [
+      "Docker"
      ],
-     "experience": []
+     "min_years": null,
+     "requirements": [
+      "Required: Python.",
+      "Nice to have: Docker."
+     ]
     }
    ],
    "supported": [
@@ -227,8 +173,50 @@
     "routes": [
      "advance"
     ],
-    "calls": 2,
+    "calls": 1,
     "note": "CANARY_TUNE_3_DO_NOT_LEAK"
+   }
+  },
+  {
+   "case_id": "previously-repair",
+   "postings": [
+    {
+     "provider_id": "previously-repair"
+    }
+   ],
+   "description": "Backend Developer at Example Corp.\nRequired: Java.",
+   "responses": [
+    {
+     "schema_version": 1,
+     "coverage": "requirements_found",
+     "administrative": [],
+     "professional": [
+      {
+       "importance": "required",
+       "operator": "all_of",
+       "terms": [
+        {
+         "kind": "skill",
+         "name": "Java",
+         "minimum_years": null
+        }
+       ],
+       "line": 2
+      }
+     ],
+     "experience": []
+    }
+   ],
+   "supported": [
+    "Java"
+   ],
+   "expected": {
+    "jobs": 1,
+    "routes": [
+     "skip"
+    ],
+    "calls": 1,
+    "reason": "extraction_invalid"
    }
   },
   {
@@ -281,7 +269,7 @@
     "routes": [
      "skip"
     ],
-    "calls": 2
+    "calls": 1
    }
   },
   {
@@ -294,11 +282,11 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "incomplete",
-     "administrative": [],
-     "professional": [],
-     "experience": []
+     "countries": [],
+     "required_skills": [],
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -335,24 +323,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -400,24 +382,18 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -455,36 +431,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: Rust.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Rust",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Python.",
+      "Required: Rust."
+     ]
     }
    ],
    "supported": [
@@ -530,48 +493,26 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nNice to have: Docker.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "SQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Docker",
-         "minimum_years": null
-        }
-       ],
-       "line": 4
+       "name": "SQL",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [
+      "Docker"
+     ],
+     "min_years": null,
+     "requirements": [
+      "Required: Python.",
+      "Required: SQL.",
+      "Nice to have: Docker."
+     ]
     }
    ],
    "supported": [
@@ -628,36 +569,23 @@
    "description": "Backend Developer at Example Corp.\nRequired: Rust.\nRequired: Go.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Rust",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Go",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Go",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: Rust.",
+      "Required: Go."
+     ]
     }
    ],
    "supported": [],
@@ -701,32 +629,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -771,32 +688,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -847,32 +753,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "US"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 3
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -924,32 +819,21 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: authorized to work in Canada.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 3
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in Canada.",
+      "Required: Python."
+     ]
     }
    ],
    "supported": [
@@ -995,44 +879,26 @@
    "description": "Backend Developer at Example Corp.\nRequired: Python.\nRequired: Rust.\nRequired: authorized to work in the United States.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
-      {
-       "kind": "work_authorization",
-       "value": "authorized to work in the United States",
-       "country_code": "US",
-       "importance": "required",
-       "line": 4
-      }
+     "countries": [
+      "US"
      ],
-     "professional": [
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 2
+       "name": "Python",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Rust",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
+       "name": "Rust",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [
+      "Required: authorized to work in the United States.",
+      "Required: Python.",
+      "Required: Rust."
+     ]
     }
    ],
    "supported": [
@@ -1087,195 +953,84 @@
    "description": "Senior Platform Engineer at Example Corp.\nRequired: authorized to work in Canada.\nRequired: Python.\nRequired: SQL.\nRequired: Docker.\nRequired: Kafka.\nRequired: Redis.\nRequired: PostgreSQL.\nRequired: GraphQL.\nRequired: Linux.\nRequired: Git.\nRequired: AWS.\nRequired: gRPC.\nRequired: Terraform or Pulumi.\nNice to have: Kubernetes.\nRequired: 5 years of backend engineering experience.\nRequired: 3 years of platform engineering experience.",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 2
+       "name": "Python",
+       "min_years": null
+      },
+      {
+       "name": "SQL",
+       "min_years": null
+      },
+      {
+       "name": "Docker",
+       "min_years": null
+      },
+      {
+       "name": "Kafka",
+       "min_years": null
+      },
+      {
+       "name": "Redis",
+       "min_years": null
+      },
+      {
+       "name": "PostgreSQL",
+       "min_years": null
+      },
+      {
+       "name": "GraphQL",
+       "min_years": null
+      },
+      {
+       "name": "Linux",
+       "min_years": null
+      },
+      {
+       "name": "Git",
+       "min_years": null
+      },
+      {
+       "name": "AWS",
+       "min_years": null
+      },
+      {
+       "name": "gRPC",
+       "min_years": null
+      },
+      {
+       "name": "Terraform",
+       "min_years": null
+      },
+      {
+       "name": "Pulumi",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 3
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "SQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 4
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Docker",
-         "minimum_years": null
-        }
-       ],
-       "line": 5
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kafka",
-         "minimum_years": null
-        }
-       ],
-       "line": 6
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Redis",
-         "minimum_years": null
-        }
-       ],
-       "line": 7
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "PostgreSQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 8
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "GraphQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 9
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Linux",
-         "minimum_years": null
-        }
-       ],
-       "line": 10
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Git",
-         "minimum_years": null
-        }
-       ],
-       "line": 11
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "AWS",
-         "minimum_years": null
-        }
-       ],
-       "line": 12
-      },
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "gRPC",
-         "minimum_years": null
-        }
-       ],
-       "line": 13
-      },
-      {
-       "importance": "required",
-       "operator": "any_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Terraform",
-         "minimum_years": null
-        },
-        {
-         "kind": "skill",
-         "name": "Pulumi",
-         "minimum_years": null
-        }
-       ],
-       "line": 14
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kubernetes",
-         "minimum_years": null
-        }
-       ],
-       "line": 15
-      }
+     "preferred_skills": [
+      "Kubernetes"
      ],
-     "experience": [
-      {
-       "kind": "role",
-       "subject": "backend engineering",
-       "minimum_years": 5,
-       "importance": "required",
-       "line": 16
-      },
-      {
-       "kind": "role",
-       "subject": "platform engineering",
-       "minimum_years": 3,
-       "importance": "required",
-       "line": 17
-      }
+     "min_years": 5,
+     "requirements": [
+      "Required: authorized to work in Canada.",
+      "Required: Python.",
+      "Required: SQL.",
+      "Required: Docker.",
+      "Required: Kafka.",
+      "Required: Redis.",
+      "Required: PostgreSQL.",
+      "Required: GraphQL.",
+      "Required: Linux.",
+      "Required: Git.",
+      "Required: AWS.",
+      "Required: gRPC.",
+      "Required: Terraform or Pulumi.",
+      "Nice to have: Kubernetes.",
+      "Required: 5 years of backend engineering experience.",
+      "Required: 3 years of platform engineering experience."
      ]
     }
    ],
@@ -1543,44 +1298,22 @@
    "description": "Backend Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nRequired: PostgreSQL.\nRequired: authorized to work in Canada.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
-      {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 20
-      }
+     "countries": [
+      "CA"
      ],
-     "professional": [
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Python",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "PostgreSQL",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "PostgreSQL",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1659,44 +1392,18 @@
    "description": "Data Engineer at Harbor Analytics.\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. \nCandidates must know Docker.\nRedis is a plus.\nThe role requires 3 years of data pipeline work.\n",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Docker",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Redis",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Docker",
+       "min_years": null
       }
      ],
-     "experience": [
-      {
-       "kind": "role",
-       "subject": "data pipeline",
-       "minimum_years": 3.0,
-       "importance": "required",
-       "line": 20
-      }
-     ]
+     "preferred_skills": [
+      "Redis"
+     ],
+     "min_years": 3.0,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1769,41 +1476,24 @@
    "description": "Infrastructure Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Terraform or Docker.\nRequired: Go.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "any_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Docker",
-         "minimum_years": null
-        },
-        {
-         "kind": "skill",
-         "name": "Terraform",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Docker",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Go",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Terraform",
+       "min_years": null
+      },
+      {
+       "name": "Go",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1866,48 +1556,19 @@
    "description": "Platform Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nNice to have\nKafka.\nRedis.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kafka",
-         "minimum_years": null
-        }
-       ],
-       "line": 20
-      },
-      {
-       "importance": "preferred",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Redis",
-         "minimum_years": null
-        }
-       ],
-       "line": 21
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [
+      "Kafka",
+      "Redis"
+     ],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -1980,39 +1641,19 @@
    "description": "Analytics Engineer at Harbor Analytics.\nAbout Harbor Analytics\nOur company has served logistics planners for 10 years. Harbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: authorized to work in Canada.\nRequired: bachelor degree.\nRequired: Python.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [
+     "countries": [
+      "CA"
+     ],
+     "required_skills": [
       {
-       "kind": "work_authorization",
-       "value": "authorized to work in Canada",
-       "country_code": "CA",
-       "importance": "required",
-       "line": 19
-      },
-      {
-       "kind": "degree",
-       "value": "bachelor degree",
-       "country_code": null,
-       "importance": "required",
-       "line": 20
+       "name": "Python",
+       "min_years": null
       }
      ],
-     "professional": [
-      {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Python",
-         "minimum_years": null
-        }
-       ],
-       "line": 21
-      }
-     ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": [],
+     "degree": "bachelor degree"
     }
    ],
    "supported": [
@@ -2090,36 +1731,20 @@
    "description": "Streaming Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRedis is not needed, but Kafka is mandatory.\nRequired: Go.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "requirements_found",
-     "administrative": [],
-     "professional": [
+     "countries": [],
+     "required_skills": [
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Kafka",
-         "minimum_years": null
-        }
-       ],
-       "line": 18
+       "name": "Kafka",
+       "min_years": null
       },
       {
-       "importance": "required",
-       "operator": "all_of",
-       "terms": [
-        {
-         "kind": "skill",
-         "name": "Go",
-         "minimum_years": null
-        }
-       ],
-       "line": 19
+       "name": "Go",
+       "min_years": null
       }
      ],
-     "experience": []
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [
@@ -2182,11 +1807,11 @@
    "description": "Support Engineer at Harbor Analytics.\nAbout Harbor Analytics\nHarbor Analytics builds scheduling software for regional logistics teams. We started in a small office and now support planners in several countries. Our teams work in short cycles and review each other's changes openly. We publish release notes every two weeks and hold a monthly open demo for customers. Colleagues share a quiet workspace, a library of reference books and a rotating schedule for support duties. New teammates receive a mentor and a written onboarding plan covering tools, release practice and incident handling. Our engineers rotate through a support week so that everyone sees how customers use the product. Teams meet customers twice a year to hear how the planning screens could be simpler and faster to read. Every quarter the group reviews the open source tools it depends on and thanks their maintainers. \nResponsibilities\nYou will design services that plan delivery routes and keep customer dashboards accurate. You will review changes written by teammates and help shape the technical roadmap. You will join the weekly planning meeting and write short summaries for the support group. You will improve test coverage and keep the deployment pipeline healthy as the product grows. \nRequirements\nRequired: Python.\nRequired: Docker.\nBenefits\nThe office offers fresh fruit, a bicycle store and flexible hours. Annual learning budget and extra holiday days are included for every teammate. We celebrate releases with a team lunch. ",
    "responses": [
     {
-     "schema_version": 1,
-     "coverage": "incomplete",
-     "administrative": [],
-     "professional": [],
-     "experience": []
+     "countries": [],
+     "required_skills": [],
+     "preferred_skills": [],
+     "min_years": null,
+     "requirements": []
     }
    ],
    "supported": [

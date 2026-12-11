@@ -11,7 +11,6 @@ from typing import Any
 from test_forms import _DATA, _KNOWN, _field, _form, _sync
 
 from job_automation.candidate.models import ApplicationProfile, Candidate
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.form_benchmark import HtmlPage, Recorded, make_pair
 from job_automation.forms.page import PagePort
 from job_automation.forms.service import FormService
@@ -30,6 +29,7 @@ from job_automation.resolve.service import (
     ResolveService,
 )
 from job_automation.resolve_benchmark import CASES_ROOT, main, run_benchmark, summarize
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailor_benchmark import build_candidate, build_job
 
 _Q = '<label for="why">Why this team?</label><input id="why" type="text" required>'

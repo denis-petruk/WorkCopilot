@@ -11,7 +11,6 @@ from typing import Any, Literal
 import pytest
 
 from job_automation.candidate.models import Candidate
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.form_benchmark import CASES_ROOT, HtmlPage, Recorded, main, make_pair, run_benchmark, summarize
 from job_automation.forms.account import AccountService, MailNotAuthorized, Purpose
 from job_automation.forms.page import PageSnapshot, detect_challenge
@@ -20,6 +19,7 @@ from job_automation.forms.submit import SubmissionGate
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.jobs.models import Job
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailor_benchmark import build_candidate, build_job
 
 _DATA: dict[str, Any] = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))

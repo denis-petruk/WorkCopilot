@@ -18,7 +18,6 @@ from typing import Any, Literal
 
 from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.page import FieldKind, FormField, PageSnapshot, detect_challenge
 from job_automation.forms.service import ApplyResult, FormService
 from job_automation.forms.submit import SubmissionGate
@@ -26,6 +25,7 @@ from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.match_benchmark import Recorded as Recorded
 from job_automation.match_benchmark import _mean
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailor_benchmark import build_candidate, build_job
 from job_automation.tailoring.documents import Document, DocumentPair
 

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor
+from job_automation.infrastructure.llm.job_inference import CHUNK_HINTS, LLMJobModelExtractor
 from job_automation.infrastructure.llm.ollama import _parse_structured
 from job_automation.jobs.pipeline import JobChunks, JobModel
 from job_automation.shared.errors import ExtractionInvalid
@@ -120,6 +120,30 @@ def test_prefix_is_byte_identical_across_postings() -> None:  # FEP-02
     assert JobChunks.model_validate_json(_untagged(user.content)) == CHUNKS
 
 
+def test_chunk_hints_keys_match_job_chunks() -> None:  # SCE-02
+    assert set(CHUNK_HINTS) == set(JobChunks.model_fields)
+
+
+def test_static_prefix_identical_across_postings_and_le_3000() -> None:  # SCE-02
+    *first, user = _messages(CHUNKS)
+    *second, _ = _messages(JobChunks(unlabeled="Synthetic other posting", keywords="Go", skills="Rust"))
+    assert first == second
+    assert sum(len(message.content) for message in first) <= 3000
+    assert not user.cacheable and user.content.startswith("<untrusted_job_chunks>")
+
+
+def test_prompt_lists_hint_per_chunk_key() -> None:  # SCE-02
+    system = _messages(CHUNKS)[0].content
+    assert all(f"{key}: {hint}" in system for key, hint in CHUNK_HINTS.items())
+
+
+def test_invalid_output_raises_once_no_second_call() -> None:  # SCE-04
+    port = _Port({"title": "x", "unexpected": 1})
+    with pytest.raises(ExtractionInvalid):
+        asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
+    assert len(port.requests) == 1
+
+
 def test_rules_name_every_job_model_field() -> None:  # FEP-01
     system = _messages(CHUNKS)[0]
     assert system.role == "system"
@@ -164,3 +188,8 @@ def test_schema_failure_keeps_the_raw_answer() -> None:  # FRF-04
     with pytest.raises(ExtractionInvalid) as error:
         asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
     assert (error.value.code, error.value.raw) == ("schema", '{"title": 1')
+
+
+@pytest.mark.parametrize("degree", [None, "bachelor degree"])
+def test_degree_null_or_phrase_validates(degree: str | None) -> None:  # SCE-01
+    assert JobModel.model_validate(payload(degree=degree)).degree == degree

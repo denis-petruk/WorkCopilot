@@ -15,9 +15,8 @@ from job_automation.bootstrap import build_intake_container, build_job_search_co
 from job_automation.config import AppSettings
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRequest, LookupRows
 from job_automation.infrastructure.llm.job_inference import (
-    JobRequirementsDTO,
+    LLMJobModelExtractor,
     LLMJobQueryExpansion,
-    LLMJobRequirementsExtractor,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
@@ -28,8 +27,6 @@ from job_automation.jobs.contracts import (
     BoardSearchResult,
     ExpansionProposal,
     ExpansionRequest,
-    JobExtractionInput,
-    JobExtractionPort,
     JobQueryExpansionPort,
     JobSearchPort,
     JobSearchResultEntry,
@@ -47,11 +44,11 @@ from job_automation.jobs.models import (
     JobPostingFacts,
     JobPreferences,
     JobPreferencesPayload,
-    JobRequirements,
     JobSourceKey,
     SearchScope,
     SearchTarget,
 )
+from job_automation.jobs.pipeline import JobModel
 from job_automation.jobs.service import JobSearchService
 from job_automation.shared.errors import StaleRevisionError
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
@@ -303,14 +300,9 @@ def test_bootstrap_wires_typed_ports_and_settings(tmp_path: Path) -> None:
             self.calls += 1
             return BoardSearchResult(postings=(), coverage=())
 
-    class _ExtractionPort:
-        prompt_version = "synthetic"
-        model_contract = "synthetic"
-
-        async def extract(self, request: JobExtractionInput) -> JobRequirements:
-            return JobRequirements(
-                schema_version=1, coverage="none_stated", administrative=(), professional=(), experience=()
-            )
+    class _Extractor:
+        async def extract(self, chunks: object) -> JobModel:
+            return JobModel()
 
     class _ExpansionPort:
         async def propose(self, request: ExpansionRequest) -> ExpansionProposal:
@@ -318,15 +310,15 @@ def test_bootstrap_wires_typed_ports_and_settings(tmp_path: Path) -> None:
 
     settings = AppSettings(app_data_root=tmp_path / "application")
     search: JobSearchPort = _SearchPort()
-    extraction: JobExtractionPort = _ExtractionPort()
+    extractor = _Extractor()
     expansion: JobQueryExpansionPort = _ExpansionPort()
     container = build_job_search_container(
-        settings, search_port=search, extraction_port=extraction, expansion_port=expansion
+        settings, search_port=search, extractor=extractor, expansion_port=expansion
     )
     assert container.search is search
     assert container.service.chunk_size == settings.job_preparation_chunk_size
     assert container.service.max_model_chars == settings.max_job_model_chars
-    assert container.service.extraction is extraction
+    assert container.service.extractor is extractor
     assert container.service.expansion is expansion
     container.close()
 
@@ -353,13 +345,7 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
             del schema
             return LLMResult(
                 request_id=request.request_id,
-                parsed=JobRequirementsDTO(
-                    schema_version=1,
-                    coverage="none_stated",
-                    administrative=[],
-                    professional=[],
-                    experience=[],
-                ),
+                parsed=JobModel(requirements=(_CANARY,)),
                 model_name="fake-extract",
                 usage=UsageSnapshot(calls=1, prompt_tokens=10, completion_tokens=4),
             )
@@ -377,11 +363,9 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
         assert container.search._max_bytes == settings.max_job_description_bytes
         assert isinstance(container.service.expansion, LLMJobQueryExpansion)
         assert container.service.expansion.llm is fake_llm
-        assert isinstance(container.service.extraction, LLMJobRequirementsExtractor)
-        assert container.service.extraction.llm is fake_llm
-        assert container.service.extraction.max_chars == settings.max_job_model_chars
-        assert container.service.extraction.max_tokens == settings.job_extraction_max_tokens
-        assert container.service.extraction.temperature == settings.ollama_temperature
+        assert isinstance(container.service.extractor, LLMJobModelExtractor)
+        assert container.service.extractor.llm is fake_llm
+        assert container.service.extractor.max_tokens == settings.job_extraction_max_tokens
         assert isinstance(container.service.lease, AsyncSearchLease)
         assert container.service.lease._lock.path == (settings.app_data_root / "jobs" / "search.lock").absolute()
 
@@ -401,12 +385,9 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
 
         description = _job().description
         assert description is not None
-        extracted = asyncio.run(
-            container.service.extraction.extract(
-                JobExtractionInput(job_id="job-cli", job_revision=2, description=description)
-            )
-        )
-        assert extracted.coverage == "none_stated"
+        assert container.service.chunk is not None
+        extracted = asyncio.run(container.service.extractor.extract(container.service.chunk(description.text)))
+        assert extracted.requirements == (_CANARY,)
         assert len(fake_llm.requests) == 1
     finally:
         container.close()
@@ -418,10 +399,10 @@ def test_bootstrap_default_containers_share_serialized_ollama_inference_lock(tmp
     search_container = build_job_search_container(settings)
     try:
         intake_container = build_intake_container(settings)
-        assert isinstance(search_container.service.extraction, LLMJobRequirementsExtractor)
+        assert isinstance(search_container.service.extractor, LLMJobModelExtractor)
         assert isinstance(search_container.service.expansion, LLMJobQueryExpansion)
-        assert search_container.service.extraction.llm is search_container.service.expansion.llm
-        search_llm = search_container.service.extraction.llm
+        assert search_container.service.extractor.llm is search_container.service.expansion.llm
+        search_llm = search_container.service.extractor.llm
         assert isinstance(search_llm, SerializedLLMPort)
         assert isinstance(search_llm._inner, OllamaLLMAdapter)
 
@@ -488,16 +469,13 @@ def test_results_show_identity_cache_score_eligibility_route(
 
 # --- Stage 07 run driver -------------------------------------------------------------------------------------------
 
-_PY = {"importance": "required", "operator": "all_of", "line": 1,
-       "terms": [{"kind": "skill", "name": "Python", "minimum_years": None}]}  # fmt: skip
 _FORM = ('<form data-final><label for="fn">First name</label><input id="fn" type="text" required>'
          '<label for="em">Email</label><input id="em" type="text" required>'
          '<label for="why">Why us?</label><textarea id="why" required></textarea></form>')  # fmt: skip
 
 
-def _requirements(*administrative: dict[str, object]) -> dict[str, object]:
-    return {"schema_version": 1, "coverage": "requirements_found", "administrative": list(administrative),
-            "professional": [_PY], "experience": []}  # fmt: skip
+def _requirements() -> dict[str, object]:
+    return {"required_skills": [{"name": "Python"}]}
 
 
 _DRAFT = {"resume": {"summary": "Backend developer.", "positions": []}, "letter": "I build Python services."}
@@ -523,9 +501,21 @@ def test_run_eligible_stops_at_final_review_with_calls(tmp_path: Path) -> None:
     report, prompts = drive(_case(_posting("g1")), tmp_path)
     [posting] = report["postings"]
     assert posting["outcome"] == "applied" and posting["score"] == 100.0
-    assert posting["calls"] == {"extraction": 1, "repair": 0, "tailoring": 1, "form": 1}
+    assert posting["calls"] == {"extraction": 1, "tailoring": 1, "form": 1}
     assert any(p.startswith("[y]es submit") for p in prompts)
     assert report["calls"]["total"] == 3
+
+
+def test_run_invalid_extraction_skips_with_reason_and_no_second_call(tmp_path: Path) -> None:
+    """S07-01: invalid model output is skipped with extraction_invalid; the run pays one extraction call, no repair."""
+    from job_automation.run_benchmark import drive  # noqa: PLC0415
+
+    case = _case(_posting("i1"))
+    case["responses"]["MODEL_EXTRACT"] = [{"schema_version": 1, "coverage": "bogus"}]  # type: ignore[index]
+    report, _ = drive(case, tmp_path)
+    [posting] = report["postings"]
+    assert (posting["outcome"], posting["reasons"]) == ("unresolved", ["extraction_invalid"])
+    assert report["calls"]["extraction"] == 1
 
 
 def test_run_max_postings_two_then_report(tmp_path: Path) -> None:
@@ -573,25 +563,6 @@ def test_run_report_lists_error_field_and_reason(tmp_path: Path) -> None:
     assert [(p["outcome"], p["reasons"]) for p in report["postings"]] == [
         ("skipped", ["ERROR:Why us?:No fact says why."])
     ]
-
-
-def test_run_unknown_eligibility_parks_then_resumes_with_original_score(tmp_path: Path) -> None:
-    """S07-02: score >= 60 with unknown foreign eligibility parks, is asked in resolution, then resumes as scored."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
-
-    us: dict[str, object] = {"kind": "work_authorization", "value": "authorized to work in the United States",
-                             "country_code": "US", "importance": "required",
-                             "line": 1}  # fmt: skip
-    posting = {**_posting("u1"), "description": "Required: Python. Authorized to work in the United States."}
-    case = _case(posting, inputs=["y", "n", "a", "y"])
-    case["responses"]["MODEL_EXTRACT"] = [_requirements(us)]  # type: ignore[index]
-    report, prompts = drive(case, tmp_path)
-    assert [p for p in prompts if "United States" in p] == [
-        "[profile] Authorized to work in United States? ",
-        "[profile] Will you require visa sponsorship to work in United States? ",
-    ]
-    [posting] = report["postings"]
-    assert (posting["outcome"], posting["score"]) == ("applied", 100.0)
 
 
 def test_run_setup_reasks_until_yes_or_no(tmp_path: Path) -> None:

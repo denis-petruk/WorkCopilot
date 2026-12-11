@@ -18,7 +18,6 @@ from typing import Any
 
 from job_automation.bench import stage_main
 from job_automation.candidate.models import Candidate
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.jobs.models import (
@@ -32,6 +31,7 @@ from job_automation.jobs.models import (
     JobSourceKey,
 )
 from job_automation.match_benchmark import Recorded, _mean
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import Decision, TailoringService
 

@@ -161,7 +161,7 @@ def test_not_ready_stops_before_search() -> None:  # FRF-02
     ports = replace(fakes.ports(), ready=lambda: "run:no_candidate")
     report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
     assert (report.stopped, report.jobspy_requests, fakes.queries, fakes.recorded) == ("error", 0, [], [])
-    assert "run:no_candidate" in report.error and "intake_cli" in report.next_step
+    assert "run:no_candidate" in report.error and "job_automation profile" in report.next_step
 
 
 def test_error_keeps_exception_message() -> None:  # FRF-03
@@ -180,3 +180,59 @@ def test_extraction_code_and_raw_answer_are_saved() -> None:  # FRF-04
     outcome = report.postings[0]
     assert (outcome.reason, outcome.detail) == ("extraction_invalid", "schema")
     assert fakes.files[(outcome.key, "extract_raw.txt")] == "{not json"
+
+
+def test_tailoring_job_keeps_pre_ticket_requirement_shape() -> None:  # SCE-01
+    from job_automation.jobs.pipeline import _tailoring_job
+
+    model = JobModel(
+        countries=("US",), sponsorship="not_offered", degree="bachelor degree", min_years=5,
+        required_skills=(SkillReq(name="Python"),), preferred_skills=("Go",),
+    )
+    snapshot = _tailoring_job(posting("a"), FULL or "text", model).requirements
+    assert snapshot is not None
+    reqs = snapshot.requirements
+    assert reqs.administrative == () and reqs.experience == ()
+    assert [(g.importance, g.terms[0].name) for g in reqs.professional] == [("required", "Python"), ("preferred", "Go")]
+    assert reqs.coverage == "requirements_found"
+
+
+def test_model_requirements_derives_administrative() -> None:  # SCE-01
+    from job_automation.jobs.pipeline import JobModel, model_requirements
+
+    empty = model_requirements(JobModel())
+    assert empty.administrative == () and empty.coverage == "none_stated"
+    reqs = model_requirements(JobModel(countries=("ca",), sponsorship="not_offered", clearance_required=True))
+    assert [(a.kind, a.country_code) for a in reqs.administrative] == [
+        ("work_authorization", "CA"), ("sponsorship", "CA"), ("license", None)
+    ]
+    assert reqs.coverage == "requirements_found"
+    offered = model_requirements(JobModel(countries=("US",), sponsorship="offered"))
+    assert [a.kind for a in offered.administrative] == ["work_authorization"]
+
+
+def test_model_requirements_derives_degree_from_degree_field() -> None:  # SCE-01
+    from job_automation.jobs.pipeline import JobModel, model_requirements
+
+    reqs = model_requirements(JobModel(degree="bachelor degree", requirements=("Knows Python",)))
+    assert [(a.kind, a.value, a.importance) for a in reqs.administrative] == [
+        ("degree", "bachelor degree", "required")
+    ]
+
+
+def test_model_requirements_derives_no_degree_when_none() -> None:  # SCE-01
+    from job_automation.jobs.pipeline import JobModel, model_requirements
+
+    assert model_requirements(JobModel(requirements=("A degree is nice",))).administrative == ()
+
+
+def test_model_requirements_maps_years() -> None:  # SCE-01
+    from decimal import Decimal
+
+    from job_automation.jobs.pipeline import JobModel, SkillReq, model_requirements
+
+    reqs = model_requirements(JobModel(min_years=5, required_skills=(SkillReq(name="Java", min_years=3),)))
+    assert [t.minimum_years for g in reqs.professional for t in g.terms] == [Decimal("3.0")]
+    experience = [(e.kind, e.minimum_years, e.importance) for e in reqs.experience]
+    assert experience == [("general", Decimal("5.0"), "required")]
+    assert reqs.coverage == "requirements_found"
