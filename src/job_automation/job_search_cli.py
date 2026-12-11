@@ -32,7 +32,6 @@ from job_automation.bootstrap import (
     build_tailoring_container,
 )
 from job_automation.config import AppSettings
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.page import PagePort
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.jobs.contracts import JobSearchPort, JobSearchResultEntry, ListJobResults, RunJobSearch
@@ -41,6 +40,7 @@ from job_automation.jobs.pipeline import run_pipeline
 from job_automation.resolve.service import Parked, PoolJob, Question, Report, ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.documents import DocumentPair
 from job_automation.tailoring.service import Decision
 
@@ -274,9 +274,9 @@ async def _run(
             row["calls"]["form"] += form.dispatched_calls - before[1]
 
         for entry in [e for e in results.ready if e.job_id in jobs][:limit]:
-            job, n = jobs[entry.job_id], {"fresh": 1, "repaired": 2}.get(entry.cache or "", 0)
+            job = jobs[entry.job_id]
             rows[job.job_id] = {"job_id": job.job_id, "title": job.posting.title, "company": job.posting.company,
-                                "score": entry.score, "calls": {"extraction": min(n, 1), "repair": max(n - 1, 0),
+                                "score": entry.score, "calls": {"extraction": int(entry.cache == "fresh"),
                                                                 "tailoring": 0, "form": 0}}  # fmt: skip
             await handle(entry)
         before = writer.dispatched_calls
@@ -288,12 +288,7 @@ async def _run(
         for entry in service.list_results(prefs.preferences_id).ready:  # answered parks re-route, same score, 0 calls
             if rows.get(entry.job_id, {}).get("outcome") == "parked":
                 await handle(entry)
-        kinds = ("administrative", "professional", "experience")
-        unresolved = [
-            {"job_id": e.job_id, "outcome": "unresolved", "reasons": [e.reason]}
-            | ({"partial": {k: len(getattr(p, k)) for k in kinds}} if (p := service.partial.get(e.job_id)) else {})
-            for e in results.unresolved
-        ]
+        unresolved = [{"job_id": e.job_id, "outcome": "unresolved", "reasons": [e.reason]} for e in results.unresolved]
         totals = {k: c.dispatched_calls for k, c in (("extraction", extract), ("writer", writer), ("form", form))}
         return {"postings": [*rows.values(), *unresolved], "resolution_applied": list(report.applied),
                 "resolution_skipped": {k: list(v) for k, v in report.skipped.items()},

@@ -17,26 +17,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from job_automation.bench import stage_main
-from job_automation.extraction_benchmark import CountingLLMPort, aggregate_phase_stats
-from job_automation.extraction_benchmark_evidence import (
-    ComparisonResultRecord,
-)
 from job_automation.extraction_benchmark_facts import (
     BenchmarkCaseRecord,
     JobRequirementsLike,
     score_job_requirements_extraction,
 )
 from job_automation.infrastructure.llm.job_inference import (
-    _FULL_TEXT_CHARS,
-    JobRequirementsDTO,
-    LLMJobRequirementsExtractor,
-    _draft,
-    _heading,
-    _number_lines,
-    _select,
+    LLMJobModelExtractor,
+    chunk_jd,
 )
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -52,6 +43,7 @@ from job_automation.jobs.models import (
 from job_automation.jobs.policies import route
 from job_automation.jobs.service import JobSearchService
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm_counting import CountingLLMPort
 
 CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "02-match"
 SPLITS = ("tuning", "held-out")
@@ -66,13 +58,9 @@ class CaseResult:
     jobs_ok: bool | None
     jobs: int
     calls: int
-    first_accuracy: float | None
     final_accuracy: float | None
     elapsed_ms: float | None
     prompts: tuple[str, ...]
-    fallback: bool | None = None
-    partial: bool = False
-    draft_accuracy: float | None = None
 
 
 @dataclass
@@ -179,14 +167,6 @@ def _accuracy(reference: BenchmarkCaseRecord | None, output: JobRequirementsLike
     return score_job_requirements_extraction(reference, output).accuracy
 
 
-def _fallback(text: str) -> bool | None:
-    """True when a long description has no keep/pref heading, so selection falls back to keywords only."""
-    if len(text) <= _FULL_TEXT_CHARS:
-        return None
-    heads = (_heading(x) for x in _number_lines(text)[0])
-    return not any(h and h.lastgroup != "drop" for h in heads)
-
-
 async def _run_case(case: dict[str, Any]) -> CaseResult:
     expected = case["expected"]
     supported = {name.casefold() for name in case.get("supported", ())}
@@ -210,7 +190,8 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
                 repository=repository,
                 search=_Search(found),
                 lease=_Lease(),
-                extraction=LLMJobRequirementsExtractor(llm, repair=True, skill_names=catalog),
+                chunk=lambda text: chunk_jd(text, catalog),
+                extractor=LLMJobModelExtractor(llm),
                 clock=lambda: _NOW,
                 evidence=lambda: (lambda q: q.name.casefold() in supported, authorizations),
             )
@@ -229,35 +210,29 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         results = service.list_results(preferences.preferences_id)
         routes = sorted([e.route or "skip" for e in results.ready] + ["skip" for _ in results.unresolved])
         reference = _reference(case)
-        with db.transaction(write=False) as con:
-            partial = con.execute("SELECT 1 FROM jobs WHERE requirements_json LIKE '%|partial%'").fetchone() is not None
         run = repository.current_run(preferences.preferences_id)
         final = None
         if run is not None and results.ready:
             requirements = repository.read_ready(run, results.ready[0].job_id).requirements
             final = None if requirements is None else requirements.requirements
-    jobs, first = len(results.ready) + len(results.unresolved), counting.first_parsed
-    lines, _ = _number_lines(case["description"])
+    jobs = len(results.ready) + len(results.unresolved)
     return CaseResult(
         case_id=case["case_id"],
-        route_ok=routes == sorted(expected["routes"]),
+        route_ok=routes == sorted(expected["routes"])
+        and ("reason" not in expected or [e.reason for e in results.unresolved] == [expected["reason"]]),
         calls_ok=counting.dispatched_calls == expected["calls"],
         jobs_ok=jobs == expected["jobs"] if case.get("dedupe") else None,
         jobs=jobs,
         calls=counting.dispatched_calls,
-        first_accuracy=_accuracy(reference, first if isinstance(first, JobRequirementsDTO) else None),
         final_accuracy=_accuracy(reference, final),
         elapsed_ms=elapsed_ms,
         prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),
-        fallback=_fallback(case["description"]),
-        partial=partial,
-        draft_accuracy=_accuracy(reference, _draft(_select(lines, case["description"], catalog), catalog)),
     )
 
 
 def _route_case(case: dict[str, Any]) -> CaseResult:
     decided = route(case["score"], case["eligibility"])
-    return CaseResult(case["case_id"], [decided] == case["expected"]["routes"], True, None, 0, 0, None, None, None, ())
+    return CaseResult(case["case_id"], [decided] == case["expected"]["routes"], True, None, 0, 0, None, None, ())
 
 
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]:
@@ -276,49 +251,23 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     jobs = sum(r.jobs for r in piped)
     return {
         "dedupe_accuracy": _mean([float(r.jobs_ok) for r in results if r.jobs_ok is not None]),
-        "facts_first_pass": _mean([r.first_accuracy for r in results if r.first_accuracy is not None]),
         "facts_final": _mean([r.final_accuracy for r in results if r.final_accuracy is not None]),
         "route_accuracy": _mean([float(r.route_ok) for r in results]),
         "calls_per_posting": round(sum(r.calls for r in piped) / jobs, 4) if jobs else 0.0,
         "deterministic_share": round(sum(r.jobs for r in piped if r.calls == 0) / jobs, 4) if jobs else 0.0,
         "p50_ms": round(statistics.median([r.elapsed_ms or 0.0 for r in piped]), 2) if piped else 0.0,
         "calls_within_budget": _mean([float(r.calls_ok) for r in results]),
-        "fallback_share": _mean([float(r.fallback) for r in results if r.fallback is not None]),
-        "partial_count": float(sum(r.partial for r in results)),
-        "draft_accuracy": _mean([r.draft_accuracy for r in results if r.draft_accuracy is not None]),
-    }
-
-
-def _baseline(path: Path | None) -> dict[str, float] | None:
-    """Stage 01 requirements-extraction numbers from a saved comparison record, else None."""
-    if path is None:
-        return None
-    try:
-        record = ComparisonResultRecord.model_validate_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValidationError):
-        return None
-    items = [m for m in record.measurements if m.arm_id == "arm_1" and m.case_kind == "job_requirements"]
-    if not items:
-        return None
-    return {
-        "facts_final": aggregate_phase_stats(items, "final_result").mean_accuracy or 0.0,
-        "calls_per_posting": _mean([float(m.dispatched_calls) for m in items]),
-        "p50_ms": round(statistics.median(m.total_elapsed_ms for m in items), 2),
     }
 
 
 _ROWS = (
     ("dedupe accuracy", "dedupe_accuracy"),
-    ("facts first-pass", "facts_first_pass"),
     ("facts final", "facts_final"),
     ("route accuracy", "route_accuracy"),
     ("calls/posting", "calls_per_posting"),
     ("deterministic share", "deterministic_share"),
     ("p50 ms", "p50_ms"),
     ("calls within budget", "calls_within_budget"),
-    ("fallback share", "fallback_share"),
-    ("partial count", "partial_count"),
-    ("draft accuracy", "draft_accuracy"),
 )
 
 

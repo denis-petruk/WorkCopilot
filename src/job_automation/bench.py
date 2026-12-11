@@ -10,18 +10,42 @@ import contextlib
 import importlib
 import io
 import json
+import os
+import subprocess
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from job_automation.extraction_benchmark_evidence import _atomic_write_private_json, capture_checkout_provenance
 from job_automation.shared.llm import ModelRole
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _git(*args: str, cwd: Path = _ROOT) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5, check=False)
+
+
+def _provenance() -> tuple[str, bool]:
+    head, status = _git("rev-parse", "HEAD"), _git("status", "--porcelain")
+    if head.returncode or status.returncode:
+        raise SystemExit("benchmark: git checkout unavailable")
+    return head.stdout.strip(), bool(status.stdout.strip())
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Write a new 0600 file outside any git checkout; never overwrite."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if _git("rev-parse", "--is-inside-work-tree", cwd=path.parent).stdout.strip() == "true":
+        raise SystemExit("benchmark: --save-dir must be outside git")
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+        handle.write(data)
+
 
 # stage: (module, prompt version, accuracy, calls/item, deterministic share, held-out pass rule, live (stub, role))
 _Stage = tuple[str, str, str, str, str | None, Callable[[dict[str, float]], bool], tuple[str, ModelRole] | None]
 STAGES: dict[str, _Stage] = {
     "02-match": (
-        "match_benchmark", "infrastructure.llm.job_inference:JOB_REQUIREMENTS_VERSION", "facts_final",
+        "match_benchmark", "infrastructure.llm.job_inference:JOB_MODEL_VERSION", "facts_final",
         "calls_per_posting", "deterministic_share",
         lambda h: h["route_accuracy"] == 1.0 and h["calls_within_budget"] == 1.0, ("Recorded", "MODEL_EXTRACT"),
     ),
@@ -73,27 +97,22 @@ def _run(stage: str, args: argparse.Namespace) -> tuple[dict[str, dict[str, floa
     if args.live:
         _use_live(stage)
     summary = {s: mod.summarize(mod.run_benchmark(s, args.cases)) for s in mod.SPLITS}
-    has_old = hasattr(mod, "_baseline")
-    baseline = mod._baseline(args.baseline) if has_old else None
-    print(f"{'metric':<26}{'tuning':>10}{'held-out':>10}{'stage01' if has_old else '':>10}")
+    print(f"{'metric':<26}{'tuning':>10}{'held-out':>10}")
     for label, key in mod._ROWS:
-        old = "n/a" if baseline is None or key not in baseline else f"{baseline[key]:.4g}"
-        print(
-            f"{label:<26}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}{old if has_old else '':>10}"
-        )
+        print(f"{label:<26}{summary['tuning'][key]:>10.4g}{summary['held-out'][key]:>10.4g}")
     passed = gate(summary["held-out"])
     print("PASS" if passed else "FAIL")
     if args.save_dir is not None:
-        provenance = capture_checkout_provenance()
+        sha, dirty = _provenance()
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         payload = {
             "dataset": f"{stage}-v1", "model": "ollama" if args.live else "recorded-fake",
             "prompt_version": getattr(importlib.import_module(f"job_automation.{path}"), name),
-            "commit_sha": provenance.commit_sha, "dirty": provenance.is_dirty,
-            "tuning": summary["tuning"], "held_out": summary["held-out"], "baseline": baseline,
+            "commit_sha": sha, "dirty": dirty,
+            "tuning": summary["tuning"], "held_out": summary["held-out"],
         }  # fmt: skip
         data = (json.dumps(payload, indent=2) + "\n").encode()
-        _atomic_write_private_json(args.save_dir / f"{stage}-{stamp}.json", data, allow_overwrite=False)
+        _write_private(args.save_dir / f"{stage}-{stamp}.json", data)
     return summary, passed
 
 
@@ -115,19 +134,14 @@ def stage_main(stage: str) -> Callable[..., int]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m job_automation.bench")
-    parser.add_argument("stage", nargs="?", choices=("all", "01-extract", *STAGES))
+    parser.add_argument("stage", nargs="?", choices=("all", *STAGES))
     parser.add_argument("--cases", type=Path, default=None)
-    parser.add_argument("--baseline", type=Path, default=None, help="saved Stage 01 comparison result JSON (02-match)")
     parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
     parser.add_argument("--live", action="store_true", help="use local Ollama instead of recorded output")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("A", "B"), help="saved current vs candidate")
-    args, rest = parser.parse_known_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     if args.compare:
         return _compare(*args.compare)
-    if args.stage == "01-extract":
-        from job_automation.extraction_benchmark_cli import main as compare
-
-        return compare(["compare", *rest, *(["--save-dir", str(args.save_dir)] if args.save_dir else [])])
     if args.stage in STAGES:
         return 0 if _run(args.stage, args)[1] else 1
     print(f"{'stage':<12}{'accuracy':>10}{'calls/item':>12}{'det.share':>11}{'p50 ms':>9}  gate")

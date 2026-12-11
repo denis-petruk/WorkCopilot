@@ -14,7 +14,6 @@ from job_automation.candidate.merge import apply_human_review_patch
 from job_automation.candidate.models import ApplicationProfile, Candidate
 from job_automation.candidate.service import CandidateIntakeService, utc_now
 from job_automation.config import AppSettings
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.forms.account import AccountService
 from job_automation.forms.service import FormError, FormService
 from job_automation.forms.submit import SubmissionGate
@@ -25,9 +24,9 @@ from job_automation.infrastructure.employer_text import HttpEmployerText
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.job_inference import (
+    JOB_MODEL_VERSION,
     LLMJobModelExtractor,
     LLMJobQueryExpansion,
-    LLMJobRequirementsExtractor,
     chunk_jd,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
@@ -51,18 +50,17 @@ from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRe
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.jobs.contracts import (
-    JobExtractionPort,
     JobQueryExpansionPort,
     JobSearchPort,
     SearchQuery,
 )
 from job_automation.jobs.models import Job, ProviderPosting
-from job_automation.jobs.pipeline import PipelinePorts
+from job_automation.jobs.pipeline import JobModelExtractor, PipelinePorts
 from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.resolve.service import ResolveService
 from job_automation.shared.llm import LLMPort
-from job_automation.shared.llm_trace import TraceEvent, TracePublisher
+from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.resolver import resolve_skill_qualification
 from job_automation.skills.service import SkillCatalogService
 from job_automation.tailoring.service import TailoringService
@@ -84,14 +82,6 @@ class JobSearchContainer:
     search: JobSearchPort
     db: SQLiteDatabase
     close: Callable[[], None]
-
-
-@dataclass(frozen=True, slots=True)
-class BenchmarkArmExecutors:
-    resume_parser: LLMResumeParser
-    job_extractor: LLMJobRequirementsExtractor
-    observer: CountingLLMPort
-    trace_events: list[TraceEvent]
 
 
 def _shared_extraction_port(
@@ -118,66 +108,6 @@ def build_extraction_pipeline(
         max_retries=settings.max_extract_retries,
         trace_publisher=trace_publisher,
         model_name=settings.model_extract.strip() or "local-extract",
-    )
-
-
-def build_job_requirements_extractor(
-    settings: AppSettings,
-    *,
-    llm_port: LLMPort | None = None,
-    trace_publisher: TracePublisher | None = None,
-    repair: bool = False,
-    skill_names: tuple[str, ...] = (),
-) -> LLMJobRequirementsExtractor:
-    return LLMJobRequirementsExtractor(
-        llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
-        max_chars=settings.max_job_model_chars,
-        max_tokens=settings.job_extraction_max_tokens,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
-        trace_publisher=trace_publisher,
-        model_name=settings.model_extract.strip() or "local-extract",
-        temperature=settings.ollama_temperature,
-        repair=repair,
-        skill_names=skill_names,
-    )
-
-
-def build_extraction_benchmark_executors(
-    settings: AppSettings,
-    *,
-    llm_port: LLMPort | None = None,
-    trace_publisher: TracePublisher | None = None,
-    record_requests: bool = False,
-    inference_lock: AdvisoryLock | None = None,
-) -> BenchmarkArmExecutors:
-    """Wire both delivered extractors behind SerializedLLMPort(CountingLLMPort(...)) without SQLite."""
-    base_port = (
-        llm_port if llm_port is not None
-        else OllamaLLMAdapter(settings, "MODEL_EXTRACT", local_only_transport=True)
-    )
-    observer = CountingLLMPort(base_port, record_requests=record_requests)
-    lock = inference_lock if inference_lock is not None else job_locks(settings.app_data_root)[1]
-    serialized_port = SerializedLLMPort(observer, lock)
-    captured_events: list[TraceEvent] = []
-    publisher = (
-        trace_publisher
-        if trace_publisher is not None
-        else TracePublisher(captured_events.append)
-    )
-    return BenchmarkArmExecutors(
-        resume_parser=build_extraction_pipeline(
-            settings,
-            llm_port=serialized_port,
-            trace_publisher=publisher,
-        ),
-        job_extractor=build_job_requirements_extractor(
-            settings,
-            llm_port=serialized_port,
-            trace_publisher=publisher,
-        ),
-        observer=observer,
-        trace_events=captured_events,
     )
 
 
@@ -277,7 +207,7 @@ def build_job_search_container(
     trace_publisher: TracePublisher | None = None,
     search_port: JobSearchPort | None = None,
     expansion_port: JobQueryExpansionPort | None = None,
-    extraction_port: JobExtractionPort | None = None,
+    extractor: JobModelExtractor | None = None,
     search_runner: LookupRunner | None = None,
     should_end: Callable[[], bool] | None = None,
     clock: Callable[[], datetime] = utc_now,
@@ -307,19 +237,22 @@ def build_job_search_container(
     )
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
-    extraction = extraction_port or build_job_requirements_extractor(
-        settings,
-        llm_port=shared_llm,
+    extractor = extractor or LLMJobModelExtractor(
+        shared_llm,
+        max_tokens=settings.job_extraction_max_tokens,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
         trace_publisher=trace_publisher,
-        repair=True,
-        skill_names=skill_names,
+        model_name=model_name,
     )
     repo = SQLiteJobRepository(database)
     service = JobSearchService(
         repository=repo,
         search=search,
         lease=AsyncSearchLease(search_lock),
-        extraction=extraction,
+        chunk=lambda text: chunk_jd(text, skill_names),
+        extractor=extractor,
+        contract=f"{JOB_MODEL_VERSION}|{model_name}|ctx={settings.llm_num_ctx}|max={settings.job_extraction_max_tokens}",
         expansion=expansion,
         employer=HttpEmployerText(
             max_bytes=settings.max_job_description_bytes, timeout_s=settings.job_lookup_timeout_s

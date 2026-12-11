@@ -8,7 +8,8 @@ import pytest
 
 from job_automation.infrastructure.browser.jd_page import locate_jd
 from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.pipeline import PageRead, _truncated, resolve_jd
+from job_automation.jobs.pipeline import PageRead, resolve_jd
+from job_automation.jobs.pipeline import truncated as _truncated
 
 FULL = "About the role\n" + "We build synthetic payment tools for example customers. " * 12
 GREENHOUSE = "Software Engineer\nAbout the role\nBuild APIs.\nRequirements\n- 3+ years of Python\nBenefits\n- Dental"

@@ -18,7 +18,6 @@ from typing import Any
 
 from job_automation.bench import stage_main
 from job_automation.candidate.models import ApplicationProfile
-from job_automation.extraction_benchmark import CountingLLMPort
 from job_automation.form_benchmark import CASES_ROOT as FORM_CASES
 from job_automation.form_benchmark import HtmlPage, Recorded, make_pair
 from job_automation.forms.page import PagePort
@@ -36,6 +35,7 @@ from job_automation.resolve.service import (
     RecommendRequest,
     ResolveService,
 )
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailor_benchmark import build_candidate, build_job
 
 CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "05-resolve"

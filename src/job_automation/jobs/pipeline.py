@@ -7,6 +7,7 @@ import hashlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Annotated, Literal, Protocol, get_args
 from urllib.parse import urlsplit
 
@@ -14,7 +15,9 @@ from pydantic import ConfigDict, Field, StringConstraints
 
 from job_automation.jobs.contracts import SearchQuery
 from job_automation.jobs.models import (
+    AdministrativeRequirement,
     DomainModel,
+    ExperienceRequirement,
     Job,
     JobDescription,
     JobEvidence,
@@ -75,6 +78,7 @@ class JobModel(DomainModel):
     required_skills: tuple[SkillReq, ...] = ()
     preferred_skills: tuple[_Name, ...] = ()
     requirements: tuple[str, ...] = ()
+    degree: str | None = None
 
 
 class MatchResult(DomainModel):
@@ -175,7 +179,7 @@ def precheck(
     return "applied" if applied(posting) else None
 
 
-def _truncated(text: str | None) -> bool:
+def truncated(text: str | None) -> bool:
     """A JobSpy description that is empty, short or visibly cut off."""
     return not text or len(text) < 600 or bool(_CUT_OFF.search(text))
 
@@ -184,7 +188,7 @@ async def resolve_jd(
     posting: ProviderPosting, page: JDPage, locate: Callable[[PageRead], str | SkipReason]
 ) -> str | SkipReason:
     """The JobSpy description when complete, else the located JD (or a skip reason) from ``job_url_direct``."""
-    if not _truncated(posting.description):
+    if not truncated(posting.description):
         return str(posting.description)
     if posting.description_issue in ("needs_human", "oversize"):  # withheld by the sanitizer: never re-read
         return "jd_blocked"
@@ -226,32 +230,96 @@ _NEXT = {
 }
 
 
-def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
-    """The pipeline posting as a tailoring input: JD text plus the extracted skills as requirements."""
-    source = posting.alias.source
-    encoded = jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")
-    lists: tuple[tuple[Literal["required", "preferred"], tuple[str, ...]], ...] = (
-        ("required", tuple(skill.name for skill in model.required_skills)),
-        ("preferred", model.preferred_skills),
+def _years(value: float | None) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def model_requirements(model: JobModel) -> JobRequirements:
+    """The extracted skills as requirement groups; shared by the run and search paths."""
+    lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
+        ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
+        ("preferred", tuple((name, None) for name in model.preferred_skills)),
     )
     groups = tuple(
         ProfessionalGroup(
             importance=importance,
             operator="all_of",
-            terms=(ProfessionalTerm(kind="skill", name=name, evidence=JobEvidence(quote=name[:500])),),
+            terms=(
+                ProfessionalTerm(
+                    kind="skill", name=name, minimum_years=_years(years), evidence=JobEvidence(quote=name[:500])
+                ),
+            ),
             evidence=JobEvidence(quote=name[:500]),
         )
-        for importance, names in lists
-        for name in names
+        for importance, items in lists
+        for name, years in items
     )
+    administrative: list[AdministrativeRequirement] = []
+    for raw in model.countries:
+        code = raw.strip().upper()
+        if len(code) != 2 or not code.isalpha():
+            continue
+        quote = f"work authorization in {code}"
+        administrative.append(
+            AdministrativeRequirement(
+                kind="work_authorization", value=quote, country_code=code, importance="required",
+                evidence=JobEvidence(quote=quote),
+            )
+        )
+        if model.sponsorship == "not_offered":
+            text = f"no visa sponsorship in {code}"
+            administrative.append(
+                AdministrativeRequirement(
+                    kind="sponsorship", value=text, country_code=code, importance="required",
+                    evidence=JobEvidence(quote=text),
+                )
+            )
+    quote = (model.degree or "").strip()[:500]
+    if quote:
+        administrative.append(
+            AdministrativeRequirement(
+                kind="degree", value=quote, importance="required", evidence=JobEvidence(quote=quote),
+            )
+        )
+    if model.clearance_required:
+        administrative.append(
+            AdministrativeRequirement(
+                kind="license", value="security clearance", importance="required",
+                evidence=JobEvidence(quote="security clearance required"),
+            )
+        )
+    experience = (
+        (
+            ExperienceRequirement(
+                kind="general", minimum_years=_years(model.min_years), importance="required",
+                evidence=JobEvidence(quote=f"{model.min_years:g}+ years of experience"),
+            ),
+        )
+        if model.min_years is not None
+        else ()
+    )
+    return JobRequirements(
+        schema_version=1,
+        coverage="requirements_found" if groups or administrative or experience else "none_stated",
+        administrative=tuple(administrative),
+        professional=groups,
+        experience=experience,
+    )
+
+
+def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
+    """The pipeline posting as a tailoring input: JD text plus the extracted skills as requirements."""
+    source = posting.alias.source
+    encoded = jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")
     description = JobDescription(
         source=source, text=encoded, sha256=hashlib.sha256(encoded.encode()).hexdigest(), sanitizer_version=1
     )
+    full = model_requirements(model)
     requirements = JobRequirements(
         schema_version=1,
-        coverage="requirements_found" if groups else "none_stated",
+        coverage="requirements_found" if full.professional else "none_stated",
         administrative=(),
-        professional=groups,
+        professional=full.professional,
         experience=(),
     )
     return Job(

@@ -692,6 +692,153 @@
    "outcomes": [
     "tailored"
    ]
+  },
+  {
+   "id": "long-keyword-chunks",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "long-keyword-chunks",
+     "description": "Staff Python Engineer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Staff Python Engineer\nAbout us\nExample Payments builds synthetic billing tools for merchants in many regions and ships every week with a calm team.\nWhat you'll do\n- Design billing APIs for example merchants.\n- Review code and mentor engineers.\nRequirements\n- 5+ years of Python\n- Hands-on experience with Django\n- Strong SQL skills\nWe do not sponsor work visas; applicants must already be eligible to work in Canada.\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "Staff Python Engineer",
+      "company": "Example Payments",
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "not_offered",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 5
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": [],
+      "requirements": [
+       "- 5+ years of Python",
+       "- Hands-on experience with Django",
+       "- Strong SQL skills",
+       "We do not sponsor work visas; applicants must already be eligible to work in Canada."
+      ],
+      "degree": null
+     },
+     "chunks": {
+      "requirements": "We do not sponsor work visas",
+      "keywords": "Django, Python, SQL",
+      "about_company": "synthetic billing tools"
+     },
+     "fields": {
+      "sponsorship": "not_offered",
+      "countries": [
+       "CA"
+      ],
+      "requirements": [
+       "- 5+ years of Python",
+       "- Hands-on experience with Django",
+       "- Strong SQL skills",
+       "We do not sponsor work visas; applicants must already be eligible to work in Canada."
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
+  },
+  {
+   "id": "unlabeled-only-requirement",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "unlabeled-only-requirement",
+     "description": "Site Reliability Engineer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Site Reliability Engineer\nYou will keep synthetic services running for example customers.\nComfortable on the Linux command line daily.\nWe offer a synthetic gym pass.\nAbout us\nExample Payments runs synthetic services for example customers.\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "title": "Site Reliability Engineer",
+      "company": "",
+      "countries": [],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [],
+      "preferred_skills": [],
+      "requirements": [
+       "Comfortable on the Linux command line daily."
+      ],
+      "degree": null
+     },
+     "chunks": {
+      "unlabeled": "Comfortable on the Linux command line daily.",
+      "requirements": "",
+      "keywords": "",
+      "about_company": "Example Payments"
+     },
+     "fields": {
+      "title": "Site Reliability Engineer",
+      "requirements": [
+       "Comfortable on the Linux command line daily."
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
   }
  ]
 }
