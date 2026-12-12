@@ -11,11 +11,13 @@ from email.message import Message
 from job_automation.forms.account import MailNotAuthorized, Purpose
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.jobspy_adapter import _plain_text
+from job_automation.shared.errors import DomainError
 
 _WORDS = {"verification": r"verif|confirm|code", "recovery": r"reset|recover|password"}
 _CODE = re.compile(r"\b(\d{6,8})\b")
 _LINK = re.compile(r"https://[^\s<>\"']+")
 _HREF = re.compile(r"<a\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>", re.IGNORECASE)
+_IMAP_TIMEOUT_S = 20
 _SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}  # jobs.company.co.uk -> company.co.uk
 
 
@@ -43,6 +45,15 @@ def _domain(site: str) -> str:
     return ".".join(labels[-keep:])
 
 
+def _mail_error(exc: imaplib.IMAP4.error | OSError, *, logged_in: bool) -> Exception:
+    """A wrong login is for the human to fix; network and protocol failures stop the run."""
+    if isinstance(exc, imaplib.IMAP4.abort):
+        return DomainError("mail:unavailable:abort")
+    if isinstance(exc, imaplib.IMAP4.error):
+        return DomainError("mail:unavailable:protocol") if logged_in else MailNotAuthorized("mail:login_failed")
+    return DomainError("mail:unavailable:timeout" if isinstance(exc, TimeoutError) else "mail:unavailable:network")
+
+
 class ImapMail:
     """Gmail or iCloud with an app password kept in the Keychain; first use raises ``MailNotAuthorized``."""
 
@@ -50,19 +61,26 @@ class ImapMail:
         self.host, self.user, self.keys = host, user, keys
 
     def _fetch(self, site: str, purpose: Purpose, password: str) -> str | None:
+        if not self.host:
+            raise MailNotAuthorized("mail:host_missing")
         domain = _domain(site)
-        with imaplib.IMAP4_SSL(self.host) as box:
-            box.login(self.user, password)
-            box.select("INBOX", readonly=True)
-            _, found = box.search(None, "FROM", f'"{domain}"')
-            for number in reversed(found[0].split()[-5:]):
-                _, data = box.fetch(number, "(RFC822)")
-                raw = data[0][1] if data and isinstance(data[0], tuple) else b""
-                message = email.message_from_bytes(raw if isinstance(raw, bytes) else b"")
-                if re.search(_WORDS[purpose], str(message["Subject"] or ""), re.IGNORECASE) and (
-                    value := extract(_body(message), purpose)
-                ):
-                    return value
+        logged_in = False
+        try:
+            with imaplib.IMAP4_SSL(self.host, timeout=_IMAP_TIMEOUT_S) as box:
+                box.login(self.user, password)
+                logged_in = True
+                box.select("INBOX", readonly=True)
+                _, found = box.search(None, "FROM", f'"{domain}"')
+                for number in reversed(found[0].split()[-5:]):
+                    _, data = box.fetch(number, "(RFC822)")
+                    raw = data[0][1] if data and isinstance(data[0], tuple) else b""
+                    message = email.message_from_bytes(raw if isinstance(raw, bytes) else b"")
+                    if re.search(_WORDS[purpose], str(message["Subject"] or ""), re.IGNORECASE) and (
+                        value := extract(_body(message), purpose)
+                    ):
+                        return value
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise _mail_error(exc, logged_in=logged_in) from exc
         return None
 
     async def message(self, site: str, purpose: Purpose) -> str | None:

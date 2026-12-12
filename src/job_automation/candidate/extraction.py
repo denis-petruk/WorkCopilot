@@ -31,6 +31,7 @@ from job_automation.candidate.models import (
     Project,
     is_http_url,
     is_prose_employment_type,
+    plausible_person_name,
 )
 from job_automation.candidate.privacy import (
     LocalPIIExtraction,
@@ -311,7 +312,10 @@ def section_skills(source_text: str) -> tuple[tuple[str, str], ...]:
     found: dict[str, tuple[str, str]] = {}
     heading = ""
     for raw in source_text.splitlines():
-        line = raw.strip().lstrip("-•*").strip()
+        # Strip markdown bullets, bold, and heading markers.
+        line = re.sub(r"\*+|`", "", raw.strip().lstrip("-•*#").strip()).strip()
+        if not line:
+            continue  # a blank line does not end the section
         label, colon, rest = line.partition(":")
         if _SKILLS_HEADING.fullmatch(label.strip()):
             category, body = label.strip(), rest
@@ -680,3 +684,35 @@ def bind_extraction_notices(
 def match_text(value: str) -> str:
     """Normalize identity keys without interpreting a title or name."""
     return " ".join(value.casefold().split()).strip(" .,:;–—-")
+
+
+_NAME_PREFIX = re.compile(r"^(?:curriculum vitae|résumé|resume|cv)\s*[-–—:|]\s*", re.IGNORECASE)
+
+
+def name_from_source(text: str) -> tuple[str, str] | None:
+    """Deterministic fallback when the model returns no name: a short capitalised line among the first lines
+    ("# CV – First Last", "First Last"). Never guesses from the body."""
+    seen = 0
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("#*_ ").strip("*_ ")
+        if not line:
+            continue
+        seen += 1
+        if seen > 8:
+            break
+        line = _NAME_PREFIX.sub("", line).strip()
+        words = line.split()
+        if 2 <= len(words) <= 4 and all(w[0].isupper() and plausible_person_name(w) for w in words):
+            return words[0], words[-1]
+    return None
+
+
+def fill_missing_name(candidate: Candidate, source_text: str) -> Candidate:
+    info = candidate.personal_info
+    if info.first_name or info.last_name:
+        return candidate
+    found = name_from_source(source_text)
+    if found is None:
+        return candidate
+    updated = info.model_copy(update={"first_name": found[0], "last_name": found[1]})
+    return candidate.model_copy(update={"personal_info": updated})

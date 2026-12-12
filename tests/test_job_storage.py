@@ -12,7 +12,7 @@ from job_automation.shared.errors import StaleRevisionError
 
 def test_preferences_cas_and_migration(tmp_path: Path) -> None:
     db = SQLiteDatabase(tmp_path / "application.db")
-    assert db.apply_migrations() == (1, 2, 3, 4)
+    assert db.apply_migrations() == (1, 2, 3, 4, 5)
     assert db.apply_migrations() == ()
     with db.transaction() as con:
         con.execute(
@@ -183,7 +183,7 @@ def test_stage_two_upgrade_and_mid_migration_failure_are_atomic(
         assert con.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 2
         assert con.execute("SELECT name FROM sqlite_master WHERE name='job_preferences'").fetchone() is None
     monkeypatch.undo()
-    assert db.apply_migrations() == (3, 4)
+    assert db.apply_migrations() == (3, 4, 5)
     assert db.apply_migrations() == ()
 
 

@@ -6,26 +6,23 @@ on:
 
 env:
   FRONTEND_EXPECTED: "false"
+  PYTHON_VERSION: "3.13"
 
 jobs:
   backend:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ env.PYTHON_VERSION }}
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.13"
       - name: Verify lockfile
         run: uv lock --check
       - name: Sync locked environment
-        run: uv sync --locked --extra test --extra browser --python "${{ matrix.python-version }}"
+        run: uv sync --locked --extra test --extra browser --python "${{ env.PYTHON_VERSION }}"
       - name: Compile
         run: uv run --no-sync python -m compileall -q src tests
       - name: Test
@@ -33,12 +30,12 @@ jobs:
       - name: Lint
         run: uv run --no-sync ruff check src tests
       - name: Typecheck
-        run: uv run --no-sync mypy --config-file pyproject.toml --python-version "${{ matrix.python-version }}" --no-incremental src tests
+        run: uv run --no-sync mypy --config-file pyproject.toml --python-version "${{ env.PYTHON_VERSION }}" --no-incremental src tests
 
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: UI applicability guard
         id: ui-guard
         shell: bash
@@ -70,7 +67,7 @@ jobs:
           fi
 
           echo "ui_applicable=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         if: steps.ui-guard.outputs.ui_applicable == 'true'
         with:
           node-version: "22"

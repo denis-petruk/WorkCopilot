@@ -701,6 +701,10 @@ class JobSearchService:
             self.repository.set_phase(run, "preparing")
         return run
 
+    def cached_count(self) -> int:
+        """Postings whose requirements this run has already read (cache hit or fresh)."""
+        return len(self._cache)
+
     # Preparation -----------------------------------------------------------
     async def _extract_job(self, job: Job) -> tuple[JobRequirements | None, UnresolvedReason | None]:
         if job.description is None:
@@ -711,7 +715,9 @@ class JobSearchService:
             return None, "description_too_large_for_model"
         try:
             model = await self.extractor.extract(self.chunk(job.description.text))
-        except ExtractionInvalid:
+        except LLMCancelled:
+            raise
+        except (ExtractionInvalid, LLMError):  # this flow degrades to an unresolved posting; ``run`` stops instead
             return None, "extraction_invalid"
         return model_requirements(model), None
 

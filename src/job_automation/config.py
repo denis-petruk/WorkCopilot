@@ -102,6 +102,10 @@ class AppSettings(BaseSettings):
     run_max_postings: int | None = Field(
         default=None, ge=1, validation_alias=AliasChoices("JOB_AGENT_RUN_MAX_POSTINGS", "RUN_MAX_POSTINGS")
     )
+    trace_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("JOB_AGENT_TRACE", "TRACE"),
+    )
 
     @field_validator("app_data_root")
     @classmethod
@@ -136,3 +140,11 @@ class AppSettings(BaseSettings):
                 )
                 raise ConfigurationError(f"invalid JOB_AGENT configuration: {errors}") from None
             raise ConfigurationError("invalid JOB_AGENT settings source") from None
+
+
+def load_env_files() -> None:
+    """Fill unset settings from ``./.env`` and the project's own ``.env`` (any working folder); shell exports win."""
+    from dotenv import load_dotenv
+
+    load_dotenv(".env")
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")

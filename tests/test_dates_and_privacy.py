@@ -20,13 +20,12 @@ from job_automation.candidate.privacy import (
     PLACEHOLDER_CONTACT,
     PLACEHOLDER_HARD_PII,
     extract_and_scrub_local_pii,
-    guard_no_hard_pii,
     recognize_country_name,
     redact_hard_pii,
     sanitize_redacted_values,
 )
 from job_automation.config import AppSettings, ConfigurationError
-from job_automation.shared.errors import CandidateInvariantError, HardPIIBlockedError
+from job_automation.shared.errors import CandidateInvariantError
 
 
 @pytest.mark.parametrize(
@@ -302,14 +301,6 @@ def test_output_scrubbing_preserves_nulls_and_erases_placeholder_only_fields() -
         "empty": [],
     }
 
-
-def test_hard_pii_block_contains_only_an_allowlisted_category() -> None:
-    with pytest.raises(HardPIIBlockedError, match="hard_pii_blocked:date_of_birth") as recognized:
-        guard_no_hard_pii("Date of Birth")
-    assert recognized.value.needs_human
-    with pytest.raises(HardPIIBlockedError, match="hard_pii_blocked:unrecognized_category") as unrecognized:
-        guard_no_hard_pii("private-value-422")
-    assert "422" not in str(unrecognized.value)
 
 
 def test_settings_reject_checkout_paths_without_echoing_input(tmp_path: Path) -> None:

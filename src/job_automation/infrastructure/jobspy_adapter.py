@@ -14,6 +14,7 @@ import logging
 import math
 import multiprocessing
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -37,6 +38,7 @@ from job_automation.jobs.models import (
     JobSourceKey,
     ProviderPosting,
 )
+from job_automation.shared.errors import error_text
 
 Provider = Literal["indeed", "linkedin"]
 PayPeriod = Literal["hour", "day", "week", "month", "year"]
@@ -831,6 +833,7 @@ class JobSpyAdapter:
         self._timeout_s = timeout_s
         self._max_bytes = max_description_bytes
         self._runner: LookupRunner = runner if runner is not None else ChildProcessLookupRunner()
+        self.last_error = ""  # the last provider failure of this adapter, for the run report
 
     def close(self) -> None:
         self._runner.close()
@@ -858,7 +861,10 @@ class JobSpyAdapter:
             if isinstance(self._runner, ChildProcessLookupRunner):
                 self._runner.cancel()
             raise
-        except Exception:
+        except Exception as exc:
+            self.last_error = error_text(exc)
+            for provider in query.providers:
+                print(f"jobspy:{provider}:{self.last_error}", file=sys.stderr)
             return BoardSearchResult(
                 postings=(),
                 coverage=tuple(

@@ -12,12 +12,7 @@ from typing import Any
 import pytest
 
 from job_automation import job_search_cli
-from job_automation.candidate.models import Candidate
-from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
-from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.jobs.models import Job
-from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.tailor_benchmark import (
+from job_automation.benchmarks.tailor import (
     CASES_ROOT,
     _Recorded,
     build_candidate,
@@ -26,6 +21,11 @@ from job_automation.tailor_benchmark import (
     run_benchmark,
     summarize,
 )
+from job_automation.candidate.models import Candidate
+from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
+from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
+from job_automation.jobs.models import Job
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.documents import DocumentPair, TailoringError
 from job_automation.tailoring.service import MAX_REVISIONS, Decision, TailoringService
 
@@ -245,3 +245,50 @@ async def test_terminal_review_shows_both_documents_and_maps_answers(
     shown = capsys.readouterr().out
     assert "=== RESUME" in shown and "=== LETTER" in shown and pair.resume.text in shown
     assert json.loads(job_search_cli._handoff_line(pair).removeprefix("HANDOFF "))["resume"]["revision"] == 1
+
+
+@_sync
+async def test_a_pasted_command_as_name_is_refused_not_rendered(rig: _Rig) -> None:
+    info = rig.candidate.personal_info.model_copy(update={"first_name": ".venv/bin/python -m job_automation gaps"})
+    rig.candidate = rig.candidate.model_copy(update={"personal_info": info})
+    with pytest.raises(TailoringError, match="tailoring:name_invalid"):
+        await rig.service.tailor(rig.jobs[0], "advance")
+    assert rig.llm.dispatched_calls == 0
+
+
+def test_plausible_person_name_accepts_real_names_and_rejects_commands() -> None:
+    from job_automation.candidate.models import plausible_person_name
+
+    for good in ("Oleksandr", "Novytskyi", "O'Brien", "Anne-Marie", "José", "Jr."):
+        assert plausible_person_name(good)
+    for bad in (".venv/bin/python -m job_automation gaps", "a1", "", "  ", "x" * 61, "-m status"):
+        assert not plausible_person_name(bad)
+
+
+def test_name_from_source_reads_a_cv_heading_and_skips_prose() -> None:
+    from job_automation.candidate.extraction import name_from_source
+
+    assert name_from_source("# cv\n\n# CV – Oleksandr Novytskyi\n\n**Headline:** Dev") == ("Oleksandr", "Novytskyi")
+    assert name_from_source("Maya Lin\nmaya@example.test") == ("Maya", "Lin")
+    assert name_from_source("# Summary\nBuilt backend services for payments") is None
+
+
+def test_facts_carry_summary_projects_and_every_relevant_highlight_first(rig: _Rig) -> None:
+    from job_automation.tailoring.documents import select_evidence
+
+    facts = select_evidence(rig.candidate, ("python",))
+    text = facts.model_text()
+    assert "Skills:" in text and facts.header[0] == "Mina Example"
+    for position in facts.positions:
+        assert len(position.highlights) >= 1
+
+
+def test_section_skills_reads_markdown_bullets_with_bold_labels_and_blank_lines() -> None:
+    from job_automation.candidate.extraction import section_skills
+
+    text = (
+        "## Technical Skills\n\n- **Languages:** C#, Python\n- **Cloud & DevOps:** Docker, GitHub Actions\n\n"
+        "## Languages\nEnglish"
+    )
+    found = dict(section_skills(text))
+    assert found["C#"] == "Languages" and found["GitHub Actions"] == "Cloud & DevOps" and "English" not in found

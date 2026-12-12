@@ -15,6 +15,7 @@ from job_automation.bootstrap import build_intake_container, build_job_search_co
 from job_automation.config import AppSettings
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRequest, LookupRows
 from job_automation.infrastructure.llm.job_inference import (
+    JobModelExtraction,
     LLMJobModelExtractor,
     LLMJobQueryExpansion,
 )
@@ -345,7 +346,7 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
             del schema
             return LLMResult(
                 request_id=request.request_id,
-                parsed=JobModel(requirements=(_CANARY,)),
+                parsed=JobModelExtraction(preferred_skills=(_CANARY,)),
                 model_name="fake-extract",
                 usage=UsageSnapshot(calls=1, prompt_tokens=10, completion_tokens=4),
             )
@@ -496,7 +497,7 @@ def _case(*postings: dict[str, object], args: tuple[str, ...] = (), **extra: obj
 
 def test_run_eligible_stops_at_final_review_with_calls(tmp_path: Path) -> None:
     """S07-01: one fresh eligible posting goes to final review; the report shows its calls by role."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     report, prompts = drive(_case(_posting("g1")), tmp_path)
     [posting] = report["postings"]
@@ -508,7 +509,7 @@ def test_run_eligible_stops_at_final_review_with_calls(tmp_path: Path) -> None:
 
 def test_run_invalid_extraction_skips_with_reason_after_one_retry(tmp_path: Path) -> None:
     """S07-01: invalid model output is retried once, then skipped with extraction_invalid; never repaired."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(_posting("i1"))
     case["responses"]["MODEL_EXTRACT"] = [{"schema_version": 1, "coverage": "bogus"}]  # type: ignore[index]
@@ -520,7 +521,7 @@ def test_run_invalid_extraction_skips_with_reason_after_one_retry(tmp_path: Path
 
 def test_run_max_postings_two_then_report(tmp_path: Path) -> None:
     """S07-06: --max-postings 2 handles exactly two postings, then resolution and the report."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(_posting("m1"), _posting("m2"), _posting("m3"), args=("--max-postings", "2"))
     report, _ = drive(case, tmp_path)
@@ -530,7 +531,7 @@ def test_run_max_postings_two_then_report(tmp_path: Path) -> None:
 
 def test_run_ats_filter_skips_with_reason(tmp_path: Path) -> None:
     """S07-01: --ats keeps account-free hosts; others are skipped with ats_filtered and cost no drafting call."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(_posting("w1", "example.wd5.myworkdayjobs.com"), args=("--ats", "greenhouse,lever,ashby"))
     case["inputs"] = []
@@ -540,7 +541,7 @@ def test_run_ats_filter_skips_with_reason(tmp_path: Path) -> None:
 
 def test_run_setup_asks_once_per_country_then_none(tmp_path: Path) -> None:
     """S07-03: no saved facts: two questions per covered country, Canada defaults on Enter; a second run asks none."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(args=("--location", "Toronto, Ontario, CA"), work_authorizations=[], inputs=["", ""])
     _, first = drive(case, tmp_path)
@@ -554,7 +555,7 @@ def test_run_setup_asks_once_per_country_then_none(tmp_path: Path) -> None:
 
 def test_run_report_lists_error_field_and_reason(tmp_path: Path) -> None:
     """S07-04: a resolver ERROR on a required field skips the posting; the report keeps label and reason."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(_posting("e1"))
     case["responses"]["MODEL_FORM"] = [{"answers": [{"id": "why", "error": "No fact says why."}]}]  # type: ignore[index]
@@ -567,7 +568,7 @@ def test_run_report_lists_error_field_and_reason(tmp_path: Path) -> None:
 
 def test_run_setup_reasks_until_yes_or_no(tmp_path: Path) -> None:
     """S07-03: setup takes only y/n; other text is asked again, and Enter has no default outside Canada."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(args=("--location", "US"), work_authorizations=[], inputs=["maybe", "", "y", "", "n"])
     _, prompts = drive(case, tmp_path)
@@ -580,7 +581,7 @@ def test_run_setup_reasks_until_yes_or_no(tmp_path: Path) -> None:
 
 def test_run_form_park_finished_in_resolution_is_not_run_again(tmp_path: Path) -> None:
     """S07-01: a form park that resolution submits keeps one draft and one final review; the report says applied."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     case = _case(_posting("p1"), inputs=["a", "all", "Your product.", "y"])
     case["responses"]["MODEL_FORM"] = [{"answers": []}]  # type: ignore[index]

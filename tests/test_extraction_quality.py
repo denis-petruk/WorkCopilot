@@ -11,13 +11,12 @@ from pydantic import BaseModel
 from job_automation.candidate.extraction import section_skills, validate_and_normalize_extraction
 from job_automation.candidate.intake_contracts import ExtractedResume
 from job_automation.config import AppSettings
-from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION, LLMJobModelExtractor
+from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION, LLMJobModelExtractor, chunk_jd
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.jobs.pipeline import JobChunks, JobModel, SkillReq, evidence_lines, model_requirements
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
-    LLMError,
     LLMPriority,
     LLMRequest,
     LLMResult,
@@ -146,7 +145,7 @@ class _Scripted:
 
 
 _CHUNKS = JobChunks(requirements="Requirements\n- Experience with Go, Rust or Zig\n- 5+ years of Go")
-_GOOD = {"title": "Dev", "required_skills": [{"name": "Go"}, {"name": "Rust"}], "requirements": ["- 5+ years of Go"]}
+_GOOD = {"required_skills": [{"name": "Go"}, {"name": "Rust"}]}
 
 
 def _extract(port: _Scripted) -> JobModel:
@@ -157,13 +156,13 @@ def test_prompt_version_and_alternatives_rule() -> None:
     port = _Scripted(_GOOD)
     _extract(port)
     system, *_ = port.requests[0].messages
-    assert JOB_MODEL_VERSION == "job-model-extract-v5" and "list every name" in system.content
+    assert JOB_MODEL_VERSION == "job-model-extract-v6" and "list every name" in system.content
     assert "or Micronaut" in port.requests[0].messages[1].content
 
 
 def test_a_bad_item_is_dropped_and_the_answer_kept_with_evidence_lines() -> None:  # EQ-05
     skills = [*_GOOD["required_skills"], {"name": " "}]
-    port = _Scripted(_GOOD | {"required_skills": skills, "requirements": ["reworded"]})
+    port = _Scripted(_GOOD | {"required_skills": skills})
     model = _extract(port)
     assert len(port.requests) == 1 and [s.name for s in model.required_skills] == ["Go", "Rust"]
     assert "- Experience with Go, Rust or Zig" in model.requirements  # evidence_lines filled the dropped line
@@ -177,15 +176,11 @@ def test_an_invalid_answer_is_retried_once_with_the_same_prompt_at_temperature_0
     assert second.seed is not None and second.request_id != first.request_id
 
 
-def test_invalid_twice_is_extraction_invalid_and_llm_errors_are_not_retried() -> None:  # EQ-05
-    twice = _Scripted({"required_skills": "none"}, {"title": 5})
+def test_invalid_twice_is_extraction_invalid() -> None:  # EQ-05
+    twice = _Scripted({"required_skills": "none"}, {})
     with pytest.raises(ExtractionInvalid) as error:
         _extract(twice)
     assert (error.value.code, len(twice.requests)) == ("empty", 2)
-    down = _Scripted(LLMError("down"), _GOOD)
-    with pytest.raises(ExtractionInvalid) as error:
-        _extract(down)
-    assert (error.value.code, len(down.requests)) == ("llm", 1)
 
 
 def test_section_skills_split_compounds_and_take_the_category_from_the_label() -> None:  # EQ-03
@@ -228,3 +223,26 @@ def test_a_bad_date_keeps_the_entry_and_the_rest_of_the_résumé() -> None:  # E
     got = salvage(ExtractedResume, data)
     assert got is not None and got.experience is not None
     assert (got.experience[0].title, got.experience[0].start_date, got.experience[0].skills) == ("Dev", None, ["Go"])
+
+
+def test_headingless_signals() -> None:  # JE-02
+    prose = "\n".join(f"We build things for customers number {i} every day." for i in range(200))
+    signals = "5+ years of backend work\nMust have Python experience\nKubernetes is a plus"
+    chunks = chunk_jd(prose + "\n" + signals, ("Python",))
+    assert "5+ years of backend work" in chunks.requirements
+    assert "Must have Python experience" in chunks.requirements
+    assert "Kubernetes is a plus" in chunks.requirements
+    assert len(chunks.unlabeled) <= 1500
+
+
+def test_headingless_prose() -> None:  # JE-02
+    prose = "\n".join(f"We build things for customers number {i} every day." for i in range(200))
+    chunks = chunk_jd(prose, ())
+    assert chunks.requirements == ""
+    assert 0 < len(chunks.unlabeled) <= 1500
+
+
+def test_headingless_skill_line_survives_the_cap() -> None:  # JE-02
+    prose = "\n".join(f"We build things for customers number {i} every day." for i in range(200))
+    chunks = chunk_jd(prose + "\nGo, Rust and Terraform on AWS\n", ("Go", "Rust", "Terraform"))
+    assert "Go, Rust and Terraform on AWS" in chunks.requirements

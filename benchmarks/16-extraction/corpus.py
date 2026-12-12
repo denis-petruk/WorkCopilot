@@ -67,17 +67,23 @@ def _posting(i: int, rng: Random) -> Posting:
     preferred = [s[6]]
     (preferred if optional else required).extend(alternatives_group if optional else [{"name": n} for n in alternatives_group])
     answer: dict[str, object] = {
-        "title": f"Role JOB-{i:04d}", "company": f"Acme {i}", "min_years": 4,
-        "required_skills": required, "preferred_skills": preferred, "requirements": lines,
+        "min_years": 4, "required_skills": required, "preferred_skills": preferred,
     }  # fmt: skip
-    if i % 9 == 4:  # a reworded line: dropped, never fatal
-        answer["requirements"] = [*lines, "Candidates ought to be seasoned engineers"]
     if i % 13 == 6:  # one invalid skill item among valid ones
         required.append({"name": "  "})
     answers: tuple[object, ...] = (answer,)
     if i % 100 in (24, 75):  # an unusable first answer: only a retry recovers
         answers = ({"required_skills": "none", "title": 5}, answer)
     return Posting(f"JOB-{i:04d}", "\n".join(text), answers, (tuple(alternatives_group),))
+
+
+def _long_headingless(i: int) -> Posting:
+    """A 2,400+ char JD with no headings and the signal lines last: they must survive the unlabeled cap."""
+    prose = [f"Our example team {i} ships synthetic tools for example clients and values calm work."] * 30
+    lines = [f"Role JOB-{i:04d}", f"Company Acme {i}", *prose, "Experience with Python or Go", "4+ years of Rust"]
+    required = [{"name": "Rust", "min_years": 4}, {"name": "Python"}, {"name": "Go"}]
+    answer = {"min_years": 4, "required_skills": required, "preferred_skills": []}
+    return Posting(f"JOB-{i:04d}", "\n".join(lines), (answer,), (("Python", "Go"),))
 
 
 def _resume(i: int, rng: Random) -> Resume:
@@ -112,6 +118,6 @@ def _resume(i: int, rng: Random) -> Resume:
 
 def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corpus:
     return Corpus(
-        tuple(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)),
+        (*(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)), _long_headingless(postings)),
         tuple(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
     )

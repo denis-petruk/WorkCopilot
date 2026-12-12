@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
+import tempfile
 import time
 from collections.abc import Sequence
 from decimal import Decimal
@@ -20,14 +21,25 @@ from pydantic import BaseModel
 from job_automation.bench import stage_main
 from job_automation.infrastructure.browser.jd_page import locate_jd
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, _escaped, chunk_jd
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache
 from job_automation.jobs.contracts import SearchQuery
 from job_automation.jobs.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.pipeline import PageRead, PipelinePorts, RunReport, posting_key, resolve_jd, run_pipeline
+from job_automation.jobs.pipeline import (
+    JobModelCache,
+    PageRead,
+    PipelinePorts,
+    PrescreenProfile,
+    RunReport,
+    posting_key,
+    resolve_jd,
+    run_pipeline,
+)
 from job_automation.jobs.policies import Qualification
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 
-CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "11-pipeline"
+CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "11-pipeline"
 SPLITS = ("tuning", "held-out")
+BASELINE = CASES_ROOT / "baseline.json"  # ``{"p50_ms": ...}``: a reference only, wall time differs per machine
 _CATALOG = ("Python", "Django", "SQL", "Go", "AWS", "Kubernetes", "Rust")
 _QUERY = SearchQuery(query_ordinal=0, title="Developer", country_code="CA", work_mode="remote", providers=("indeed",))
 _URL = "https://jobs.example.test/"
@@ -63,7 +75,9 @@ def _posting(item: dict[str, Any]) -> ProviderPosting:
     )
 
 
-async def _drive(case: dict[str, Any]) -> tuple[RunReport, dict[tuple[str, str], Any]]:
+async def _drive(
+    case: dict[str, Any], cache: JobModelCache | None = None
+) -> tuple[RunReport, dict[tuple[str, str], Any]]:
     postings = [_posting(item) for item in case["postings"]]
     by_url = {_URL + item["id"]: item for item in case["postings"]}
     files: dict[tuple[str, str], Any] = {}
@@ -115,6 +129,11 @@ async def _drive(case: dict[str, Any]) -> tuple[RunReport, dict[tuple[str, str],
         tailor=tailor,
         write=lambda key, name, data: files.__setitem__((key, name), data),
         sleep=no_sleep,
+        profile=(lambda: PrescreenProfile(frozenset(n.casefold() for n in skills), False, False))
+        if case.get("prescreen")
+        else None,
+        cache=cache,
+        prompt_version="bench",
     )
     return await run_pipeline(ports, max_requests=3, backoff=0.0), files
 
@@ -139,7 +158,8 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
                 fields[1] += 1
                 fields[0] += model.get(key) == want
     return {
-        "route": got == case["outcomes"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
+        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls),
+        "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),
     }  # fmt: skip
@@ -150,7 +170,16 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
     rows = []
     for case in data["cases"]:
         started = time.perf_counter()
-        report, files = asyncio.run(_drive(case))
+        if case.get("cache"):  # a re-run over the same SQLite cache; only the second run is scored
+            with tempfile.TemporaryDirectory() as tmp:
+                database = SQLiteDatabase(Path(tmp).resolve() / "bench.db")
+                database.apply_migrations()
+                cache = SQLiteJobModelCache(database)
+                asyncio.run(_drive(case, cache))
+                started = time.perf_counter()
+                report, files = asyncio.run(_drive(case, cache))
+        else:
+            report, files = asyncio.run(_drive(case))
         rows.append(_score(case, report, files, (time.perf_counter() - started) * 1000))
     return rows
 
@@ -158,6 +187,14 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
 def _share(pairs: Sequence[list[int]]) -> float:
     total = sum(p[1] for p in pairs)
     return round(sum(p[0] for p in pairs) / total, 4) if total else 1.0
+
+
+def _baseline_p50() -> float:
+    """The recorded p50, or 0.0 when there is no usable baseline (never a failure)."""
+    try:
+        return round(float(json.loads(BASELINE.read_text(encoding="utf-8"))["p50_ms"]), 2)
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
 
 
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
@@ -172,6 +209,7 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
         "jobspy_requests_per_run": max((r["requests"] for r in rows), default=0),
         "deterministic_share": round(sum(r["deterministic"] for r in rows) / postings, 4),
         "p50_ms": round(statistics.median([r["ms"] for r in rows]), 2) if rows else 0.0,
+        "baseline_p50_ms": _baseline_p50(),
     }
 
 
@@ -184,6 +222,6 @@ def passes(h: dict[str, float]) -> bool:
 
 _ROWS = tuple((k.replace("_", " "), k) for k in (
     "route_accuracy", "jd_found", "chunk_accuracy", "extraction_accuracy", "calls_per_posting",
-    "jobspy_requests_per_run", "deterministic_share", "p50_ms",
+    "jobspy_requests_per_run", "deterministic_share", "p50_ms", "baseline_p50_ms",
 ))  # fmt: skip
 main = stage_main("11-pipeline")

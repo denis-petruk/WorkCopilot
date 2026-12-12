@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.match_benchmark import CASES_ROOT, main, run_benchmark, summarize
+from job_automation.benchmarks.match import CASES_ROOT, main, run_benchmark, summarize
 
 
 def test_runner_reports_metrics_offline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -17,16 +17,17 @@ from pathlib import Path
 from typing import Any
 
 from job_automation.bench import stage_main
+from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
+from job_automation.benchmarks.forms import HtmlPage, Recorded, make_pair
+from job_automation.benchmarks.match import _mean
+from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.candidate.models import ApplicationProfile
-from job_automation.form_benchmark import CASES_ROOT as FORM_CASES
-from job_automation.form_benchmark import HtmlPage, Recorded, make_pair
 from job_automation.forms.page import PagePort
 from job_automation.forms.service import FormService
 from job_automation.forms.submit import SubmissionGate
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
-from job_automation.match_benchmark import _mean
 from job_automation.resolve.service import (
     Parked,
     PoolJob,
@@ -36,9 +37,8 @@ from job_automation.resolve.service import (
     ResolveService,
 )
 from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.tailor_benchmark import build_candidate, build_job
 
-CASES_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "05-resolve"
+CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "05-resolve"
 SPLITS = ("tuning", "held-out")
 
 

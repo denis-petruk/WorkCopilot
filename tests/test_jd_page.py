@@ -5,16 +5,22 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+from playwright.async_api import Error as PlaywrightError
+
 from job_automation.infrastructure.browser.jd_page import PlaywrightJDPage
+from job_automation.shared.errors import DomainError
 
 
 class _Page:
     def __init__(self, fail: bool) -> None:
         self.fail, self.url = fail, ""
+        self.goto_kwargs: dict[str, object] = {}
 
-    async def goto(self, url: str) -> Any:
+    async def goto(self, url: str, **kwargs: object) -> Any:
+        self.goto_kwargs = kwargs
         if self.fail:
-            raise RuntimeError("net::ERR_NAME_NOT_RESOLVED")
+            raise PlaywrightError("net::ERR_NAME_NOT_RESOLVED")
         self.url = url + "#final"
         return type("Response", (), {"status": 200})()
 
@@ -66,6 +72,7 @@ def test_read_is_headless_and_collects_blocks_in_tag_order() -> None:  # S11-03
     launcher = _Launcher()
     read = asyncio.run(PlaywrightJDPage(launcher=launcher).read("https://jobs.example.test/1"))
     assert launcher.launch_kwargs == {"headless": True}
+    assert launcher.context.page.goto_kwargs == {"wait_until": "domcontentloaded", "timeout": 30_000}
     assert read.status == 200 and read.final_url == "https://jobs.example.test/1#final"
     assert (read.challenge, read.password_field) == (True, True)
     assert read.blocks == ("Article text", "Main text", "Body text")
@@ -79,10 +86,10 @@ def test_navigation_error_reads_as_status_zero_and_closes() -> None:  # S11-04
     assert launcher.context.closed
 
 
-def test_launch_error_reads_as_status_zero() -> None:  # S11-04
+def test_launch_error_stops_the_run_with_a_code() -> None:  # S11-04
     class _Broken(_Launcher):
         async def launch(self, **kwargs: object) -> _Closable:
-            raise RuntimeError("browser executable missing")
+            raise PlaywrightError("browser executable missing")
 
-    read = asyncio.run(PlaywrightJDPage(launcher=_Broken()).read("https://jobs.example.test/1"))
-    assert read.status == 0
+    with pytest.raises(DomainError, match="browser:launch_failed"):
+        asyncio.run(PlaywrightJDPage(launcher=_Broken()).read("https://jobs.example.test/1"))

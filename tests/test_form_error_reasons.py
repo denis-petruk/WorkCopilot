@@ -10,7 +10,7 @@ from test_forms import _KNOWN, _field, _form, _Rig, _sync
 from test_job_search_cli import _case, _posting
 from test_resolve import _Rig as _ResolveRig
 
-from job_automation.form_benchmark import HtmlPage, make_pair
+from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.forms.fill import route_page
 from job_automation.forms.page import FormField, PageSnapshot
 from job_automation.infrastructure.browser.playwright_page import PlaywrightPage
@@ -54,7 +54,7 @@ def test_model_refusal_keeps_its_reason_in_details() -> None:
 
 def test_run_report_lists_page_error_label_and_reason(tmp_path: Path) -> None:
     """FER-03: direct run."""
-    from job_automation.run_benchmark import drive  # noqa: PLC0415
+    from job_automation.benchmarks.run import drive  # noqa: PLC0415
 
     posting = {**_posting("e1"), "pages": [_form(_field("fn", "First name"), _PHONE, final=True)]}
     case = _case(posting)

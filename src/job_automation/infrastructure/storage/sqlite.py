@@ -12,23 +12,26 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
+from job_automation.jobs.pipeline import JobModel
 from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
 
 _MIGRATIONS = (
     "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
-    "0004_stage11_pipeline.sql",
+    "0004_stage11_pipeline.sql", "0005_job_model_cache.sql",
 )
 
 
-def private_directory(path: Path) -> None:
-    """Create a directory owned by the current user without following symlinks."""
+def private_directory(path: Path, *, exist_ok: bool = True) -> None:
+    """Create a directory owned by the current user without following symlinks; ``exist_ok=False`` is exclusive."""
     try:
         if path.absolute() != path.resolve():
             raise PathTraversalError("storage:unsafe_directory")
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, parents=True, exist_ok=exist_ok)
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise PathTraversalError("storage:unsafe_directory")
+    except FileExistsError:
+        raise
     except (OSError, RuntimeError, ValueError):
         raise PathTraversalError("storage:invalid_directory") from None
 
@@ -142,3 +145,28 @@ class SQLiteDatabase:
                 )
                 applied.append(version)
             return tuple(applied)
+
+
+class SQLiteJobModelCache:
+    """Validated job models keyed by JD hash and prompt version; an invalid row is a miss."""
+
+    def __init__(self, database: SQLiteDatabase) -> None:
+        self._database = database
+
+    def get(self, jd_sha256: str, prompt_version: str) -> JobModel | None:
+        with self._database.transaction(write=False) as connection:
+            row = connection.execute(
+                "SELECT model_json FROM job_model_cache WHERE jd_sha256 = ? AND prompt_version = ?",
+                (jd_sha256, prompt_version),
+            ).fetchone()
+        try:
+            return None if row is None else JobModel.model_validate_json(row["model_json"])
+        except ValueError:
+            return None
+
+    def put(self, jd_sha256: str, prompt_version: str, model: JobModel) -> None:
+        with self._database.transaction() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO job_model_cache VALUES (?, ?, ?, ?)",
+                (jd_sha256, prompt_version, model.model_dump_json(), datetime.now(UTC).isoformat()),
+            )

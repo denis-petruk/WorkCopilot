@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
+from job_automation.infrastructure.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 from job_automation.tailoring.documents import Document, DocumentPair
@@ -24,16 +27,45 @@ class FileDocumentRepository:
         self._settings = self._root / "settings.json"
 
     def _write(self, path: Path, payload: object) -> None:
-        temp = path.with_name(path.name + ".tmp")
+        temp: str | None = None
         try:
-            descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            descriptor, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
             with os.fdopen(descriptor, "w", encoding="utf-8") as output:
                 json.dump(payload, output)
                 output.flush()
                 os.fsync(output.fileno())
             os.replace(temp, path)
+            temp = None
         except OSError:
             raise PersistenceError("documents:write_failed") from None
+        finally:
+            if temp is not None:
+                Path(temp).unlink(missing_ok=True)
+
+    def _update(
+        self,
+        path: Path,
+        change: Callable[[dict[str, object]], None],
+        *,
+        unreadable: str = "settings:unreadable",
+        lock_timeout_s: float = 5.0,
+    ) -> None:
+        """Read, change and rewrite one JSON object while holding its lock, so two writers never lose a key."""
+        lease = AdvisoryLock(path.with_name(path.name + ".lock")).acquire(lock_timeout_s)
+        if lease is None:
+            raise PersistenceError("storage:lock_busy")
+        try:
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                current = {}
+            except (OSError, ValueError):
+                raise PersistenceError(unreadable) from None
+            row = current if isinstance(current, dict) else {}
+            change(row)
+            self._write(path, row)
+        finally:
+            lease.release()
 
     def _folder(self, job_id: str) -> Path:
         if not _SAFE.fullmatch(job_id):
@@ -81,13 +113,7 @@ class FileDocumentRepository:
             raise PersistenceError("settings:unreadable") from None
 
     def _set_setting(self, key: str, value: bool) -> None:
-        try:
-            current = json.loads(self._settings.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            current = {}
-        except (OSError, ValueError):
-            raise PersistenceError("settings:unreadable") from None
-        self._write(self._settings, {**current, key: value})
+        self._update(self._settings, lambda row: row.__setitem__(key, value))
 
     def document_review(self) -> bool:
         return self._setting("document_review", True)

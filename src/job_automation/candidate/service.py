@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from job_automation.candidate.extraction import (
     bind_extraction_notices,
+    fill_missing_name,
     map_extracted_resume_indexed,
     validate_and_normalize_extraction,
 )
@@ -151,6 +152,7 @@ class CandidateIntakeService:
                 incoming, position_ids, local_gaps = map_extracted_resume_indexed(
                     normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
                 )
+                incoming = fill_missing_name(incoming, document.text)
                 merged = merge_candidate(
                     candidate,
                     incoming,

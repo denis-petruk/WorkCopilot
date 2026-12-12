@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 
+from job_automation.candidate.models import WorkAuthorization
 from job_automation.jobs.pipeline import JobModel, SkillReq
 from job_automation.jobs.policies import Qualification, match_job
 
 
-@dataclass(frozen=True)
-class _Auth:
-    country_code: str
-    authorized: bool = True
+def _Auth(country_code: str, authorized: bool = True, requires_sponsorship: bool | None = None) -> WorkAuthorization:  # noqa: N802
+    return WorkAuthorization(
+        country_code=country_code,
+        authorized=authorized,
+        requires_sponsorship=requires_sponsorship,
+        confirmed_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
 
 
 YEARS = {"python": 5, "sql": 2}
@@ -25,7 +30,7 @@ def supported(item: Qualification) -> bool:
     return held is not None and (item.minimum_years is None or Decimal(held) >= item.minimum_years)
 
 
-def evidence(*auths: _Auth) -> tuple[object, tuple[_Auth, ...]]:
+def evidence(*auths: WorkAuthorization) -> tuple[Callable[[Qualification], bool], tuple[WorkAuthorization, ...]]:
     return supported, auths
 
 
@@ -45,7 +50,7 @@ def skills(*names: str) -> tuple[SkillReq, ...]:
     ],
 )
 def test_each_skip_reason(model: JobModel, reason: str) -> None:  # S11-08
-    result = match_job(model, evidence(_Auth("CA")))  # type: ignore[arg-type]
+    result = match_job(model, evidence(_Auth("CA")))
     assert (result.route, result.reason) == ("skip", reason)
 
 
@@ -57,7 +62,20 @@ def test_sixty_percent_boundary_proceeds() -> None:  # S11-08
 
 
 def test_no_required_skills_and_general_years_proceed_unchecked() -> None:  # S11-08
-    result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")))  # type: ignore[arg-type]
+    result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")))
     assert (result.route, result.coverage, result.unchecked) == ("proceed", 1.0, ("min_years",))
-    bare = match_job(JobModel(required_skills=skills("Python")), evidence())  # type: ignore[arg-type]
+    bare = match_job(JobModel(required_skills=skills("Python")), evidence())
     assert (bare.route, bare.unchecked) == ("proceed", ("Python",))
+
+
+def test_match_job_requires_sponsorship_not_offered_skips() -> None:
+    model = JobModel(countries=("CA",), sponsorship="not_offered")
+    result = match_job(model, evidence(_Auth("CA", requires_sponsorship=True)))
+    assert (result.route, result.reason) == ("skip", "hard_visa")
+
+
+@pytest.mark.parametrize("needs", [None, False])
+def test_match_job_sponsorship_none_unchanged(needs: bool | None) -> None:
+    model = JobModel(countries=("CA",), sponsorship="not_offered")
+    result = match_job(model, evidence(_Auth("CA", requires_sponsorship=needs)))
+    assert (result.route, result.reason) == ("proceed", None)

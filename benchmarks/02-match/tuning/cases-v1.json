@@ -25,11 +25,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Python.",
-      "Required: SQL."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -85,10 +81,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -136,11 +129,7 @@
      "preferred_skills": [
       "Docker"
      ],
-     "min_years": null,
-     "requirements": [
-      "Required: Python.",
-      "Nice to have: Docker."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -285,8 +274,7 @@
      "countries": [],
      "required_skills": [],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -331,10 +319,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -390,10 +375,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -443,11 +425,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Python.",
-      "Required: Rust."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -507,12 +485,7 @@
      "preferred_skills": [
       "Docker"
      ],
-     "min_years": null,
-     "requirements": [
-      "Required: Python.",
-      "Required: SQL.",
-      "Nice to have: Docker."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -581,11 +554,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Rust.",
-      "Required: Go."
-     ]
+     "min_years": null
     }
    ],
    "supported": [],
@@ -639,11 +608,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -698,11 +663,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -763,11 +724,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -829,11 +786,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in Canada.",
-      "Required: Python."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -893,12 +846,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Python.",
-      "Required: Rust."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -1013,25 +961,7 @@
      "preferred_skills": [
       "Kubernetes"
      ],
-     "min_years": 5,
-     "requirements": [
-      "Required: authorized to work in Canada.",
-      "Required: Python.",
-      "Required: SQL.",
-      "Required: Docker.",
-      "Required: Kafka.",
-      "Required: Redis.",
-      "Required: PostgreSQL.",
-      "Required: GraphQL.",
-      "Required: Linux.",
-      "Required: Git.",
-      "Required: AWS.",
-      "Required: gRPC.",
-      "Required: Terraform or Pulumi.",
-      "Nice to have: Kubernetes.",
-      "Required: 5 years of backend engineering experience.",
-      "Required: 3 years of platform engineering experience."
-     ]
+     "min_years": 5
     }
    ],
    "supported": [
@@ -1312,8 +1242,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1402,8 +1331,7 @@
      "preferred_skills": [
       "Redis"
      ],
-     "min_years": 3.0,
-     "requirements": []
+     "min_years": 3.0
     }
    ],
    "supported": [
@@ -1492,8 +1420,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1567,8 +1494,7 @@
       "Kafka",
       "Redis"
      ],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1652,7 +1578,6 @@
      ],
      "preferred_skills": [],
      "min_years": null,
-     "requirements": [],
      "degree": "bachelor degree"
     }
    ],
@@ -1743,8 +1668,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1810,8 +1734,7 @@
      "countries": [],
      "required_skills": [],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [

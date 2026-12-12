@@ -60,6 +60,7 @@ SchemaId = Literal[
     "SkillRelationProposal",
     "JobQueryExpansion",
     "JobRequirements",
+    "JobModel",
 ]
 PromptId = Literal[
     "unregistered",
@@ -88,6 +89,7 @@ _SCHEMA_PROMPTS: dict[str, tuple[SchemaId, PromptId]] = {
     "SkillRelationProposal": ("SkillRelationProposal", "skills.propose_relations"),
     "JobQueryExpansion": ("JobQueryExpansion", "jobs.expand_titles"),
     "JobRequirements": ("JobRequirements", "jobs.extract_requirements"),
+    "JobModel": ("JobModel", "jobs.extract_requirements"),
 }
 
 

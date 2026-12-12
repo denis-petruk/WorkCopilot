@@ -9,13 +9,12 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from job_automation.infrastructure.llm.job_inference import CHUNK_HINTS, LLMJobModelExtractor
+from job_automation.infrastructure.llm.job_inference import CHUNK_HINTS, JobModelExtraction, LLMJobModelExtractor
 from job_automation.infrastructure.llm.ollama import _parse_structured
-from job_automation.jobs.pipeline import JobChunks, JobModel
+from job_automation.jobs.pipeline import JobChunks, JobModel, evidence_lines
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.llm import (
     LLMCancelled,
-    LLMError,
     LLMMessage,
     LLMRequest,
     LLMResult,
@@ -34,9 +33,11 @@ CHUNKS = JobChunks(
 class _Port:
     def __init__(self, payload: object = None, error: Exception | None = None) -> None:
         self.payload, self.error, self.requests = payload, error, list[LLMRequest]()
+        self.schemas = list[type[BaseModel]]()
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         self.requests.append(request)
+        self.schemas.append(schema)
         if self.error is not None:
             raise self.error
         try:
@@ -49,10 +50,7 @@ class _Port:
 
 def payload(**overrides: object) -> dict[str, object]:
     values: dict[str, object] = {
-        "title": "Python Developer",
-        "company": "Example Payments",
         "required_skills": [{"name": "Python", "min_years": 3}],
-        "requirements": [LONG, "- 3+ years of Python"],
     }
     return values | overrides
 
@@ -70,14 +68,14 @@ def test_one_call_with_tagged_chunks_and_one_shot() -> None:  # S11-06
 
 def test_requirements_stay_verbatim_and_absent_fields_empty() -> None:  # S11-07
     model = asyncio.run(LLMJobModelExtractor(_Port(payload())).extract(CHUNKS))
-    assert model.requirements[0] == LONG and len(LONG) > 900
+    assert LONG not in model.requirements and model.requirements == ("- 3+ years of Python",)
     assert (model.countries, model.sponsorship, model.clearance_required, model.preferred_skills) == ((), "", False, ())
     assert model == JobModel.model_validate(json.loads(model.model_dump_json()))
 
 
 @pytest.mark.parametrize(
     ("port", "code", "calls"),
-    [(_Port({"title": "x", "unexpected": 1}), "schema", 2), (_Port(error=LLMError("down")), "llm", 1)],
+    [(_Port({"title": "x", "unexpected": 1}), "schema", 2)],
 )
 def test_invalid_output_is_extraction_invalid_after_the_calls(port: _Port, code: str, calls: int) -> None:  # S11-06
     with pytest.raises(ExtractionInvalid) as error:
@@ -90,15 +88,8 @@ def test_cancellation_is_not_a_skip() -> None:  # S11-06
         asyncio.run(LLMJobModelExtractor(_Port(error=LLMCancelled("stop"))).extract(CHUNKS))
 
 
-def test_context_overflow_is_extraction_invalid_without_a_call() -> None:  # S11-06
-    port = _Port(payload())
-    with pytest.raises(ExtractionInvalid) as error:
-        asyncio.run(LLMJobModelExtractor(port, max_tokens=1500, context_limit=300).extract(CHUNKS))
-    assert (error.value.code, port.requests) == ("llm", [])
-
-
 def _messages(chunks: JobChunks) -> tuple[LLMMessage, ...]:
-    port = _Port(payload(requirements=[]))
+    port = _Port(payload())
     asyncio.run(LLMJobModelExtractor(port).extract(chunks))
     return port.requests[0].messages
 
@@ -136,24 +127,14 @@ def test_prompt_lists_hint_per_chunk_key() -> None:  # SCE-02
 def test_rules_name_every_job_model_field() -> None:  # FEP-01
     system = _messages(CHUNKS)[0]
     assert system.role == "system"
-    assert all(name in system.content for name in [*JobModel.model_fields, "unlabeled"])
+    assert all(name in system.content for name in [*JobModelExtraction.model_fields, "unlabeled"])
 
 
 def test_example_output_is_valid_and_verbatim() -> None:  # FEP-01
     *_, example_in, example_out, _ = _messages(CHUNKS)
     example = JobChunks.model_validate_json(_untagged(example_in.content))
-    model = JobModel.model_validate_json(example_out.content)
-    source = "\n".join(example.model_dump().values())
-    assert example.unlabeled and model.requirements
-    assert all(item in source for item in model.requirements)
-    assert any(item in example.unlabeled for item in model.requirements)
-
-
-def test_unlabeled_requirement_passes_verbatim_check() -> None:  # FEP-04
-    chunks = JobChunks(unlabeled="We move fast.\nMust hold a valid Canadian work permit.")
-    port = _Port(payload(requirements=["Must hold a valid Canadian work permit."]))
-    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
-    assert model.requirements == ("Must hold a valid Canadian work permit.",)
+    JobModelExtraction.model_validate_json(example_out.content)
+    assert example.unlabeled
 
 
 def test_empty_model_is_invalid() -> None:  # FRF-03
@@ -163,11 +144,28 @@ def test_empty_model_is_invalid() -> None:  # FRF-03
     assert (error.value.code, len(port.requests)) == ("empty", 2)
 
 
-def test_non_verbatim_requirement_is_dropped() -> None:  # FRF-04
-    chunks = JobChunks(requirements="Requirements\n-\n3+ years of Python\n- Strong SQL")
-    port = _Port(payload(requirements=["- 3+ years of Python", "Strong ledger skills", " "]))
-    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
-    assert model.requirements == ("- 3+ years of Python",)
+def test_v6_payload() -> None:  # JE-01
+    port = _Port(payload())
+    asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
+    request, dropped = port.requests[0], {"title", "company", "about_company", "requirements"}
+    system, example_out = request.messages[0].content, json.loads(request.messages[-2].content)
+    assert request.cache_key == "job-model-extract-v6"
+    assert not dropped & set(port.schemas[0].model_json_schema()["properties"])
+    assert not dropped & set(example_out) and "countries" in example_out
+    assert not any(f"- {key}:" in system.split("Chunk keys")[0] for key in dropped)
+
+
+def test_v6_fills() -> None:  # JE-01
+    model = asyncio.run(LLMJobModelExtractor(_Port(payload())).extract(CHUNKS))
+    assert (model.title, model.company) == ("", "") and model.requirements == ("- 3+ years of Python",)
+
+
+@pytest.mark.parametrize("key", ["title", "company", "requirements"])
+def test_v6_echo_key(key: str) -> None:  # JE-01
+    port = _Port(payload() | {key: "x"})
+    with pytest.raises(ExtractionInvalid) as error:
+        asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
+    assert (error.value.code, len(port.requests)) == ("schema", 2)
 
 
 def test_schema_failure_keeps_the_raw_answer() -> None:  # FRF-04
@@ -182,3 +180,23 @@ def test_schema_failure_keeps_the_raw_answer() -> None:  # FRF-04
 @pytest.mark.parametrize("degree", [None, "bachelor degree"])
 def test_degree_null_or_phrase_validates(degree: str | None) -> None:  # SCE-01
     assert JobModel.model_validate(payload(degree=degree)).degree == degree
+
+
+def test_evidence_lines_recovers_administrative_cue_lines() -> None:  # S18-02
+    chunks = JobChunks(
+        requirements="- Must be authorized to work in the US\n- We do not sponsor visas for this role\n"
+        "- Active security clearance\n- Bachelor's degree in CS\n- Other"
+    )
+    model = JobModel(countries=("US",), sponsorship="not_offered", clearance_required=True, degree="Bachelor's")
+    got = evidence_lines(model, chunks).requirements
+    assert got == (
+        "- Must be authorized to work in the US",
+        "- We do not sponsor visas for this role",
+        "- Active security clearance",
+        "- Bachelor's degree in CS",
+    )
+
+
+def test_evidence_lines_administrative_fields_unset_is_a_no_op() -> None:  # S18-02
+    chunks = JobChunks(requirements="- authorized to work\n- sponsor\n- clearance\n- degree")
+    assert evidence_lines(JobModel(), chunks).requirements == ()

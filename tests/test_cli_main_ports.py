@@ -13,14 +13,14 @@ import pytest
 from pydantic import BaseModel
 
 from job_automation import intake_cli, job_search_cli
+from job_automation.benchmarks.run import _seed
 from job_automation.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.job_search_cli import _ROLES, CliPorts, MissingRolesError
+from job_automation.job_search_cli import ROLES, CliPorts, MissingRolesError
 from job_automation.jobs.contracts import ListJobResults
 from job_automation.jobs.models import JobPreferencesPayload, SearchScope, SearchTarget
 from job_automation.jobs.service import JobSearchService
 from job_automation.offline import ScriptedLLM, offline_ports
-from job_automation.run_benchmark import _seed
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import LLMError, LLMPriority, LLMRequest
 from job_automation.shared.llm_counting import CountingLLMPort
@@ -211,7 +211,7 @@ def test_tailor_writer_calls_match_run_per_posting(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, _canada_answers: None,
 ) -> None:
     """QTW-02: tailor and run make the same writer calls per posting."""
-    counting = {role: CountingLLMPort(ScriptedLLM()) for role in _ROLES}
+    counting = {role: CountingLLMPort(ScriptedLLM()) for role in ROLES}
     ports = replace(offline_ports(), llm=counting)
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "tailor"))
     _flow(tmp_path, ports, capsys)

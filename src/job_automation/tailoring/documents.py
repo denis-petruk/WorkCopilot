@@ -10,18 +10,22 @@ import hashlib
 import re
 from collections.abc import Iterable
 
-from job_automation.candidate.models import Candidate
+from job_automation.candidate.models import Candidate, plausible_person_name
 from job_automation.jobs.models import DomainModel, JobRequirements
 from job_automation.jobs.policies import normalize_label
 from job_automation.shared.errors import DomainError
 
 MAX_POSITIONS = 4
-MAX_HIGHLIGHTS = 5
-MAX_RESUME_LINES = 55
+MAX_HIGHLIGHTS = 4
+MAX_FACT_HIGHLIGHTS = 8
+MAX_PROJECTS = 2
+MAX_SKILLS = 24
+MAX_RESUME_LINES = 60
 LETTER_WORDS = (230, 320)
 _CLICHES = (
     "passionate", "leverage", "synergy", "i am confident that", "grounded in", "drive impact",
     "cutting-edge", "fast-paced environment", "i am writing to apply",
+    "although i have not", "although i haven't", "i do not have experience", "i don't have experience",
 )  # fmt: skip
 _NUMBER = re.compile(r"\d[\d,.]*%?")
 _WORD = re.compile(r"[a-z0-9+#.]{3,}")
@@ -40,13 +44,24 @@ class EvidencePosition(DomainModel):
     highlights: tuple[str, ...]
 
 
+class EvidenceProject(DomainModel):
+    name: str
+    highlights: tuple[str, ...]
+
+
 class TailoringFacts(DomainModel):
-    """Confirmed candidate facts selected for one posting. ``header`` and ``education`` are never model input."""
+    """Confirmed candidate facts selected for one posting. ``header``, education and the rendered sections
+    other than the position bullets are never model input."""
 
     header: tuple[str, ...]
     education: tuple[str, ...]
     positions: tuple[EvidencePosition, ...]
     skills: tuple[str, ...]
+    skill_lines: tuple[str, ...] = ()
+    projects: tuple[EvidenceProject, ...] = ()
+    certifications: tuple[str, ...] = ()
+    summary: str = ""
+    coursework: tuple[str, ...] = ()
 
     def model_text(self) -> str:
         """Everything the model may use: no contact, birth date or other personal fields."""
@@ -54,10 +69,16 @@ class TailoringFacts(DomainModel):
             f"[{p.position_id}] {p.title} at {p.company} ({p.dates})\n" + "\n".join(f"- {h}" for h in p.highlights)
             for p in self.positions
         ]
-        return "\n".join((*rows, "Skills: " + ", ".join(self.skills), *self.education))
+        projects = [f"Project {p.name}: " + " ".join(p.highlights) for p in self.projects]
+        extra = []
+        if self.summary:
+            extra.append("Master summary: " + self.summary)
+        if self.coursework:
+            extra.append("Coursework: " + "; ".join(self.coursework))
+        return "\n".join((*rows, *projects, "Skills: " + ", ".join(self.skills), *self.education, *extra))
 
     def full_text(self) -> str:
-        return "\n".join((self.model_text(), *self.header))
+        return "\n".join((self.model_text(), *self.header, *self.certifications))
 
 
 class PositionBullets(DomainModel):
@@ -108,6 +129,12 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
     if candidate.intake_status != "ready":
         raise TailoringError("tailoring:candidate_not_ready")
     wanted = set().union(*(_words(t) for t in terms)) if terms else set()
+    info = candidate.personal_info
+    name = " ".join(p for p in (info.preferred_name or info.first_name, info.last_name) if p)
+    if not name:
+        raise TailoringError("tailoring:name_missing")
+    if not all(plausible_person_name(p) for p in (info.preferred_name or info.first_name, info.last_name) if p):
+        raise TailoringError("tailoring:name_invalid")
     skill_names = {s.name for s in candidate.skills if _words(s.name) & wanted or normalize_label(s.name) in wanted}
     ranked: list[tuple[int, int, EvidencePosition]] = []
     for employment in candidate.employment:
@@ -118,32 +145,67 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
             linked = {s.name for s in candidate.skills if position.position_id in s.position_ids}
             score = len(_words(text) & wanted) + len(linked & skill_names)
             dates = f"{position.start_date or ''} – {position.end_date or 'present'}".strip()
+            by_fit = sorted(enumerate(position.highlights), key=lambda r: (-len(_words(r[1]) & wanted), r[0]))
             item = EvidencePosition(
                 position_id=position.position_id, company=employment.company, title=position.title, dates=dates,
-                highlights=tuple(position.highlights[:MAX_HIGHLIGHTS]),
+                highlights=tuple(h for _, h in by_fit[:MAX_FACT_HIGHLIGHTS]),
             )  # fmt: skip
             ranked.append((-score, len(ranked), item))
     chosen = tuple(item for _, _, item in sorted(ranked, key=lambda r: r[:2])[:MAX_POSITIONS])
-    info = candidate.personal_info
-    name = " ".join(p for p in (info.preferred_name or info.first_name, info.last_name) if p)
     place = ", ".join(p for p in ((info.location.city, info.location.region) if info.location else ()) if p)
     education = tuple(
-        ", ".join(p for p in (e.credential, e.program, e.institution) if p) for e in candidate.education
-    ) + tuple(c.name for c in candidate.credentials)
+        ", ".join(p for p in (e.credential, e.program, e.institution, e.location) if p)
+        + (f" ({'expected ' if e.end_date_status == 'expected' else ''}{e.end_date})" if e.end_date else "")
+        for e in candidate.education
+    )
+    coursework = tuple(c for e in candidate.education for c in e.coursework[:6])
     header = tuple(p for p in (name, " | ".join(p for p in (info.email, info.phone_number, place) if p)) if p)
-    return TailoringFacts(header=header, education=education, positions=chosen, skills=tuple(sorted(skill_names)))
+    grouped: dict[str, list[str]] = {}
+    ordered = sorted(candidate.skills, key=lambda s: (s.name not in skill_names, s.name.casefold()))
+    for skill in ordered[:MAX_SKILLS]:
+        grouped.setdefault((skill.source_category or "").strip() or "Skills", []).append(skill.name)
+    skill_lines = tuple(
+        ", ".join(names) if label == "Skills" and len(grouped) == 1 else f"{label}: {', '.join(names)}"
+        for label, names in grouped.items()
+    )
+    scored = sorted(
+        (
+            (-len(_words(" ".join((p.name, p.description or "", *p.highlights))) & wanted), i, p)
+            for i, p in enumerate(candidate.projects)
+            if p.highlights or p.description
+        ),
+        key=lambda r: r[:2],
+    )
+    projects = tuple(
+        EvidenceProject(name=p.name, highlights=tuple(([p.description] if p.description else []) + p.highlights)[:3])
+        for _, _, p in scored[:MAX_PROJECTS]
+    )
+    return TailoringFacts(
+        header=header, education=education, positions=chosen, skills=tuple(s.name for s in ordered[:MAX_SKILLS]),
+        skill_lines=skill_lines, projects=projects, certifications=tuple(c.name for c in candidate.credentials),
+        summary=candidate.professional_summary or "", coursework=coursework,
+    )  # fmt: skip
 
 
 def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     """Compose the résumé: model text only inside the summary and bullets of known positions."""
     bullets = {p.position_id: p.bullets for p in parts.positions}
     lines = [f"# {evidence.header[0]}"] if evidence.header else []
-    lines += list(evidence.header[1:]) + ["", "## Summary", parts.summary.strip(), "", "## Experience"]
+    lines += list(evidence.header[1:]) + ["", "## Summary", parts.summary.strip()]
+    if evidence.skills:
+        lines += ["", "## Skills", *(evidence.skill_lines or (", ".join(evidence.skills),))]
+    lines += ["", "## Experience"]
     for position in evidence.positions:
         lines.append(f"**{position.title}**, {position.company} ({position.dates})")
         lines += [f"- {b.strip()}" for b in bullets.get(position.position_id, ())[:MAX_HIGHLIGHTS]]
-    if evidence.skills:
-        lines += ["", "## Skills", ", ".join(evidence.skills)]
+    for heading, rows in (("Projects", evidence.projects), ("Certifications", evidence.certifications)):
+        if rows:
+            lines += ["", f"## {heading}"]
+            for row in rows:
+                if isinstance(row, EvidenceProject):
+                    lines += [f"**{row.name}**", *(f"- {h}" for h in row.highlights)]
+                else:
+                    lines.append(row)
     if evidence.education:
         lines += ["", "## Education", *evidence.education]
     return "\n".join(lines)
