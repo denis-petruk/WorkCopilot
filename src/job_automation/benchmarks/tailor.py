@@ -14,6 +14,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +34,14 @@ from job_automation.jobs.models import (
     JobSourceKey,
 )
 from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.tailoring.documents import DocumentPair
+from job_automation.tailoring.documents import LETTER_WORDS, DocumentPair, check
 from job_automation.tailoring.service import Decision, TailoringService
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "03-tailor"
 SPLITS = ("tuning", "held-out")
-_UNSUPPORTED = {"unsupported_number", "unsupported_employer"}
+_DROPPED = {"unsupported_number", "unsupported_tech", "status_mismatch"}
+_UNSUPPORTED = {"unsupported_number", "unsupported_employer", "unsupported_tech", "status_mismatch"}
+_TODAY = date(2026, 12, 12)
 
 _BRIEF_CAP = 4500
 _DATES = re.compile(r"\((?:[A-Z][a-z]{2} \d{4}) – (?:[A-Z][a-z]{2} \d{4}|Present)\)")
@@ -60,6 +63,9 @@ class CaseResult:
     elapsed_ms: float
     prompts: tuple[str, ...]
     render_ok: bool = True
+    after_drop: bool = False
+    bullets_valid: float = 1.0
+    letter_ok: bool | None = None
 
 
 def _render_ok(case: dict[str, Any], resume: str, draft: str) -> bool:
@@ -147,12 +153,28 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         repository.set_document_review(not case.get("review_off", False))
         counting = CountingLLMPort(_Recorded(case["responses"]), record_requests=True)
         service = TailoringService(
-            port=LLMTailoringWriter(counting), repository=repository, candidate=lambda: candidate
+            port=LLMTailoringWriter(counting), repository=repository, candidate=lambda: candidate,
+            today=lambda: _TODAY,
         )
         started = time.perf_counter()
         outcomes = await service.deliver([(job, case["route"])], review, handed.append)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
     final = outcomes[0].pair if outcomes else None
+    request, _ = service._input(job)
+    grounding = request.grounding
+    ids = set(request.brief.fact_ids) if request.brief else set()
+    valid = {f.text for f in request.brief.items} if request.brief else set()
+    valid |= {b["text"] for r in case["responses"] for p in r.get("resume", {}).get("positions", ())
+              for b in p["bullets"] if b["fact_id"] in ids}  # fmt: skip
+    lines = [x[2:] for x in final.resume.text.split("## Experience", 1)[-1].split("\n## ", 1)[0].splitlines()
+             if x.startswith("- ")] if final else []  # fmt: skip
+    leaked = False
+    if final and grounding:
+        leaked = any(
+            set(check(t, kind="bullet", grounding=grounding)) & _DROPPED for t in (final.letter.text, *lines)
+        )
+    invented = expected["unsupported"]
+    words = len(final.letter.text.split()) if final else 0
     untouched = True
     for step, (before, after) in enumerate(zip(seen, seen[1:], strict=False)):
         keep = "letter" if case["review"][step]["kind"] == "resume" else "resume"
@@ -177,6 +199,9 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         elapsed_ms=elapsed_ms,
         prompts=prompts,
         render_ok=_render_ok(case, final.resume.text if final else "", draft),
+        after_drop=leaked,
+        bullets_valid=(sum(t in valid for t in lines) / len(lines)) if lines else 1.0,
+        letter_ok=(LETTER_WORDS[0] <= words <= LETTER_WORDS[1]) if final and not invented else None,
     )
 
 
@@ -200,6 +225,10 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "untouched_bytes": _mean([float(r.untouched_ok) for r in results]),
         "render_checks": _mean([float(r.render_ok) for r in results]),
         "drafted": float(called),
+        "unsupported_after_drop": _mean([float(r.after_drop) for r in results if r.calls]),
+        "bullets_fact_linked": _mean([r.bullets_valid for r in results if r.calls]),
+        "letter_in_range": _mean([float(r.letter_ok) for r in results if r.letter_ok is not None]),
+        "calls_per_item": round(sum(r.calls for r in results) / max(called, 1), 4),
     }
 
 

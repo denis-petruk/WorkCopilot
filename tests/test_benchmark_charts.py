@@ -13,7 +13,7 @@ from job_automation.benchmarks.charts import build_metrics_frame, render_benchma
 
 _SAMPLE_ROWS: list[tuple[str, str, float, float, str, float, bool]] = [
     ("02-match", "job-model-extract-v5", 0.8132, 1.08, "0.08", 6.55, True),
-    ("03-tailor", "tailoring-draft-v2", 1.0, 1.0, "0.2222", 0.81, True),
+    ("03-tailor", "tailoring-draft-v3", 1.0, 1.0, "0.1818", 8.31, True),
     ("04-forms", "form-answers-v2", 1.0, 0.1053, "0.8947", 0.11, True),
     ("05-resolve", "recommend-v1", 1.0, 0.3333, "n/a", 1.54, True),
     ("07-run", "form-answers-v2", 1.0, 2.818, "0.0909", 34.08, True),

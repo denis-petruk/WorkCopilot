@@ -22,7 +22,7 @@
 <text x="222" y="106" class="kpi-val">97.3%</text>
 <rect x="407" y="70" width="215" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
 <text x="419" y="86" class="kpi-label">Mean Deterministic Share</text>
-<text x="419" y="106" class="kpi-val">33.4%</text>
+<text x="419" y="106" class="kpi-val">32.6%</text>
 <rect x="655" y="78" width="12" height="12" rx="3" fill="#2563eb"/>
 <text x="673" y="88" class="legend">Held-Out Accuracy (%)</text>
 <rect x="655" y="96" width="12" height="12" rx="3" fill="#0d9488"/>
@@ -48,13 +48,13 @@
 <rect x="832" y="143" width="58" height="22" rx="11" fill="#16a34a"/>
 <text x="861" y="158" text-anchor="middle" class="badge-text">PASS</text>
 <text x="28" y="208" class="stage">03-tailor</text>
-<text x="28" y="224" class="prompt">tailoring-draft-v2</text>
+<text x="28" y="224" class="prompt">tailoring-draft-v3</text>
 <rect x="185" y="195" width="540" height="15" rx="4" fill="#eff6ff"/>
 <rect x="185" y="195" width="540.0" height="15" rx="4" fill="#2563eb"/>
 <text x="735" y="207" class="val">100.0%</text>
 <rect x="185" y="215" width="540" height="13" rx="4" fill="#f0fdfa"/>
-<rect x="185" y="215" width="120.0" height="13" rx="4" fill="#0d9488"/>
-<text x="735" y="226" class="prompt">det: 22.2%</text>
+<rect x="185" y="215" width="98.2" height="13" rx="4" fill="#0d9488"/>
+<text x="735" y="226" class="prompt">det: 18.2%</text>
 <rect x="832" y="201" width="58" height="22" rx="11" fill="#16a34a"/>
 <text x="861" y="216" text-anchor="middle" class="badge-text">PASS</text>
 <text x="28" y="266" class="stage">04-forms</text>

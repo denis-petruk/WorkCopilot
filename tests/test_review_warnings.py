@@ -70,14 +70,14 @@ def test_bp03_no_flags_no_warning_lines(
 def test_bp03_unknown_flag_printed_raw(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pair = _pair(resume_flags=("status_mismatch",))
+    pair = _pair(resume_flags=("x_unknown",))
     lines = job_search_cli.review_warnings(pair)
     assert len(lines) == 1
-    assert "status_mismatch" in lines[0]
+    assert "x_unknown" in lines[0]
 
     _, _, out = _review(monkeypatch, capsys, pair, ["a"])
 
-    assert "status_mismatch" in out
+    assert "x_unknown" in out
 
 
 def test_bp03_flags_do_not_block_approve(
@@ -90,3 +90,20 @@ def test_bp03_flags_do_not_block_approve(
     assert action == "approve"
     assert len(before_prompts) == 1
     assert "resume_over_one_page" in out
+
+
+def test_bp03_resume_flag_hint_is_not_letter_specific() -> None:
+    lines = job_search_cli.review_warnings(_pair(resume_flags=("unsupported_number", "unsupported_tech")))
+    assert len(lines) == 2
+    for line in lines:
+        assert line.startswith("  ! resume: ")
+        assert "letter sentences" not in line
+
+
+def test_bp03_stage20_codes_print_hints() -> None:
+    codes = ("unsupported_tech", "status_mismatch", "letter_shape", "bullet_dropped", "position_fallback")
+    lines = job_search_cli.review_warnings(_pair(resume_flags=codes))
+    assert len(lines) == 5
+    for code, line in zip(codes, lines, strict=True):
+        assert code in line and line.rstrip().endswith(job_search_cli.FLAG_HINTS[code])
+        assert line != f"  ! resume: {code}"

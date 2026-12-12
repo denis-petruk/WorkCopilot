@@ -21,7 +21,7 @@ from job_automation import bootstrap
 from job_automation.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.pipeline import PipelinePorts, run_pipeline
-from job_automation.tailoring.documents import Document, DocumentPair
+from job_automation.tailoring.documents import Document, DocumentPair, Grounding
 
 TEXT = "\n".join(
     [
@@ -35,6 +35,9 @@ TEXT = "\n".join(
 )
 LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
 _TODAY = date(2026, 12, 11)
+
+
+_G = Grounding("", frozenset(), (), (), "")
 
 
 def _text(data: bytes) -> str:
@@ -201,5 +204,5 @@ def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
     assert lines.index("## Skills") < lines.index("## Experience")
     pdf = render_resume_pdf(text)
     assert len(PdfReader(io.BytesIO(pdf)).pages) == 1 and facts.header[0] in _text(pdf)
-    assert "although i have not" not in check("I am qualified.", kind="letter", allowed="")
-    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", allowed="")
+    assert "although i have not" not in check("I am qualified.", kind="letter", grounding=_G)
+    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", grounding=_G)

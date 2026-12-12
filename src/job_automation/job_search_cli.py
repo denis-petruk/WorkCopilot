@@ -165,7 +165,14 @@ def _ask(prompt: str) -> str:
 
 
 FLAG_HINTS: Final[Mapping[str, str]] = {
-    "unsupported_number": "a number in the document is not in your profile",
+    "unsupported_number": "a number is not in your profile or the stored facts",
+    "unsupported_tech": "a tool or technology is not in your profile or the stored facts",
+    "status_mismatch": "a credential is described with a status that differs from your profile",
+    "letter_shape": "the cover letter is missing four paragraphs or the company name in the opening and closing",
+    "bullet_dropped": (
+        "a resume bullet was dropped because it cited no valid fact or added an unsupported tool or number"
+    ),
+    "position_fallback": "a position used its top profile fact instead of a written bullet",
     "unsupported_employer": "an employer named in the document is not in your profile",
     "resume_over_one_page": "the résumé does not fit on one page",
     "letter_length": "the cover letter is outside the expected length",
