@@ -558,6 +558,788 @@
     "handed_off": 0,
     "unsupported": false
    }
+  },
+  {
+   "case_id": "tune-evidence-jvm",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "links": [
+     {
+      "link_id": "l1",
+      "type": "web",
+      "url": "https://github.example.test/mina"
+     },
+     {
+      "link_id": "l2",
+      "type": "web",
+      "url": "https://linkedin.example.test/in/mina"
+     },
+     {
+      "link_id": "l3",
+      "type": "web",
+      "url": "https://mina.example.test"
+     }
+    ],
+    "employment": [
+     {
+      "employment_id": "emp-a",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-cloud",
+        "title": "Platform Developer",
+        "start_date": "2023-04",
+        "is_current": true,
+        "location": {
+         "city": "Toronto"
+        },
+        "highlights": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-core",
+        "title": "Backend Developer",
+        "start_date": "2020-02",
+        "end_date": "2023-03",
+        "is_current": false,
+        "highlights": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-b",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-early",
+        "title": "Data Analyst",
+        "start_date": "2017-06",
+        "end_date": "2020-01",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "s2",
+      "name": "Db (ToolA, ToolB)"
+     },
+     {
+      "candidate_skill_id": "s3",
+      "name": "Java"
+     },
+     {
+      "candidate_skill_id": "s4",
+      "name": "Spring"
+     },
+     {
+      "candidate_skill_id": "s5",
+      "name": "Kafka"
+     },
+     {
+      "candidate_skill_id": "s6",
+      "name": "OAuth"
+     },
+     {
+      "candidate_skill_id": "s7",
+      "name": "Azure"
+     },
+     {
+      "candidate_skill_id": "s8",
+      "name": "React"
+     },
+     {
+      "candidate_skill_id": "s9",
+      "name": "TypeScript"
+     },
+     {
+      "candidate_skill_id": "s10",
+      "name": "Python"
+     },
+     {
+      "candidate_skill_id": "s11",
+      "name": "LangChain"
+     },
+     {
+      "candidate_skill_id": "s0",
+      "name": "Figma"
+     },
+     {
+      "candidate_skill_id": "s1",
+      "name": "Pitch decks"
+     }
+    ],
+    "credentials": [
+     {
+      "credential_id": "k1",
+      "name": "Cake Decorating",
+      "issuer": "Bakery School",
+      "date": "2018-05",
+      "description": "icing basics"
+     },
+     {
+      "credential_id": "k2",
+      "name": "Security Associate",
+      "issuer": "SecOrg",
+      "date": "2022-09",
+      "description": "OAuth threat modelling and token hardening"
+     },
+     {
+      "credential_id": "k3",
+      "name": "Azure Fundamentals",
+      "issuer": "CloudOrg",
+      "date": "2023-06",
+      "description": "Azure core services"
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc",
+      "coursework": [
+       "Art History",
+       "Distributed Systems",
+       "Statistics",
+       "Machine Learning agents"
+      ]
+     }
+    ],
+    "languages": [
+     {
+      "language_id": "g1",
+      "name": "English",
+      "proficiency": "native"
+     }
+    ],
+    "projects": [
+     {
+      "project_id": "pr1",
+      "name": "Taskbox",
+      "description": "A command line task tool",
+      "highlights": [
+       "Wrote a Python command line task tool",
+       "Added a plugin loader"
+      ]
+     }
+    ]
+   },
+   "job": {
+    "title": "Backend Java Developer",
+    "company": "Example Corp",
+    "description": "Backend Java Developer at Example Corp.\nRequired: Java, Spring, Kafka, OAuth.",
+    "terms": [
+     "Java",
+     "Spring",
+     "Kafka",
+     "OAuth"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Developer with hands-on Java, Spring, Kafka and OAuth security experience.",
+      "positions": [
+       {
+        "position_id": "pos-core",
+        "bullets": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       },
+       {
+        "position_id": "pos-cloud",
+        "bullets": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-early",
+        "bullets": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built Java and Spring Boot services that process Kafka events, and I kept the behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for Java, Spring, Kafka and OAuth security. I added OAuth login and role checks to Spring services. That work taught me to check each assumption and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "render": {
+    "contains": [
+     "Java, Spring, Kafka",
+     "Security Associate",
+     "Distributed Systems",
+     "Platform Developer",
+     "Apr 2023 – Present",
+     "Feb 2020 – Mar 2023",
+     "https://github.example.test/mina",
+     "https://linkedin.example.test/in/mina",
+     "https://mina.example.test",
+     "**Taskbox — A command line task tool**"
+    ],
+    "absent": [
+     "Figma",
+     "LangChain"
+    ]
+   },
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "tune-evidence-azure",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "links": [
+     {
+      "link_id": "l1",
+      "type": "web",
+      "url": "https://github.example.test/mina"
+     },
+     {
+      "link_id": "l2",
+      "type": "web",
+      "url": "https://linkedin.example.test/in/mina"
+     },
+     {
+      "link_id": "l3",
+      "type": "web",
+      "url": "https://mina.example.test"
+     }
+    ],
+    "employment": [
+     {
+      "employment_id": "emp-a",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-cloud",
+        "title": "Platform Developer",
+        "start_date": "2023-04",
+        "is_current": true,
+        "location": {
+         "city": "Toronto"
+        },
+        "highlights": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-core",
+        "title": "Backend Developer",
+        "start_date": "2020-02",
+        "end_date": "2023-03",
+        "is_current": false,
+        "highlights": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-b",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-early",
+        "title": "Data Analyst",
+        "start_date": "2017-06",
+        "end_date": "2020-01",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "s2",
+      "name": "Db (ToolA, ToolB)"
+     },
+     {
+      "candidate_skill_id": "s3",
+      "name": "Java"
+     },
+     {
+      "candidate_skill_id": "s4",
+      "name": "Spring"
+     },
+     {
+      "candidate_skill_id": "s5",
+      "name": "Kafka"
+     },
+     {
+      "candidate_skill_id": "s6",
+      "name": "OAuth"
+     },
+     {
+      "candidate_skill_id": "s7",
+      "name": "Azure"
+     },
+     {
+      "candidate_skill_id": "s8",
+      "name": "React"
+     },
+     {
+      "candidate_skill_id": "s9",
+      "name": "TypeScript"
+     },
+     {
+      "candidate_skill_id": "s10",
+      "name": "Python"
+     },
+     {
+      "candidate_skill_id": "s11",
+      "name": "LangChain"
+     },
+     {
+      "candidate_skill_id": "s0",
+      "name": "Figma"
+     },
+     {
+      "candidate_skill_id": "s1",
+      "name": "Pitch decks"
+     }
+    ],
+    "credentials": [
+     {
+      "credential_id": "k1",
+      "name": "Cake Decorating",
+      "issuer": "Bakery School",
+      "date": "2018-05",
+      "description": "icing basics"
+     },
+     {
+      "credential_id": "k2",
+      "name": "Security Associate",
+      "issuer": "SecOrg",
+      "date": "2022-09",
+      "description": "OAuth threat modelling and token hardening"
+     },
+     {
+      "credential_id": "k3",
+      "name": "Azure Fundamentals",
+      "issuer": "CloudOrg",
+      "date": "2023-06",
+      "description": "Azure core services"
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc",
+      "coursework": [
+       "Art History",
+       "Distributed Systems",
+       "Statistics",
+       "Machine Learning agents"
+      ]
+     }
+    ],
+    "languages": [
+     {
+      "language_id": "g1",
+      "name": "English",
+      "proficiency": "native"
+     }
+    ],
+    "projects": [
+     {
+      "project_id": "pr1",
+      "name": "Taskbox",
+      "description": "A command line task tool",
+      "highlights": [
+       "Wrote a Python command line task tool",
+       "Added a plugin loader"
+      ]
+     }
+    ]
+   },
+   "job": {
+    "title": "Frontend Azure Developer",
+    "company": "Example Corp",
+    "description": "Frontend Azure Developer at Example Corp.\nRequired: Azure, React, TypeScript.",
+    "terms": [
+     "Azure",
+     "React",
+     "TypeScript"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Developer with hands-on React, TypeScript and Azure experience.",
+      "positions": [
+       {
+        "position_id": "pos-core",
+        "bullets": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       },
+       {
+        "position_id": "pos-cloud",
+        "bullets": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-early",
+        "bullets": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services and I enjoy turning unclear requests into small, working tools. At Harbor Tools I moved React and TypeScript dashboards to Azure App Service, and I kept the behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for React, TypeScript and Azure. I wrote TypeScript dashboards used every day. That work taught me to check each assumption and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "render": {
+    "contains": [
+     "Azure Fundamentals",
+     "React",
+     "Platform Developer",
+     "Apr 2023 – Present",
+     "Feb 2020 – Mar 2023",
+     "https://github.example.test/mina",
+     "https://linkedin.example.test/in/mina",
+     "https://mina.example.test",
+     "**Taskbox — A command line task tool**"
+    ],
+    "absent": [
+     "Figma",
+     "LangChain"
+    ]
+   },
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": false
+   }
+  },
+  {
+   "case_id": "tune-evidence-agents",
+   "route": "advance",
+   "candidate": {
+    "candidate_id": "cand-bench",
+    "schema_version": 3,
+    "intake_status": "ready",
+    "personal_info": {
+     "first_name": "Mina",
+     "last_name": "Example",
+     "email": "mina@example.test",
+     "phone_number": "555-0100",
+     "location": {
+      "city": "Toronto",
+      "region": "Ontario",
+      "country": "CA"
+     }
+    },
+    "links": [
+     {
+      "link_id": "l1",
+      "type": "web",
+      "url": "https://github.example.test/mina"
+     },
+     {
+      "link_id": "l2",
+      "type": "web",
+      "url": "https://linkedin.example.test/in/mina"
+     },
+     {
+      "link_id": "l3",
+      "type": "web",
+      "url": "https://mina.example.test"
+     }
+    ],
+    "employment": [
+     {
+      "employment_id": "emp-a",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-cloud",
+        "title": "Platform Developer",
+        "start_date": "2023-04",
+        "is_current": true,
+        "location": {
+         "city": "Toronto"
+        },
+        "highlights": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-core",
+        "title": "Backend Developer",
+        "start_date": "2020-02",
+        "end_date": "2023-03",
+        "is_current": false,
+        "highlights": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-b",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-early",
+        "title": "Data Analyst",
+        "start_date": "2017-06",
+        "end_date": "2020-01",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "candidate_skill_id": "s2",
+      "name": "Db (ToolA, ToolB)"
+     },
+     {
+      "candidate_skill_id": "s3",
+      "name": "Java"
+     },
+     {
+      "candidate_skill_id": "s4",
+      "name": "Spring"
+     },
+     {
+      "candidate_skill_id": "s5",
+      "name": "Kafka"
+     },
+     {
+      "candidate_skill_id": "s6",
+      "name": "OAuth"
+     },
+     {
+      "candidate_skill_id": "s7",
+      "name": "Azure"
+     },
+     {
+      "candidate_skill_id": "s8",
+      "name": "React"
+     },
+     {
+      "candidate_skill_id": "s9",
+      "name": "TypeScript"
+     },
+     {
+      "candidate_skill_id": "s10",
+      "name": "Python"
+     },
+     {
+      "candidate_skill_id": "s11",
+      "name": "LangChain"
+     },
+     {
+      "candidate_skill_id": "s0",
+      "name": "Figma"
+     },
+     {
+      "candidate_skill_id": "s1",
+      "name": "Pitch decks"
+     }
+    ],
+    "credentials": [
+     {
+      "credential_id": "k1",
+      "name": "Cake Decorating",
+      "issuer": "Bakery School",
+      "date": "2018-05",
+      "description": "icing basics"
+     },
+     {
+      "credential_id": "k2",
+      "name": "Security Associate",
+      "issuer": "SecOrg",
+      "date": "2022-09",
+      "description": "OAuth threat modelling and token hardening"
+     },
+     {
+      "credential_id": "k3",
+      "name": "Azure Fundamentals",
+      "issuer": "CloudOrg",
+      "date": "2023-06",
+      "description": "Azure core services"
+     }
+    ],
+    "education": [
+     {
+      "education_id": "edu-1",
+      "institution": "Harbor College",
+      "program": "Computer Science",
+      "credential": "BSc",
+      "coursework": [
+       "Art History",
+       "Distributed Systems",
+       "Statistics",
+       "Machine Learning agents"
+      ]
+     }
+    ],
+    "languages": [
+     {
+      "language_id": "g1",
+      "name": "English",
+      "proficiency": "native"
+     }
+    ],
+    "projects": [
+     {
+      "project_id": "pr1",
+      "name": "Taskbox",
+      "description": "A command line task tool",
+      "highlights": [
+       "Wrote a Python command line task tool",
+       "Added a plugin loader"
+      ]
+     }
+    ]
+   },
+   "job": {
+    "title": "Python AI Agents Engineer",
+    "company": "Example Corp",
+    "description": "Python AI Agents Engineer at Example Corp.\nRequired: Python, LangChain, AI agents.",
+    "terms": [
+     "Python",
+     "LangChain",
+     "AI agents"
+    ]
+   },
+   "responses": [
+    {
+     "resume": {
+      "summary": "Developer with hands-on Python and AI agents experience.",
+      "positions": [
+       {
+        "position_id": "pos-core",
+        "bullets": [
+         "Built Java and Spring Boot services that process Kafka events for internal billing",
+         "Added OAuth login and role checks to the Spring services"
+        ]
+       },
+       {
+        "position_id": "pos-cloud",
+        "bullets": [
+         "Moved React and TypeScript dashboards to Azure App Service",
+         "Wrote Python scripts that call LangChain agents to triage support tickets"
+        ]
+       },
+       {
+        "position_id": "pos-early",
+        "bullets": [
+         "Maintained Postgres reporting tables for regional offices",
+         "Wrote SQL reports for the finance team"
+        ]
+       }
+      ]
+     },
+     "letter": "I build dependable backend services and I enjoy turning unclear requests into small, working tools. At Harbor Tools I wrote Python scripts that call LangChain agents, and I kept the behaviour documented so new colleagues could extend it without asking me.\n\nYour posting asks for Python and AI agents. I triaged support tickets with agent scripts. That work taught me to check each assumption and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way.\n\nOutside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+    }
+   ],
+   "review": [
+    {
+     "action": "approve"
+    }
+   ],
+   "render": {
+    "contains": [
+     "LangChain",
+     "Machine Learning agents",
+     "Platform Developer",
+     "Apr 2023 – Present",
+     "Feb 2020 – Mar 2023",
+     "https://github.example.test/mina",
+     "https://linkedin.example.test/in/mina",
+     "https://mina.example.test",
+     "**Taskbox — A command line task tool**"
+    ],
+    "absent": [
+     "Figma",
+     "Cake Decorating"
+    ]
+   },
+   "expected": {
+    "calls": 1,
+    "reviews": 1,
+    "handed_off": 1,
+    "unsupported": false
+   }
   }
  ]
 }

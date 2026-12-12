@@ -40,13 +40,13 @@ Raw metrics exported via `pandas.DataFrame`: [`metrics_latest.csv`](metrics_late
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v6` | 0.8132 | 1.08 | 0.08 | 6.36 | PASS |
-| `03-tailor` | `tailoring-draft-v2` | 1 | 1 | 0.2222 | 0.62 | PASS |
+| `02-match` | `job-model-extract-v6` | 0.8132 | 1.08 | 0.08 | 6.34 | PASS |
+| `03-tailor` | `tailoring-draft-v2` | 1 | 1 | 0.2222 | 0.68 | PASS |
 | `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.11 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.41 | PASS |
-| `07-run` | `form-answers-v2` | 1 | 2.818 | 0.0909 | 255.1 | PASS |
-| `11-pipeline` | `job-model-extract-v6` | 1 | 0.9 | 0.4 | 0.89 | PASS |
-| `16-extraction` | `job-model-extract-v6` | 1 | 1.012 | n/a | 0.38 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.51 | PASS |
+| `07-run` | `form-answers-v2` | 1 | 2.818 | 0.0909 | 232 | PASS |
+| `11-pipeline` | `job-model-extract-v6` | 1 | 0.9 | 0.4 | 0.88 | PASS |
+| `16-extraction` | `job-model-extract-v6` | 1 | 1.012 | n/a | 0.37 | PASS |
 
 ## Prompt Revision History
 

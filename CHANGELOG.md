@@ -7,6 +7,10 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 ## [Unreleased] — 2026-12-11
 
 ### Added
+- **Tailoring evidence and résumé render (stage 19)**:
+  - *What*: Evidence ranking picks posting-relevant skills (fixed groups), dated positions, header links, top 3 certifications, project taglines and coursework; the writer now receives a capped posting brief and ranked `F1..Fn` facts instead of the raw description. Certification dates count as allowed text for the number check. 03-tailor gains three messy-profile cases (JVM+security, Azure+React, Python+agents) with deterministic render checks.
+  - *Why*: Fewer prompt tokens, résumés with real dates and links, no noise skills for unrelated postings.
+  - *Verification*: Test-first (`tests/test_tailoring_evidence.py`); full suite 782 passed, ruff clean, `bench all --update-docs` 7/7 PASS, 03-tailor 100%. Not covered offline: the live `tailor --max-postings 1` operator check.
 - **Slim job extraction v6 (stage 18)**:
   - *What*: `job-model-extract-v6` asks the model only for skills, years and facts; title, company, about-company and requirements are filled from posting facts and JD lines. Headingless JDs keep their requirement/years signal lines past the unlabeled cap. A deterministic pre-screen skips explicit clearance cues and postings whose required section is below 60% owned (best case) before any model call, and a JD-hash cache (`job_model_cache`, migration 0005) skips repeat extraction. New benchmark case: a 2,400+ char headingless JD (16-extraction) and a preferred-heavy JD kept (11-pipeline).
   - *Why*: Fewer prompt and output tokens per posting, zero model calls for hopeless or repeated postings, no lost requirement lines on headingless JDs.
