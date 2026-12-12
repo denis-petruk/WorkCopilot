@@ -7,6 +7,7 @@ import asyncio
 import getpass
 import json
 import os
+import re
 import stat
 import sys
 import warnings
@@ -249,9 +250,9 @@ async def _browser(
     settings: AppSettings, job: Job, resume_text: str, *, resume_pdf: Path | None = None
 ) -> AsyncIterator[tuple[PagePort, str]]:
     """The job's page in a persistent browser profile plus its résumé file (the given PDF, else a .docx)."""
-    from job_automation.infrastructure.browser.playwright_page import PlaywrightPage  # noqa: PLC0415
+    from job_automation.infrastructure.browser.chrome_page import ChromePage  # noqa: PLC0415
 
-    page, runtime = await PlaywrightPage.launch(job.apply_page, settings.app_data_root / "browser_profile")
+    page, runtime = await ChromePage.launch(job.apply_page, settings.app_data_root / "browser_profile")
     try:
         yield page, str(resume_pdf) if resume_pdf else _resume_file(settings.app_data_root, job.job_id, resume_text)
     finally:
@@ -329,6 +330,15 @@ def run_payload(title: str, location: str) -> JobPreferencesPayload:
     return JobPreferencesPayload(schema_version=1, targets=(SearchTarget(title=title),), scopes=tuple(scopes))
 
 
+def _safe_url(url: str) -> str:
+    """Drop query, fragment and userinfo; drop the URL itself when it cannot be parsed."""
+    try:
+        parts = urlsplit(url)
+        return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
+    except ValueError:
+        return ""
+
+
 async def _apply_one(
     settings: AppSettings, job: Job, *, forms: FormsContainer, documents: TailoringContainer, open_page: Any,
     files: Callable[[DocumentPair], tuple[Path, str]] | None = None,
@@ -337,7 +347,7 @@ async def _apply_one(
 
     ``files`` turns the approved pair into the PDF paths to upload (résumé path, letter path).
     """
-    from playwright.async_api import Error as PlaywrightError  # noqa: PLC0415
+    from patchright.async_api import Error as BrowserError  # noqa: PLC0415
 
     try:
         deliveries = await documents.service.deliver(
@@ -353,8 +363,11 @@ async def _apply_one(
             return done.status, done.reasons, done.details
     except ReviewCancelled:
         return "cancelled", (), ()
-    except PlaywrightError as exc:
-        raise FormError(f"form:browser:{type(exc).__name__}") from exc
+    except BrowserError as exc:
+        first = next((line.strip() for line in str(exc).splitlines() if line.strip()), "")
+        clean = re.sub(r"https?://\S+", lambda m: _safe_url(m.group(0)), first)
+        suffix = f": {clean[:160]}" if clean else ""
+        raise FormError(f"form:browser:{type(exc).__name__}{suffix}") from exc
     return "held", (), ()
 
 

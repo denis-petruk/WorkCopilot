@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mcp-job-automation"
 version = "0.1.0"
-description = "Local-first AI job automation agent built with a domain-first hexagonal modular monolith, Ollama structured outputs, and Playwright."
+description = "Local-first AI job automation agent built with a domain-first hexagonal modular monolith, Ollama structured outputs, and Patchright."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -17,7 +17,7 @@ keywords = [
     "langchain",
     "local-llm",
     "ollama",
-    "playwright",
+    "patchright",
     "pydantic",
 ]
 classifiers = [
@@ -43,6 +43,7 @@ dependencies = [
     "pycountry>=24.6.1,<26",
     "python-docx>=1.1,<2",
     "keyring>=25,<26",
+    "patchright>=1.50,<2.0",
 ]
 
 [project.optional-dependencies]
@@ -53,12 +54,12 @@ test = [
     "mypy==1.20.2",
 ]
 browser = [
-    "playwright>=1.50,<2.0",
+    "patchright>=1.50,<2.0",
 ]
 dev = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",
-    "playwright>=1.50,<2.0",
+    "patchright>=1.50,<2.0",
 ]
 
 

@@ -1,7 +1,7 @@
 """Stage 11 benchmark (``python -m job_automation.bench 11-pipeline``): the bounded run loop, offline.
 
 Real pre-check, JD locator, chunker, extractor (recorded model output), match and loop; fake board, page,
-history and writer. No Playwright, Ollama or network.
+history and writer. No real browser, Ollama or network.
 """
 
 from __future__ import annotations

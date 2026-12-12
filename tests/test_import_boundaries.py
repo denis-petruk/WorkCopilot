@@ -24,6 +24,32 @@ def _imports(path: Path, tree: ast.AST) -> set[str]:
     return imports
 
 
+def _imports_rooted_at(path: Path, root: str) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found.append(node.module or "")
+    return [name for name in found if name.split(".", maxsplit=1)[0] == root]
+
+
+def test_import_scan_detects_playwright_import(tmp_path: Path) -> None:  # PR-06
+    module = tmp_path / "synthetic.py"
+    module.write_text(
+        "import playwright\n\n\ndef load():\n    from playwright.async_api import Error\n", encoding="utf-8"
+    )
+    assert _imports_rooted_at(module, "playwright") == ["playwright", "playwright.async_api"]
+
+
+def test_src_never_imports_playwright() -> None:  # PR-06
+    offenders = sorted(
+        str(path.relative_to(_SOURCE)) for path in _SOURCE.rglob("*.py") if _imports_rooted_at(path, "playwright")
+    )
+    assert not offenders, offenders
+
+
 def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
     violations: list[str] = []
     for path in sorted(_SOURCE.rglob("*.py")):
@@ -39,7 +65,7 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
                     "langchain_core",
                     "langchain_ollama",
                     "langgraph",
-                    "playwright",
+                    "patchright",
                     "pypdf",
                     "docx",
                 }
@@ -53,7 +79,7 @@ def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
                     "langchain_ollama",
                     "ollama",
                     "langgraph",
-                    "playwright",
+                    "patchright",
                 }
             )
         if relative.parts in (("skills", "models.py"), ("skills", "seed.py"), ("skills", "contracts.py")):
