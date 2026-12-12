@@ -197,13 +197,15 @@ def test_certs_top3() -> None:
 
 def test_project_tagline() -> None:
     """TE-06"""
-    project = select_evidence(_candidate(), ("Python",)).projects[0]
+    facts = select_evidence(_candidate(), ("Python",))
+    project = facts.projects[0]
     assert project.tagline == "A CLI tool" and project.highlights == ("h1", "h2", "h3")
+    assert "- A CLI tool" not in render_resume(facts, ResumeParts(summary="S", positions=()))
 
 
 def test_coursework_and_languages() -> None:
     """TE-04"""
-    courses =[f"Course{i}" for i in range(7)] + ["Python Systems"]
+    courses = [f"Course{i}" for i in range(7)] + ["Python Systems"]
     facts = select_evidence(
         _candidate(education=[{"education_id": "ed1", "institution": "Uni", "coursework": courses}]), ("Python",)
     )
@@ -328,6 +330,24 @@ def test_brief_posting_cap() -> None:
     assert "Nice to have" not in brief.posting and brief.posting.startswith("Backend Dev - Acme, Oslo")
 
 
+def test_brief_title_company_cap() -> None:
+    """TE-05 failure: a title plus company line longer than the posting cap is capped."""
+    from job_automation.tailoring.documents import PostingBrief
+
+    posting = PostingBrief(
+        title="T" * 1500, company_line="C" * 1500, must_haves=(), nice_to_haves=(), duties=()
+    )
+    brief = TailoringFacts(header=(), education=(), positions=(), skills=()).model_brief(posting)
+    assert len(brief.posting) <= 1800
+
+
+def test_tuning_render_checks() -> None:
+    """Render checks on the tuning split must all pass."""
+    from job_automation.benchmarks.tailor import run_benchmark, summarize
+
+    assert summarize(run_benchmark("tuning"))["render_checks"] == 1.0
+
+
 def test_brief_layout() -> None:
     """TE-05 happy"""
     from job_automation.tailoring.documents import EvidenceCredential, EvidenceProject, posting_brief
@@ -344,13 +364,14 @@ def test_brief_layout() -> None:
         positions=positions,
         skills=("Python", "SQL"),
         projects=(EvidenceProject(name="Tool", highlights=("built cli",)),),
-        certifications=(EvidenceCredential(name="AZ-900", issuer="MS", date="2022"),),
+        certifications=(EvidenceCredential(name="AZ-900", issuer="MS", date="2022", description="d"),),
     )
     brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
     for p in positions:
         assert f"[{p.position_id}] {p.title} at {p.company} (2020-2021)" in brief.facts
     assert "Skills: Python, SQL" in brief.facts
     assert "Project Tool: built cli" in brief.facts and "Cert AZ-900:" in brief.facts
+    assert "Cert AZ-900: MS, 2022" in brief.facts
     assert len(set(brief.fact_ids)) == len(brief.fact_ids) == 5
 
 
@@ -398,6 +419,8 @@ def test_writer_brief() -> None:
     assert len(untagged) <= 4_500
     assert not any(w in llm.users[0].lower() for w in ("dental", "eeo", "pay $5"))
     assert "F1:" in llm.users[0] and "<untrusted_posting>" in llm.users[0]
+    ids = re.findall(r"^F(\d+):", untagged, re.M)
+    assert len(ids) == len(set(ids)) > 0
 
 
 def test_old_input_json() -> None:

@@ -170,7 +170,7 @@ class TailoringFacts(DomainModel):
         n_pos = len(items)
         items += [("", f"Project {p.name}: {h}") for p in self.projects for h in p.highlights]
         items += [
-            ("", f"Cert {c.name}: {c.description or ', '.join(x for x in (c.issuer, c.date) if x)}")
+            ("", f"Cert {c.name}: {', '.join(x for x in (c.issuer, c.date) if x) or (c.description or '')}")
             for c in self.certifications
         ]
         items += [("", t) for t in (*self.coursework, *([self.summary] if self.summary else []))]
@@ -196,7 +196,7 @@ class TailoringFacts(DomainModel):
         must, nice = list(posting.must_haves), list(posting.nice_to_haves)
 
         def head_of() -> list[str]:
-            out = [f"{posting.title} - {posting.company_line}"]
+            out = [f"{posting.title} - {posting.company_line}"[:_POSTING_CAP]]
             out += ["Must have: " + ", ".join(must)] if must else []
             return out + (["Nice to have: " + ", ".join(nice)] if nice else [])
 
