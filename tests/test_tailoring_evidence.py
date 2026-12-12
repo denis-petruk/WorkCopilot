@@ -11,6 +11,8 @@ from job_automation.candidate.models import Candidate
 from job_automation.jobs.models import JobRequirements
 from job_automation.tailoring.documents import (
     EvidencePosition,
+    FactBullet,
+    Grounding,
     PositionBullets,
     ResumeParts,
     TailoringFacts,
@@ -22,6 +24,8 @@ from job_automation.tailoring.documents import (
     select_evidence,
     skill_group,
 )
+
+_B = (FactBullet(fact_id="F1", text="b"),)
 
 
 def test_short_skill_tokens() -> None:
@@ -169,7 +173,7 @@ def test_no_location() -> None:
     assert facts.positions[1].location is None
     parts = ResumeParts(
         summary="S",
-        positions=tuple(PositionBullets(position_id=p.position_id, bullets=("b",)) for p in facts.positions),
+        positions=tuple(PositionBullets(position_id=p.position_id, bullets=_B) for p in facts.positions),
     )
     assert "**Senior**, OldCo (Mar 2021 – Aug 2024)" in render_resume(facts, parts)
 
@@ -187,10 +191,11 @@ def test_certs_top3() -> None:
     names = [c.name for c in select_evidence(_candidate(), ("Java", "Docker", "Python", "REST")).certifications]
     assert len(names) == 3 and "Cake Decorating" not in names
     facts = select_evidence(_candidate(), ("Java", "Docker", "Python", "REST"))
-    bullets = tuple(PositionBullets(position_id=p.position_id, bullets=("b",)) for p in facts.positions)
+    bullets = tuple(PositionBullets(position_id=p.position_id, bullets=_B) for p in facts.positions)
     parts = ResumeParts(summary="S", positions=bullets)
     allowed = facts.full_text() + " " + " ".join(facts.contact.links if facts.contact else ())
-    assert "unsupported_number" not in check(render_resume(facts, parts), kind="resume", allowed=allowed)
+    g = Grounding(allowed, frozenset(), (), (), "")
+    assert "unsupported_number" not in check(render_resume(facts, parts), kind="resume", grounding=g)
     cert = select_evidence(_candidate(), ("Java",)).certifications[0]
     assert (cert.issuer, cert.date) == ("Org", "May 2023")
 
@@ -218,7 +223,7 @@ def test_render_header_dated_jobs_projects() -> None:
     facts = select_evidence(_candidate(), ("Python", "Java"))
     parts = ResumeParts(
         summary="S",
-        positions=tuple(PositionBullets(position_id=p.position_id, bullets=("b",)) for p in facts.positions),
+        positions=tuple(PositionBullets(position_id=p.position_id, bullets=_B) for p in facts.positions),
     )
     text = render_resume(facts, parts)
     assert text.splitlines()[0] == "# Mina Example"
@@ -402,6 +407,7 @@ def _writer_rig(max_chars: int = 12_000) -> Any:
             description="Benefits: dental. EEO. Pay $5 " * 400,
             terms=("Python",),
             evidence=facts,
+            grounding=Grounding(allowed="", terms=frozenset(), exempt=(), expected=(), company="Acme"),
             brief=facts.model_brief(posting) if brief else None,
         )
 
@@ -478,7 +484,7 @@ def test_trace_meta() -> None:
     llm.invoke = spy
     asyncio.run(writer.draft(build(True)))
     meta = seen[0]
-    assert set(meta) == {"brief_chars", "fact_count", "facts_dropped", "skills_zero_fill"}
+    assert set(meta) == {"brief_chars", "fact_count", "facts_dropped", "skills_zero_fill", "system_chars", "user_chars"}
     assert all(type(v) is int for v in meta.values()) and meta["brief_chars"] > 0 and meta["fact_count"] >= 1
 
 

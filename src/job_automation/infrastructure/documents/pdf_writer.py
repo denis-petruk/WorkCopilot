@@ -13,7 +13,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, Final, Literal
 
 from reportlab import rl_config  # type: ignore[import-untyped]
 from reportlab.lib.colors import HexColor  # type: ignore[import-untyped]
@@ -38,6 +38,8 @@ _ROLE = re.compile(r"^\*\*(?P<title>.+?)\*\*, (?P<company>.*) \((?P<dates>[^()]*
 _GREETING = re.compile(r"^(dear|hello|hi)\b", re.IGNORECASE)
 _SIGNOFF = re.compile(r"^(sincerely|best|regards|kind regards|best regards|thank you|thanks|yours)\b", re.IGNORECASE)
 _Styles = dict[str, Any]
+TrimTier = Literal["bullet", "project", "position"]
+_TIERS: Final[tuple[TrimTier, ...]] = ("bullet", "project", "position")
 _FONT_LOCK = threading.Lock()
 
 
@@ -124,8 +126,8 @@ def _parse(text: str) -> tuple[str, str, list[_Section]]:
     return name, contact, sections
 
 
-def _fit(story: Callable[[float, float], list[object]], title: str, author: str) -> bytes:
-    """Build at the start size, shrink by a quarter point to the floor, refuse if a second page is still needed."""
+def _fit_or_none(story: Callable[[float, float], list[object]], title: str, author: str) -> bytes | None:
+    """Build at the start size, shrink by a quarter point to the floor; None if a second page is still needed."""
     margin, size = 0.6 * inch, _START
     while True:
         buffer = io.BytesIO()
@@ -143,8 +145,40 @@ def _fit(story: Callable[[float, float], list[object]], title: str, author: str)
         if doc.page <= 1:
             return buffer.getvalue()
         if size - _STEP < _FLOOR:
-            raise ValueError("run:pdf_failed:too_long")
+            return None
         size -= _STEP
+
+
+def _fit(story: Callable[[float, float], list[object]], title: str, author: str) -> bytes:
+    data = _fit_or_none(story, title, author)
+    if data is None:
+        raise ValueError("run:pdf_failed:too_long")
+    return data
+
+
+def _blocks(lines: list[str]) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    for line in lines:
+        if line.startswith("- ") and blocks:
+            blocks[-1].append(line)
+        else:
+            blocks.append([line])
+    return blocks
+
+
+def _trim(sections: tuple[_Section, ...], tier: TrimTier) -> tuple[_Section, ...]:
+    """Drop one bounded slice of the lowest-value content; a pure copy that never touches the protected parts."""
+    out: list[_Section] = []
+    for section in sections:
+        key, blocks = section.title.casefold(), _blocks(section.lines)
+        if tier == "bullet" and key == "experience":
+            blocks = [b[:-1] if sum(x.startswith("- ") for x in b) >= 4 else b for b in blocks]
+        elif tier == "project" and key == "projects" and len(blocks) >= 2:
+            blocks = blocks[:-1]
+        elif tier == "position" and key == "experience" and len(blocks) >= 4:
+            blocks = blocks[:-1]
+        out.append(_Section(section.title, [line for b in blocks for line in b]))
+    return tuple(out)
 
 
 def _resume_story(name: str, contact: str, sections: list[_Section], size: float, width: float) -> list[object]:
@@ -186,7 +220,20 @@ def render_resume_pdf(text: str, title: str = "Resume") -> bytes:
     name, contact, sections = _parse(text)
     if not name or not sections:
         raise ValueError("run:pdf_failed:empty")
-    return _fit(lambda size, width: _resume_story(name, contact, sections, size, width), f"{name} - {title}", name)
+    kept, label = tuple(sections), f"{name} - {title}"
+
+    def attempt(current: tuple[_Section, ...]) -> bytes | None:
+        return _fit_or_none(lambda size, width: _resume_story(name, contact, list(current), size, width), label, name)
+
+    data = attempt(kept)
+    for tier in _TIERS:
+        if data is not None:
+            return data
+        kept = _trim(kept, tier)
+        data = attempt(kept)
+    if data is None:
+        raise ValueError("run:pdf_failed:too_long")
+    return data
 
 
 def render_letter_pdf(

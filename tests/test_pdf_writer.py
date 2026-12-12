@@ -21,7 +21,7 @@ from job_automation import bootstrap
 from job_automation.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.pipeline import PipelinePorts, run_pipeline
-from job_automation.tailoring.documents import Document, DocumentPair
+from job_automation.tailoring.documents import Document, DocumentPair, Grounding
 
 TEXT = "\n".join(
     [
@@ -35,6 +35,9 @@ TEXT = "\n".join(
 )
 LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
 _TODAY = date(2026, 12, 11)
+
+
+_G = Grounding("", frozenset(), (), (), "")
 
 
 def _text(data: bytes) -> str:
@@ -81,6 +84,42 @@ def test_resume_shrinks_gently_then_refuses_a_second_page() -> None:
     assert len(PdfReader(io.BytesIO(render_resume_pdf(longer))).pages) == 1  # shrinks to fit
     with pytest.raises(ValueError, match="run:pdf_failed:too_long"):
         render_resume_pdf(TEXT + "\n" + "\n".join(f"- Filler {i} " + "word " * 12 for i in range(120)))
+
+
+def _stacked(roles: int, bullets: int, projects: int) -> str:
+    lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
+    for r in range(roles):
+        lines.append(f"**Engineer {r}**, Co{r} (20{10 + r} – 20{11 + r})")
+        lines += [f"- R{r}B{b} " + "synthetic delivery detail " * 9 for b in range(bullets)]
+    lines += ["", "## Projects"]
+    for p in range(projects):
+        lines += [f"**Project{p}**", f"- P{p}B0 small thing"]
+    return "\n".join(lines)
+
+
+def test_bp02_overflow_trims_lowest_bullet_to_one_page() -> None:  # BP-02
+    data = render_resume_pdf(_stacked(4, 6, 2))
+    text = _text(data)
+    assert len(PdfReader(io.BytesIO(data)).pages) == 1
+    for role in range(4):
+        assert f"R{role}B5 " not in text and all(f"R{role}B{b} " in text for b in range(3))
+    assert "Project1" in text and "Co3" in text
+
+
+def test_bp02_tiers_apply_in_order_project_then_position() -> None:  # BP-02
+    data = render_resume_pdf(_stacked(4, 7, 2))
+    text = _text(data)
+    assert len(PdfReader(io.BytesIO(data)).pages) == 1
+    assert "R0B6 " not in text and "Project1" not in text and "Co3" not in text
+    assert all(part in text for part in ("Pat Doe", "pat@example.com", "Languages: Go, SQL", "Project0", "Co2"))
+    assert all(f"R{role}B{b} " in text for role in range(3) for b in range(3))
+
+
+def test_bp02_fitting_resume_untouched_and_deterministic() -> None:  # BP-02
+    first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
+    assert _text(first) == _text(second) and len(PdfReader(io.BytesIO(first)).pages) == 1
+    for part in ("Cut load time by 30%", "Ledger Lab", "A small ledger", "Data Workshop"):
+        assert part in _text(first)
 
 
 @pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
@@ -165,5 +204,5 @@ def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
     assert lines.index("## Skills") < lines.index("## Experience")
     pdf = render_resume_pdf(text)
     assert len(PdfReader(io.BytesIO(pdf)).pages) == 1 and facts.header[0] in _text(pdf)
-    assert "although i have not" not in check("I am qualified.", kind="letter", allowed="")
-    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", allowed="")
+    assert "although i have not" not in check("I am qualified.", kind="letter", grounding=_G)
+    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", grounding=_G)

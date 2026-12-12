@@ -5,20 +5,28 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal, Protocol
+
+from pydantic import Field
 
 from job_automation.candidate.models import Candidate
 from job_automation.jobs.contracts import Route
-from job_automation.jobs.models import DomainModel, Job
+from job_automation.jobs.models import DomainModel, Job, JobRequirements
 from job_automation.tailoring.documents import (
+    CredentialStatus,
     Document,
     DocumentPair,
     Draft,
+    Grounding,
     ModelBrief,
     ResumeParts,
     TailoringError,
     TailoringFacts,
     check,
+    context_block,
+    drop_unsupported,
+    ground_bullets,
     posting_brief,
     relevance_words,
     render_resume,
@@ -27,6 +35,7 @@ from job_automation.tailoring.documents import (
 )
 
 MAX_REVISIONS = 3
+_DIGEST_VERSION = "tailoring-draft-v3"
 Kind = Literal["resume", "letter"]
 
 
@@ -37,6 +46,8 @@ class TailorInput(DomainModel):
     description: str
     terms: tuple[str, ...]
     evidence: TailoringFacts
+    context: str = ""
+    grounding: Grounding | None = Field(default=None, exclude=True)
     brief: ModelBrief | None = None
 
 
@@ -74,10 +85,12 @@ class TailoringService:
         port: TailoringPort,
         repository: DocumentRepositoryPort,
         candidate: Callable[[], Candidate | None],
+        today: Callable[[], date] = date.today,
     ) -> None:
         self.port = port
         self.repository = repository
         self.candidate = candidate
+        self.today = today
 
     def _input(self, job: Job) -> tuple[TailorInput, str]:
         found = self.candidate()
@@ -87,18 +100,48 @@ class TailoringService:
         reqs = job.requirements.requirements
         evidence = select_evidence(found, relevance_words(reqs))
         brief = evidence.model_brief(posting_brief(job, reqs))
+        today = self.today()
+        creds = evidence.credential_status(today)
+        loc = found.personal_info.location
+        place = ", ".join(p for p in ((loc.city, loc.region) if loc else ()) if p) or None
         request = TailorInput(
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
             description=job.description.text, terms=terms, evidence=evidence, brief=brief,
+            context=context_block(today, creds, location=place), grounding=self._grounding(job, evidence, reqs, creds),
         )  # fmt: skip
-        return request, request.model_dump_json()
+        payload = request.model_dump_json(exclude={"context"}) + repr(creds)
+        return request, _DIGEST_VERSION + payload
 
-    def _facts(self, request: TailorInput) -> str:
-        return f"{request.evidence.full_text()}\n{request.description}\n{request.company}\n{request.title}"
+    def _grounding(
+        self, job: Job, evidence: TailoringFacts, reqs: JobRequirements, creds: tuple[CredentialStatus, ...]
+    ) -> Grounding:
+        return Grounding(
+            allowed=evidence.full_text(),
+            terms=frozenset(requirement_terms(reqs)),
+            exempt=(job.posting.company, job.posting.title),
+            expected=creds,
+            company=job.posting.company,
+        )
 
-    def _document(self, request: TailorInput, kind: Kind, text: str, revision: int) -> Document:
-        flags = check(text, kind=kind, allowed=self._facts(request))
+    @staticmethod
+    def _required(request: TailorInput) -> Grounding:
+        if request.grounding is None:
+            raise TailoringError("tailoring:no_grounding")
+        return request.grounding
+
+    def _document(
+        self, request: TailorInput, kind: Kind, text: str, revision: int, kept: tuple[str, ...] = ()
+    ) -> Document:
+        flags = tuple(dict.fromkeys((*kept, *check(text, kind=kind, grounding=self._required(request)))))
         return Document(kind=kind, revision=revision, text=text, flags=flags)
+
+    def _resume(self, request: TailorInput, parts: ResumeParts, revision: int) -> Document:
+        grounded, kept = ground_bullets(parts, request.brief, request.evidence, self._required(request))
+        return self._document(request, "resume", render_resume(request.evidence, grounded), revision, kept)
+
+    def _letter(self, request: TailorInput, text: str, revision: int) -> Document:
+        cleaned, kept = drop_unsupported(text.strip(), self._required(request))
+        return self._document(request, "letter", cleaned, revision, kept)
 
     async def tailor(self, job: Job, route: Route) -> DocumentPair | None:
         """Zero calls unless the route is ``advance``; a pair for unchanged inputs is reused."""
@@ -110,8 +153,8 @@ class TailoringService:
         if stored is not None and stored[1] == digest:
             return stored[0]
         draft = await self.port.draft(request)
-        resume = self._document(request, "resume", render_resume(request.evidence, draft.resume), 1)
-        letter = self._document(request, "letter", draft.letter.strip(), 1)
+        resume = self._resume(request, draft.resume, 1)
+        letter = self._letter(request, draft.letter, 1)
         self.repository.save(job.job_id, (resume, letter), digest)
         return DocumentPair(job_id=job.job_id, resume=resume, letter=letter)
 
@@ -125,12 +168,11 @@ class TailoringService:
         current = pair.resume if kind == "resume" else pair.letter
         result = await self.port.revise(request, kind, current.text, feedback)
         if kind == "resume" and isinstance(result, ResumeParts):
-            text = render_resume(request.evidence, result)
+            replaced = self._resume(request, result, current.revision + 1)
         elif kind == "letter" and isinstance(result, str):
-            text = result.strip()
+            replaced = self._letter(request, result, current.revision + 1)
         else:
             raise TailoringError("tailoring:invalid_revision")
-        replaced = self._document(request, kind, text, current.revision + 1)
         self.repository.save(job.job_id, (replaced,), digest)
         return pair.model_copy(update={kind: replaced})
 

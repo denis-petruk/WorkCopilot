@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 
 from job_automation.candidate.dates import parse_iso_partial_date
@@ -27,7 +28,7 @@ MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
 LETTER_WORDS = (230, 320)
-_POSTING_CAP = 1800
+_POSTING_CAP = 1_600
 _FACTS_CAP = 2700
 _CLICHES = (
     "passionate", "leverage", "synergy", "i am confident that", "grounded in", "drive impact",
@@ -37,6 +38,14 @@ _CLICHES = (
 _NUMBER = re.compile(r"\d[\d,.]*%?")
 _WORD = re.compile(r"[a-z0-9+#.]{2,}")
 _SHORT_SKILLS = frozenset({"go", "c#", "ml", "ai"})
+_TECH = (
+    "python java javascript typescript c# c++ .net node.js ruby rust kotlin swift php scala sql react angular vue "
+    "django flask fastapi spring docker kubernetes terraform ansible jenkins aws azure gcp postgresql postgres "
+    "mysql mongodb redis kafka rabbitmq elasticsearch graphql git linux spark hadoop airflow pandas numpy "
+    "tensorflow pytorch snowflake tableau excel salesforce jira grafana prometheus nginx"
+).split()
+_DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
+_DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _GROUPS = ("Languages", "Backend & APIs", "Frontend", "Cloud & DevOps", "Testing", "Databases", "Other")
 _SKILL_GROUPS: dict[str, str] = {
@@ -47,7 +56,17 @@ _SKILL_GROUPS: dict[str, str] = {
     **dict.fromkeys(("pytest", "junit"), "Testing"),
     **dict.fromkeys(("db", "sql", "postgresql", "mysql", "redis", "mongodb"), "Databases"),
 }  # fmt: skip
+_CATEGORY_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Languages", ("language", "programming")),
+    ("Backend & APIs", ("backend", "back-end", "api", "server")),
+    ("Frontend", ("frontend", "front-end", "ui", "web")),
+    ("Cloud & DevOps", ("cloud", "devops", "infra", "ci/cd", "platform")),
+    ("Testing", ("test", "qa", "quality")),
+    ("Databases", ("database", "data", "storage", "warehouse", "sql")),
+)
+_JUNK_SKILLS = frozenset({"skill", "skills"})
 _ORG = re.compile(r"\b(?:[Aa]t|[Ff]or|[Ww]ith|[Ff]rom)\s+([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*)*)")
+_EDU_END = re.compile(r"^(?P<name>.*?)\s*\((?P<exp>expected\s+)?(?P<end>\d{4}(?:-\d{2}(?:-\d{2})?)?)\)$")
 
 
 class TailoringError(DomainError):
@@ -92,12 +111,35 @@ class PostingBrief(DomainModel):
     duties: tuple[str, ...] = ()
 
 
+class BriefFact(DomainModel):
+    fact_id: str
+    position_id: str | None
+    text: str
+
+
 class ModelBrief(DomainModel):
     posting: str
     facts: str
     fact_ids: tuple[str, ...]
+    items: tuple[BriefFact, ...] = ()
     dropped: int
     skills_zero_fill: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialStatus:
+    name: str
+    end: str | None
+    expected: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Grounding:
+    allowed: str
+    terms: frozenset[str]
+    exempt: tuple[str, ...]
+    expected: tuple[CredentialStatus, ...]
+    company: str
 
 
 def _fit(head: list[str], items: list[str], cap: int) -> tuple[str, int]:
@@ -112,6 +154,11 @@ def posting_brief(job: Job, reqs: JobRequirements) -> PostingBrief:
     """Model-facing posting summary from extracted fields only (no benefits, EEO or pay text)."""
     where = job.posting.location
     place = ", ".join(p for p in (where.city, where.region) if p) if where else ""
+    mode = getattr(job.posting, "work_mode", None)
+    mode_label = mode.capitalize() if isinstance(mode, str) and mode else ""
+    remote_codes = getattr(job.posting, "remote_country_codes", ()) or ()
+    if mode == "remote" and remote_codes:
+        mode_label = f"Remote ({', '.join(remote_codes[:5])})"
 
     def names(imp: str) -> tuple[str, ...]:
         return tuple(dict.fromkeys(t.name for g in reqs.professional if g.importance == imp for t in g.terms))
@@ -119,7 +166,7 @@ def posting_brief(job: Job, reqs: JobRequirements) -> PostingBrief:
     duties = tuple(dict.fromkeys(g.evidence.quote for g in reqs.professional if g.importance == "required"))
     return PostingBrief(
         title=job.posting.title,
-        company_line=", ".join(p for p in (job.posting.company, place) if p),
+        company_line=", ".join(p for p in (job.posting.company, place, mode_label) if p),
         must_haves=names("required"),
         nice_to_haves=names("preferred"),
         duties=duties,
@@ -163,6 +210,7 @@ class TailoringFacts(DomainModel):
 
     def model_brief(self, posting: PostingBrief) -> ModelBrief:
         """Capped posting and ranked ``F1..Fn`` fact blocks; whole lowest-ranked items are dropped, never cut."""
+        owners = [p.position_id for p in self.positions for _ in p.highlights]
         items: list[tuple[str, str]] = [  # (header, text); header "" = none
             (f"[{p.position_id}] {p.title} at {p.company} ({p.dates})", h) for p in self.positions for h in p.highlights
         ]
@@ -208,18 +256,43 @@ class TailoringFacts(DomainModel):
             dropped += 1
         text, cut = _fit(head_of(), [f"- {d}" for d in posting.duties], _POSTING_CAP)
         return ModelBrief(
-            posting=text, facts=facts, fact_ids=tuple(f"F{i}" for i in range(1, kept + 1)), dropped=dropped + cut,
+            posting=text,
+            facts=facts,
+            fact_ids=tuple(f"F{i}" for i in range(1, kept + 1)),
+            dropped=dropped + cut,
+            items=tuple(
+                BriefFact(fact_id=f"F{i}", position_id=owners[i - 1] if i <= n_pos else None, text=items[i - 1][1])
+                for i in range(1, kept + 1)
+            ),
             skills_zero_fill=self.skills_zero_fill,
         )
 
     def full_text(self) -> str:
         certs = (" ".join(p for p in (c.name, c.issuer, c.date, c.description) if p) for c in self.certifications)
-        return "\n".join((self.model_text(), *self.header, *certs))
+        links = self.contact.links if self.contact else ()
+        return "\n".join((self.model_text(), *self.header, *links, *certs))
+
+    def credential_status(self, today: date) -> tuple[CredentialStatus, ...]:
+        """Education rows that carry an end date; expected when marked so or ending after ``today``."""
+        out: list[CredentialStatus] = []
+        for row in self.education:
+            match = _EDU_END.match(row)
+            if match is None:
+                continue
+            end = match.group("end")
+            expected = match.group("exp") is not None or end > today.isoformat()[: len(end)]
+            out.append(CredentialStatus(name=match.group("name"), end=end, expected=expected))
+        return tuple(out)
+
+
+class FactBullet(DomainModel):
+    fact_id: str
+    text: str
 
 
 class PositionBullets(DomainModel):
     position_id: str
-    bullets: tuple[str, ...]
+    bullets: tuple[FactBullet, ...]
 
 
 class ResumeParts(DomainModel):
@@ -275,7 +348,14 @@ def skill_group(name: str, source_category: str | None) -> str:
     key = name.split(" (", 1)[0].strip().casefold()
     if key in _SKILL_GROUPS:
         return _SKILL_GROUPS[key]
-    return source_category if source_category in _GROUPS else "Other"
+    if source_category in _GROUPS:
+        return source_category
+    if source_category:
+        low = source_category.casefold()
+        for group, hints in _CATEGORY_HINTS:
+            if any(h in low for h in hints):
+                return group
+    return "Other"
 
 
 def _month(value: str | None) -> date | None:
@@ -348,12 +428,28 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
         links=links,
     )
     header = tuple(p for p in (name, " | ".join(p for p in (info.email, info.phone_number, place) if p)) if p)
+    pos_words = (
+        set().union(*(_words(h) for p in chosen for h in p.highlights[:MAX_HIGHLIGHTS] if _score(h, wanted)))
+        if chosen
+        else set()
+    )
+    clean_skills = [sk for sk in candidate.skills if normalize_label(sk.name) not in _JUNK_SKILLS]
     scored = [
-        (_score(sk.name, wanted) + (normalize_label(sk.name) in wanted), i, sk) for i, sk in enumerate(candidate.skills)
+        (
+            _score(sk.name, wanted) + (normalize_label(sk.name) in wanted),
+            _score(sk.name, pos_words) + (normalize_label(sk.name) in pos_words),
+            i,
+            sk,
+        )
+        for i, sk in enumerate(clean_skills)
     ]
-    hits = sorted((r for r in scored if r[0]), key=lambda r: (-r[0], r[1]))[:MAX_SKILLS]
-    fill = [r for r in scored if not r[0]][: max(0, _SKILL_FLOOR - len(hits))]
-    ordered = [sk for _, _, sk in (*hits, *fill)]
+    hits = sorted((r for r in scored if r[0]), key=lambda r: (-r[0], r[2]))[:MAX_SKILLS]
+    pos_hits = sorted((r for r in scored if not r[0] and r[1]), key=lambda r: (-r[1], r[2]))[
+        : max(0, MAX_SKILLS - len(hits))
+    ]
+    matched = (*hits, *pos_hits)
+    fill = [r for r in scored if not r[0] and not r[1]][: max(0, _SKILL_FLOOR - len(matched))]
+    ordered = [sk for _, _, _, sk in (*matched, *fill)]
     buckets: dict[str, list[str]] = {g: [] for g in _GROUPS}
     for sk in ordered:
         buckets[skill_group(sk.name, sk.source_category)].append(sk.name)
@@ -412,7 +508,7 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     for position in evidence.positions:
         where = f", {position.location}" if position.location else ""
         lines.append(f"**{position.title}**, {position.company}{where} ({position.dates})")
-        lines += [f"- {b.strip()}" for b in bullets.get(position.position_id, ())[:MAX_HIGHLIGHTS]]
+        lines += [f"- {b.text.strip()}" for b in bullets.get(position.position_id, ())[:MAX_HIGHLIGHTS]]
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
@@ -433,20 +529,105 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     return "\n".join(lines)
 
 
+def _nums(text: str) -> set[str]:
+    return {n.rstrip(".,").replace(",", "") for n in _NUMBER.findall(text)}
+
+
+def _tools_nums(text: str, terms: frozenset[str] = frozenset()) -> tuple[set[str], set[str]]:
+    tools = _tech_in(text) | {t for t in _SHORT_SKILLS if _has(t, text)} | {t for t in terms if _has(t, text)}
+    return tools, _nums(text)
+
+
+def ground_bullets(
+    parts: ResumeParts, brief: ModelBrief | None, evidence: TailoringFacts, grounding: Grounding
+) -> tuple[ResumeParts, tuple[str, ...]]:
+    """Keep only bullets that cite a fact of their own position and add no tool or number; else top fact."""
+    facts = {f.fact_id: f for f in brief.items} if brief else {}
+    given = {p.position_id: p.bullets for p in parts.positions}
+    reasons: list[str] = []
+    out: list[PositionBullets] = []
+    for position in evidence.positions:
+        kept: list[FactBullet] = []
+        for bullet in given.get(position.position_id, ()):
+            fact = facts.get(bullet.fact_id)
+            ok = fact is not None and fact.position_id == position.position_id
+            if ok and fact is not None:
+                f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
+                b_tools, b_nums = _tools_nums(_mask(bullet.text, grounding.exempt), grounding.terms)
+                ok = (not f_tools or bool(b_tools & f_tools)) and b_tools <= f_tools and b_nums <= f_nums
+            if ok:
+                kept.append(bullet)
+            else:
+                reasons.append("bullet_dropped")
+        if not kept and position.highlights:
+            match = next((f.fact_id for f in facts.values() if f.position_id == position.position_id), "")
+            kept.append(FactBullet(fact_id=match, text=position.highlights[0]))
+            reasons.append("position_fallback")
+        out.append(PositionBullets(position_id=position.position_id, bullets=tuple(kept)))
+    return parts.model_copy(update={"positions": tuple(out)}), tuple(reasons)
+
+
+def context_block(
+    today: date, creds: tuple[CredentialStatus, ...], *, location: str | None = None, cap: int = 200
+) -> str:
+    """Dated head plus optional candidate location and one line per credential; whole trailing lines drop to fit."""
+    head = [f"Date: {today.isoformat()}"]
+    if location and location.strip():
+        head.append(f"Location: {location.strip()}")
+    items = [
+        f"- {c.name}: expected, ends {c.end or 'unknown'}" if c.expected
+        else f"- {c.name}: completed, ended {c.end or 'unknown'}"
+        for c in creds
+    ]  # fmt: skip
+    return _fit(head, items, cap)[0]
+
+
+def _mask(text: str, exempt: tuple[str, ...]) -> str:
+    for item in exempt:
+        if item.strip():
+            text = re.sub(re.escape(item), " ", text, flags=re.IGNORECASE)
+    return text
+
+
+def _has(term: str, text: str) -> bool:
+    return re.search(rf"(?<![\w+#.]){re.escape(term.casefold())}(?![\w+#]|\.\w)", text.casefold()) is not None
+
+
+def _tech_in(text: str) -> set[str]:
+    return {t for t in _TECH if _has(t, text)}
+
+
+def _claim_flags(text: str, grounding: Grounding) -> tuple[str, ...]:
+    """Numbers, tools and finished-credential claims that the confirmed facts do not carry."""
+    text = _mask(text, grounding.exempt)
+    flags: list[str] = []
+    if not _nums(text) <= _nums(grounding.allowed):
+        flags.append("unsupported_number")
+    if (_tech_in(text) - _tech_in(grounding.allowed)) or any(
+        _has(t, text) and not _has(t, grounding.allowed) for t in grounding.terms
+    ):
+        flags.append("unsupported_tech")
+    if any(_has(w, text) for w in _DONE):
+        for cred in grounding.expected:
+            if not cred.expected:
+                continue
+            name = cred.name.casefold()
+            if name in text.casefold() or any(_has(w, name) and _has(w, text) for w in _DEGREE):
+                flags.append("status_mismatch")
+                break
+    return tuple(flags)
+
+
 def _known_org(captured: str, known: str) -> bool:
     """A capitalised run after at/for/with/from may trail into the next word ("Harbor Tools I"): accept any prefix."""
     words = captured.split()
     return any(" ".join(words[:n]).rstrip(".,-").casefold() in known for n in range(len(words), 0, -1))
 
 
-def check(text: str, *, kind: str, allowed: str) -> tuple[str, ...]:
+def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
     """Deterministic flags only; a flag never triggers a call, repair, route change or upload block."""
-    flags: list[str] = []
-    seen = {n.rstrip(".,").replace(",", "") for n in _NUMBER.findall(allowed)}
-    if any(n.rstrip(".,").replace(",", "") not in seen for n in _NUMBER.findall(text)):
-        flags.append("unsupported_number")
-    known = allowed.casefold()
-    if any(not _known_org(org, known) for org in _ORG.findall(text)):
+    flags = list(_claim_flags(text, grounding))
+    if any(not _known_org(org, grounding.allowed.casefold()) for org in _ORG.findall(_mask(text, grounding.exempt))):
         flags.append("unsupported_employer")
     if kind == "resume" and len([line for line in text.splitlines() if line.strip()]) > MAX_RESUME_LINES:
         flags.append("resume_over_one_page")
@@ -454,6 +635,29 @@ def check(text: str, *, kind: str, allowed: str) -> tuple[str, ...]:
         count = len(text.split())
         if not LETTER_WORDS[0] <= count <= LETTER_WORDS[1]:
             flags.append("letter_length")
+        paras = [p for p in re.split(r"\n\s*\n", text) if p.strip()]
+        company = grounding.company.casefold()
+        if len(paras) != 4 or (company and not (company in paras[0].casefold() and company in paras[-1].casefold())):
+            flags.append("letter_shape")
     if any(phrase in text.casefold() for phrase in _CLICHES):
         flags.append("banned_phrase")
     return tuple(flags)
+
+
+def drop_unsupported(text: str, grounding: Grounding) -> tuple[str, tuple[str, ...]]:
+    """Remove each sentence that carries a claim flag; kept sentences stay byte-identical."""
+    flags: list[str] = []
+    paragraphs: list[str] = []
+    for para in re.split(r"\n\s*\n", text):
+        kept: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", para.strip()):
+            if not sentence:
+                continue
+            found = _claim_flags(sentence, grounding)
+            if found:
+                flags.extend(found)
+            else:
+                kept.append(sentence)
+        if kept:
+            paragraphs.append(" ".join(kept))
+    return "\n\n".join(paragraphs), tuple(dict.fromkeys(flags))
