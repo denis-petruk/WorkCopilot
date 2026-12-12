@@ -14,10 +14,13 @@ from job_automation.tailoring.documents import (
     Document,
     DocumentPair,
     Draft,
+    ModelBrief,
     ResumeParts,
     TailoringError,
     TailoringFacts,
     check,
+    posting_brief,
+    relevance_words,
     render_resume,
     requirement_terms,
     select_evidence,
@@ -34,6 +37,7 @@ class TailorInput(DomainModel):
     description: str
     terms: tuple[str, ...]
     evidence: TailoringFacts
+    brief: ModelBrief | None = None
 
 
 class TailoringPort(Protocol):
@@ -80,10 +84,12 @@ class TailoringService:
         if found is None or job.requirements is None or job.description is None:
             raise TailoringError("tailoring:missing_inputs")
         terms = requirement_terms(job.requirements.requirements)
-        evidence = select_evidence(found, terms)
+        reqs = job.requirements.requirements
+        evidence = select_evidence(found, relevance_words(reqs))
+        brief = evidence.model_brief(posting_brief(job, reqs))
         request = TailorInput(
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
-            description=job.description.text, terms=terms, evidence=evidence,
+            description=job.description.text, terms=terms, evidence=evidence, brief=brief,
         )  # fmt: skip
         return request, request.model_dump_json()
 

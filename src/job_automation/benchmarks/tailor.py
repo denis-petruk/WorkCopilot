@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import statistics
 import tempfile
 import time
@@ -39,6 +40,10 @@ CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "03-tailor"
 SPLITS = ("tuning", "held-out")
 _UNSUPPORTED = {"unsupported_number", "unsupported_employer"}
 
+_BRIEF_CAP = 4500
+_DATES = re.compile(r"\((?:[A-Z][a-z]{2} \d{4}) – (?:[A-Z][a-z]{2} \d{4}|Present)\)")
+_ORDER = ("## Summary", "## Skills", "## Experience", "## Projects", "## Certifications", "## Education")
+
 _Recorded = Recorded  # the 03-tailor live stub name (bench.py)
 
 
@@ -54,6 +59,38 @@ class CaseResult:
     coverage: float | None
     elapsed_ms: float
     prompts: tuple[str, ...]
+    render_ok: bool = True
+
+
+def _render_ok(case: dict[str, Any], resume: str, draft: str) -> bool:
+    """Deterministic checks on the composed résumé and the draft request (stage 19 evidence)."""
+    spec = case.get("render")
+    if not spec:
+        return True
+    skills = resume.split("## Skills", 1)[-1].split("## Experience", 1)[0]
+    heads = [resume.index(h) for h in _ORDER if h in resume]
+    experience = resume.split("## Experience", 1)[-1].split("\n## ", 1)[0] if "## Experience" in resume else ""
+    entries = [line for line in experience.splitlines() if line.startswith("**")]
+    user = re.sub(r"</?\w+>\n?", "", draft)
+    ids = re.findall(r"^F(\d+):", user, flags=re.M)
+    certs = resume.split("## Certifications\n", 1)[-1].split("\n\n", 1)[0].splitlines() if "## Cert" in resume else []
+    links = [link["url"] for link in case["candidate"].get("links", [])]
+    projects = case["candidate"].get("projects", [])
+    taglines = [f"**{p['name']} — {p['description']}**" for p in projects if p.get("description")]
+    return (
+        bool(user)
+        and all(t in resume for t in spec["contains"])
+        and all(url in resume for url in links)
+        and all(line in resume for line in taglines)
+        and not any(t in skills for t in spec["absent"])
+        and heads == sorted(heads)
+        and bool(entries)
+        and len(_DATES.findall(experience)) == len(entries)
+        and all(_DATES.search(entry) for entry in entries)
+        and len(certs) <= 3
+        and len(user) <= _BRIEF_CAP
+        and len(ids) == len(set(ids))
+    )
 
 
 def build_candidate(data: dict[str, Any]) -> Candidate:
@@ -124,6 +161,10 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
     held = {k.name.casefold() for k in candidate.skills}
     wanted = {t.casefold() for t in case["job"]["terms"]} & held
     resume = final.resume.text.casefold() if final else ""
+    prompts = tuple(m.content for r in counting.recorded_requests for m in r.messages)
+    # The draft request is found by its response schema, not by its position in the request list.
+    drafts = [r for r in counting.recorded_requests if r.schema_name == "_DraftDTO"]
+    draft = next((m.content for r in drafts for m in r.messages if m.role == "user"), "")
     return CaseResult(
         case_id=case["case_id"],
         calls=counting.dispatched_calls,
@@ -134,7 +175,8 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         flagged=bool(flags & _UNSUPPORTED),
         coverage=(sum(w in resume for w in wanted) / len(wanted)) if final and wanted else None,
         elapsed_ms=elapsed_ms,
-        prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),
+        prompts=prompts,
+        render_ok=_render_ok(case, final.resume.text if final else "", draft),
     )
 
 
@@ -156,6 +198,7 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "p50_ms": round(statistics.median([r.elapsed_ms for r in results]), 2) if results else 0.0,
         "calls_within_budget": _mean([float(r.calls_ok and r.handoff_ok) for r in results]),
         "untouched_bytes": _mean([float(r.untouched_ok) for r in results]),
+        "render_checks": _mean([float(r.render_ok) for r in results]),
         "drafted": float(called),
     }
 
@@ -169,6 +212,7 @@ _ROWS = (
     ("p50 ms", "p50_ms"),
     ("calls+handoff in budget", "calls_within_budget"),
     ("untouched doc bytes", "untouched_bytes"),
+    ("render checks", "render_checks"),
 )
 
 

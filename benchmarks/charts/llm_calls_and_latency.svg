@@ -10,7 +10,7 @@
 </style>
 <rect width="920" height="486" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
 <text x="28" y="36" class="title">LLM Call Budget &amp; Offline p50 Latency by Stage</text>
-<text x="28" y="55" class="subtitle">Mode: offline-recorded · Snapshot: 2026-12-12 · Avg calls/item: 1.04 · Median p50: 0.89 ms</text>
+<text x="28" y="55" class="subtitle">Mode: offline-recorded · Snapshot: 2026-12-12 · Avg calls/item: 1.04 · Median p50: 0.92 ms</text>
 <text x="155" y="94" class="col-head">LLM Calls / Item (lower = cheaper)</text>
 <text x="560" y="94" class="col-head">p50 Runtime in ms (offline CI speed)</text>
 <line x1="28" y1="104" x2="892" y2="104" stroke="#e2e8f0"/>
@@ -19,48 +19,48 @@
 <rect x="155" y="126" width="111.1" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="139" class="val">1.08</text>
 <rect x="560" y="126" width="290" height="18" rx="4" fill="#ede9fe"/>
-<rect x="560" y="126" width="7.2" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="139" class="val">6.36 ms</text>
+<rect x="560" y="126" width="8.1" height="18" rx="4" fill="#7c3aed"/>
+<text x="860" y="139" class="val">6.41 ms</text>
 <text x="28" y="186" class="stage">03-tailor</text>
 <rect x="155" y="172" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="172" width="102.9" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="185" class="val">1</text>
 <rect x="560" y="172" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="172" width="3.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="185" class="val">0.62 ms</text>
+<text x="860" y="185" class="val">0.66 ms</text>
 <text x="28" y="232" class="stage">04-forms</text>
 <rect x="155" y="218" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="218" width="10.8" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="231" class="val">0.105</text>
 <rect x="560" y="218" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="218" width="3.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="231" class="val">0.11 ms</text>
+<text x="860" y="231" class="val">0.12 ms</text>
 <text x="28" y="278" class="stage">05-resolve</text>
 <rect x="155" y="264" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="264" width="34.3" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="277" class="val">0.333</text>
 <rect x="560" y="264" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="264" width="3.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="277" class="val">1.41 ms</text>
+<text x="860" y="277" class="val">1.45 ms</text>
 <text x="28" y="324" class="stage">07-run</text>
 <rect x="155" y="310" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="310" width="290.0" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="323" class="val">2.82</text>
 <rect x="560" y="310" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="310" width="290.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="323" class="val">255 ms</text>
+<text x="860" y="323" class="val">230 ms</text>
 <text x="28" y="370" class="stage">11-pipeline</text>
 <rect x="155" y="356" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="356" width="92.6" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="369" class="val">0.9</text>
 <rect x="560" y="356" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="356" width="3.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="369" class="val">0.89 ms</text>
+<text x="860" y="369" class="val">0.92 ms</text>
 <text x="28" y="416" class="stage">16-extraction</text>
 <rect x="155" y="402" width="290" height="18" rx="4" fill="#fef3c7"/>
 <rect x="155" y="402" width="104.2" height="18" rx="4" fill="#d97706"/>
 <text x="455" y="415" class="val">1.01</text>
 <rect x="560" y="402" width="290" height="18" rx="4" fill="#ede9fe"/>
 <rect x="560" y="402" width="3.0" height="18" rx="4" fill="#7c3aed"/>
-<text x="860" y="415" class="val">0.38 ms</text>
+<text x="860" y="415" class="val">0.37 ms</text>
 </svg>

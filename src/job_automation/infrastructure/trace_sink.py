@@ -136,6 +136,7 @@ class TracingLLMPort:
             "prompt_tokens": result.usage.prompt_tokens,
             "completion_tokens": result.usage.completion_tokens,
             "elapsed_ms": elapsed_ms,
+            **({"trace_meta": dict(request.trace_meta)} if request.trace_meta else {}),
         })
         return result
 

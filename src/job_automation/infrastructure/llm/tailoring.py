@@ -66,7 +66,6 @@ class _LetterDTO(BaseModel):
     letter: str
 
 
-
 def _tag(name: str, text: str) -> str:
     return f"<{name}>\n{_TAGS.sub(lambda m: f'[{m.group(1)}]', text)}\n</{name}>"
 
@@ -79,12 +78,21 @@ class LLMTailoringWriter:
         self.llm, self.max_tokens, self.context_limit = llm, max_tokens, context_limit
         self.timeout_s, self.max_chars = timeout_s, max_chars
 
-    async def _call(
-        self, key: str, schema: type[_T], request: TailorInput, *blocks: tuple[str, str]
-    ) -> _T:
-        if len(request.description) > self.max_chars:
-            raise LLMContextOverflow("tailoring:description_too_large")
-        posting = _tag("untrusted_posting", f"{request.title} at {request.company}\n{request.description}")
+    async def _call(self, key: str, schema: type[_T], request: TailorInput, *blocks: tuple[str, str]) -> _T:
+        brief = request.brief
+        meta: dict[str, int] = {}
+        if brief is None:
+            if len(request.description) > self.max_chars:
+                raise LLMContextOverflow("tailoring:description_too_large")
+            posting = _tag("untrusted_posting", f"{request.title} at {request.company}\n{request.description}")
+        else:
+            if len(brief.posting) + len(brief.facts) > self.max_chars:
+                raise LLMContextOverflow("tailoring:brief_overflow")
+            posting = _tag("untrusted_posting", brief.posting)
+            meta = {
+                "brief_chars": len(brief.posting) + len(brief.facts), "fact_count": len(brief.fact_ids),
+                "facts_dropped": brief.dropped, "skills_zero_fill": brief.skills_zero_fill,
+            }  # fmt: skip
         user = "\n".join((posting, *(_tag(n, t) for n, t in blocks)))
         messages = (LLMMessage(role="system", content=_RULES, cacheable=True), LLMMessage(role="user", content=user))
         budget = output_budget(
@@ -97,6 +105,7 @@ class LLMTailoringWriter:
                 messages=messages, cache_key=TAILORING_VERSION, schema_name=schema.__name__,
                 model_role="MODEL_WRITER", priority=LLMPriority.TAILORING, max_tokens=budget,
                 context_limit=self.context_limit, timeout_s=self.timeout_s,
+                trace_meta=meta,
             ),
             schema,
         )  # fmt: skip
@@ -104,12 +113,16 @@ class LLMTailoringWriter:
             raise LLMSchemaError("tailoring:invalid_output")
         return result.parsed
 
+    @staticmethod
+    def _facts(request: TailorInput) -> str:
+        return request.brief.facts if request.brief else request.evidence.model_text()
+
     async def draft(self, request: TailorInput) -> Draft:
-        dto = await self._call("draft", _DraftDTO, request, ("facts", request.evidence.model_text()))
+        dto = await self._call("draft", _DraftDTO, request, ("facts", self._facts(request)))
         return Draft(resume=dto.resume.parts(), letter=dto.letter)
 
     async def revise(self, request: TailorInput, kind: Kind, current: str, feedback: str) -> ResumeParts | str:
-        blocks = (("facts", request.evidence.model_text()), ("current", current), ("feedback", feedback))
+        blocks = (("facts", self._facts(request)), ("current", current), ("feedback", feedback))
         if kind == "letter":
             return (await self._call("letter", _LetterDTO, request, *blocks)).letter
         return (await self._call("resume", _ResumeDTO, request, *blocks)).parts()

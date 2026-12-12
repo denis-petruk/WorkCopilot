@@ -74,6 +74,7 @@ class LLMRequest(BaseModel):
     seed: StrictInt | None = None
     temperature: float | None = None  # overrides the adapter's configured temperature for this request
     stream_ttft: bool = False
+    trace_meta: dict[str, int] = Field(default_factory=dict)  # int-only counts forwarded to traces; no PII
 
     @model_validator(mode="after")
     def _ensure_prompt_from_messages(self) -> LLMRequest:
