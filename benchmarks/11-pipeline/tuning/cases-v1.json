@@ -32,8 +32,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -50,11 +48,7 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python",
-       "- Experience with Django"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 4+ years of Python",
@@ -106,8 +100,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -130,11 +122,6 @@
       ],
       "preferred_skills": [
        "Python"
-      ],
-      "requirements": [
-       "- Go experience",
-       "- Kubernetes experience",
-       "- Rust experience"
       ]
      },
      "chunks": {
@@ -183,8 +170,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -203,10 +188,6 @@
       ],
       "preferred_skills": [
        "AWS"
-      ],
-      "requirements": [
-       "- 3+ years of Python",
-       "- SQL"
       ]
      },
      "chunks": {
@@ -253,8 +234,6 @@
      "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -271,11 +250,7 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 2+ years of Python",
-       "- SQL experience"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "about_company": "Example Labs",
@@ -322,8 +297,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "US"
       ],
@@ -336,10 +309,7 @@
         "min_years": 4
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 4+ years of Python"
@@ -405,8 +375,6 @@
      "description": "Why Example Soft\nBenefits & Growth\n- Paid vacation, a yearly learning budget and a home office allowance for every synthetic team member\n- Flexible hours and a friendly culture across our example offices\nRole Summary:\nYou will build and maintain synthetic single-page web applications for example clients in finance and retail.\nYou will work with designers and backend developers to ship features every two weeks.\nKey Accountabilities:\n- Build reusable front-end components and keep them tested\n- Review pull requests and mentor junior developers on the example team\n- A minimum of 3 years Angular Development\n- Must be authorized to work in Canada",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -419,11 +387,7 @@
         "min_years": 3
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- A minimum of 3 years Angular Development",
-       "- Must be authorized to work in Canada"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- A minimum of 3 years Angular Development",
@@ -442,6 +406,63 @@
    "outcomes": [
     "tailored"
    ]
+  },
+  {
+   "id": "clearance-skip",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "clearance",
+     "description": null,
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- TS/SCI clearance is a must\nBenefits\n- Dental plan"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "hard_clearance"
+   ],
+   "calls": 0,
+   "prescreen": true
   }
  ]
 }

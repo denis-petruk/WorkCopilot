@@ -25,11 +25,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Java.",
-      "Required: Kafka."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -85,10 +81,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -136,11 +129,7 @@
      "preferred_skills": [
       "Terraform"
      ],
-     "min_years": null,
-     "requirements": [
-      "Required: Java.",
-      "Nice to have: Terraform."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -285,8 +274,7 @@
      "countries": [],
      "required_skills": [],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -331,10 +319,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -390,10 +375,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -443,11 +425,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Java.",
-      "Required: Scala."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -507,12 +485,7 @@
      "preferred_skills": [
       "Terraform"
      ],
-     "min_years": null,
-     "requirements": [
-      "Required: Java.",
-      "Required: Kafka.",
-      "Nice to have: Terraform."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -581,11 +554,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: Scala.",
-      "Required: Erlang."
-     ]
+     "min_years": null
     }
    ],
    "supported": [],
@@ -639,11 +608,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -698,11 +663,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -763,11 +724,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -829,11 +786,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in Canada.",
-      "Required: Java."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -893,12 +846,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": [
-      "Required: authorized to work in the United States.",
-      "Required: Java.",
-      "Required: Scala."
-     ]
+     "min_years": null
     }
    ],
    "supported": [
@@ -1013,25 +961,7 @@
      "preferred_skills": [
       "Helm"
      ],
-     "min_years": 4,
-     "requirements": [
-      "Required: authorized to work in Canada.",
-      "Required: Java.",
-      "Required: Kotlin.",
-      "Required: Spring.",
-      "Required: MySQL.",
-      "Required: RabbitMQ.",
-      "Required: Elasticsearch.",
-      "Required: React.",
-      "Required: TypeScript.",
-      "Required: Nginx.",
-      "Required: GCP.",
-      "Required: Jenkins.",
-      "Required: Ansible or Chef.",
-      "Nice to have: Helm.",
-      "Required: 4 years of distributed systems experience.",
-      "Required: 2 years of site reliability experience."
-     ]
+     "min_years": 4
     }
    ],
    "supported": [
@@ -1312,8 +1242,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1402,8 +1331,7 @@
      "preferred_skills": [
       "Memcached"
      ],
-     "min_years": 3.0,
-     "requirements": []
+     "min_years": 3.0
     }
    ],
    "supported": [
@@ -1492,8 +1420,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1567,8 +1494,7 @@
       "Pulsar",
       "Memcached"
      ],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1652,7 +1578,6 @@
      ],
      "preferred_skills": [],
      "min_years": null,
-     "requirements": [],
      "degree": "bachelor degree"
     }
    ],
@@ -1743,8 +1668,7 @@
       }
      ],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [
@@ -1810,8 +1734,7 @@
      "countries": [],
      "required_skills": [],
      "preferred_skills": [],
-     "min_years": null,
-     "requirements": []
+     "min_years": null
     }
    ],
    "supported": [

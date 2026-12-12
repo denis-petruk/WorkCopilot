@@ -15,6 +15,7 @@ from job_automation.bootstrap import build_intake_container, build_job_search_co
 from job_automation.config import AppSettings
 from job_automation.infrastructure.jobspy_adapter import JobSpyAdapter, LookupRequest, LookupRows
 from job_automation.infrastructure.llm.job_inference import (
+    JobModelExtraction,
     LLMJobModelExtractor,
     LLMJobQueryExpansion,
 )
@@ -345,7 +346,7 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
             del schema
             return LLMResult(
                 request_id=request.request_id,
-                parsed=JobModel(requirements=(_CANARY,)),
+                parsed=JobModelExtraction(preferred_skills=(_CANARY,)),
                 model_name="fake-extract",
                 usage=UsageSnapshot(calls=1, prompt_tokens=10, completion_tokens=4),
             )

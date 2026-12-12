@@ -7,6 +7,10 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 ## [Unreleased] — 2026-12-11
 
 ### Added
+- **Slim job extraction v6 (stage 18)**:
+  - *What*: `job-model-extract-v6` asks the model only for skills, years and facts; title, company, about-company and requirements are filled from posting facts and JD lines. Headingless JDs keep their requirement/years signal lines past the unlabeled cap. A deterministic pre-screen skips explicit clearance cues and postings whose required section is below 60% owned (best case) before any model call, and a JD-hash cache (`job_model_cache`, migration 0005) skips repeat extraction. New benchmark case: a 2,400+ char headingless JD (16-extraction) and a preferred-heavy JD kept (11-pipeline).
+  - *Why*: Fewer prompt and output tokens per posting, zero model calls for hopeless or repeated postings, no lost requirement lines on headingless JDs.
+  - *Verification*: Test-first (`tests/test_extraction_quality.py`, `test_job_model_extractor.py`, `test_job_prescreen.py`, `test_job_model_cache.py`); full suite 759 passed, mypy clean, `bench all --update-docs` 7/7 PASS (02-match 0.8132 unchanged, 11-pipeline Det. Share 0.40); the 11-pipeline bench now covers a clearance-skip case and a cache-hit re-run case (0 calls). Not covered offline: the live Ollama token check.
 - **Pandas-backed benchmark analytics & SVG charts (`src/job_automation/benchmarks/charts.py`)**:
   - *What*: Added `build_metrics_frame` and `render_benchmark_charts` powered by `pandas.DataFrame`, exporting `benchmarks/metrics_latest.csv` and two vector SVG charts (`benchmarks/charts/benchmark_accuracy_and_determinism.svg`, `benchmarks/charts/llm_calls_and_latency.svg`) automatically during `python -m job_automation.bench all --update-docs`.
   - *Why*: Makes per-stage accuracy, deterministic share, LLM call budgets, and offline p50 latency immediately readable for reviewers and engineers without requiring external plotting servers or manual chart edits.

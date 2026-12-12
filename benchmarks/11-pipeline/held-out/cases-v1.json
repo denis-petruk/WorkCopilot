@@ -105,8 +105,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [],
       "sponsorship": "",
       "clearance_required": false,
@@ -121,11 +119,7 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 3+ years of Python",
-       "- SQL"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "about_company": "",
@@ -164,8 +158,6 @@
      "description": "We are hiring for a friendly team building synthetic tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\n5+ years of Python required.\nYou must be able to work in Canada.",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -182,11 +174,7 @@
         "min_years": 4
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "5+ years of Python required.",
-       "You must be able to work in Canada."
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "5+ years of Python required.",
@@ -253,8 +241,6 @@
      "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience\n- Flexible hours",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -262,10 +248,7 @@
       "clearance_required": false,
       "min_years": null,
       "required_skills": [],
-      "preferred_skills": [],
-      "requirements": [
-       "Strong Python skills and SQL"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 2+ years of Python"
@@ -349,8 +332,6 @@
      "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience\n- Flexible hours",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -358,10 +339,7 @@
       "clearance_required": false,
       "min_years": null,
       "required_skills": [],
-      "preferred_skills": [],
-      "requirements": [
-       "Strong Python skills and SQL"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 2+ years of Python"
@@ -381,8 +359,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "US"
       ],
@@ -395,10 +371,7 @@
         "min_years": 4
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 4+ years of Python"
@@ -423,8 +396,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "US"
       ],
@@ -437,10 +408,7 @@
         "min_years": 4
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 4+ years of Python"
@@ -457,8 +425,6 @@
      "description": "Who we are\nExample Labs builds synthetic analytics tools. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions. Our synthetic team ships example payment tools for example customers across many regions.\nResponsibilities\n- Build data pipelines\nRequirements\n- 2+ years of Python\n- SQL experience",
      "page": null,
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -475,11 +441,7 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 2+ years of Python",
-       "- SQL experience"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "about_company": "Example Labs",
@@ -507,8 +469,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "",
-      "company": "",
       "countries": [
        "CA"
       ],
@@ -525,11 +485,7 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python",
-       "- Experience with Django"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "requirements": "- 4+ years of Python",
@@ -590,8 +546,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "Data Engineer",
-      "company": "",
       "countries": [],
       "sponsorship": "",
       "clearance_required": false,
@@ -606,21 +560,17 @@
         "min_years": null
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "Comfortable writing SQL daily.",
-       "- 3+ years of Python"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "unlabeled": "Comfortable writing SQL daily.",
       "requirements": "- 3+ years of Python"
      },
      "fields": {
-      "title": "Data Engineer",
+      "title": "",
       "requirements": [
-       "Comfortable writing SQL daily.",
-       "- 3+ years of Python"
+       "- 3+ years of Python",
+       "Comfortable writing SQL daily."
       ]
      }
     }
@@ -660,8 +610,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "Platform Engineer",
-      "company": "",
       "countries": [],
       "sponsorship": "",
       "clearance_required": false,
@@ -672,10 +620,7 @@
         "min_years": 4
        }
       ],
-      "preferred_skills": [],
-      "requirements": [
-       "- 4+ years of Python"
-      ]
+      "preferred_skills": []
      },
      "chunks": {
       "unlabeled": "We offer a synthetic gym pass",
@@ -724,8 +669,6 @@
       "password_field": false
      },
      "recorded": {
-      "title": "Staff Python Engineer",
-      "company": "Example Payments",
       "countries": [
        "CA"
       ],
@@ -747,12 +690,6 @@
        }
       ],
       "preferred_skills": [],
-      "requirements": [
-       "- 5+ years of Python",
-       "- Hands-on experience with Django",
-       "- Strong SQL skills",
-       "We do not sponsor work visas; applicants must already be eligible to work in Canada."
-      ],
       "degree": null
      },
      "chunks": {
@@ -809,16 +746,13 @@
       "password_field": false
      },
      "recorded": {
-      "title": "Site Reliability Engineer",
-      "company": "",
       "countries": [],
       "sponsorship": "",
       "clearance_required": false,
       "min_years": null,
       "required_skills": [],
-      "preferred_skills": [],
-      "requirements": [
-       "Comfortable on the Linux command line daily."
+      "preferred_skills": [
+       "Linux"
       ],
       "degree": null
      },
@@ -839,6 +773,136 @@
    "outcomes": [
     "tailored"
    ]
+  },
+  {
+   "id": "preferred-heavy-kept",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "pref-heavy",
+     "description": "Developer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Developer\nRequirements\n- 3+ years of Python\n- Experience with Django\n- Knowledge of SQL\n- Experience with Go\n- Experience with Rust\nNice to have\n- Kubernetes\n- AWS\n- Terraform\n- Kafka\n- Redis\n- Docker\n- GraphQL\n- Linux"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": 3,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 3
+       },
+       {
+        "name": "Django"
+       },
+       {
+        "name": "SQL"
+       },
+       {
+        "name": "Go"
+       },
+       {
+        "name": "Rust"
+       }
+      ],
+      "preferred_skills": [
+       "Kubernetes",
+       "AWS",
+       "Terraform",
+       "Kafka",
+       "Redis",
+       "Docker",
+       "GraphQL",
+       "Linux"
+      ]
+     },
+     "chunks": {},
+     "fields": {
+      "min_years": 3
+     }
+    }
+   ],
+   "outcomes": [
+    "tailored"
+   ]
+  },
+  {
+   "id": "cache-hit-rerun",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "cached",
+     "description": null,
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 10+ years of Python\n- Experience with Django\nBenefits\n- Dental plan"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": 10,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 10
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "hard_years"
+   ],
+   "calls": 0,
+   "cache": true
   }
  ]
 }

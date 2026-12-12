@@ -10,7 +10,7 @@ from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, 
 from job_automation.shared.llm import LLMError, LLMRequest, LLMResult, UsageSnapshot
 
 _SCRIPT: dict[str, dict[str, object]] = {
-    "JobModel": {"title": "Python Developer", "company": "Example Corp", "required_skills": [{"name": "Python"}]},
+    "JobModel": {"required_skills": [{"name": "Python"}]},
     "ResumeExtraction": {
         "complete": True, "first_name": "Alex", "middle_name": None, "last_name": "Example",
         "location_country": "Canada", "professional_summary": None, "experience": [], "projects": [],

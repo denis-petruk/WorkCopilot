@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -52,7 +52,7 @@ from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
 from job_automation.infrastructure.trace_sink import (
     TracingLLMPort,
     build_trace_publisher,
@@ -64,7 +64,7 @@ from job_automation.jobs.contracts import (
     SearchQuery,
 )
 from job_automation.jobs.models import Job, ProviderPosting
-from job_automation.jobs.pipeline import JobModelExtractor, PipelinePorts
+from job_automation.jobs.pipeline import JobModelExtractor, PipelinePorts, PrescreenProfile
 from job_automation.jobs.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
 from job_automation.jobs.service import JobSearchService
 from job_automation.resolve.service import ResolveService
@@ -210,6 +210,36 @@ def _candidate_evidence(
         return supported, tuple(candidate.application_profile.work_authorizations)
 
     return evidence
+
+
+def _prescreen_profile(
+    candidates: SQLiteCandidateRepository,
+    skills: SkillCatalogService,
+    names: Sequence[str],
+    today: Callable[[], datetime],
+) -> Callable[[], PrescreenProfile]:
+    """Owned skills (confirmed) and clearance/citizenship facts for the deterministic pre-screen."""
+
+    def profile() -> PrescreenProfile:
+        found = candidates.get_active_candidate()
+        if found is None:
+            return PrescreenProfile(frozenset(), False, False)
+        candidate, _ = found
+        catalog = skills.catalog()
+        owned = frozenset(
+            n.casefold()
+            for n in names
+            if resolve_skill_qualification(candidate, catalog, n, reference_date=today().date()).status
+            in ("confirmed_direct", "confirmed_inherited")
+        )
+        clearance = any("clearance" in c.name.casefold() for c in candidate.credentials)
+        citizen = any(
+            a.authorized and "citizen" in (a.authorization_type or "").casefold()
+            for a in candidate.application_profile.work_authorizations
+        )
+        return PrescreenProfile(owned, clearance, citizen)
+
+    return profile
 
 
 def _ready(candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository) -> Callable[[], str | None]:
@@ -548,4 +578,12 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         write=write,
         ready=_ready(SQLiteCandidateRepository(database), SQLiteSkillRepository(database)),
         close=close,
+        profile=_prescreen_profile(
+            SQLiteCandidateRepository(database),
+            SkillCatalogService(SQLiteSkillRepository(database)),
+            skill_names,
+            utc_now,
+        ),
+        cache=SQLiteJobModelCache(database),
+        prompt_version=JOB_MODEL_VERSION,
     )

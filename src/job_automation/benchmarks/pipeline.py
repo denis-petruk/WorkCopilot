@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
+import tempfile
 import time
 from collections.abc import Sequence
 from decimal import Decimal
@@ -20,9 +21,19 @@ from pydantic import BaseModel
 from job_automation.bench import stage_main
 from job_automation.infrastructure.browser.jd_page import locate_jd
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, _escaped, chunk_jd
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache
 from job_automation.jobs.contracts import SearchQuery
 from job_automation.jobs.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.pipeline import PageRead, PipelinePorts, RunReport, posting_key, resolve_jd, run_pipeline
+from job_automation.jobs.pipeline import (
+    JobModelCache,
+    PageRead,
+    PipelinePorts,
+    PrescreenProfile,
+    RunReport,
+    posting_key,
+    resolve_jd,
+    run_pipeline,
+)
 from job_automation.jobs.policies import Qualification
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 
@@ -64,7 +75,9 @@ def _posting(item: dict[str, Any]) -> ProviderPosting:
     )
 
 
-async def _drive(case: dict[str, Any]) -> tuple[RunReport, dict[tuple[str, str], Any]]:
+async def _drive(
+    case: dict[str, Any], cache: JobModelCache | None = None
+) -> tuple[RunReport, dict[tuple[str, str], Any]]:
     postings = [_posting(item) for item in case["postings"]]
     by_url = {_URL + item["id"]: item for item in case["postings"]}
     files: dict[tuple[str, str], Any] = {}
@@ -116,6 +129,11 @@ async def _drive(case: dict[str, Any]) -> tuple[RunReport, dict[tuple[str, str],
         tailor=tailor,
         write=lambda key, name, data: files.__setitem__((key, name), data),
         sleep=no_sleep,
+        profile=(lambda: PrescreenProfile(frozenset(n.casefold() for n in skills), False, False))
+        if case.get("prescreen")
+        else None,
+        cache=cache,
+        prompt_version="bench",
     )
     return await run_pipeline(ports, max_requests=3, backoff=0.0), files
 
@@ -140,7 +158,8 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
                 fields[1] += 1
                 fields[0] += model.get(key) == want
     return {
-        "route": got == case["outcomes"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
+        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls),
+        "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),
     }  # fmt: skip
@@ -151,7 +170,16 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
     rows = []
     for case in data["cases"]:
         started = time.perf_counter()
-        report, files = asyncio.run(_drive(case))
+        if case.get("cache"):  # a re-run over the same SQLite cache; only the second run is scored
+            with tempfile.TemporaryDirectory() as tmp:
+                database = SQLiteDatabase(Path(tmp).resolve() / "bench.db")
+                database.apply_migrations()
+                cache = SQLiteJobModelCache(database)
+                asyncio.run(_drive(case, cache))
+                started = time.perf_counter()
+                report, files = asyncio.run(_drive(case, cache))
+        else:
+            report, files = asyncio.run(_drive(case))
         rows.append(_score(case, report, files, (time.perf_counter() - started) * 1000))
     return rows
 
