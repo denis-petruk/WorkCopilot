@@ -13,7 +13,7 @@ from test_resolve import _Rig as _ResolveRig
 from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.forms.fill import route_page
 from job_automation.forms.page import FormField, PageSnapshot
-from job_automation.infrastructure.browser.playwright_page import PlaywrightPage
+from job_automation.infrastructure.browser.chrome_page import ChromePage
 
 _PHONE = (
     '<label for="ph">Phone</label><input id="ph" type="text" required aria-invalid="true" aria-errormessage="ph-e">'
@@ -76,22 +76,23 @@ async def test_resolution_report_lists_page_error_label_and_reason(tmp_path: Pat
 
 
 def test_snapshot_reads_validation_text_from_the_page() -> None:
-    """FER-01: a real headless Chromium on inline HTML; skipped when no browser is installed."""
-    from playwright.async_api import Error, async_playwright  # noqa: PLC0415
+    """FER-01: a real headless Chrome on inline HTML; skipped when no browser is installed."""
+    from patchright.async_api import Error  # noqa: PLC0415
+    from patchright.async_api import async_playwright as start_runtime  # noqa: PLC0415
 
     async def scenario() -> list[str]:
-        async with async_playwright() as runtime:
+        async with start_runtime() as runtime:
             try:
-                browser = await runtime.chromium.launch()
+                browser = await runtime.chromium.launch(channel="chrome")
             except Error:
-                pytest.skip("Chromium is not installed")
+                pytest.skip("Chrome is not installed")
             tab = await browser.new_page()
             await tab.set_content(
                 _PHONE + '<label for="em">Email</label><input id="em" aria-describedby="em-h">'
                 '<p id="em-h">Work email</p>'
                 '<label for="fn">Name</label><input id="fn">'
             )
-            fields = (await PlaywrightPage(tab).snapshot()).fields
+            fields = (await ChromePage(tab).snapshot()).fields
             await browser.close()
             return [f.message for f in fields]
 

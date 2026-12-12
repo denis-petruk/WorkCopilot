@@ -114,7 +114,16 @@ class FormService:
                 if value is not None:
                     await page.fill(field.id, value)
                     wanted[field.id] = value
-        return route_page(await page.snapshot(), wanted, refused)
+        after = await page.snapshot()
+        refilled = False
+        for field in after.fields:
+            if field.kind != "file" and field.id not in wanted:
+                known = self._known(candidate, job, field)
+                wanted[field.id] = known
+                if known is not None and field.value != known:
+                    await page.fill(field.id, known)
+                    refilled = True
+        return route_page(await page.snapshot() if refilled else after, wanted, refused)
 
     def _park(self, job: Job, pair: DocumentPair, step: int, reasons: tuple[str, ...]) -> ApplyResult:
         """Keep what Stage 05 needs: posting, document revisions, the open questions and the step to resume at."""

@@ -20,7 +20,7 @@ from job_automation.config import AppSettings
 from job_automation.forms.account import AccountService
 from job_automation.forms.service import FormError, FormService
 from job_automation.forms.submit import SubmissionGate
-from job_automation.infrastructure.browser.jd_page import PlaywrightJDPage, locate_jd
+from job_automation.infrastructure.browser.jd_page import ChromeJDPage, locate_jd
 from job_automation.infrastructure.credentials import KeyringStore
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
@@ -560,7 +560,7 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         seen=history.seen,
         record=history.record,
         applied=applied,
-        jd_page=PlaywrightJDPage(),
+        jd_page=ChromeJDPage(),
         locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
         chunk=lambda text: chunk_jd(text, skill_names),
         extractor=LLMJobModelExtractor(
