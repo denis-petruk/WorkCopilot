@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from pypdf import PdfReader
+
 from job_automation import job_search_cli
 from job_automation.bench import stage_main
 from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
@@ -21,6 +23,7 @@ from job_automation.benchmarks.forms import HtmlPage, Recorded
 from job_automation.benchmarks.match import _mean, _Search
 from job_automation.benchmarks.tailor import build_candidate
 from job_automation.config import AppSettings
+from job_automation.infrastructure.documents.pdf_writer import render_resume_pdf
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
@@ -82,6 +85,33 @@ def drive(case: dict[str, Any], root: Path) -> tuple[dict[str, Any], list[str]]:
     return report, prompts
 
 
+def _overflowing_resume() -> str:
+    """Synthetic résumé that is too long for one page at full size (four roles, six bullets each)."""
+    lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
+    for role in range(4):
+        lines.append(f"**Engineer {role}**, Co{role} (20{10 + role} – 20{11 + role})")
+        lines += [f"- R{role}B{bullet} " + "synthetic delivery detail " * 9 for bullet in range(6)]
+    lines += ["", "## Projects"]
+    for project in range(2):
+        lines += [f"**Project{project}**", f"- P{project}B0 small thing"]
+    return "\n".join(lines)
+
+
+def _pdf_auto_fit() -> tuple[bool, float]:
+    """Deterministic render (no model port): one page, lowest bullets trimmed, kept lines present."""
+    started = time.perf_counter()
+    data = render_resume_pdf(_overflowing_resume())
+    pages = PdfReader(io.BytesIO(data)).pages
+    text = "\n".join(page.extract_text() for page in pages)
+    ok = (
+        len(pages) == 1
+        and all(f"R{role}B5 " not in text for role in range(4))
+        and all(f"R{role}B{bullet} " in text for role in range(4) for bullet in range(3))
+        and "Project1" in text
+    )
+    return ok, (time.perf_counter() - started) * 1000.0
+
+
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
     data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
     rows = []
@@ -96,6 +126,8 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
             "calls": report["calls"]["total"], "ms": (time.perf_counter() - started) * 1000.0,
             "drafting_free": sum(p["calls"]["tailoring"] + p["calls"]["form"] == 0 for p in postings),
         })  # fmt: skip
+    fitted, ms = _pdf_auto_fit()  # the pdf_auto_fit case: a row with no postings, no model calls
+    rows.append({"route_ok": fitted, "budget_ok": True, "postings": 0, "calls": 0, "ms": ms, "drafting_free": 0})
     return rows
 
 

@@ -7,6 +7,10 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 ## [Unreleased] — 2026-12-11
 
 ### Added
+- **Batch ranking, single-run tailoring, one-page résumé and pipeline cleanup (stage 21, BP-01..BP-04)**:
+  - *What*: Each JobSpy page is scored in full before any tailoring, then postings are tailored in highest-coverage order (ties keep batch order) with the run stopping at the first tailored posting; the rest of the page is reported as `outranked` and offered again on a later run. Résumé PDFs that overflow one page trim the lowest-priority bullets (projects, then earlier positions) until they fit. The job search runs one lookup pass, indeed only, with no LinkedIn or title expansion. Review lists document flags before the approve prompt.
+  - *Why*: The best matching posting gets tailored first, extra lookups and expansion passes are gone, and tailored résumés stay on one page without manual edits.
+  - *Verification*: Test-first (`tests/test_run_pipeline.py`, `tests/test_pdf_writer.py`, `tests/test_review_warnings.py`, `tests/test_job_search_workflow.py`); full suite 804 passed, ruff and mypy clean, `bench all --update-docs` 7/7 PASS. New bench cases: 11-pipeline `batch_ranking` (tailored index 2, 4 calls) and 07-run `pdf_auto_fit` (one page, no model calls). Not covered offline: the live `run --no-form` operator check.
 - **Tailoring evidence and résumé render (stage 19)**:
   - *What*: Evidence ranking picks posting-relevant skills (fixed groups), dated positions, header links, top 3 certifications, project taglines and coursework; the writer now receives a capped posting brief and ranked `F1..Fn` facts instead of the raw description. Certification dates count as allowed text for the number check. 03-tailor gains three messy-profile cases (JVM+security, Azure+React, Python+agents) with deterministic render checks.
   - *Why*: Fewer prompt tokens, résumés with real dates and links, no noise skills for unrelated postings.

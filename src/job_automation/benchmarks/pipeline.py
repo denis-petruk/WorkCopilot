@@ -7,6 +7,7 @@ history and writer. No Playwright, Ollama or network.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import statistics
 import tempfile
@@ -73,6 +74,11 @@ def _posting(item: dict[str, Any]) -> ProviderPosting:
         description_issue=None if item["description"] else "missing",
         apply_url=_URL + item["id"],
     )
+
+
+def _key(posting: ProviderPosting) -> str:
+    """The outcome key the pipeline writes for a posting (same digest as ``run_pipeline``)."""
+    return hashlib.sha256(posting_key(posting).encode()).hexdigest()[:12]
 
 
 async def _drive(
@@ -157,8 +163,11 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
             if model:
                 fields[1] += 1
                 fields[0] += model.get(key) == want
+    position = {_key(_posting(item)): i for i, item in enumerate(case["postings"])}
+    tailored = [position.get(o.key) for o in report.postings if o.last_step in ("tailored", "form")]
+    placed = "tailored_index" not in case or tailored == [case["tailored_index"]]  # the highest coverage one
     return {
-        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls),
+        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls) and placed,
         "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),

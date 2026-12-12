@@ -284,7 +284,7 @@ def test_two_board_run_dedupes_orders_and_builds_the_prepared_list(tmp_path: Pat
     assert (outcome.ready_count, outcome.unresolved_count, outcome.pending_count) == (2, 0, 0)
     assert (outcome.filtered_count, outcome.terminal_excluded_count, outcome.identity_held_count) == (2, 1, 0)
     assert len(extraction.calls) == 2 and "terminal-job" not in extraction.calls
-    assert len(search.queries) == 1 and search.queries[0].providers == ("indeed", "linkedin")
+    assert len(search.queries) == 1 and search.queries[0].providers == ("indeed",)
 
     results = service.list_results(preferences.preferences_id)
     assert results.phase == "complete" and len(results.prepared) == 2
@@ -483,7 +483,7 @@ def test_busy_search_and_oversize_description_are_reported_without_a_model_call(
     assert results.prepared == ()
 
 
-def test_expansion_is_bounded_and_skipped_when_disabled(tmp_path: Path) -> None:
+def test_expansion_retired_single_lookup_when_disabled(tmp_path: Path) -> None:
     base = _posting("indeed", "e1", facts=_facts(title="Software Developer"))
     expansion_posting = _posting("indeed", "e2", facts=_facts(title="Software Engineer"))
     disabled = _Expansion()
@@ -503,9 +503,7 @@ def test_expansion_is_bounded_and_skipped_when_disabled(tmp_path: Path) -> None:
         _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     )
     outcome = asyncio.run(enabled[0].search_jobs(preferences.preferences_id, 1))
-    assert [item.pass_number for item in expansion.calls] == [1, 2]
-    assert all(option.base_target.title == "Software Developer" for option in expansion.calls[0].options)
-    assert [item.status for item in outcome.expansion] == ["complete", "complete"]
+    assert expansion.calls == [] and outcome.expansion == ()
     assert len(search.queries) == 1
     assert outcome.ready_count == 1
 
@@ -983,7 +981,7 @@ def test_corrupt_stored_coverage_cannot_report_complete(tmp_path: Path) -> None:
     assert recovered.status == "partial"
 
 
-def test_selected_expansion_title_issues_one_extra_bounded_lookup(tmp_path: Path) -> None:
+def test_selected_expansion_retired_single_lookup(tmp_path: Path) -> None:
     base = _posting("indeed", "x1", facts=_facts(title="Software Developer"))
     alias = _posting("indeed", "x2", facts=_facts(title="Software Engineer"))
     search = _Search({"Software Developer": (base,), "Software Engineer": (alias,)})
@@ -993,10 +991,9 @@ def test_selected_expansion_title_issues_one_extra_bounded_lookup(tmp_path: Path
         _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     )
     outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert [item.pass_number for item in expansion.calls] == [1, 2]
-    assert [item.status for item in outcome.expansion] == ["complete", "complete"]
-    assert [query.title for query in search.queries] == ["Software Developer", "Software Engineer"]
-    assert outcome.ready_count == 2
+    assert expansion.calls == [] and outcome.expansion == ()
+    assert [query.title for query in search.queries] == ["Software Developer"]
+    assert outcome.ready_count == 1
 
 
 def test_partial_rows_from_rate_limited_boards_still_produce_a_partial_run(tmp_path: Path) -> None:
@@ -1164,7 +1161,7 @@ def test_identity_grouping_is_independent_of_scope_order_for_conflicting_project
     assert snapshots[0] == snapshots[1]
 
 
-def test_expansion_covers_every_selected_seniority_in_one_lookup(tmp_path: Path) -> None:
+def test_expansion_retired_seniority_single_lookup(tmp_path: Path) -> None:
     junior = _posting("indeed", "lvl-1", facts=_facts(title="Junior Applied Scientist"))
     senior = _posting("indeed", "lvl-2", facts=_facts(title="Senior Applied Scientist"))
     search = _Search({"Applied Scientist": (junior, senior)})
@@ -1181,8 +1178,9 @@ def test_expansion_covers_every_selected_seniority_in_one_lookup(tmp_path: Path)
         )
     )
     outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert [query.title for query in search.queries].count("Applied Scientist") == 1
-    assert outcome.status == "complete" and outcome.ready_count == 2
+    assert outcome.status == "complete"
+    assert [query.title for query in search.queries] == ["Data Scientist"]
+    assert outcome.ready_count == 0
 
 
 class _FakeLookupRunner:
@@ -1463,7 +1461,7 @@ def test_applied_skipped_zero_calls_run_skip_reappears(tmp_path: Path) -> None:
     assert extraction.calls == [] and outcome.terminal_excluded_count == 1
 
 
-def test_expansion_only_on_empty_then_second_then_end(tmp_path: Path) -> None:
+def test_expansion_retired_single_lookup_on_empty_second_end(tmp_path: Path) -> None:
     """S02-10"""
     base = _posting("indeed", "x1", facts=_facts(title="Software Developer"))
     payload = _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
@@ -1488,14 +1486,14 @@ def test_expansion_only_on_empty_then_second_then_end(tmp_path: Path) -> None:
     search = _Search({})
     service = _match_service(tmp_path / "b", search, _Scripted(_reqs("Python")), expansion=empty)
     outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert calls == [1, 2] and [e.status for e in outcome.expansion] == ["complete", "complete"]
+    assert calls == [] and outcome.expansion == ()
 
     (tmp_path / "c").mkdir()
     found = _SelectPassOne()
     search = _Search({"Software Engineer": (_posting("indeed", "x2", facts=_facts(title="Software Engineer")),)})
     service = _match_service(tmp_path / "c", search, _Scripted(_reqs("Python")), expansion=found)
     outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert outcome.ready_count == 1 and [e.pass_number for e in outcome.expansion] == [1]
+    assert outcome.ready_count == 0 and outcome.expansion == ()
 
 
 def test_end_stops_new_postings_after_active(tmp_path: Path) -> None:
@@ -1605,3 +1603,41 @@ def test_job_search_extractor_receives_catalog_names_and_aliases(tmp_path: Path)
         assert "Synthetic Tool" in keywords and "Synth Alias" in keywords
     finally:
         container.close()
+
+
+def test_bp04_providers_indeed_only(tmp_path: Path) -> None:
+    """BP-04: only indeed is searched."""
+    search = _Search({"Python Developer": (_posting("indeed", "bp4-1"),)})
+    service, _, _ = _service(tmp_path, search, extraction=_Extraction())
+    preferences = service.create_preferences(_payload())
+    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert outcome.status in {"complete", "partial"}
+    assert len(search.queries) == 1 and search.queries[0].providers == ("indeed",)
+
+
+@pytest.mark.parametrize("with_evidence", [True, False])
+def test_bp04_single_lookup_pass(tmp_path: Path, with_evidence: bool) -> None:
+    """BP-04: no title expansion lookup runs, with or without evidence; only original titles are searched."""
+    base = _posting("indeed", "bp4-2", facts=_facts(title="Software Developer"))
+    search = _Search({"Software Developer": (base,)})
+    expansion = _Expansion(select=True)
+    db = SQLiteDatabase(tmp_path / "application.db")
+    db.apply_migrations()
+    _seed(db)
+    service = JobSearchService(
+        repository=SQLiteJobRepository(db),
+        search=search,
+        lease=_Lease(),
+        chunk=_chunk,
+        extractor=_Extraction(),
+        contract="fake-model",
+        expansion=expansion,
+        clock=lambda: _FIXED,
+        evidence=(lambda: (lambda q: True, ())) if with_evidence else None,
+    )
+    preferences = service.create_preferences(
+        _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
+    )
+    asyncio.run(service.search_jobs(preferences.preferences_id, 1))
+    assert expansion.calls == []
+    assert [query.title for query in search.queries] == ["Software Developer"]

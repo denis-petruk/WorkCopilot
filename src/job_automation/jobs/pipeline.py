@@ -44,6 +44,7 @@ SkipReason = Literal[
     "hard_clearance",
     "hard_years",
     "skills_below_60",
+    "outranked",
 ]
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
@@ -98,6 +99,7 @@ class PostingOutcome(DomainModel):
     last_step: Step
     reason: SkipReason | None = None
     detail: str = ""
+    coverage: float | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +170,11 @@ class Batches:
         self.capped = False
 
     async def __aiter__(self) -> AsyncIterator[ProviderPosting]:
+        async for page in self.pages():
+            for posting in page:
+                yield posting
+
+    async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
         offset = self._query.offset
         while True:
             if self.requests >= self._max:
@@ -177,8 +184,7 @@ class Batches:
                 await self._sleep(self._backoff)
             batch = await self._search(self._query.model_copy(update={"offset": offset}))
             self.requests += 1
-            for posting in batch:
-                yield posting
+            yield tuple(batch)
             if len(batch) < PAGE_SIZE:  # a short page means the provider has no more
                 return
             offset += PAGE_SIZE
@@ -495,8 +501,26 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
     )
 
 
+@dataclass(frozen=True)
+class _Scored:
+    """A posting that passed every skip check on its page, with what the tailor step consumes."""
+
+    index: int
+    posting: ProviderPosting
+    identity: str
+    key: str
+    jd: str
+    model: JobModel
+    match: MatchResult
+
+
+def rank(scored: Sequence[_Scored]) -> list[_Scored]:
+    """Highest coverage first; equal coverage keeps batch order."""
+    return sorted(scored, key=lambda item: (-item.match.coverage, item.index))
+
+
 async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
-    """One bounded batch, one posting at a time, until the first tailored posting."""
+    """One bounded batch: score each page, then tailor in coverage order until the first stop."""
     if ports.cache is not None and not ports.prompt_version:
         raise ValueError("a job model cache needs a prompt_version")
     batches = Batches(ports.search, ports.query, max_requests=max_requests, backoff=backoff, sleep=ports.sleep)
@@ -513,47 +537,57 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
             next_step = _NEXT["not_ready"]
             raise CandidateNotReadyError(not_ready)
         profile = ports.profile() if ports.profile else None
-        async for posting in batches:
-            identity = posting_key(posting)
-            key = hashlib.sha256(identity.encode()).hexdigest()[:12]
-            step = "precheck"
-            detail = ""
-            reason = precheck(posting, batch_seen, ports.seen([identity]), ports.applied)
-            if reason is None:
-                step = "jd"
-                jd = await resolve_jd(posting, ports.jd_page, ports.locate_jd)
-                reason = jd if _is_skip(jd) else None
-            if reason is None:
-                facts = posting.facts
-                ports.write(key, "jd.json", {"title": facts.title, "company": facts.company, "text": jd})
-                chunks = ports.chunk(jd)
-                ports.write(key, "chunks.json", chunks.model_dump())
-                step = "extract"
-                reason = prescreen(chunks, profile) if profile else None
-                digest = hashlib.sha256(jd.encode()).hexdigest()
-                cached = ports.cache.get(digest, ports.prompt_version) if ports.cache and reason is None else None
-                if reason is None and cached is None:
-                    calls += 1
-                    try:
-                        model = await ports.extractor.extract(chunks)
-                        if ports.cache:
-                            ports.cache.put(digest, ports.prompt_version, model)
-                    except ExtractionInvalid as exc:
-                        reason, detail = "extraction_invalid", exc.code
-                        if exc.raw:
-                            ports.write(key, "extract_raw.txt", exc.raw)
-                elif cached is not None:
-                    model = cached
+        async for page in batches.pages():
+            scored: list[_Scored] = []
+            for index, posting in enumerate(page):
+                identity = posting_key(posting)
+                key = hashlib.sha256(identity.encode()).hexdigest()[:12]
+                step = "precheck"
+                detail = ""
+                reason = precheck(posting, batch_seen, ports.seen([identity]), ports.applied)
                 if reason is None:
-                    model = with_posting_facts(model, facts)
-            if reason is None:
-                ports.write(key, "job.json", model.model_dump(mode="json"))
-                step, evidence = "match", evidence or ports.evidence()
-                match = match_job(model, evidence)
-                ports.write(key, "match.json", match.model_dump(mode="json"))
-                reason = match.reason
-            if reason is None:
-                job = _tailoring_job(posting, jd, model)
+                    step = "jd"
+                    jd = await resolve_jd(posting, ports.jd_page, ports.locate_jd)
+                    reason = jd if _is_skip(jd) else None
+                if reason is None:
+                    facts = posting.facts
+                    ports.write(key, "jd.json", {"title": facts.title, "company": facts.company, "text": jd})
+                    chunks = ports.chunk(jd)
+                    ports.write(key, "chunks.json", chunks.model_dump())
+                    step = "extract"
+                    reason = prescreen(chunks, profile) if profile else None
+                    digest = hashlib.sha256(jd.encode()).hexdigest()
+                    cached = ports.cache.get(digest, ports.prompt_version) if ports.cache and reason is None else None
+                    if reason is None and cached is None:
+                        calls += 1
+                        try:
+                            model = await ports.extractor.extract(chunks)
+                            if ports.cache:
+                                ports.cache.put(digest, ports.prompt_version, model)
+                        except ExtractionInvalid as exc:
+                            reason, detail = "extraction_invalid", exc.code
+                            if exc.raw:
+                                ports.write(key, "extract_raw.txt", exc.raw)
+                    elif cached is not None:
+                        model = cached
+                    if reason is None:
+                        model = with_posting_facts(model, facts)
+                if reason is None:
+                    ports.write(key, "job.json", model.model_dump(mode="json"))
+                    step, evidence = "match", evidence or ports.evidence()
+                    match = match_job(model, evidence)
+                    ports.write(key, "match.json", match.model_dump(mode="json"))
+                    reason = match.reason
+                if reason is None:
+                    scored.append(_Scored(index, posting, identity, key, jd, model, match))
+                    continue
+                outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
+                ports.record(identity, posting.apply_url, "skipped", reason, ports.run_id)
+            ranked = rank(scored)
+            if ranked:
+                item = ranked[0]
+                key = item.key
+                job = _tailoring_job(item.posting, item.jd, item.model)
                 step, calls = "tailor", calls + 1
                 for name, data in (await ports.tailor(job)).items():
                     ports.write(key, name, data)
@@ -563,9 +597,13 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                     step = "form"
                     form = await ports.form(job, key)
                     stopped = "after_form"
-            outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
-            if form.status != "cancelled":  # a cancelled posting is offered again on the next run
-                ports.record(identity, posting.apply_url, "skipped" if reason else "tailored", reason, ports.run_id)
+                outcomes.append(PostingOutcome(key=key, last_step=step, coverage=item.match.coverage))
+                if form.status != "cancelled":  # a cancelled posting is offered again on the next run
+                    ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
+                outcomes.extend(
+                    PostingOutcome(key=r.key, last_step="match", reason="outranked", coverage=r.match.coverage)
+                    for r in ranked[1:]
+                )
             if stopped in ("after_tailoring", "after_form"):
                 break
         else:

@@ -83,6 +83,42 @@ def test_resume_shrinks_gently_then_refuses_a_second_page() -> None:
         render_resume_pdf(TEXT + "\n" + "\n".join(f"- Filler {i} " + "word " * 12 for i in range(120)))
 
 
+def _stacked(roles: int, bullets: int, projects: int) -> str:
+    lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
+    for r in range(roles):
+        lines.append(f"**Engineer {r}**, Co{r} (20{10 + r} – 20{11 + r})")
+        lines += [f"- R{r}B{b} " + "synthetic delivery detail " * 9 for b in range(bullets)]
+    lines += ["", "## Projects"]
+    for p in range(projects):
+        lines += [f"**Project{p}**", f"- P{p}B0 small thing"]
+    return "\n".join(lines)
+
+
+def test_bp02_overflow_trims_lowest_bullet_to_one_page() -> None:  # BP-02
+    data = render_resume_pdf(_stacked(4, 6, 2))
+    text = _text(data)
+    assert len(PdfReader(io.BytesIO(data)).pages) == 1
+    for role in range(4):
+        assert f"R{role}B5 " not in text and all(f"R{role}B{b} " in text for b in range(3))
+    assert "Project1" in text and "Co3" in text
+
+
+def test_bp02_tiers_apply_in_order_project_then_position() -> None:  # BP-02
+    data = render_resume_pdf(_stacked(4, 7, 2))
+    text = _text(data)
+    assert len(PdfReader(io.BytesIO(data)).pages) == 1
+    assert "R0B6 " not in text and "Project1" not in text and "Co3" not in text
+    assert all(part in text for part in ("Pat Doe", "pat@example.com", "Languages: Go, SQL", "Project0", "Co2"))
+    assert all(f"R{role}B{b} " in text for role in range(3) for b in range(3))
+
+
+def test_bp02_fitting_resume_untouched_and_deterministic() -> None:  # BP-02
+    first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
+    assert _text(first) == _text(second) and len(PdfReader(io.BytesIO(first)).pages) == 1
+    for part in ("Cut load time by 30%", "Ledger Lab", "A small ledger", "Data Workshop"):
+        assert part in _text(first)
+
+
 @pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
 def test_pdf_bad_input_raises(text: str, kind: str) -> None:
     with pytest.raises(ValueError, match=f"run:pdf_failed:{kind}"):

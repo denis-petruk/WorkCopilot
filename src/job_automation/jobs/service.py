@@ -15,10 +15,7 @@ from pydantic import ValidationError
 
 from job_automation.jobs.contracts import (
     EmployerTextPort,
-    ExpansionOption,
     ExpansionOutcome,
-    ExpansionRequest,
-    JobExpansionError,
     JobQueryExpansionPort,
     JobRepositoryPort,
     JobSearchPort,
@@ -52,8 +49,6 @@ from job_automation.jobs.policies import (
     AuthorizationFact,
     Qualification,
     QueueCandidate,
-    TitleOption,
-    expansion_options,
     fingerprint,
     identity_fingerprint,
     matches_keywords,
@@ -68,9 +63,9 @@ from job_automation.jobs.policies import (
 from job_automation.jobs.policies import route as route_for
 from job_automation.shared.errors import CandidateNotFoundError, DomainError, ExtractionInvalid, StaleRevisionError
 from job_automation.shared.ids import stable_id
-from job_automation.shared.llm import LLMCancelled, LLMError, LLMTimeout
+from job_automation.shared.llm import LLMCancelled, LLMError
 
-Provider = Literal["indeed", "linkedin"]
+Provider = Literal["indeed"]
 Evidence = Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
 _ISSUE_REASON: dict[str, UnresolvedReason] = {
     "needs_human": "needs_human",
@@ -134,7 +129,7 @@ class _Discovery:
         merged.posting = min((context.posting for context in merged.contexts), key=_identity_rank)
 
     def providers(self) -> tuple[Provider, ...]:
-        available: tuple[Provider, Provider] = ("indeed", "linkedin")
+        available: tuple[Provider, ...] = ("indeed",)
         return tuple(provider for provider in available if provider not in self.paused)
 
 
@@ -343,93 +338,10 @@ class JobSearchService:
             discovery.issued[key] = tuple(targets)
             await self._lookup(discovery, discovery.ordinal, tuple(targets), scope, pass_number=0)
             discovery.ordinal += 1
-        if self.evidence is None:
-            await self._expand(preferences, discovery, (1, 2))
         return discovery
 
     def _ended(self) -> bool:
         return self.should_end is not None and self.should_end()
-
-    async def _expand(
-        self,
-        preferences: JobPreferences,
-        discovery: _Discovery,
-        passes: tuple[Literal[1, 2], ...],
-    ) -> None:
-        if not preferences.payload.expand_titles or self.expansion is None:
-            return
-        issued = discovery.issued
-        for pass_number in passes:
-            if self._ended():
-                return
-            titles = frozenset(title for title, _ in issued)
-            options: list[TitleOption] = []
-            seen: set[str] = set()
-            for target in preferences.payload.targets:
-                for option in expansion_options(target, titles, pass_number):
-                    if option.option_id in seen:
-                        continue
-                    seen.add(option.option_id)
-                    options.append(option)
-            if not options:
-                discovery.expansion.append(
-                    ExpansionOutcome(pass_number=pass_number, status="not_needed")
-                )
-                continue
-            request = ExpansionRequest(
-                pass_number=pass_number,
-                options=tuple(
-                    ExpansionOption(
-                        option_id=option.option_id,
-                        base_target=option.base_target,
-                        proposed_target=option.proposed_target,
-                        relation=cast(Literal["alias", "adjacent", "related"], option.relation),
-                    )
-                    for option in options
-                ),
-            )
-            selected: tuple[str, ...] = ()
-            status: Literal[
-                "complete", "not_needed", "model_timeout", "model_unavailable", "invalid_proposal"
-            ]
-            try:
-                proposal = await self.expansion.propose(request)
-            except LLMTimeout:
-                status = "model_timeout"
-            except JobExpansionError:
-                status = "invalid_proposal"
-            except LLMError:
-                status = "model_unavailable"
-            else:
-                status = "complete"
-                selected = proposal.option_ids
-            discovery.expansion.append(ExpansionOutcome(pass_number=pass_number, status=status))
-            by_id = {option.option_id: option for option in options}
-            # Options that differ only by seniority share one lookup per scope,
-            # so every selected level is matched against the same result set.
-            chosen_by_title: dict[str, list[SearchTarget]] = {}
-            for option_id in selected:
-                chosen = by_id.get(option_id)
-                if chosen is None:
-                    continue
-                title = normalize_label(chosen.proposed_target.title)
-                targets = chosen_by_title.setdefault(title, [])
-                if chosen.proposed_target not in targets:
-                    targets.append(chosen.proposed_target)
-            for title, proposed_targets in chosen_by_title.items():
-                for scope in preferences.payload.scopes:
-                    key = (title, self._scope_key(scope))
-                    existing = issued.get(key)
-                    if existing is not None:
-                        combined = (*existing, *(target for target in proposed_targets if target not in existing))
-                        if combined != existing:
-                            issued[key] = combined
-                        continue
-                    issued[key] = tuple(proposed_targets)
-                    await self._lookup(
-                        discovery, discovery.ordinal, tuple(proposed_targets), scope, pass_number=pass_number
-                    )
-                    discovery.ordinal += 1
 
     # Queue ----------------------------------------------------------------
     @staticmethod
@@ -833,14 +745,6 @@ class JobSearchService:
             )
         counters = _Counters()
         built = self._build(preferences, discovery, today, counters)
-        if self.evidence is not None:
-            # Expand only on exhaustion: at most two expansions, each followed by a rebuild.
-            for pass_number in (1, 2):
-                if built or self._ended():
-                    break
-                await self._expand(preferences, discovery, (pass_number,))
-                counters = _Counters()
-                built = self._build(preferences, discovery, today, counters)
         discovery.held, discovery.filtered, discovery.terminal = (
             counters.held,
             counters.filtered,

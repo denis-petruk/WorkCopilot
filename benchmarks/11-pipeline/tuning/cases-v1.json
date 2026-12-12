@@ -463,6 +463,214 @@
    ],
    "calls": 0,
    "prescreen": true
+  },
+  {
+   "id": "batch_ranking",
+   "candidate": {
+    "skills": {
+     "Python": 3,
+     "Django": 3,
+     "SQL": 3,
+     "Go": 3,
+     "AWS": 3,
+     "Kubernetes": 3,
+     "Rust": 3
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "ranked-0-medium",
+     "description": "Platform Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Python\n- Experience with Django\n- Experience with SQL\n- Experience with Go\n- Experience with AWS\n- Experience with Terraform\n- Experience with Scala\n- Experience with Haskell",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Platform Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Python\n- Experience with Django\n- Experience with SQL\n- Experience with Go\n- Experience with AWS\n- Experience with Terraform\n- Experience with Scala\n- Experience with Haskell",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": null
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       },
+       {
+        "name": "Go",
+        "min_years": null
+       },
+       {
+        "name": "AWS",
+        "min_years": null
+       },
+       {
+        "name": "Terraform",
+        "min_years": null
+       },
+       {
+        "name": "Scala",
+        "min_years": null
+       },
+       {
+        "name": "Haskell",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "ranked-1-low",
+     "description": "Legacy Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Terraform\n- Experience with Scala\n- Experience with Haskell\n- Experience with Elixir\n- Experience with Cobol\n- Experience with Fortran\n- Experience with Python\n- Experience with Django",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Legacy Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Terraform\n- Experience with Scala\n- Experience with Haskell\n- Experience with Elixir\n- Experience with Cobol\n- Experience with Fortran\n- Experience with Python\n- Experience with Django",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Terraform",
+        "min_years": null
+       },
+       {
+        "name": "Scala",
+        "min_years": null
+       },
+       {
+        "name": "Haskell",
+        "min_years": null
+       },
+       {
+        "name": "Elixir",
+        "min_years": null
+       },
+       {
+        "name": "Cobol",
+        "min_years": null
+       },
+       {
+        "name": "Fortran",
+        "min_years": null
+       },
+       {
+        "name": "Python",
+        "min_years": null
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {},
+     "fields": {}
+    },
+    {
+     "id": "ranked-2-high",
+     "description": "Backend Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Python\n- Experience with Django\n- Experience with SQL\n- Experience with Go\n- Experience with AWS\n- Experience with Kubernetes\n- Experience with Rust\n- Experience with Terraform",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Backend Developer\nAbout the role\nYou will build billing APIs.\nRequirements\n- Experience with Python\n- Experience with Django\n- Experience with SQL\n- Experience with Go\n- Experience with AWS\n- Experience with Kubernetes\n- Experience with Rust\n- Experience with Terraform",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": null
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       },
+       {
+        "name": "SQL",
+        "min_years": null
+       },
+       {
+        "name": "Go",
+        "min_years": null
+       },
+       {
+        "name": "AWS",
+        "min_years": null
+       },
+       {
+        "name": "Kubernetes",
+        "min_years": null
+       },
+       {
+        "name": "Rust",
+        "min_years": null
+       },
+       {
+        "name": "Terraform",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {},
+     "fields": {}
+    }
+   ],
+   "outcomes": [
+    "skills_below_60",
+    "tailored",
+    "outranked"
+   ],
+   "calls": 4,
+   "tailored_index": 2
   }
  ]
 }
