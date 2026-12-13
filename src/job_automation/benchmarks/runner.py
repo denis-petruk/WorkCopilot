@@ -90,7 +90,8 @@ STAGES: dict[str, _Stage] = {
         "benchmarks.tailor", "infrastructure.llm.tailoring:TAILORING_VERSION", "evidence_coverage",
         "calls_per_posting", "deterministic_share",
         lambda h: h["unsupported_claim_rate"] == 0.0 and h["invented_detected"] == 1.0
-        and h["calls_within_budget"] == 1.0 and h["untouched_bytes"] == 1.0,
+        and h["calls_within_budget"] == 1.0 and h["untouched_bytes"] == 1.0
+        and h["render_structure"] == 1.0,
         ("_Recorded", "MODEL_WRITER"),
     ),
     "04-forms": (

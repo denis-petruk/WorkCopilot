@@ -1650,6 +1650,815 @@
                 "handed_off": 1,
                 "unsupported": true
             }
+        },
+        {
+            "case_id": "held-render-skill-groups",
+            "route": "advance",
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Lakeside Analytics",
+                        "positions": [
+                            {
+                                "position_id": "pos-bi",
+                                "title": "Reporting Analyst",
+                                "start_date": "2022-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built Power BI reporting for 3 regional offices",
+                                    "Maintained T-SQL and SSIS loads into SQL Server"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-bi"
+                        ],
+                        "source_category": "Databases"
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "T-SQL",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-3",
+                        "name": "SQL Server",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-4",
+                        "name": "SSIS",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-5",
+                        "name": "SSMS",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-6",
+                        "name": "xUnit",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-7",
+                        "name": "MSTest",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-8",
+                        "name": "TDD",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-9",
+                        "name": "HTML5",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-10",
+                        "name": "CSS",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-11",
+                        "name": "React",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-12",
+                        "name": "Azure App Service",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-13",
+                        "name": "GitHub Actions",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-14",
+                        "name": "Docker",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-15",
+                        "name": "Tableau",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-16",
+                        "name": "Excel",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-17",
+                        "name": "Git",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-18",
+                        "name": "ASP.NET Core",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-19",
+                        "name": "Foo Tool",
+                        "position_ids": [
+                            "pos-bi"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [],
+                "languages": []
+            },
+            "job": {
+                "title": "Junior BI Developer",
+                "company": "Example Corp",
+                "description": "Junior BI Developer.\nRequired: SQL Server, Power BI, Tableau.\nPreferred: xUnit, Azure App Service, Git.",
+                "terms": [
+                    "Power BI",
+                    "T-SQL",
+                    "SQL Server",
+                    "SSIS",
+                    "SSMS",
+                    "xUnit",
+                    "MSTest",
+                    "TDD",
+                    "HTML5",
+                    "CSS",
+                    "React",
+                    "Azure App Service",
+                    "GitHub Actions",
+                    "Docker",
+                    "Tableau",
+                    "Excel",
+                    "Git",
+                    "ASP.NET Core",
+                    "Foo Tool"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-bi",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built Power BI reporting for 3 regional offices"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Maintained T-SQL and SSIS loads into SQL Server"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Junior BI Developer role at Example Corp. I build reporting that people can act on, and I like working close to the data and the teams that depend on it. My reporting work uses Power BI and SQL Server, and I test the code behind it with xUnit. Outside of work I keep learning by reading other people's code and by writing small tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached. I would welcome a conversation about how I can help your team deliver clear, reliable reporting this year, and I can start with the work described in the posting while I learn your conventions and share what I notice along the way. I have also spent time learning how stakeholders use reports, which helps me ask better questions before I build anything. I keep notes on each request, test the outputs against the source data, and explain any gaps in plain language so that decisions rest on numbers people trust. When a dashboard changes, I document the change and tell the people who rely on it, so they can plan around it. I am comfortable working across analysts, managers and engineers, and I like making handoffs between them easy to follow. These habits matter as much as any single tool, and they are the reason I would be glad to bring them to your team."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "groups": {
+                    "Power BI": "Databases",
+                    "T-SQL": "Databases",
+                    "SQL Server": "Databases",
+                    "SSIS": "Databases",
+                    "SSMS": "Databases",
+                    "xUnit": "Testing",
+                    "MSTest": "Testing",
+                    "TDD": "Testing",
+                    "HTML5": "Frontend",
+                    "CSS": "Frontend",
+                    "React": "Frontend",
+                    "Azure App Service": "Cloud & DevOps",
+                    "GitHub Actions": "Cloud & DevOps",
+                    "Docker": "Cloud & DevOps",
+                    "Tableau": "Data & BI",
+                    "Excel": "Data & BI",
+                    "Git": "Cloud & DevOps",
+                    "ASP.NET Core": "Backend & APIs",
+                    "Foo Tool": "Other"
+                },
+                "not_in_other": [
+                    "Power BI",
+                    "T-SQL",
+                    "SQL Server",
+                    "SSIS",
+                    "SSMS",
+                    "xUnit",
+                    "MSTest",
+                    "TDD",
+                    "HTML5",
+                    "CSS",
+                    "React",
+                    "Azure App Service",
+                    "GitHub Actions",
+                    "Docker",
+                    "Tableau",
+                    "Excel",
+                    "Git",
+                    "ASP.NET Core"
+                ],
+                "other_last": true,
+                "contains": [
+                    "Toronto, ON"
+                ],
+                "absent": [
+                    "Languages:"
+                ]
+            }
+        },
+        {
+            "case_id": "held-render-certifications",
+            "route": "advance",
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-3",
+                        "name": "Azure",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "job": {
+                "title": "Junior BI Developer",
+                "company": "Example Corp",
+                "description": "Junior BI Developer.\nRequired: Power BI, SQL.\nPreferred: Azure, Microsoft certifications.",
+                "terms": [
+                    "Azure",
+                    "Power BI",
+                    "SQL",
+                    "Microsoft"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Junior BI Developer role at Example Corp. I build reporting that people can act on, and I like working close to the data and the teams that depend on it. I built a sales dashboard in Power BI and I hold Microsoft certifications in Azure and Power BI. Outside of work I keep learning by reading other people's code and by writing small tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached. I would welcome a conversation about how I can help your team deliver clear, reliable reporting this year, and I can start with the work described in the posting while I learn your conventions and share what I notice along the way. I have also spent time learning how stakeholders use reports, which helps me ask better questions before I build anything. I keep notes on each request, test the outputs against the source data, and explain any gaps in plain language so that decisions rest on numbers people trust. When a dashboard changes, I document the change and tell the people who rely on it, so they can plan around it. I am comfortable working across analysts, managers and engineers, and I like making handoffs between them easy to follow. These habits matter as much as any single tool, and they are the reason I would be glad to bring them to your team."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "cert_lines": [
+                    "Azure Fundamentals (AZ-900) — Microsoft, Mar 2024: Cloud concepts, Azure services and pricing basics",
+                    "Power BI Data Analyst (PL-300) — Microsoft, Jun 2024"
+                ],
+                "absent": [
+                    "Languages:"
+                ]
+            }
+        },
+        {
+            "case_id": "held-render-languages",
+            "route": "advance",
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Northwind Labs",
+                        "positions": [
+                            {
+                                "position_id": "pos-kpi",
+                                "title": "Reporting Analyst",
+                                "start_date": "2021-02",
+                                "end_date": "2023-08",
+                                "is_current": false,
+                                "highlights": [
+                                    "Prepared monthly KPI packs for 4 managers"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-kpi"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "Excel",
+                        "position_ids": [
+                            "pos-kpi"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [],
+                "languages": [
+                    {
+                        "language_id": "lang-en",
+                        "name": "English",
+                        "proficiency": "native"
+                    },
+                    {
+                        "language_id": "lang-fr",
+                        "name": "French",
+                        "proficiency": "intermediate"
+                    }
+                ]
+            },
+            "job": {
+                "title": "Junior BI Developer",
+                "company": "Example Corp",
+                "description": "Junior BI Developer.\nRequired: SQL, Excel.",
+                "terms": [
+                    "SQL",
+                    "Excel"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-kpi",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Prepared monthly KPI packs for 4 managers"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Junior BI Developer role at Example Corp. I build reporting that people can act on, and I like working close to the data and the teams that depend on it. I prepare monthly KPI packs for managers using SQL and Excel. Outside of work I keep learning by reading other people's code and by writing small tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached. I would welcome a conversation about how I can help your team deliver clear, reliable reporting this year, and I can start with the work described in the posting while I learn your conventions and share what I notice along the way. I have also spent time learning how stakeholders use reports, which helps me ask better questions before I build anything. I keep notes on each request, test the outputs against the source data, and explain any gaps in plain language so that decisions rest on numbers people trust. When a dashboard changes, I document the change and tell the people who rely on it, so they can plan around it. I am comfortable working across analysts, managers and engineers, and I like making handoffs between them easy to follow. These habits matter as much as any single tool, and they are the reason I would be glad to bring them to your team."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "languages_line": "English (native) · French (intermediate)",
+                "absent": [
+                    "Languages:"
+                ]
+            }
+        },
+        {
+            "case_id": "held-render-coop",
+            "route": "advance",
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Maple Works",
+                        "positions": [
+                            {
+                                "position_id": "pos-coop",
+                                "title": "Data Analyst",
+                                "employment_type": "Co-op",
+                                "start_date": "2024-01",
+                                "end_date": "2024-04",
+                                "is_current": false,
+                                "highlights": [
+                                    "Co-op work term (Fall 2024)",
+                                    "Built a co-op scheduling dashboard in Power BI used by 40 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-coop"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-coop"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [],
+                "languages": []
+            },
+            "job": {
+                "title": "Junior BI Developer",
+                "company": "Example Corp",
+                "description": "Junior BI Developer.\nRequired: Power BI, SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-coop",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a co-op scheduling dashboard in Power BI used by 40 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Junior BI Developer role at Example Corp. I build reporting that people can act on, and I like working close to the data and the teams that depend on it. I built a scheduling dashboard in Power BI that 40 staff use, backed by SQL queries. Outside of work I keep learning by reading other people's code and by writing small tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached. I would welcome a conversation about how I can help your team deliver clear, reliable reporting this year, and I can start with the work described in the posting while I learn your conventions and share what I notice along the way. I have also spent time learning how stakeholders use reports, which helps me ask better questions before I build anything. I keep notes on each request, test the outputs against the source data, and explain any gaps in plain language so that decisions rest on numbers people trust. When a dashboard changes, I document the change and tell the people who rely on it, so they can plan around it. I am comfortable working across analysts, managers and engineers, and I like making handoffs between them easy to follow. These habits matter as much as any single tool, and they are the reason I would be glad to bring them to your team."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "**Data Analyst (Co-op)**",
+                    "Built a co-op scheduling dashboard in Power BI used by 40 staff"
+                ],
+                "absent": [
+                    "Co-op work term",
+                    "Languages:"
+                ]
+            }
+        },
+        {
+            "case_id": "held-render-locations",
+            "route": "advance",
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-warsaw",
+                                "title": "Data Analyst",
+                                "start_date": "2022-01",
+                                "end_date": "2023-06",
+                                "is_current": false,
+                                "location": {
+                                    "city": "Warsaw",
+                                    "country": "Poland"
+                                },
+                                "highlights": [
+                                    "Automated the weekly Power BI refresh for 6 teams"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-2",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-remote",
+                                "title": "BI Developer",
+                                "start_date": "2023-07",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "location": "remote",
+                                "highlights": [
+                                    "Delivered dashboards to 3 clients each sprint"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-warsaw",
+                            "pos-remote"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-warsaw"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [],
+                "languages": []
+            },
+            "job": {
+                "title": "Junior BI Developer",
+                "company": "Example Corp",
+                "description": "Junior BI Developer.\nRequired: Power BI, SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-warsaw",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Automated the weekly Power BI refresh for 6 teams"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-remote",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Delivered dashboards to 3 clients each sprint"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Junior BI Developer role at Example Corp. I build reporting that people can act on, and I like working close to the data and the teams that depend on it. I automate Power BI refreshes and deliver dashboards to clients on a regular cadence. Outside of work I keep learning by reading other people's code and by writing small tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached. I would welcome a conversation about how I can help your team deliver clear, reliable reporting this year, and I can start with the work described in the posting while I learn your conventions and share what I notice along the way. I have also spent time learning how stakeholders use reports, which helps me ask better questions before I build anything. I keep notes on each request, test the outputs against the source data, and explain any gaps in plain language so that decisions rest on numbers people trust. When a dashboard changes, I document the change and tell the people who rely on it, so they can plan around it. I am comfortable working across analysts, managers and engineers, and I like making handoffs between them easy to follow. These habits matter as much as any single tool, and they are the reason I would be glad to bring them to your team."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "Toronto, ON",
+                    "Warsaw, Poland",
+                    "Remote"
+                ],
+                "absent": [
+                    "Languages:"
+                ]
+            }
         }
     ]
 }

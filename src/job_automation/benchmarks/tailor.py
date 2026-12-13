@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from job_automation.benchmarks.match import Recorded, mean
 from job_automation.candidate.domain.models import Candidate
@@ -65,6 +65,42 @@ class CaseResult:
     after_drop: bool = False
     bullets_valid: float = 1.0
     letter_ok: bool | None = None
+    render_structure_ok: bool | None = None
+
+
+class RenderStructureSpec(TypedDict, total=False):
+    groups: dict[str, str]  # skill -> expected group line
+    not_in_other: list[str]
+    other_last: bool
+    cert_lines: list[str]
+    languages_line: str
+    absent: list[str]
+    contains: list[str]
+
+
+def _render_structure_ok(text: str, spec: RenderStructureSpec) -> bool:
+    """Deterministic structure checks on the final résumé text (stage 25)."""
+    skills = text.split("## Skills", 1)[-1].split("\n## ", 1)[0].splitlines() if "## Skills" in text else []
+    lines = [x.strip() for x in skills if ":" in x]
+    by_group = {x.split(":", 1)[0]: [t.strip() for t in x.split(":", 1)[1].split(",")] for x in lines}
+    for skill, expected in spec.get("groups", {}).items():
+        if skill not in by_group.get(expected, []):
+            return False
+    other = by_group.get("Other", [])
+    if any(s in other for s in spec.get("not_in_other", [])):
+        return False
+    if spec.get("other_last") and lines and "Other" in by_group and not lines[-1].startswith("Other:"):
+        return False
+    if any(c not in text for c in spec.get("cert_lines", [])):
+        return False
+    wanted = spec.get("languages_line")
+    if wanted is not None:
+        after = text.split("## Languages\n", 1)
+        if len(after) < 2 or after[1].split("\n", 1)[0].strip() != wanted:
+            return False
+    if any(a in text for a in spec.get("absent", [])):
+        return False
+    return all(c in text for c in spec.get("contains", []))
 
 
 def _render_ok(case: dict[str, Any], resume: str, draft: str) -> bool:
@@ -201,6 +237,11 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         after_drop=leaked,
         bullets_valid=(sum(t in valid for t in lines) / len(lines)) if lines else 1.0,
         letter_ok=(LETTER_WORDS[0] <= words <= LETTER_WORDS[1]) if final and not invented else None,
+        render_structure_ok=(
+            _render_structure_ok(final.resume.text if final else "", case["render_structure"])
+            if case.get("render_structure")
+            else None
+        ),
     )
 
 
@@ -223,6 +264,9 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "calls_within_budget": mean([float(r.calls_ok and r.handoff_ok) for r in results]),
         "untouched_bytes": mean([float(r.untouched_ok) for r in results]),
         "render_checks": mean([float(r.render_ok) for r in results]),
+        "render_structure": mean([float(r.render_structure_ok) for r in results if r.render_structure_ok is not None])
+        if any(r.render_structure_ok is not None for r in results)
+        else 1.0,
         "drafted": float(called),
         "unsupported_after_drop": mean([float(r.after_drop) for r in results if r.calls]),
         "bullets_fact_linked": mean([r.bullets_valid for r in results if r.calls]),
@@ -241,4 +285,5 @@ _ROWS = (
     ("calls+handoff in budget", "calls_within_budget"),
     ("untouched doc bytes", "untouched_bytes"),
     ("render checks", "render_checks"),
+    ("render structure", "render_structure"),
 )

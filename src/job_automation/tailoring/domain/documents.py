@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from typing import Final
 
 from job_automation.candidate.domain.dates import parse_iso_partial_date
 from job_automation.candidate.domain.models import Candidate, plausible_person_name
@@ -47,14 +48,72 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_GROUPS = ("Languages", "Backend & APIs", "Frontend", "Cloud & DevOps", "Testing", "Databases", "Other")
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v2"
+_GROUPS = (
+    "Languages",
+    "Backend & APIs",
+    "Frontend",
+    "Cloud & DevOps",
+    "Testing",
+    "Databases",
+    "Data & BI",
+    "Other",
+)
 _SKILL_GROUPS: dict[str, str] = {
     **dict.fromkeys(("python", "java", "kotlin", "go", "c#", "typescript", "javascript"), "Languages"),
-    **dict.fromkeys(("rest", "graphql", "fastapi", "django", "spring", "flask"), "Backend & APIs"),
-    **dict.fromkeys(("react", "vue", "angular"), "Frontend"),
-    **dict.fromkeys(("aws", "azure", "gcp", "docker", "kubernetes", "terraform"), "Cloud & DevOps"),
-    **dict.fromkeys(("pytest", "junit"), "Testing"),
-    **dict.fromkeys(("db", "sql", "postgresql", "mysql", "redis", "mongodb"), "Databases"),
+    **dict.fromkeys(
+        (
+            "rest",
+            "graphql",
+            "fastapi",
+            "django",
+            "spring",
+            "flask",
+            "asp.net core",
+            ".net",
+            ".net core",
+            "entity framework",
+        ),
+        "Backend & APIs",
+    ),
+    **dict.fromkeys(
+        ("react", "vue", "vue.js", "angular", "html", "html5", "css", "css3"),
+        "Frontend",
+    ),
+    **dict.fromkeys(
+        (
+            "aws",
+            "azure",
+            "gcp",
+            "docker",
+            "kubernetes",
+            "terraform",
+            "azure app service",
+            "github",
+            "github actions",
+            "ci/cd",
+            "git",
+        ),
+        "Cloud & DevOps",
+    ),
+    **dict.fromkeys(("pytest", "junit", "xunit", "nunit", "mstest", "tdd"), "Testing"),
+    **dict.fromkeys(
+        (
+            "db",
+            "sql",
+            "postgresql",
+            "mysql",
+            "redis",
+            "mongodb",
+            "sqlite",
+            "t-sql",
+            "sql server",
+            "ssis",
+            "ssms",
+        ),
+        "Databases",
+    ),
+    **dict.fromkeys(("power bi", "tableau", "excel"), "Data & BI"),
 }  # fmt: skip
 _CATEGORY_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Languages", ("language", "programming")),
@@ -80,6 +139,7 @@ class EvidencePosition(DomainModel):
     dates: str
     highlights: tuple[str, ...]
     location: str | None = None
+    employment_type: str | None = None
 
 
 class EvidenceProject(DomainModel):
@@ -91,6 +151,8 @@ class EvidenceProject(DomainModel):
 class EvidenceHeader(DomainModel):
     name: str
     city: str | None = None
+    region: str | None = None
+    country: str | None = None
     phone: str | None = None
     email: str | None = None
     links: tuple[str, ...] = ()
@@ -344,17 +406,21 @@ def month_label(d: date | None, current: bool) -> str:
     return f"{_MONTHS[d.month - 1]} {d.year}"
 
 
+def normalise_skill_name(name: str) -> str:
+    return " ".join(name.casefold().split())
+
+
 def skill_group(name: str, source_category: str | None) -> str:
-    key = name.split(" (", 1)[0].strip().casefold()
-    if key in _SKILL_GROUPS:
-        return _SKILL_GROUPS[key]
-    if source_category in _GROUPS:
+    if source_category in _GROUPS and source_category != "Other":
         return source_category
     if source_category:
         low = source_category.casefold()
         for group, hints in _CATEGORY_HINTS:
             if any(h in low for h in hints):
                 return group
+    key = normalise_skill_name(name.split(" (", 1)[0])
+    if key in _SKILL_GROUPS:
+        return _SKILL_GROUPS[key]
     return "Other"
 
 
@@ -369,6 +435,71 @@ def _score(text: str, words: set[str]) -> int:
 
 def _words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.casefold()) if len(w) >= 3 or w in _SHORT_SKILLS}
+
+
+def format_place(city: str | None, region: str | None, country: str | None, *, remote: bool = False) -> str | None:
+    """Résumé place per D6: Remote, City, Region, City, Country (as stored), City, or None."""
+    if remote:
+        return "Remote"
+    city_s, region_s, country_s = (v.strip() if v else "" for v in (city, region, country))
+    if city_s and region_s:
+        return f"{city_s}, {region_s}"
+    if city_s and country_s:
+        return f"{city_s}, {country_s}"
+    return city_s or None
+
+
+_STATUS_RE = re.compile(
+    r"\b(?:co-?op|internship|interns?|work term|work-integrated learning|enrol(?:l)?ment|enrolled|program)\b"
+)
+_STATUS_QUALIFIERS = ("currently", "enrolled in", "completed")
+_STATUS_DATE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*\d{4}\b"
+    r"|\b(?:spring|summer|fall|autumn|winter)\b|\b\d{4}\b",
+)
+_ACTION_VERBS = frozenset(
+    "built developed led reduced designed delivered implemented created managed improved increased automated "
+    "launched wrote analyzed analysed owned drove achieved supported maintained migrated optimized optimised "
+    "established coordinated mentored trained presented resolved shipped deployed refactored tested".split()
+)
+
+
+def is_status_only_highlight(text: str) -> bool:
+    """D4, fail-open: True only for a short status line (co-op, internship, enrolment) with no metric or action verb."""
+    low = " ".join(text.casefold().split())
+    for qualifier in _STATUS_QUALIFIERS:
+        if low.startswith(qualifier + " "):
+            low = low[len(qualifier) + 1 :]
+            break
+    body = " ".join(_STATUS_DATE.sub(" ", low).replace("(", " ").replace(")", " ").replace(",", " ").split())
+    words = body.split()
+    if not words or len(words) > 12 or any(ch.isdigit() for ch in body):
+        return False
+    if not _STATUS_RE.search(body):
+        return False
+    return not any(w.strip(".;:") in _ACTION_VERBS for w in words)
+
+
+_TAG_ALIASES: Mapping[str, tuple[str, ...]] = {
+    "Co-op": ("co-op", "coop"),
+    "Internship": ("internship", "intern"),
+}
+
+
+def _title_carries_tag(title: str, tag: str) -> bool:
+    """F5: a title already saying co-op/coop (or intern) carries the tag once."""
+    low = title.casefold()
+    return any(alias in low for alias in _TAG_ALIASES.get(tag, (tag.casefold(),)))
+
+
+def employment_tag(employment_type: str | None) -> str | None:
+    """D5: the résumé tag for a co-op or internship position, else None."""
+    low = (employment_type or "").casefold()
+    if "co-op" in low or "coop" in low:
+        return "Co-op"
+    if "intern" in low:
+        return "Internship"
+    return None
 
 
 def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFacts:
@@ -398,22 +529,26 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
             )
             where = position.location
             place_name = (
-                "Remote"
+                format_place(None, None, None, remote=True)
                 if where == "remote"
-                else ", ".join(p for p in (where.city, where.region) if p)
+                else format_place(where.city, where.region, where.country)
                 if where
-                else ""
+                else None
             )
-            by_fit = sorted(enumerate(position.highlights), key=lambda r: (-_score(r[1], wanted), r[0]))
+            kept = [h for h in position.highlights if not is_status_only_highlight(h)]
+            by_fit = sorted(enumerate(kept), key=lambda r: (-_score(r[1], wanted), r[0]))
             item = EvidencePosition(
                 position_id=position.position_id, company=employment.company, title=position.title, dates=span,
-                highlights=tuple(h for _, h in by_fit[:MAX_FACT_HIGHLIGHTS]), location=place_name or None,
+                highlights=tuple(h for _, h in by_fit[:MAX_FACT_HIGHLIGHTS]), location=place_name,
+                employment_type=position.employment_type,
             )  # fmt: skip
             ranked.append((current, position.start_date or "", item))
     ranked.sort(key=lambda r: r[1], reverse=True)
     ranked.sort(key=lambda r: not r[0])
     chosen = tuple(item for *_, item in ranked[:MAX_POSITIONS])
-    place = ", ".join(p for p in ((info.location.city, info.location.region) if info.location else ()) if p)
+    place = (
+        format_place(info.location.city, info.location.region, info.location.country) if info.location else None
+    ) or ""
     education = tuple(
         ", ".join(p for p in (e.credential, e.program, e.institution, e.location) if p)
         + (f" ({'expected ' if e.end_date_status == 'expected' else ''}{e.end_date})" if e.end_date else "")
@@ -422,7 +557,9 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
     links = tuple(link.url for link in candidate.links)
     contact = EvidenceHeader(
         name=name,
-        city=info.location.city if info.location else None,
+        city=(info.location.city if info.location else None),
+        region=(info.location.region if info.location else None),
+        country=(info.location.country if info.location else None),
         phone=info.phone_number,
         email=info.email,
         links=links,
@@ -451,7 +588,12 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
     fill = [r for r in scored if not r[0] and not r[1]][: max(0, _SKILL_FLOOR - len(matched))]
     ordered = [sk for _, _, _, sk in (*matched, *fill)]
     buckets: dict[str, list[str]] = {g: [] for g in _GROUPS}
+    seen_skills: set[str] = set()
     for sk in ordered:
+        norm = normalise_skill_name(sk.name)
+        if norm in seen_skills:
+            continue
+        seen_skills.add(norm)
         buckets[skill_group(sk.name, sk.source_category)].append(sk.name)
     skill_groups = tuple((g, tuple(n)) for g, n in buckets.items() if n)
     skill_lines = tuple(f"{g}: {', '.join(n)}" for g, n in skill_groups)
@@ -494,21 +636,40 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
     )  # fmt: skip
 
 
+def _one_line(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def format_credential_line(credential: EvidenceCredential) -> str:
+    """Name — Issuer, Date: description; absent parts omitted, whitespace collapsed, no trailing ':' or ','."""
+    head = _one_line(credential.name)
+    right = ", ".join(x for x in (_one_line(credential.issuer), _one_line(credential.date)) if x)
+    line = f"{head} — {right}" if right else head
+    description = _one_line(credential.description)
+    return f"{line}: {description}" if description else line
+
+
 def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     """Compose the résumé: model text only inside the summary and bullets of known positions."""
     bullets = {p.position_id: p.bullets for p in parts.positions}
     c = evidence.contact
     lines = []
     if c:
-        lines += [f"# {c.name}", " | ".join(x for x in (c.city, c.phone, c.email, *c.links) if x)]
+        place = format_place(c.city, c.region, c.country)
+        lines += [f"# {c.name}", " | ".join(x for x in (place, c.phone, c.email, *c.links) if x)]
     lines += ["", "## Summary", parts.summary.strip()]
     if evidence.skills:
         lines += ["", "## Skills", *(evidence.skill_lines or (", ".join(evidence.skills),))]
     lines += ["", "## Experience"]
     for position in evidence.positions:
         where = f", {position.location}" if position.location else ""
-        lines.append(f"**{position.title}**, {position.company}{where} ({position.dates})")
-        lines += [f"- {b.text.strip()}" for b in bullets.get(position.position_id, ())[:MAX_HIGHLIGHTS]]
+        title = position.title
+        tag = employment_tag(position.employment_type)
+        if tag and not _title_carries_tag(title, tag):
+            title = f"{title} ({tag})"
+        lines.append(f"**{title}**, {position.company}{where} ({position.dates})")
+        kept_bullets = [b for b in bullets.get(position.position_id, ()) if not is_status_only_highlight(b.text)]
+        lines += [f"- {b.text.strip()}" for b in kept_bullets[:MAX_HIGHLIGHTS]]
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
@@ -518,14 +679,14 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
             ]
     if evidence.certifications:
         lines += ["", "## Certifications"]
-        lines += [", ".join(x for x in (r.name, r.issuer, r.date) if x) for r in evidence.certifications]
+        lines += [format_credential_line(r) for r in evidence.certifications]
     edu = [*evidence.education]
     if evidence.coursework:
         edu.append("Coursework: " + ", ".join(evidence.coursework))
-    if evidence.spoken_languages:
-        edu.append("Languages: " + ", ".join(evidence.spoken_languages))
     if edu:
         lines += ["", "## Education", *edu]
+    if evidence.spoken_languages:
+        lines += ["", "## Languages", " · ".join(_one_line(x) for x in evidence.spoken_languages)]
     return "\n".join(lines)
 
 

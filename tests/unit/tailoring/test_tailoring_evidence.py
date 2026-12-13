@@ -228,12 +228,12 @@ def test_render_header_dated_jobs_projects() -> None:
     text = render_resume(facts, parts)
     assert text.splitlines()[0] == "# Mina Example"
     assert (
-        "Toronto | 555-0100 | m@example.test | https://example.test/0 | https://example.test/1 | https://example.test/2"
+        "Toronto, ON | 555-0100 | m@example.test | https://example.test/0 | https://example.test/1 | https://example.test/2"
         in text
     )
     assert "Berlin (Sep 2024 – Present)" in text and "(Mar 2021 – Aug 2024)" in text and "None" not in text
     assert "**Tool — A CLI tool**" in text and "Org, May 2023" in text
-    assert "Coursework: " in text and "Languages: English (native)" in text
+    assert "Coursework: " in text and "## Languages\nEnglish (native)" in text
 
 
 def _brief_job() -> Any:

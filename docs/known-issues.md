@@ -27,15 +27,15 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F21 | P1 | Gap admission in the letter is not detected | open | 30 |
 | F22 | P2 | Grounding checks against the trimmed selection, not the confirmed profile | open | 29 |
 | F23 | P2 | Letter length is enforced only as a flag | open | 30 |
-| F24 | P1 | Skill groups in the résumé are scrambled | open | 25, 26 |
+| F24 | P1 | Skill groups in the résumé are scrambled | partly fixed | 25 (grouping in code, stage 25); 26 (duplicate and data repair) |
 | F25 | P1 | The stored skill list contains non-skills and duplicates | open | 26 |
-| F26 | P1 | Certification descriptions are never rendered | open | 25 |
-| F27 | P1 | The languages paragraph is corrupted and sits inside education | open | 25 |
+| F26 | P1 | Certification descriptions are never rendered | open | 25 (in code; awaiting the operator check) |
+| F27 | P1 | The languages paragraph is corrupted and sits inside education | open | 25 (in code; awaiting the operator check) |
 | F28 | P2 | Content is over-trimmed and the résumé fills about half a page | open | 25 |
 | F29 | P2 | Experience bullets are verbatim facts, not tailored | open | later (no planned ticket; depends on the writer work) |
-| F30 | P2 | A non-achievement bullet is rendered | open | 25 |
+| F30 | P2 | A non-achievement bullet is rendered | open | 25 (in code; awaiting the operator check) |
 | F31 | P2 | The summary is weak and written in first person | open | 29 |
-| F32 | P2 | Locations are truncated in the header and positions | open | 25 |
+| F32 | P2 | Locations are truncated in the header and positions | open | 25 (in code; awaiting the operator check) |
 | F33 | P2 | Project tech-stack lines are missing | open | 25, 26 |
 | F34 | P3 | Minor header and format points | open | 25 |
 | F35 | P1 | The letter misses the posting's explicit asks | open | 29 |
@@ -48,7 +48,7 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F42 | P1 | The form filler reports a stored email as missing | open | later (form fixes are not assigned; re-check on the current browser adapter) |
 | F43 | P1 | Form steps are fragile and an error discards the run's results | open | 31 |
 | F44 | P2 | Each run processes only one posting | open | 31 |
-| F45 | P2 | Cached documents hide fixes | open | later (version bump rides with the ticket that changes the output) |
+| F45 | P2 | Cached documents hide fixes | open | 25 (renderer version in the cache key; awaiting the operator check) |
 | F46 | P3 | The run report is incomplete and partly misleading | open | later (observability not assigned) |
 | F47 | P3 | Raw writer output is not saved | open | later (observability not assigned) |
 | F48 | P3 | Trace records are inconsistent | open | later (observability not assigned) |

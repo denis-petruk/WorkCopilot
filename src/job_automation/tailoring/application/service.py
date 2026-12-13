@@ -11,6 +11,7 @@ from typing import Literal
 from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import Job, JobRequirements, Route
 from job_automation.tailoring.domain.documents import (
+    RESUME_RENDERER_VERSION,
     CredentialStatus,
     Document,
     DocumentPair,
@@ -77,7 +78,7 @@ class TailoringService:
             context=context_block(today, creds, location=place), grounding=self._grounding(job, evidence, reqs, creds),
         )  # fmt: skip
         payload = request.model_dump_json(exclude={"context"}) + repr(creds)
-        return request, _DIGEST_VERSION + payload
+        return request, f"{_DIGEST_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
 
     def _grounding(
         self, job: Job, evidence: TailoringFacts, reqs: JobRequirements, creds: tuple[CredentialStatus, ...]
