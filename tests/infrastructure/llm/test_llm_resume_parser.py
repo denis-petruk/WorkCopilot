@@ -358,16 +358,16 @@ def test_nested_schema_requires_all_properties() -> None:
 def test_few_shot_demonstrates_all_section_skill_references() -> None:
     from itertools import count
 
-    from job_automation.candidate.domain.extraction import map_extracted_resume
+    from job_automation.candidate.domain.extraction import map_extracted_resume_indexed
     from job_automation.infrastructure.llm.resume_parser import _few_shot_messages
 
     outputs = [json.loads(message.content) for message in _few_shot_messages() if message.role == "assistant"]
     sample = next(output for output in outputs if output["projects"] and output["education"] and output["credentials"])
     sample.pop("complete")
     ids = count()
-    candidate = map_extracted_resume(
+    candidate = map_extracted_resume_indexed(
         ExtractedResume.model_validate(sample), id_factory=lambda prefix: f"{prefix}-{next(ids)}"
-    )
+    )[0]
     assert any(skill.position_ids for skill in candidate.skills)
     assert any(skill.project_ids for skill in candidate.skills)
     assert any(skill.education_ids for skill in candidate.skills)

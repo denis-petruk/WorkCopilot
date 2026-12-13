@@ -124,12 +124,6 @@ class LocalFileArtifactStore:
                 # Closing releases the lock. Retain the inode for later callers.
                 os.close(descriptor)
 
-    def resolve_path(self, rel_path: str) -> Path:
-        name = _artifact_name(rel_path)
-        with self._directory(master=True) as directory:
-            _file_stat(directory, name)
-        return self._root / _MASTER / name
-
     def write_reserved_artifact(self, artifact: PendingArtifact, raw_bytes: bytes) -> None:
         name = _artifact_name(artifact.rel_path, artifact.artifact_id)
         if (

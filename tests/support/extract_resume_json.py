@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from job_automation.candidate.domain.extraction import map_extracted_resume, validate_and_normalize_extraction
+from job_automation.candidate.domain.extraction import map_extracted_resume_indexed, validate_and_normalize_extraction
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.entrypoints.bootstrap import build_extraction_pipeline
 from job_automation.entrypoints.config import AppSettings
@@ -24,7 +24,7 @@ async def _extract(path: Path) -> None:
     local = extract_and_scrub_local_pii(decoded.text)
     payload = await parser.extract(local.llm_safe_text)
     normalized = validate_and_normalize_extraction(payload, source_text=decoded.text)
-    print(map_extracted_resume(normalized.payload, local).model_dump_json(indent=2))
+    print(map_extracted_resume_indexed(normalized.payload, local)[0].model_dump_json(indent=2))
 
 
 class _ArgumentParser(argparse.ArgumentParser):

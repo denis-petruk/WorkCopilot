@@ -30,7 +30,6 @@ from job_automation.jobs.domain.models import (
     SearchTarget,
     WorkAuthorizationAssumption,
 )
-from job_automation.shared.ids import stable_id
 
 
 def normalize_label(value: str) -> str:
@@ -141,119 +140,6 @@ def region_matches(country_code: str, left: str | None, right: str | None) -> bo
     return _region_key(left) == _region_key(right)
 
 
-@dataclass(frozen=True, slots=True)
-class TitleFamily:
-    """A finite, verified title vocabulary with explicit relation groups."""
-
-    canonical: str
-    aliases: tuple[str, ...]
-    adjacent: tuple[str, ...]
-    related: tuple[str, ...]
-
-    @property
-    def members(self) -> tuple[str, ...]:
-        return (self.canonical, *self.aliases, *self.adjacent, *self.related)
-
-
-_TITLE_FAMILIES = (
-    TitleFamily(
-        canonical="Software Developer",
-        aliases=("Software Engineer", "Programmer", "Application Developer"),
-        adjacent=("Backend Developer", "Frontend Developer", "Full Stack Developer", "Web Developer"),
-        related=("Mobile Developer", "Game Developer", "Embedded Developer"),
-    ),
-    TitleFamily(
-        canonical="Data Analyst",
-        aliases=("Data Analytics Analyst", "Business Intelligence Analyst"),
-        adjacent=("Analytics Engineer", "Reporting Analyst"),
-        related=("Data Scientist", "Data Engineer"),
-    ),
-    TitleFamily(
-        canonical="Data Scientist",
-        aliases=("Applied Scientist", "Data Science Engineer"),
-        adjacent=("Machine Learning Engineer", "ML Engineer"),
-        related=("Data Analyst", "Research Scientist"),
-    ),
-    TitleFamily(
-        canonical="DevOps Engineer",
-        aliases=("Site Reliability Engineer", "Platform Engineer"),
-        adjacent=("Infrastructure Engineer", "Cloud Engineer"),
-        related=("Security Engineer", "Network Engineer"),
-    ),
-    TitleFamily(
-        canonical="QA Engineer",
-        aliases=("Quality Assurance Engineer", "Software Tester"),
-        adjacent=("Test Engineer", "Automation Engineer"),
-        related=("QA Analyst", "Release Engineer"),
-    ),
-    TitleFamily(
-        canonical="Product Manager",
-        aliases=("Product Owner", "Technical Product Manager"),
-        adjacent=("Program Manager", "Project Manager"),
-        related=("Business Analyst", "Product Analyst"),
-    ),
-)
-
-
-@dataclass(frozen=True, slots=True)
-class TitleOption:
-    """One admissible same-family title a model may select for a pass."""
-
-    option_id: str
-    base_target: SearchTarget
-    proposed_target: SearchTarget
-    relation: str
-
-
-def title_family(title: str) -> TitleFamily | None:
-    """Resolve by canonical title, then alias, adjacent and related membership."""
-    normalized = normalize_label(title)
-    for relation in ("canonical", "aliases", "adjacent", "related"):
-        for family in _TITLE_FAMILIES:
-            members = (family.canonical,) if relation == "canonical" else getattr(family, relation)
-            if normalized in {normalize_label(member) for member in members}:
-                return family
-    return None
-
-
-def expansion_options(
-    target: SearchTarget, issued_titles: frozenset[str], pass_number: int
-) -> tuple[TitleOption, ...]:
-    """Offer only verified same-family titles that would produce a new lookup."""
-    family = title_family(target.title)
-    if family is None or pass_number not in (1, 2):
-        return ()
-    grouped: tuple[tuple[str, tuple[str, ...]], ...] = (
-        (("alias", family.aliases), ("adjacent", family.adjacent))
-        if pass_number == 1
-        else (("related", family.related),)
-    )
-    options: list[TitleOption] = []
-    for relation, titles in grouped:
-        for title in titles:
-            normalized = normalize_label(title)
-            if normalized in issued_titles or normalized == normalize_label(target.title):
-                continue
-            proposed = SearchTarget(title=title, seniority=target.seniority)
-            if not expansion_allowed(target, proposed):
-                continue
-            options.append(
-                TitleOption(
-                    option_id=stable_id(
-                        "title-option",
-                        normalize_label(target.title),
-                        str(target.seniority),
-                        normalized,
-                        str(proposed.seniority),
-                    ),
-                    base_target=target,
-                    proposed_target=proposed,
-                    relation=relation,
-                )
-            )
-    return tuple(options)
-
-
 _LEVEL_WORDS = {
     "entry_junior": ("entry", "junior", "jr"),
     "intermediate": ("intermediate", "mid"),
@@ -261,16 +147,6 @@ _LEVEL_WORDS = {
     "staff_lead": ("staff", "lead"),
     "principal": ("principal",),
 }
-_LEVELS = tuple(_LEVEL_WORDS)
-
-
-def expansion_allowed(original: SearchTarget, proposed: SearchTarget) -> bool:
-    """Reject unknown or more-than-adjacent seniority changes."""
-    if original.seniority is None:
-        return proposed.seniority is None
-    if proposed.seniority is None:
-        return False
-    return abs(_LEVELS.index(original.seniority) - _LEVELS.index(proposed.seniority)) <= 1
 
 
 def fingerprint(facts: JobPostingFacts) -> JobFingerprint | None:
@@ -375,28 +251,6 @@ def matches_keywords(
 ) -> bool:
     haystack = normalize_label(facts.title + " " + (description or ""))
     return not any(normalize_label(keyword) in haystack for keyword in excluded_keywords)
-
-
-def eligible(
-    facts: JobPostingFacts,
-    target: SearchTarget,
-    scope: SearchScope,
-    *,
-    today: date,
-    maximum_posting_age_days: int | None,
-    excluded_companies: tuple[str, ...],
-    excluded_keywords: tuple[str, ...],
-    description: str | None,
-) -> bool:
-    """Structural admission first, then the profile-wide keyword filter."""
-    return matches_scope(
-        facts,
-        target,
-        scope,
-        today=today,
-        maximum_posting_age_days=maximum_posting_age_days,
-        excluded_companies=excluded_companies,
-    ) and matches_keywords(facts, description, excluded_keywords)
 
 
 @dataclass(frozen=True, slots=True)

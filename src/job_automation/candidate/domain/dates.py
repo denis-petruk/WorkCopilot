@@ -164,12 +164,6 @@ class ExperienceBounds:
     has_unknown: bool = False
     has_coarse_year_only: bool = False
 
-    @property
-    def exact_months(self) -> int | None:
-        if self.has_coarse_year_only or self.has_unknown or self.min_months != self.max_months:
-            return None
-        return self.min_months
-
 
 def _elapsed_union(intervals: list[tuple[tuple[int, int], tuple[int, int]]]) -> int:
     total = 0

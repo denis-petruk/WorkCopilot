@@ -45,10 +45,8 @@ from job_automation.jobs.domain.policies import (
 from job_automation.jobs.domain.policies import route as route_for
 from job_automation.jobs.ports import (
     EmployerTextPort,
-    ExpansionOutcome,
     JobChunks,
     JobModelExtractor,
-    JobQueryExpansionPort,
     JobRepositoryPort,
     JobSearchPort,
     JobSearchResultEntry,
@@ -101,7 +99,6 @@ class _MergedObservation:
 class _Discovery:
     observations: list[_MergedObservation] = field(default_factory=list)
     coverage: list[LookupCoverage] = field(default_factory=list)
-    expansion: list[ExpansionOutcome] = field(default_factory=list)
     paused: set[str] = field(default_factory=set)
     usable: bool = False
     held: int = 0
@@ -145,7 +142,6 @@ class _Counters:
 @dataclass(frozen=True, slots=True)
 class _StoredDiscovery:
     coverage: tuple[LookupCoverage, ...] = ()
-    expansion: tuple[ExpansionOutcome, ...] = ()
     held: int = 0
     filtered: int = 0
     terminal: int = 0
@@ -184,9 +180,6 @@ def _decode_discovery(raw: str) -> _StoredDiscovery:
             coverage=tuple(
                 LookupCoverage.model_validate(item) for item in cast(list[object], fields.get("coverage", []))
             ),
-            expansion=tuple(
-                ExpansionOutcome.model_validate(item) for item in cast(list[object], fields.get("expansion", []))
-            ),
             held=_count(fields, "identity_held"),
             filtered=_count(fields, "filtered"),
             terminal=_count(fields, "terminal_excluded"),
@@ -199,7 +192,6 @@ def _encode_discovery(discovery: _Discovery) -> str:
     return json.dumps(
         {
             "coverage": [item.model_dump(mode="json") for item in discovery.coverage],
-            "expansion": [item.model_dump(mode="json") for item in discovery.expansion],
             "identity_held": discovery.held,
             "filtered": discovery.filtered,
             "terminal_excluded": discovery.terminal,
@@ -221,10 +213,8 @@ class JobSearchService:
         chunk: Callable[[str], JobChunks] | None = None,
         extractor: JobModelExtractor | None = None,
         contract: str = "job-model",
-        expansion: JobQueryExpansionPort | None = None,
         employer: EmployerTextPort | None = None,
         evidence: Evidence | None = None,
-        should_end: Callable[[], bool] | None = None,
         clock: Callable[[], datetime] | None = None,
         max_model_chars: int = 12_000,
         chunk_size: int = 32,
@@ -237,11 +227,9 @@ class JobSearchService:
         self.chunk = chunk
         self.extractor = extractor
         self.contract = contract
-        self.expansion = expansion
         self.employer = employer
-        # Match mode (evidence supplied): score postings, expand titles only when the queue is empty.
+        # Match mode (evidence supplied): score postings.
         self.evidence = evidence
-        self.should_end = should_end
         self._cache: dict[str, Literal["hit", "fresh"]] = {}
         self._apply_url: dict[str, str] = {}
         self.clock = clock if clock is not None else (lambda: datetime.now(UTC))
@@ -290,7 +278,7 @@ class JobSearchService:
         pass_number: int,
     ) -> None:
         providers = discovery.providers()
-        if not providers or self._ended():
+        if not providers:
             return
         query = SearchQuery(
             query_ordinal=ordinal,
@@ -341,9 +329,6 @@ class JobSearchService:
             await self._lookup(discovery, discovery.ordinal, tuple(targets), scope, pass_number=0)
             discovery.ordinal += 1
         return discovery
-
-    def _ended(self) -> bool:
-        return self.should_end is not None and self.should_end()
 
     # Queue ----------------------------------------------------------------
     @staticmethod
@@ -681,8 +666,6 @@ class JobSearchService:
         for entry in self.repository.list_entries(run):
             if entry.extraction_status != "pending":
                 continue
-            if self._ended():
-                break
             try:
                 job = self.repository.read_pending(run, entry.job_id)
             except StaleRevisionError:
@@ -721,7 +704,6 @@ class JobSearchService:
             and not discovery.invalid
             and not discovery.paused
             and all(item.status == "exhausted_supported_search" for item in discovery.coverage)
-            and all(item.status in {"complete", "not_needed"} for item in discovery.expansion)
             and discovery.held == 0
         )
         phase: RunPhase = "complete" if complete else "partial"
@@ -739,7 +721,6 @@ class JobSearchService:
                 preferences_id=preferences.preferences_id,
                 preferences_revision=preferences.revision,
                 coverage=tuple(discovery.coverage),
-                expansion=tuple(discovery.expansion),
             )
         counters = _Counters()
         built = self._build(preferences, discovery, today, counters)
@@ -779,7 +760,6 @@ class JobSearchService:
             preferences_id=run.preferences_id,
             preferences_revision=run.preferences_revision,
             coverage=tuple(discovery.coverage),
-            expansion=tuple(discovery.expansion),
             ready_count=sum(1 for entry in entries if entry.extraction_status == "ready"),
             pending_count=sum(1 for entry in entries if entry.extraction_status == "pending"),
             unresolved_count=sum(1 for entry in entries if entry.extraction_status == "unresolved"),
@@ -816,7 +796,6 @@ class JobSearchService:
             stored = _decode_discovery(run.coverage_json)
             discovery = _Discovery(
                 coverage=list(stored.coverage),
-                expansion=list(stored.expansion),
                 held=stored.held,
                 filtered=stored.filtered,
                 terminal=stored.terminal,
@@ -883,7 +862,6 @@ class JobSearchService:
             run_id=run.run_id,
             phase=run.phase,
             coverage=stored.coverage,
-            expansion=stored.expansion,
             ready=tuple(
                 matched.get(entry.job_id, entry) for entry in entries if entry.extraction_status == "ready"
             ),

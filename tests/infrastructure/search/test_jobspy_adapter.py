@@ -205,6 +205,11 @@ def _cancel_search(adapter: JobSpyAdapter) -> bool:
     return asyncio.run(run())
 
 
+def _alive(runner: ChildProcessLookupRunner) -> bool:
+    process = runner._process
+    return process is not None and process.is_alive()
+
+
 def test_cancelled_search_stops_provider_work() -> None:
     runner = ChildProcessLookupRunner(
         worker_target=_slow_worker, context=multiprocessing.get_context("spawn")
@@ -212,7 +217,7 @@ def test_cancelled_search_stops_provider_work() -> None:
     adapter = JobSpyAdapter(runner=runner, timeout_s=30.0)
     try:
         assert _cancel_search(adapter)
-        assert not runner.alive
+        assert not _alive(runner)
     finally:
         adapter.close()
 
@@ -279,7 +284,7 @@ def test_child_timeout_kills_and_reaps_the_worker() -> None:
     )
     try:
         assert runner.run(request).timed_out
-        assert not runner.alive
+        assert not _alive(runner)
     finally:
         runner.close()
 
@@ -591,7 +596,7 @@ def test_cancel_during_worker_startup_kills_new_child_without_leak() -> None:
     assert processes[0].killed and processes[0].joined
     assert connections[0].closed and connections[1].closed
     assert connections[0].sent == []
-    assert not runner.alive
+    assert not _alive(runner)
     assert result_holder[0].errors == {"indeed": "worker_terminated"}
 
 
@@ -638,12 +643,12 @@ def test_stale_cancelled_run_never_terminates_subsequent_active_child() -> None:
 
     second_result = runner.run(_lookup_request())
     assert len(second_result.rows) == 1
-    assert len(processes) == 2 and not processes[1].killed and runner.alive
+    assert len(processes) == 2 and not processes[1].killed and _alive(runner)
 
     release_run1_poll.set()
     first.join(timeout=5.0)
     assert first_result[0].errors == {"indeed": "worker_terminated"}
-    assert not processes[1].killed and runner.alive
+    assert not processes[1].killed and _alive(runner)
     runner.close()
 
 

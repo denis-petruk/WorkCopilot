@@ -345,7 +345,6 @@ def _results_payload(results: ListJobResults) -> dict[str, object]:
         "run_id": results.run_id,
         "phase": results.phase,
         "coverage": [item.model_dump(mode="json") for item in results.coverage],
-        "expansion": [item.model_dump(mode="json") for item in results.expansion],
         "counts": {
             "ready": len(results.ready),
             "pending": len(results.pending),

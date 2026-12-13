@@ -8,7 +8,6 @@ from datetime import date
 from job_automation.candidate.domain.models import Candidate
 from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import (
-    CanonicalSkill,
     SkillCatalog,
     SkillRelation,
     SkillRelationSource,
@@ -53,28 +52,6 @@ class SkillCatalogService:
         ]
         if missing:
             self._repository.upsert_relations(missing)
-        return self.catalog()
-
-    def add_skill(self, skill: CanonicalSkill) -> SkillCatalog:
-        catalog = self.catalog()
-        if any(existing.skill_id == skill.skill_id for existing in catalog.skills):
-            raise SkillCatalogInvariantError("skill_catalog:duplicate_skill_id")
-        SkillCatalog(skills=(*catalog.skills, skill), relations=catalog.relations)
-        self._repository.upsert_skill(skill)
-        return self.catalog()
-
-    def add_relation(
-        self,
-        source_skill: str,
-        target_skill: str,
-        relation_type: SkillRelationType,
-        *,
-        source: SkillRelationSource = "human",
-    ) -> SkillCatalog:
-        catalog = self.catalog()
-        relation = self._relation(catalog, source_skill, target_skill, relation_type, source)
-        SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, relation))
-        self._repository.upsert_relations([relation])
         return self.catalog()
 
     async def enrich(self, skill_names: Sequence[str]) -> SkillCatalog:

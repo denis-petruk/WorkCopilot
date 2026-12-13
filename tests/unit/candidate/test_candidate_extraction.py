@@ -19,7 +19,6 @@ from job_automation.candidate.domain.extraction import (
     ExtractionNotice,
     bind_extraction_notices,
     coursework_skill_names,
-    map_extracted_resume,
     map_extracted_resume_indexed,
     normalize_position_location,
     split_project_name,
@@ -186,7 +185,7 @@ def test_is_current_is_derived_from_wire_end_date() -> None:
             ExtractedExperience(company="C", title="Silent"),
         ]
     )
-    candidate = map_extracted_resume(payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
     current = candidate.employment[0].positions[0]
     past = candidate.employment[1].positions[0]
     silent = candidate.employment[2].positions[0]
@@ -222,7 +221,7 @@ def test_mapping_derives_highlights_and_education_details() -> None:
         ],
         interests=["Developer tooling"],
     )
-    candidate = map_extracted_resume(payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
     position = candidate.employment[0].positions[0]
     assert position.highlights == ["Cut review time from 4 hours to 2."]
     assert position.employment_type == "Co-op"
@@ -256,7 +255,7 @@ def test_section_skills_resolve_to_four_way_evidence() -> None:
         credentials=[ExtractedCredential(name="Data Workshop", skills=["SQL"])],
         skills=[ExtractedSkill(name="Python", source_category="Languages")],
     )
-    candidate = map_extracted_resume(payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
     skills = {skill.name: skill for skill in candidate.skills}
     assert set(skills) == {"Python", "SQL"}
     python = skills["Python"]
@@ -304,7 +303,7 @@ def test_normalize_position_location_and_unparsed_gap() -> None:
 
 
 def test_mapping_recovers_prose_employment_type_standalone() -> None:
-    candidate = map_extracted_resume(_prose_payload(), id_factory=_ids())
+    candidate = map_extracted_resume_indexed(_prose_payload(), id_factory=_ids())[0]
     position = candidate.employment[0].positions[0]
     assert position.employment_type is None
     assert position.highlights[-1] == "Built checks and measured review time."
@@ -327,7 +326,7 @@ def test_mapping_uses_local_contact_facts_and_keeps_http_links() -> None:
             ExtractedLink(type="Broken", url="ftp://maya.example.invalid/cv"),
         ],
     )
-    candidate = map_extracted_resume(payload, local, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, local, id_factory=_ids())[0]
     facts = candidate.personal_info
     assert facts.email == "maya.lin@example.invalid"
     assert facts.location is not None
@@ -341,7 +340,7 @@ def test_mapping_uses_local_contact_facts_and_keeps_http_links() -> None:
 
 def test_notices_bind_to_allocated_entity_ids() -> None:
     normalized = validate_and_normalize_extraction(_prose_payload(), source_text=SOURCE)
-    candidate = map_extracted_resume(normalized.payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())[0]
     gaps = bind_extraction_notices(candidate, normalized.notices)
     position_id = candidate.employment[0].positions[0].position_id
     assert len(gaps) == 1
@@ -352,7 +351,7 @@ def test_notices_bind_to_allocated_entity_ids() -> None:
 
 
 def test_notice_for_out_of_range_index_is_skipped() -> None:
-    candidate = map_extracted_resume(ExtractedResume(), id_factory=_ids())
+    candidate = map_extracted_resume_indexed(ExtractedResume(), id_factory=_ids())[0]
     notice = ExtractionNotice("position", 3, "employment_type", "misplaced_prose_recovered", True, None)
     assert bind_extraction_notices(candidate, [notice]) == ()
 
@@ -405,7 +404,7 @@ def test_invalid_calendar_date_emits_blocking_notice_and_maps_safely() -> None:
     assert len(normalized.notices) == 2
     assert all(notice.reason == "date_consistency_requires_review" and notice.blocking for notice in normalized.notices)
 
-    direct = map_extracted_resume(payload, id_factory=_ids())
+    direct = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
     assert direct.employment[0].positions[0].is_current is None
     assert direct.education[0].end_date is None
 
@@ -423,7 +422,7 @@ def test_mapping_preserves_supplied_languages(
     extra: dict[str, object], expected_names: list[str], expected_present: bool,
 ) -> None:
     payload = ExtractedResume.model_validate({"first_name": "Test", "last_name": "Example", **extra})
-    candidate = map_extracted_resume(payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
 
     assert ("languages" in payload.model_fields_set) == ("languages" in extra)
     assert ("languages" in candidate.model_dump(exclude_unset=True)) == expected_present
@@ -431,7 +430,7 @@ def test_mapping_preserves_supplied_languages(
 
 
 def test_mapping_leaves_missing_family_name_unset_for_review() -> None:
-    candidate = map_extracted_resume(ExtractedResume(first_name="Test"), id_factory=_ids())
+    candidate = map_extracted_resume_indexed(ExtractedResume(first_name="Test"), id_factory=_ids())[0]
 
     assert candidate.personal_info.first_name == "Test"
     assert candidate.personal_info.last_name is None
@@ -457,7 +456,7 @@ def test_mapping_preserves_nested_fields_and_links_entities() -> None:
         }],
     })
 
-    candidate = map_extracted_resume(payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(payload, id_factory=_ids())[0]
     [employment] = candidate.employment
     first, second = employment.positions
     [project] = candidate.projects
@@ -894,7 +893,7 @@ def test_project_name_split_and_coursework_skill_linking() -> None:
     normalized = validate_and_normalize_extraction(payload, source_text="Harbor College\n")
     assert _project(normalized.payload).name == "Portfolio Tracker"
     assert _project(normalized.payload).description == "Local-first job search"
-    candidate = map_extracted_resume(normalized.payload, id_factory=_ids())
+    candidate = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())[0]
     edu_id = candidate.education[0].education_id
     edu_skills = {skill.name for skill in candidate.skills if edu_id in skill.education_ids}
     assert edu_skills == {"Python", "C#/.NET", "T-SQL", "SSIS"}

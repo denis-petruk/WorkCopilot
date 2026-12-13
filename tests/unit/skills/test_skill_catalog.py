@@ -192,47 +192,6 @@ def test_ensure_seeded_repairs_a_partial_catalog() -> None:
     assert len(catalog.relations) == len(SEED_RELATIONS)
 
 
-def test_add_skill_rejects_duplicate_id_and_relation_unknown_name() -> None:
-    service = SkillCatalogService(_MemorySkillRepository())
-    service.ensure_seeded()
-    with pytest.raises(SkillCatalogInvariantError, match="duplicate_skill_id"):
-        service.add_skill(CanonicalSkill(skill_id="sk-py", canonical_name="Python"))
-    with pytest.raises(SkillCatalogInvariantError, match="unknown_skill_name"):
-        service.add_relation("Rust", "Python", "related_to")
-    catalog = service.add_relation("PostgreSQL", "SQLite", "related_to", source="human")
-    assert any(
-        relation.relation_type == "related_to"
-        and relation.source_skill_id == "sk-pg"
-        and relation.target_skill_id == "sk-sqlite"
-        for relation in catalog.relations
-    )
-
-
-def test_add_relation_rejects_cycles_duplicates_and_unknown_skills() -> None:
-    service = SkillCatalogService(_MemorySkillRepository())
-    service.ensure_seeded()
-    before = service.catalog()
-
-    with pytest.raises(SkillCatalogInvariantError, match="cycle_detected"):
-        service.add_relation("SQL", "SQLite", "implies")
-    with pytest.raises(SkillCatalogInvariantError, match="duplicate_relation"):
-        service.add_relation("SQLite", "SQL", "implies")
-    with pytest.raises(SkillCatalogInvariantError, match="unknown_skill_name"):
-        service.add_relation("sk-missing", "Python", "related_to")
-    with pytest.raises(SkillCatalogInvariantError, match="self_loop"):
-        service.add_relation("Python", "Python", "implies")
-    assert service.catalog() == before
-
-    updated = service.add_relation("PostgreSQL", "SQLite", "related_to", source="human")
-    assert any(
-        relation.source_skill_id == "sk-pg"
-        and relation.target_skill_id == "sk-sqlite"
-        and relation.relation_type == "related_to"
-        and relation.source == "human"
-        for relation in updated.relations
-    )
-
-
 def test_enrich_validates_proposals_and_never_touches_candidate() -> None:
     proposer = _Proposer(
         SkillRelationProposalBatch(
@@ -270,6 +229,7 @@ def test_enrich_validates_proposals_and_never_touches_candidate() -> None:
         education=[Education(education_id="edu-1", institution="Harbor College")],
     )
     before = candidate.model_copy(deep=True)
+    catalog_before = service.catalog()
     enriched = asyncio.run(service.enrich(["Python", "Docker"]))
     assert proposer.calls == [["Python", "Docker"]]
     assert candidate == before
@@ -285,6 +245,9 @@ def test_enrich_validates_proposals_and_never_touches_candidate() -> None:
         not (relation.source_skill_id == "sk-py" and relation.target_skill_id == "sk-py")
         for relation in enriched.relations
     )
+    # Cycle, duplicate, unknown-name and self-loop proposals are all rejected: only the one valid relation lands.
+    assert len(enriched.relations) == len(catalog_before.relations) + 1
+    assert enriched.skills == catalog_before.skills
 
 
 def test_enrich_without_proposer_returns_catalog() -> None:

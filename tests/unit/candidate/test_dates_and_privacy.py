@@ -94,7 +94,6 @@ def test_experience_bounds_union_overlaps_without_double_counting() -> None:
         reference_date=date(2026, 12, 6),
     )
     assert (bounds.min_months, bounds.max_months, bounds.has_unknown) == (4, 4, False)
-    assert bounds.exact_months == 4
 
 
 def test_experience_bounds_keep_conservative_lower_bound_when_unknown() -> None:
@@ -108,7 +107,6 @@ def test_experience_bounds_keep_conservative_lower_bound_when_unknown() -> None:
     assert bounds.min_months == 18
     assert bounds.max_months is None
     assert bounds.has_unknown is True
-    assert bounds.exact_months is None
 
 
 def test_experience_bounds_mark_coarse_years() -> None:
@@ -116,7 +114,6 @@ def test_experience_bounds_mark_coarse_years() -> None:
         [(parse_partial_date("2024"), parse_partial_date("2025"))], reference_date=date(2026, 12, 6)
     )
     assert bounds.has_coarse_year_only is True
-    assert bounds.exact_months is None
 
 
 def test_experience_bounds_reject_reversed_interval() -> None:
@@ -242,7 +239,7 @@ def test_typed_experience_bounds_preserve_uncertainty_and_union_overlap() -> Non
     coarse = calculate_experience_bounds(
         [(parse_partial_date("2022"), parse_partial_date("2024"))], reference_date=reference,
     )
-    assert (coarse.min_months, coarse.max_months, coarse.exact_months) == (13, 35, None)
+    assert (coarse.min_months, coarse.max_months) == (13, 35)
     assert coarse.has_coarse_year_only
     exact = calculate_experience_bounds(
         [
@@ -251,11 +248,12 @@ def test_typed_experience_bounds_preserve_uncertainty_and_union_overlap() -> Non
         ],
         reference_date=reference,
     )
-    assert exact.exact_months == 18
+    assert (exact.min_months, exact.max_months) == (18, 18) and not exact.has_unknown
     unknown = calculate_experience_bounds([(PartialDate(), parse_partial_date("2024"))], reference_date=reference)
-    assert (unknown.min_months, unknown.max_months, unknown.exact_months) == (None, None, None)
+    assert (unknown.min_months, unknown.max_months) == (None, None)
     assert unknown.has_unknown
-    assert calculate_experience_bounds([], reference_date=reference).exact_months == 0
+    empty = calculate_experience_bounds([], reference_date=reference)
+    assert (empty.min_months, empty.max_months) == (0, 0)
 
 
 def test_contacts_are_collected_locally_and_sensitive_blocks_are_scrubbed() -> None:

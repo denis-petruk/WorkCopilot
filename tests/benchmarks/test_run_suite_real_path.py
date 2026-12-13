@@ -10,12 +10,14 @@ from typing import Any
 import pytest
 
 from job_automation.benchmarks import run as suite
+from job_automation.benchmarks.forms import Recorded
 from job_automation.benchmarks.tailor import build_candidate
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.jobs.application import pipeline
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.tailoring.application.files import tailored_files
 from job_automation.tailoring.application.service import Decision, TailoringService
 
 
@@ -67,7 +69,7 @@ def test_tailor_and_run_make_the_same_writer_calls_per_posting(
 
     monkeypatch.setattr(TailoringService, "deliver", spy)
     shared: list[Job] = []
-    real_files = suite.tailored_files
+    real_files = tailored_files
 
     async def files_spy(service: TailoringService, job: Job, **kwargs: Any) -> Any:
         shared.append(job)
@@ -82,7 +84,7 @@ def test_tailor_and_run_make_the_same_writer_calls_per_posting(
     report, _ = suite.drive(case, tmp_path / "run")  # the real run_pipeline path
     assert report["outcomes"] == ["applied"] and len(delivered) == 1 and len(shared) == 1
 
-    writer = CountingLLMPort(suite.Recorded(case["responses"]["MODEL_WRITER"]))
+    writer = CountingLLMPort(Recorded(case["responses"]["MODEL_WRITER"]))
     candidate = build_candidate(suite._CANDIDATE)
     service = TailoringService(
         port=LLMTailoringWriter(writer), repository=FileDocumentRepository(tmp_path / "tailor"),

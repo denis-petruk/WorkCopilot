@@ -49,12 +49,6 @@ class UsageSnapshot(BaseModel):
     inference_duration_ms: float | None = None
     estimated_cost_usd: float | None = None
 
-    @property
-    def cache_hit_ratio(self) -> float:
-        if self.prompt_tokens <= 0:
-            return 0.0
-        return min(1.0, max(0.0, self.cached_prompt_tokens / self.prompt_tokens))
-
 
 class LLMRequest(BaseModel):
     """One structured-output request."""

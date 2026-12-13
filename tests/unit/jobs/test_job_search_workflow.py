@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -35,8 +34,6 @@ from job_automation.jobs.domain.models import (
 from job_automation.jobs.domain.policies import fingerprint
 from job_automation.jobs.ports import (
     BoardSearchResult,
-    ExpansionProposal,
-    ExpansionRequest,
     JobChunks,
     JobModelExtractor,
     JobSearchPort,
@@ -115,25 +112,6 @@ class _Extraction:
         if self.error is not None:
             raise self.error
         return JobModel()
-
-
-class _Expansion:
-    def __init__(self, *, select: bool = False) -> None:
-        self.select = select
-        self.calls: list[ExpansionRequest] = []
-
-    async def propose(self, request: ExpansionRequest) -> ExpansionProposal:
-        self.calls.append(request)
-        if self.select and request.pass_number == 1 and request.options:
-            return ExpansionProposal(option_ids=(request.options[0].option_id,))
-        return ExpansionProposal(option_ids=())
-
-
-class _SelectPassOne(_Expansion):
-    async def propose(self, request: ExpansionRequest) -> ExpansionProposal:
-        if request.pass_number == 1:
-            return ExpansionProposal(option_ids=tuple(option.option_id for option in request.options))
-        return ExpansionProposal(option_ids=())
 
 
 class _Handle:
@@ -217,7 +195,6 @@ def _service(
     *,
     extraction: JobModelExtractor | None = None,
     contract: str = "fake-model",
-    expansion: _Expansion | None = None,
     chunk_size: int = 32,
     max_model_chars: int = 12_000,
     lease: _Lease | None = None,
@@ -235,7 +212,6 @@ def _service(
         chunk=_chunk,
         extractor=extraction,
         contract=contract,
-        expansion=expansion,
         clock=lambda: _FIXED,
         max_model_chars=max_model_chars,
         chunk_size=chunk_size,
@@ -489,24 +465,20 @@ def test_busy_search_and_oversize_description_are_reported_without_a_model_call(
 def test_expansion_retired_single_lookup_when_disabled(tmp_path: Path) -> None:
     base = _posting("indeed", "e1", facts=_facts(title="Software Developer"))
     expansion_posting = _posting("indeed", "e2", facts=_facts(title="Software Engineer"))
-    disabled = _Expansion()
     off_root = tmp_path / "off"
     off_root.mkdir()
-    off = _service(off_root, _Search({"Software Developer": (base,)}), extraction=_Extraction(), expansion=disabled)
+    off = _service(off_root, _Search({"Software Developer": (base,)}), extraction=_Extraction())
     off_preferences = off[0].create_preferences(_payload(targets=(SearchTarget(title="Software Developer"),)))
     asyncio.run(off[0].search_jobs(off_preferences.preferences_id, 1))
-    assert disabled.calls == []
 
     on_root = tmp_path / "on"
     on_root.mkdir()
-    expansion = _Expansion()
     search = _Search({"Software Developer": (base,), "Software Engineer": (expansion_posting,)})
-    enabled = _service(on_root, search, extraction=_Extraction(), expansion=expansion)
+    enabled = _service(on_root, search, extraction=_Extraction())
     preferences = enabled[0].create_preferences(
         _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     )
     outcome = asyncio.run(enabled[0].search_jobs(preferences.preferences_id, 1))
-    assert expansion.calls == [] and outcome.expansion == ()
     assert len(search.queries) == 1
     assert outcome.ready_count == 1
 
@@ -988,13 +960,11 @@ def test_selected_expansion_retired_single_lookup(tmp_path: Path) -> None:
     base = _posting("indeed", "x1", facts=_facts(title="Software Developer"))
     alias = _posting("indeed", "x2", facts=_facts(title="Software Engineer"))
     search = _Search({"Software Developer": (base,), "Software Engineer": (alias,)})
-    expansion = _Expansion(select=True)
-    service, _, _ = _service(tmp_path, search, extraction=_Extraction(), expansion=expansion)
+    service, _, _ = _service(tmp_path, search, extraction=_Extraction())
     preferences = service.create_preferences(
         _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     )
     outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert expansion.calls == [] and outcome.expansion == ()
     assert [query.title for query in search.queries] == ["Software Developer"]
     assert outcome.ready_count == 1
 
@@ -1168,9 +1138,7 @@ def test_expansion_retired_seniority_single_lookup(tmp_path: Path) -> None:
     junior = _posting("indeed", "lvl-1", facts=_facts(title="Junior Applied Scientist"))
     senior = _posting("indeed", "lvl-2", facts=_facts(title="Senior Applied Scientist"))
     search = _Search({"Applied Scientist": (junior, senior)})
-    service, _, _ = _service(
-        tmp_path, search, extraction=_Extraction(), expansion=_SelectPassOne()
-    )
+    service, _, _ = _service(tmp_path, search, extraction=_Extraction())
     preferences = service.create_preferences(
         _payload(
             targets=(
@@ -1299,8 +1267,6 @@ def _match_service(
     extraction: JobModelExtractor,
     *,
     employer: _Employer | None = None,
-    expansion: _Expansion | None = None,
-    should_end: Callable[[], bool] | None = None,
     seed: bool = True,
 ) -> JobSearchService:
     db = SQLiteDatabase(tmp_path / "application.db")
@@ -1313,11 +1279,9 @@ def _match_service(
         lease=_Lease(),
         chunk=_chunk,
         extractor=extraction,
-        expansion=expansion,
         clock=lambda: _FIXED,
         employer=employer,
         evidence=lambda: (lambda q: q.name == "Python", ()),
-        should_end=should_end,
     )
 
 
@@ -1469,55 +1433,20 @@ def test_expansion_retired_single_lookup_on_empty_second_end(tmp_path: Path) -> 
     base = _posting("indeed", "x1", facts=_facts(title="Software Developer"))
     payload = _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     (tmp_path / "a").mkdir()
-    with_rows = _Expansion()
-    service = _match_service(
-        tmp_path / "a", _Search({"Software Developer": (base,)}), _Scripted(_reqs("Python")), expansion=with_rows
-    )
+    service = _match_service(tmp_path / "a", _Search({"Software Developer": (base,)}), _Scripted(_reqs("Python")))
     asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert with_rows.calls == []
 
     (tmp_path / "b").mkdir()
-    empty = _SelectPassOne()
-    calls: list[int] = []
-    original = empty.propose
-
-    async def spy(request: ExpansionRequest) -> ExpansionProposal:
-        calls.append(request.pass_number)
-        return await original(request)
-
-    empty.propose = spy  # type: ignore[method-assign]
     search = _Search({})
-    service = _match_service(tmp_path / "b", search, _Scripted(_reqs("Python")), expansion=empty)
-    outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert calls == [] and outcome.expansion == ()
+    service = _match_service(tmp_path / "b", search, _Scripted(_reqs("Python")))
+    asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
+    assert [query.title for query in search.queries] == ["Software Developer"]
 
     (tmp_path / "c").mkdir()
-    found = _SelectPassOne()
     search = _Search({"Software Engineer": (_posting("indeed", "x2", facts=_facts(title="Software Engineer")),)})
-    service = _match_service(tmp_path / "c", search, _Scripted(_reqs("Python")), expansion=found)
+    service = _match_service(tmp_path / "c", search, _Scripted(_reqs("Python")))
     outcome = asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert outcome.ready_count == 0 and outcome.expansion == ()
-
-
-def test_end_stops_new_postings_after_active(tmp_path: Path) -> None:
-    """S02-10"""
-    search = _Search({"Python Developer": (_posting("indeed", "e1"), _posting("indeed", "e2"))})
-    extraction = _Scripted(_reqs("Python"))
-    service = _match_service(tmp_path, search, extraction, should_end=lambda: len(extraction.calls) >= 1)
-    preferences = service.create_preferences(_payload())
-    outcome = asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert len(extraction.calls) == 1
-    assert (outcome.status, outcome.ready_count, outcome.pending_count) == ("interrupted", 1, 1)
-
-    (tmp_path / "x").mkdir()
-    expansion = _Expansion()
-    quiet = _Search({})
-    service = _match_service(
-        tmp_path / "x", quiet, extraction, expansion=expansion, should_end=lambda: len(quiet.queries) >= 1
-    )
-    payload = _payload(expand_titles=True)
-    asyncio.run(service.search_jobs(service.create_preferences(payload).preferences_id, 1))
-    assert expansion.calls == [] and len(quiet.queries) == 1
+    assert outcome.ready_count == 0
 
 
 def test_entry_has_route_score_gaps_eligibility_cache(tmp_path: Path) -> None:
@@ -1623,7 +1552,6 @@ def test_single_lookup_pass(tmp_path: Path, with_evidence: bool) -> None:
     """BP-04: no title expansion lookup runs, with or without evidence; only original titles are searched."""
     base = _posting("indeed", "bp4-2", facts=_facts(title="Software Developer"))
     search = _Search({"Software Developer": (base,)})
-    expansion = _Expansion(select=True)
     db = SQLiteDatabase(tmp_path / "application.db")
     db.apply_migrations()
     _seed(db)
@@ -1634,7 +1562,6 @@ def test_single_lookup_pass(tmp_path: Path, with_evidence: bool) -> None:
         chunk=_chunk,
         extractor=_Extraction(),
         contract="fake-model",
-        expansion=expansion,
         clock=lambda: _FIXED,
         evidence=(lambda: (lambda q: True, ())) if with_evidence else None,
     )
@@ -1642,5 +1569,4 @@ def test_single_lookup_pass(tmp_path: Path, with_evidence: bool) -> None:
         _payload(targets=(SearchTarget(title="Software Developer"),), expand_titles=True)
     )
     asyncio.run(service.search_jobs(preferences.preferences_id, 1))
-    assert expansion.calls == []
     assert [query.title for query in search.queries] == ["Software Developer"]

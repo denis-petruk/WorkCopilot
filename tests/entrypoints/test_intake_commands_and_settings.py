@@ -303,9 +303,14 @@ def test_short_commands_route_to_intake_forms(monkeypatch: pytest.MonkeyPatch) -
     """profile and gaps are the upfront form and the gap form in python -m job_automation."""
 
     calls: list[str] = []
+
+    def record(name: str) -> int:
+        calls.append(name)
+        return 0
+
     monkeypatch.setattr(_intake, "build_intake_container", lambda settings: SimpleNamespace(service="service"))
-    monkeypatch.setattr(_intake, "_run_form", lambda service, keys, strict, revision: calls.append("upfront") or 0)
-    monkeypatch.setattr(_intake, "_run_interactive_gaps", lambda container, revision: calls.append("gaps") or 0)
+    monkeypatch.setattr(_intake, "_run_form", lambda service, keys, strict, revision: record("upfront"))
+    monkeypatch.setattr(_intake, "_run_interactive_gaps", lambda container, revision: record("gaps"))
     assert app.main(["profile"]) == 0
     assert app.main(["gaps"]) == 0
     assert calls == ["upfront", "gaps"]

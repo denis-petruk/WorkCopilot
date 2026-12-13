@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 
-from job_automation.forms.application.service import FormService
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.application.pipeline import FormOutcome
 from job_automation.jobs.domain.models import Job
-from job_automation.jobs.ports import ReviewCancelled
-from job_automation.tailoring.application.service import Decision, TailoringService
+from job_automation.jobs.ports import DeliveryPort, FormFillPort, ReviewCancelled
+from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair
 
 # Opens the posting's page: yields the page, the résumé file path to upload and the letter path (None: no letter).
@@ -19,8 +18,8 @@ OpenPage = Callable[[Job, str, DocumentPair], AbstractAsyncContextManager[tuple[
 
 def form_stage(
     *,
-    tailoring: TailoringService,
-    forms: FormService,
+    tailoring: DeliveryPort,
+    forms: FormFillPort,
     review: Callable[[DocumentPair], Awaitable[Decision]],
     handoff: Callable[[DocumentPair], None],
     open_page: OpenPage,

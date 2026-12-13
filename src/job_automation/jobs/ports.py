@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Literal, Protocol, Self
+from collections.abc import Awaitable, Callable, Iterable
+from typing import TYPE_CHECKING, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
@@ -19,9 +20,14 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
     Route,
     Score,
-    SearchTarget,
 )
 from job_automation.shared.errors import DomainError
+
+if TYPE_CHECKING:
+    from job_automation.forms.application.service import ApplyResult
+    from job_automation.forms.ports import PagePort
+    from job_automation.tailoring.application.service import Decision, Delivery
+    from job_automation.tailoring.domain.documents import DocumentPair
 
 __all__ = ["Eligibility", "JobChunks", "Route", "Score"]  # value types owned by the domain, re-exported
 
@@ -138,42 +144,12 @@ class JobSearchPort(Protocol):
     async def search(self, query: SearchQuery) -> BoardSearchResult: ...
 
 
-class ExpansionOption(DomainModel):
-    option_id: str = Field(min_length=1)
-    base_target: SearchTarget
-    proposed_target: SearchTarget
-    relation: Literal["alias", "adjacent", "related"]
-
-
-class ExpansionRequest(DomainModel):
-    pass_number: Literal[1, 2]
-    options: tuple[ExpansionOption, ...]
-
-
-class ExpansionProposal(DomainModel):
-    option_ids: tuple[str, ...]
-
-
-class JobQueryExpansionPort(Protocol):
-    async def propose(self, request: ExpansionRequest) -> ExpansionProposal: ...
-
-
-class JobExpansionError(DomainError):
-    """A title-expansion proposal cannot be used."""
-
-
-class ExpansionOutcome(DomainModel):
-    pass_number: Literal[1, 2]
-    status: Literal["complete", "not_needed", "model_timeout", "model_unavailable", "invalid_proposal"]
-
-
 class RunJobSearch(DomainModel):
     status: Literal["complete", "partial", "failed", "interrupted"]
     run_id: str | None = None
     preferences_id: str
     preferences_revision: int = Field(gt=0)
     coverage: tuple[LookupCoverage, ...] = ()
-    expansion: tuple[ExpansionOutcome, ...] = ()
     ready_count: int = Field(default=0, ge=0)
     pending_count: int = Field(default=0, ge=0)
     unresolved_count: int = Field(default=0, ge=0)
@@ -188,7 +164,6 @@ class ListJobResults(DomainModel):
     run_id: str | None = None
     phase: RunPhase | None = None
     coverage: tuple[LookupCoverage, ...] = ()
-    expansion: tuple[ExpansionOutcome, ...] = ()
     ready: tuple[JobSearchResultEntry, ...] = ()
     pending: tuple[JobSearchResultEntry, ...] = ()
     unresolved: tuple[JobSearchResultEntry, ...] = ()
@@ -260,3 +235,22 @@ class JobModelCache(Protocol):
 
 class JobModelExtractor(Protocol):
     async def extract(self, chunks: JobChunks) -> JobModel: ...
+
+
+class DeliveryPort(Protocol):
+    """What the form stage needs from tailoring: review and hand off the tailored pair per posting."""
+
+    async def deliver(
+        self,
+        items: Iterable[tuple[Job, Route]],
+        review: Callable[[DocumentPair], Awaitable[Decision]],
+        handoff: Callable[[DocumentPair], None],
+    ) -> list[Delivery]: ...
+
+
+class FormFillPort(Protocol):
+    """What the form stage needs from forms: fill and submit one posting behind the gate."""
+
+    async def apply(
+        self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
+    ) -> ApplyResult: ...

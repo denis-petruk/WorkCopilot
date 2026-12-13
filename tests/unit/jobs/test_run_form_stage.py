@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 
 import pytest
 
 from job_automation.forms.application.service import ApplyResult
+from job_automation.forms.ports import PagePort
 from job_automation.jobs.application.form_stage import form_stage
 from job_automation.jobs.application.pipeline import FormOutcome
+from job_automation.jobs.domain.models import Job, Route
 from job_automation.jobs.ports import ReviewCancelled
-from job_automation.tailoring.application.service import Delivery
+from job_automation.tailoring.application.service import Decision, Delivery
 from job_automation.tailoring.domain.documents import Document, DocumentPair
+
+FormStage = Callable[[Job, str], Awaitable[FormOutcome]]
 
 _PAIR = DocumentPair(
     job_id="j1",
@@ -23,30 +28,61 @@ _PAIR = DocumentPair(
 )
 
 
-def _stage(delivery: Any, result: Any, opened: list[str]) -> Any:
-    async def deliver(items: Any, review: Any, handoff: Any) -> list[Delivery]:
-        if isinstance(delivery, Exception):
-            raise delivery
-        return delivery
+class _Tailoring:
+    """Typed fake of the delivery port: returns the canned deliveries or raises the canned error."""
 
-    async def apply(job: Any, pair: Any, page: Any, path: str, letter: str | None = None) -> ApplyResult:
-        return result
+    def __init__(self, outcome: list[Delivery] | Exception) -> None:
+        self._outcome = outcome
 
+    async def deliver(
+        self,
+        items: Iterable[tuple[Job, Route]],
+        review: Callable[[DocumentPair], Awaitable[Decision]],
+        handoff: Callable[[DocumentPair], None],
+    ) -> list[Delivery]:
+        if isinstance(self._outcome, Exception):
+            raise self._outcome
+        return self._outcome
+
+
+class _Forms:
+    """Typed fake of the form-fill port: returns the canned result."""
+
+    def __init__(self, result: ApplyResult) -> None:
+        self._result = result
+
+    async def apply(
+        self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
+    ) -> ApplyResult:
+        return self._result
+
+
+async def _approve(pair: DocumentPair) -> Decision:
+    return Decision("approve")
+
+
+def _stage(delivery: list[Delivery] | Exception, result: ApplyResult, opened: list[str]) -> FormStage:
     @asynccontextmanager
-    async def open_page(job: Any, key: str, pair: DocumentPair) -> Any:
+    async def open_page(job: Job, key: str, pair: DocumentPair) -> AsyncIterator[tuple[PagePort, str, str | None]]:
         opened.append(key)
-        yield object(), "resume.pdf", "letter.pdf"
+        yield cast(PagePort, object()), "resume.pdf", "letter.pdf"  # the fake form service never touches the page
 
     return form_stage(
-        tailoring=SimpleNamespace(deliver=deliver), forms=SimpleNamespace(apply=apply),
-        review=lambda pair: None, handoff=lambda pair: None, open_page=open_page,
-    )  # type: ignore[arg-type]
+        tailoring=_Tailoring(delivery), forms=_Forms(result),
+        review=_approve, handoff=lambda pair: None, open_page=open_page,
+    )
 
 
-def _outcome(delivery: Any, result: Any = None) -> tuple[FormOutcome, list[str]]:
+_APPLIED = ApplyResult("applied")  # the form result for cases that never reach the form
+
+
+def _outcome(delivery: list[Delivery] | Exception, result: ApplyResult = _APPLIED) -> tuple[FormOutcome, list[str]]:
     opened: list[str] = []
-    job = SimpleNamespace(job_id="j1")
-    return asyncio.run(_stage(delivery, result, opened)(job, "k1")), opened
+    job = cast(Job, SimpleNamespace(job_id="j1"))  # the stage only reads job_id; a full Job is not needed here
+    async def run() -> FormOutcome:
+        return await _stage(delivery, result, opened)(job, "k1")
+
+    return asyncio.run(run()), opened
 
 
 @pytest.mark.parametrize(

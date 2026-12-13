@@ -187,7 +187,6 @@ class _Editor:
         self.claimed_targets: set[str] = set()
         self.key_occurrences: dict[tuple[object, ...], int] = {}
         self.reconciled_ids: dict[str, str | None] = {}
-        self.pending_position_matches: dict[str, str] = {}
 
     def find(self, row_id: str | None) -> EntityRef | None:
         if row_id is None:

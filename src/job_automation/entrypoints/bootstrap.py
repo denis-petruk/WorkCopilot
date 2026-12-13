@@ -25,7 +25,6 @@ from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
-    LLMJobQueryExpansion,
     chunk_jd,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
@@ -61,7 +60,6 @@ from job_automation.jobs.domain.models import Job, ProviderPosting
 from job_automation.jobs.domain.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
 from job_automation.jobs.ports import (
     JobModelExtractor,
-    JobQueryExpansionPort,
     JobSearchPort,
     SearchQuery,
 )
@@ -257,7 +255,6 @@ def build_job_search_container(
     llm_port: LLMPort | None = None,
     trace_publisher: TracePublisher | None = None,
     search_port: JobSearchPort | None = None,
-    expansion_port: JobQueryExpansionPort | None = None,
     extractor: JobModelExtractor | None = None,
     search_runner: LookupRunner | None = None,
     clock: Callable[[], datetime] = utc_now,
@@ -279,13 +276,6 @@ def build_job_search_container(
             runner=search_runner,
         )
         search, close = adapter, adapter.close
-    expansion = expansion_port or LLMJobQueryExpansion(
-        shared_llm,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
-        trace_publisher=publisher,
-        model_name=model_name,
-    )
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     extractor = extractor or LLMJobModelExtractor(
@@ -304,7 +294,6 @@ def build_job_search_container(
         chunk=lambda text: chunk_jd(text, skill_names),
         extractor=extractor,
         contract=f"{JOB_MODEL_VERSION}|{model_name}|ctx={settings.llm_num_ctx}|max={settings.job_extraction_max_tokens}",
-        expansion=expansion,
         employer=HttpEmployerText(
             max_bytes=settings.max_job_description_bytes, timeout_s=settings.job_lookup_timeout_s
         ),

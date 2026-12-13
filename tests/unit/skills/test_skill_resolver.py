@@ -75,7 +75,7 @@ def test_sql_qualification_counts_exact_elapsed_months() -> None:
     assert result.status == "confirmed_direct"
     assert result.canonical_skill_name == "SQL"
     assert (result.experience.min_months, result.experience.max_months) == (22, 22)
-    assert result.experience.exact_months == 22  # §4.8 parity target
+    assert (result.experience.min_months, result.experience.max_months) == (22, 22)  # §4.8 parity target
     assert result.unknown_years is False
     assert result.supporting_position_ids == ("pos-api",)
     assert result.direct_skill_ids == ("csk-sql",)
@@ -106,7 +106,7 @@ def test_postgresql_is_transferable_from_sqlite() -> None:
     result = resolve_skill_qualification(_candidate(), _catalog(), "PostgreSQL", reference_date=REFERENCE)
     assert result.status == "transferable_only"
     assert result.transferable_skills == ("SQLite",)
-    assert result.experience.exact_months == 0
+    assert (result.experience.min_months, result.experience.max_months) == (0, 0)
     assert result.direct_skill_ids == ()
 
 
@@ -175,7 +175,7 @@ def test_ongoing_position_uses_reference_date() -> None:
         },
     )
     result = resolve_skill_qualification(candidate, _catalog(), "SQL", reference_date=REFERENCE)
-    assert result.experience.exact_months == 12
+    assert (result.experience.min_months, result.experience.max_months) == (12, 12)
 
 
 def test_overlapping_position_and_project_intervals_are_unioned() -> None:
@@ -284,5 +284,5 @@ def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union(
     assert result.status == "confirmed_direct"
     assert result.canonical_skill_name == "Docker"
     assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
-    assert (result.experience.min_months, result.experience.max_months, result.experience.exact_months) == (6, 6, 6)
+    assert (result.experience.min_months, result.experience.max_months) == (6, 6)
     assert result.unknown_years is False

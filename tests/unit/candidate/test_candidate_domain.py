@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
 
-from job_automation.candidate.domain.extraction import map_extracted_resume
+from job_automation.candidate.domain.extraction import map_extracted_resume_indexed
 from job_automation.candidate.domain.intake import ExtractedResume, IntakeReviewState, ReviewPatchCommand, UpsertEntity
 from job_automation.candidate.domain.merge import (
     apply_human_review_patch,
@@ -138,19 +138,6 @@ def test_candidate_rejects_v1_shape_and_unknown_fields() -> None:
         Candidate.model_validate({"candidate_id": "cand-1", "schema_version": 1})
     with pytest.raises(ValidationError):
         Candidate.model_validate({"candidate_id": "cand-1", "interests": {"items": ["x"]}})
-
-
-def test_total_experience_years_uses_derived_current_flag() -> None:
-    candidate = _candidate(
-        employment=[
-            {
-                "employment_id": "emp-1",
-                "company": "Harbor Tools",
-                "positions": [_position(start_date="2025-06", end_date=None, is_current=True)],
-            }
-        ]
-    )
-    assert candidate.total_experience_years(date(2026, 12, 6)) == pytest.approx(18 / 12)
 
 
 def test_confirm_ready_requires_snapshot_and_marks_interests() -> None:
@@ -607,22 +594,7 @@ def test_credential_and_education_accept_nullable_owner_fields() -> None:
 
 def test_profile_values_are_derived_and_sensitive_model_errors_hide_input() -> None:
     facts = PersonalInfo(first_name="Mina", last_name="Example")
-    candidate = Candidate(candidate_id="c", personal_info=facts)
-    assert facts.effective_preferred_name == "Mina Example"
-    assert facts.model_copy(update={"first_name": "Ari"}).effective_preferred_name == "Ari Example"
-    assert candidate.evaluate_age_eligibility(18, NOW.date()) is None
-    with pytest.raises(CandidateInvariantError, match="minimum_age:nonpositive"):
-        candidate.evaluate_age_eligibility(0, NOW.date())
-    adult = candidate.model_copy(
-        update={"personal_info": facts.model_copy(update={"date_of_birth": date(2000, 1, 1)})}
-    )
-    assert adult.evaluate_age_eligibility(18, NOW.date()) is True
-    assert adult.evaluate_age_eligibility(30, NOW.date()) is False
     assert "age" not in facts.model_dump()
-    assert ApplicationProfile().availability == "immediate"
-    assert ApplicationProfile(notice_period_days=10).availability == "notice_period"
-    assert ApplicationProfile(available_from="2027-01").availability == "specific_date"
-    assert "availability" not in ApplicationProfile().model_dump()
     for forbidden in ("willingness", "sponsorship_default", "eeo_declined"):
         with pytest.raises(ValidationError):
             ApplicationProfile.model_validate({forbidden: "synthetic"})
@@ -661,36 +633,14 @@ def test_skill_relationships_have_one_owner(
         Candidate(candidate_id="c", skills=[CandidateSkill(candidate_skill_id="s", name="Demo", position_ids=["p"])])
 
 
-def test_candidate_skill_and_employment_lookup_helpers() -> None:
-    candidate = _candidate(
-        projects=[Project(project_id="proj-1", name="Verifier")],
-        skills=[
-            CandidateSkill(
-                candidate_skill_id="csk-1", name="Python", position_ids=["pos-1"], project_ids=["proj-1"]
-            ),
-            CandidateSkill(candidate_skill_id="csk-2", name="SQL", project_ids=["proj-1"]),
-        ],
-    )
-    assert [skill.candidate_skill_id for skill in candidate.skills_for_position("pos-1")] == ["csk-1"]
-    assert [skill.candidate_skill_id for skill in candidate.skills_for_project("proj-1")] == ["csk-1", "csk-2"]
-    employer = candidate.employment_for_position("pos-1")
-    assert employer is not None and employer.employment_id == "emp-1"
-    assert candidate.employment_for_position("pos-missing") is None
-
-
-def test_confirmation_rejects_draft_and_unknown_experience_is_distinct_from_zero() -> None:
+def test_confirmation_rejects_draft() -> None:
     draft = Candidate(candidate_id="c")
     with pytest.raises(CandidateNotReadyError):
         draft.confirm_ready(NOW, review_state=build_review_readiness_snapshot(draft, None))
-    assert draft.total_experience_years(NOW.date()) is None
-    assert (
-        draft.model_copy(update={"confirmed_fields": frozenset({"employment"})}).total_experience_years(NOW.date())
-        == 0.0
-    )
 
 
 def _v2_profile(**raw: object) -> Candidate:
-    return map_extracted_resume(ExtractedResume.model_validate(raw))
+    return map_extracted_resume_indexed(ExtractedResume.model_validate(raw))[0]
 
 
 def test_clears_and_tombstones_survive_reimport_and_remove_associations() -> None:

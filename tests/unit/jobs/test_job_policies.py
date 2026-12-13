@@ -17,7 +17,35 @@ from job_automation.jobs.domain.models import (
     SearchScope,
     SearchTarget,
 )
-from job_automation.jobs.domain.policies import QueueCandidate, eligible, fingerprint, order_queue
+from job_automation.jobs.domain.policies import (
+    QueueCandidate,
+    fingerprint,
+    matches_keywords,
+    matches_scope,
+    order_queue,
+)
+
+
+def eligible(
+    facts: JobPostingFacts,
+    target: SearchTarget,
+    scope: SearchScope,
+    *,
+    today: date,
+    maximum_posting_age_days: int | None,
+    excluded_companies: tuple[str, ...],
+    excluded_keywords: tuple[str, ...],
+    description: str | None,
+) -> bool:
+    """Structural admission, then keyword filter: the two production predicates composed."""
+    return matches_scope(
+        facts,
+        target,
+        scope,
+        today=today,
+        maximum_posting_age_days=maximum_posting_age_days,
+        excluded_companies=excluded_companies,
+    ) and matches_keywords(facts, description, excluded_keywords)
 
 
 def _facts(*, salary: str | None = None) -> JobPostingFacts:
@@ -152,22 +180,6 @@ def test_duplicate_profile_entries_are_rejected_after_normalization() -> None:
         )
 
 
-def test_expansion_offers_only_verified_titles_per_pass() -> None:
-    from job_automation.jobs.domain.policies import expansion_options
-
-    target = SearchTarget(title="Software Developer")
-    first = expansion_options(target, frozenset({"software developer"}), 1)
-    second = expansion_options(target, frozenset({"software developer"}), 2)
-    assert first and second
-    assert {option.relation for option in first} == {"alias", "adjacent"}
-    assert {option.relation for option in second} == {"related"}
-    assert not expansion_options(SearchTarget(title="Underwater Basket Weaver"), frozenset(), 1)
-    issued = frozenset(option.proposed_target.title.casefold() for option in first)
-    assert all(
-        option.proposed_target.title.casefold() not in issued for option in expansion_options(target, issued, 1)
-    )
-
-
 def test_invalid_salary_bounds_rejected() -> None:
     with pytest.raises(ValidationError):
         JobCompensation(currency="CAD", period="year", minimum=Decimal("2"), maximum=Decimal("1"))
@@ -205,12 +217,8 @@ def test_cross_provider_aliases_merge_and_distinct_indeed_ids_remain_separate() 
     )
 
 
-def test_expansion_and_title_seniority_guard() -> None:
-    from job_automation.jobs.domain.policies import expansion_allowed
-
+def test_title_seniority_guard() -> None:
     original = SearchTarget(title="Developer", seniority="entry_junior")
-    assert expansion_allowed(original, SearchTarget(title="Engineer", seniority="intermediate"))
-    assert not expansion_allowed(original, SearchTarget(title="Engineer", seniority="senior"))
     assert not eligible(
         _facts(),
         original,
@@ -297,29 +305,6 @@ def test_stored_linkedin_is_promoted_to_indeed_without_losing_id() -> None:
     groups = resolve_identities((observed,), (stored,))
     assert len(groups) == 1
     assert groups[0].job_id == "stable" and groups[0].canonical_source == new and not groups[0].held
-
-
-def test_title_family_prefers_the_canonical_owner_over_related_membership() -> None:
-    from job_automation.jobs.domain.policies import expansion_options, title_family
-
-    family = title_family("Data Scientist")
-    assert family is not None and family.canonical == "Data Scientist"
-    first = expansion_options(SearchTarget(title="Data Scientist"), frozenset({"data scientist"}), 1)
-    titles = {option.proposed_target.title for option in first}
-    assert "Applied Scientist" in titles
-    assert "Reporting Analyst" not in titles
-
-
-def test_expansion_option_ids_distinguish_selected_seniority() -> None:
-    from job_automation.jobs.domain.policies import expansion_options
-
-    issued = frozenset({"data scientist"})
-    junior = expansion_options(
-        SearchTarget(title="Data Scientist", seniority="entry_junior"), issued, 1
-    )
-    senior = expansion_options(SearchTarget(title="Data Scientist", seniority="senior"), issued, 1)
-    assert junior and senior
-    assert {option.option_id for option in junior}.isdisjoint({option.option_id for option in senior})
 
 
 def test_hybrid_scope_admits_non_remote_and_confirmed_hybrid_only() -> None:

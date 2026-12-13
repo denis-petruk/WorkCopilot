@@ -391,11 +391,6 @@ class ChildProcessLookupRunner:
             _kill_and_reap(replaced_process, replaced_connection)
         return process, parent
 
-    @property
-    def alive(self) -> bool:
-        with self._lock:
-            return self._process is not None and self._process.is_alive()
-
     def _terminate_worker(self, expected_generation: int, expected_process: Any) -> None:
         process: Any = None
         connection: Connection | None = None

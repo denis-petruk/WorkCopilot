@@ -42,6 +42,10 @@ _NOW = datetime(2026, 12, 5, tzinfo=UTC)
 _RAW = b"Synthetic resume fixture"
 
 
+def _path(store: LocalFileArtifactStore, rel_path: str) -> Path:
+    return store._root / rel_path
+
+
 def _artifact(*, created_at: datetime = _NOW) -> PendingArtifact:
     artifact_id = f"art-{uuid4().hex}"
     return PendingArtifact(
@@ -132,7 +136,7 @@ def test_cas_promotion_and_typed_review_survive_restart(
     with store.import_lock() as acquired:
         assert acquired
         repo.reserve_pending_artifact(artifact)
-        path = store.resolve_path(artifact.rel_path)
+        path = _path(store, artifact.rel_path)
         assert not path.exists()
         with db.transaction(write=False) as connection:
             reserved = connection.execute("SELECT status, original_filename FROM artifacts").fetchone()
@@ -519,12 +523,9 @@ def test_store_rejects_ancestor_swap_after_initialization(tmp_path: Path) -> Non
     backup = tmp_path / "backup"
     parent.rename(backup)
     parent.symlink_to(swapped, target_is_directory=True)
-    pending = _artifact()
     with pytest.raises(PathTraversalError):
         with store.import_lock():
             pass
-    with pytest.raises(PathTraversalError):
-        store.resolve_path(pending.rel_path)
 
     parent.unlink()
     swapped.rename(parent)
@@ -541,7 +542,7 @@ def test_cleanup_skips_live_import_and_recovers_dead_pending_and_temporary_files
     stale = _artifact(created_at=_NOW - timedelta(hours=2))
     row_only = _artifact(created_at=_NOW - timedelta(hours=2))
     fresh = _artifact()
-    temp_orphan = store.resolve_path(_artifact().rel_path).with_suffix(".txt.tmp")
+    temp_orphan = _path(store, _artifact().rel_path).with_suffix(".txt.tmp")
     temp_orphan.touch(mode=0o600)
     later = max(_NOW, datetime.fromtimestamp(temp_orphan.stat().st_mtime, UTC) + timedelta(hours=2))
     contender = LocalFileArtifactStore(tmp_path)
@@ -552,10 +553,10 @@ def test_cleanup_skips_live_import_and_recovers_dead_pending_and_temporary_files
         repo.reserve_pending_artifact(row_only)
         repo.reserve_pending_artifact(replace(fresh, created_at=later))
         assert repo.reconcile_orphan_artifacts(contender, now=later) == 0
-        assert store.resolve_path(stale.rel_path).is_file()
+        assert _path(store, stale.rel_path).is_file()
         assert temp_orphan.is_file()
     assert repo.reconcile_orphan_artifacts(contender, now=later) == 3
-    assert not store.resolve_path(stale.rel_path).exists()
+    assert not _path(store, stale.rel_path).exists()
     assert not temp_orphan.exists()
     with db.transaction(write=False) as connection:
         assert [row[0] for row in connection.execute("SELECT artifact_id FROM artifacts")] == [fresh.artifact_id]
@@ -568,13 +569,15 @@ def test_artifact_paths_and_bytes_are_validated(
 ) -> None:
     _, _, store = storage
     pending = _artifact()
-    target = store.resolve_path(pending.rel_path)
+    target = _path(store, pending.rel_path)
     for unsafe in ("../escape.pdf", "/etc/passwd", pending.rel_path.replace("master", "../master")):
         with pytest.raises(PathTraversalError):
-            store.resolve_path(unsafe)
+            store.write_reserved_artifact(replace(pending, rel_path=unsafe), _RAW)
+        with pytest.raises(PathTraversalError):
+            store.delete_staged_or_orphan(pending.artifact_id, unsafe)
     target.symlink_to(target.with_name("outside.txt"))
-    with pytest.raises(PathTraversalError):
-        store.resolve_path(pending.rel_path)
+    with pytest.raises(PersistenceError):
+        store.write_reserved_artifact(pending, _RAW)
     target.unlink()
     with pytest.raises(PersistenceError, match="reservation_mismatch"):
         store.write_reserved_artifact(pending, b"invalid bytes")

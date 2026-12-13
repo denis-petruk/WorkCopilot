@@ -18,7 +18,6 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.job_inference import (
     JobModelExtraction,
     LLMJobModelExtractor,
-    LLMJobQueryExpansion,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
@@ -44,9 +43,6 @@ from job_automation.jobs.domain.models import (
 )
 from job_automation.jobs.ports import (
     BoardSearchResult,
-    ExpansionProposal,
-    ExpansionRequest,
-    JobQueryExpansionPort,
     JobSearchPort,
     JobSearchResultEntry,
     ListJobResults,
@@ -306,22 +302,14 @@ def test_bootstrap_wires_typed_ports_and_settings(tmp_path: Path) -> None:
         async def extract(self, chunks: object) -> JobModel:
             return JobModel()
 
-    class _ExpansionPort:
-        async def propose(self, request: ExpansionRequest) -> ExpansionProposal:
-            return ExpansionProposal(option_ids=())
-
     settings = AppSettings(app_data_root=tmp_path / "application")
     search: JobSearchPort = _SearchPort()
     extractor = _Extractor()
-    expansion: JobQueryExpansionPort = _ExpansionPort()
-    container = build_job_search_container(
-        settings, search_port=search, extractor=extractor, expansion_port=expansion
-    )
+    container = build_job_search_container(settings, search_port=search, extractor=extractor)
     assert container.search is search
     assert container.service.chunk_size == settings.job_preparation_chunk_size
     assert container.service.max_model_chars == settings.max_job_model_chars
     assert container.service.extractor is extractor
-    assert container.service.expansion is expansion
     container.close()
 
 
@@ -363,8 +351,6 @@ def test_bootstrap_wires_real_adapters_locks_and_close(tmp_path: Path) -> None:
         assert container.search._runner is runner
         assert container.search._timeout_s == settings.job_lookup_timeout_s
         assert container.search._max_bytes == settings.max_job_description_bytes
-        assert isinstance(container.service.expansion, LLMJobQueryExpansion)
-        assert container.service.expansion.llm is fake_llm
         assert isinstance(container.service.extractor, LLMJobModelExtractor)
         assert container.service.extractor.llm is fake_llm
         assert container.service.extractor.max_tokens == settings.job_extraction_max_tokens
@@ -402,8 +388,6 @@ def test_bootstrap_default_containers_share_serialized_ollama_inference_lock(tmp
     try:
         intake_container = build_intake_container(settings)
         assert isinstance(search_container.service.extractor, LLMJobModelExtractor)
-        assert isinstance(search_container.service.expansion, LLMJobQueryExpansion)
-        assert search_container.service.extractor.llm is search_container.service.expansion.llm
         search_llm = search_container.service.extractor.llm
         assert isinstance(search_llm, SerializedLLMPort)
         assert isinstance(search_llm._inner, OllamaLLMAdapter)

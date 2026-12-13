@@ -25,7 +25,6 @@ from job_automation.candidate.domain.dates import (
     EducationEndStatus,
     PartialDate,
     PartialDateStr,
-    calculate_experience_bounds,
     parse_iso_partial_date,
 )
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
@@ -112,10 +111,6 @@ class PersonalInfo(CandidateModel):
             raise CandidateInvariantError("personal_info.date_of_birth:out_of_range")
         return value
 
-    @property
-    def effective_preferred_name(self) -> str:
-        return self.preferred_name or " ".join(part for part in (self.first_name, self.last_name) if part)
-
     def compute_age(self, reference_date: date) -> int | None:
         birth = self.date_of_birth
         if birth is None:
@@ -156,12 +151,6 @@ class ApplicationProfile(CandidateModel):
         if len({entry.country_code for entry in value}) != len(value):
             raise CandidateInvariantError("application_profile.work_authorizations:duplicate_country")
         return value
-
-    @property
-    def availability(self) -> Literal["immediate", "notice_period", "specific_date"]:
-        if self.available_from is not None:
-            return "specific_date"
-        return "notice_period" if self.notice_period_days else "immediate"
 
 
 class Link(CandidateModel):
@@ -481,46 +470,6 @@ class Candidate(CandidateModel):
                 if len(set(linked)) != len(linked) or not set(linked) <= valid[field]:
                     raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
         return self
-
-    def skills_for_position(self, position_id: str) -> list[CandidateSkill]:
-        return [skill for skill in self.skills if position_id in skill.position_ids]
-
-    def skills_for_project(self, project_id: str) -> list[CandidateSkill]:
-        return [skill for skill in self.skills if project_id in skill.project_ids]
-
-    def employment_for_position(self, position_id: str) -> Employment | None:
-        return next(
-            (
-                employer
-                for employer in self.employment
-                if any(pos.position_id == position_id for pos in employer.positions)
-            ),
-            None,
-        )
-
-    def total_experience_years(self, reference_date: date) -> float | None:
-        if not self.employment and "employment" not in self.confirmed_fields:
-            return None
-        bounds = calculate_experience_bounds(
-            [
-                (
-                    parse_iso_partial_date(position.start_date),
-                    PartialDate(kind="ongoing")
-                    if position.is_current
-                    else parse_iso_partial_date(position.end_date),
-                )
-                for employer in self.employment
-                for position in employer.positions
-            ],
-            reference_date=reference_date,
-        )
-        return None if bounds.exact_months is None else bounds.exact_months / 12
-
-    def evaluate_age_eligibility(self, minimum_age: int, reference_date: date) -> bool | None:
-        if minimum_age < 1:
-            raise CandidateInvariantError("minimum_age:nonpositive")
-        age = self.personal_info.compute_age(reference_date)
-        return None if age is None else age >= minimum_age
 
     def missing_required_fields(self) -> tuple[str, ...]:
         facts = self.personal_info

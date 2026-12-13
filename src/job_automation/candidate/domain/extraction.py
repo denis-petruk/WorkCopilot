@@ -629,21 +629,6 @@ def map_extracted_resume_indexed(
         raise CandidateInvariantError("candidate:invalid_extracted_field") from None
 
 
-def map_extracted_resume(
-    payload: ExtractedResume,
-    local_pii: LocalPIIExtraction | None = None,
-    *,
-    candidate_id: str | None = None,
-    id_factory: Callable[[str], str] | None = None,
-) -> Candidate:
-    return map_extracted_resume_indexed(
-        payload,
-        local_pii,
-        candidate_id=candidate_id,
-        id_factory=id_factory,
-    )[0]
-
-
 def bind_extraction_notices(
     candidate: Candidate,
     notices: tuple[ExtractionNotice, ...] | list[ExtractionNotice],
