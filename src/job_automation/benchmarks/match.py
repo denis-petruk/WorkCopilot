@@ -1,6 +1,6 @@
 """Stage 02 match benchmark: recorded fake responses through the real search, scoring and routing path.
 
-Run: ``python -m job_automation.bench <stage>``.
+Run: ``python -m job_automation bench <stage>``.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from job_automation.bench import stage_main
 from job_automation.benchmarks.facts import (
     BenchmarkCaseRecord,
     JobRequirementsLike,
@@ -31,8 +30,8 @@ from job_automation.infrastructure.llm.job_inference import (
 )
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.contracts import BoardSearchResult, LookupCoverage, SearchQuery
-from job_automation.jobs.models import (
+from job_automation.jobs.application.service import JobSearchService
+from job_automation.jobs.domain.models import (
     JobAlias,
     JobLocation,
     JobPostingFacts,
@@ -40,8 +39,8 @@ from job_automation.jobs.models import (
     JobSourceKey,
     ProviderPosting,
 )
-from job_automation.jobs.policies import route
-from job_automation.jobs.service import JobSearchService
+from job_automation.jobs.domain.policies import route
+from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.shared.llm_counting import CountingLLMPort
 
@@ -242,7 +241,7 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]
     ]
 
 
-def _mean(values: list[float]) -> float:
+def mean(values: list[float]) -> float:
     return round(sum(values) / len(values), 4) if values else 0.0
 
 
@@ -250,13 +249,13 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     piped = [r for r in results if r.elapsed_ms is not None]
     jobs = sum(r.jobs for r in piped)
     return {
-        "dedupe_accuracy": _mean([float(r.jobs_ok) for r in results if r.jobs_ok is not None]),
-        "facts_final": _mean([r.final_accuracy for r in results if r.final_accuracy is not None]),
-        "route_accuracy": _mean([float(r.route_ok) for r in results]),
+        "dedupe_accuracy": mean([float(r.jobs_ok) for r in results if r.jobs_ok is not None]),
+        "facts_final": mean([r.final_accuracy for r in results if r.final_accuracy is not None]),
+        "route_accuracy": mean([float(r.route_ok) for r in results]),
         "calls_per_posting": round(sum(r.calls for r in piped) / jobs, 4) if jobs else 0.0,
         "deterministic_share": round(sum(r.jobs for r in piped if r.calls == 0) / jobs, 4) if jobs else 0.0,
         "p50_ms": round(statistics.median([r.elapsed_ms or 0.0 for r in piped]), 2) if piped else 0.0,
-        "calls_within_budget": _mean([float(r.calls_ok) for r in results]),
+        "calls_within_budget": mean([float(r.calls_ok) for r in results]),
     }
 
 
@@ -269,7 +268,3 @@ _ROWS = (
     ("p50 ms", "p50_ms"),
     ("calls within budget", "calls_within_budget"),
 )
-
-
-main = stage_main("02-match")
-

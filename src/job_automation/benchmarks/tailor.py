@@ -1,6 +1,6 @@
 """Stage 03 tailoring benchmark: recorded fake writer responses through the real tailoring and review path.
 
-Run: ``python -m job_automation.bench <stage>``.
+Run: ``python -m job_automation bench <stage>``.
 """
 
 from __future__ import annotations
@@ -18,12 +18,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from job_automation.bench import stage_main
-from job_automation.benchmarks.match import Recorded, _mean
-from job_automation.candidate.models import Candidate
+from job_automation.benchmarks.match import Recorded, mean
+from job_automation.candidate.domain.models import Candidate
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.jobs.models import (
+from job_automation.jobs.domain.models import (
     Job,
     JobAlias,
     JobDescription,
@@ -34,8 +33,8 @@ from job_automation.jobs.models import (
     JobSourceKey,
 )
 from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.tailoring.documents import LETTER_WORDS, DocumentPair, check
-from job_automation.tailoring.service import Decision, TailoringService
+from job_automation.tailoring.application.service import Decision, TailoringService
+from job_automation.tailoring.domain.documents import LETTER_WORDS, DocumentPair, check
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "03-tailor"
 SPLITS = ("tuning", "held-out")
@@ -47,7 +46,7 @@ _BRIEF_CAP = 4500
 _DATES = re.compile(r"\((?:[A-Z][a-z]{2} \d{4}) – (?:[A-Z][a-z]{2} \d{4}|Present)\)")
 _ORDER = ("## Summary", "## Skills", "## Experience", "## Projects", "## Certifications", "## Education")
 
-_Recorded = Recorded  # the 03-tailor live stub name (bench.py)
+_Recorded = Recorded  # the 03-tailor live stub name (the runner replaces it for `--live`)
 
 
 @dataclass
@@ -215,19 +214,19 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     invented = [r for r in results if r.invented]
     called = sum(1 for r in results if r.calls)
     return {
-        "unsupported_claim_rate": _mean([float(r.flagged) for r in clean]),
-        "invented_detected": _mean([float(r.flagged) for r in invented]),
-        "evidence_coverage": _mean([r.coverage for r in results if r.coverage is not None]),
+        "unsupported_claim_rate": mean([float(r.flagged) for r in clean]),
+        "invented_detected": mean([float(r.flagged) for r in invented]),
+        "evidence_coverage": mean([r.coverage for r in results if r.coverage is not None]),
         "calls_per_posting": round(sum(r.calls for r in results) / len(results), 4) if results else 0.0,
         "deterministic_share": round(sum(1 for r in results if r.calls == 0) / len(results), 4) if results else 0.0,
         "p50_ms": round(statistics.median([r.elapsed_ms for r in results]), 2) if results else 0.0,
-        "calls_within_budget": _mean([float(r.calls_ok and r.handoff_ok) for r in results]),
-        "untouched_bytes": _mean([float(r.untouched_ok) for r in results]),
-        "render_checks": _mean([float(r.render_ok) for r in results]),
+        "calls_within_budget": mean([float(r.calls_ok and r.handoff_ok) for r in results]),
+        "untouched_bytes": mean([float(r.untouched_ok) for r in results]),
+        "render_checks": mean([float(r.render_ok) for r in results]),
         "drafted": float(called),
-        "unsupported_after_drop": _mean([float(r.after_drop) for r in results if r.calls]),
-        "bullets_fact_linked": _mean([r.bullets_valid for r in results if r.calls]),
-        "letter_in_range": _mean([float(r.letter_ok) for r in results if r.letter_ok is not None]),
+        "unsupported_after_drop": mean([float(r.after_drop) for r in results if r.calls]),
+        "bullets_fact_linked": mean([r.bullets_valid for r in results if r.calls]),
+        "letter_in_range": mean([float(r.letter_ok) for r in results if r.letter_ok is not None]),
         "calls_per_item": round(sum(r.calls for r in results) / max(called, 1), 4),
     }
 
@@ -243,7 +242,3 @@ _ROWS = (
     ("untouched doc bytes", "untouched_bytes"),
     ("render checks", "render_checks"),
 )
-
-
-main = stage_main("03-tailor")
-

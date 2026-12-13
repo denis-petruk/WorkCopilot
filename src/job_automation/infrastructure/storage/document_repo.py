@@ -9,10 +9,10 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from job_automation.infrastructure.local_lock import AdvisoryLock
+from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PathTraversalError, PersistenceError
-from job_automation.tailoring.documents import Document, DocumentPair
+from job_automation.tailoring.domain.documents import Document, DocumentPair
 
 _SAFE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _REVISION = re.compile(r"(resume|letter)-(\d+)\.json")

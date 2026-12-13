@@ -12,7 +12,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from job_automation.candidate.intake_contracts import PendingArtifact
+from job_automation.candidate.domain.intake import PendingArtifact
 from job_automation.infrastructure.storage.sqlite import private_directory, require_private_file
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 

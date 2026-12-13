@@ -11,7 +11,7 @@ from patchright.async_api import Page
 from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
-from job_automation.forms.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
 
 _SNAPSHOT = """() => {
   const out = [];

@@ -1,6 +1,6 @@
 """Stage 04 benchmark: synthetic HTML pages through the real fill, routing and CAPTCHA paths with recorded answers.
 
-Run: ``python -m job_automation.bench <stage>``. Offline; no browser, mail or model.
+Run: ``python -m job_automation bench <stage>``. Offline; no browser, mail or model.
 """
 
 from __future__ import annotations
@@ -16,18 +16,17 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
 
-from job_automation.bench import stage_main
 from job_automation.benchmarks.match import Recorded as Recorded
-from job_automation.benchmarks.match import _mean
+from job_automation.benchmarks.match import mean
 from job_automation.benchmarks.tailor import build_candidate, build_job
-from job_automation.candidate.models import Candidate
-from job_automation.forms.page import FieldKind, FormField, PageSnapshot, detect_challenge
-from job_automation.forms.service import ApplyResult, FormService
-from job_automation.forms.submit import SubmissionGate
+from job_automation.candidate.domain.models import Candidate
+from job_automation.forms.application.service import ApplyResult, FormService
+from job_automation.forms.application.submit import SubmissionGate
+from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot, detect_challenge
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.tailoring.documents import Document, DocumentPair
+from job_automation.tailoring.domain.documents import Document, DocumentPair
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "04-forms"
 SPLITS = ("tuning", "held-out")
@@ -248,12 +247,12 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     total = sum(r.field_total for r in results)
     return {
         "field_accuracy": round(sum(r.field_hits for r in results) / total, 4) if total else 1.0,
-        "route_accuracy": _mean([float(r.route_ok) for r in pages]),
+        "route_accuracy": mean([float(r.route_ok) for r in pages]),
         "calls_per_page": round(sum(r.calls for r in pages) / len(pages), 4) if pages else 0.0,
         "deterministic_share": round(sum(1 for r in pages if r.calls == 0) / len(pages), 4) if pages else 0.0,
         "captcha_precision": round(tp / found, 4) if found else 1.0,
         "captcha_recall": round(tp / wanted, 4) if wanted else 1.0,
-        "resume_correct": _mean([float(r.resume_ok) for r in resumes if r.resume_ok is not None]),
+        "resume_correct": mean([float(r.resume_ok) for r in resumes if r.resume_ok is not None]),
         "p50_ms": round(statistics.median([r.elapsed_ms for r in results]), 2) if results else 0.0,
     }
 
@@ -264,7 +263,3 @@ _ROWS = (
     ("CAPTCHA precision", "captcha_precision"), ("CAPTCHA recall", "captcha_recall"),
     ("resume correctness", "resume_correct"), ("p50 ms", "p50_ms"),
 )  # fmt: skip
-
-
-main = stage_main("04-forms")
-

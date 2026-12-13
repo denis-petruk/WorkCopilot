@@ -1,88 +1,203 @@
-"""Stage 07 benchmark (``python -m job_automation.bench 07-run``): offline end-to-end runs through `run`."""
+"""Stage 07 benchmark (``python -m job_automation bench 07-run``): offline end-to-end runs of the real run use case.
+
+Each run is one `run_pipeline` call, the application-layer use case behind ``python -m job_automation run``: fake
+board, page and models (recorded), real extractor, match, tailoring and form services, scripted terminal answers.
+A run handles one posting; a case with several expected outcomes runs again over the same history, as a user would.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import io
 import json
 import statistics
 import tempfile
 import time
 from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
-from typing import Any
-from unittest import mock
+from typing import Any, Literal
 
 from pypdf import PdfReader
 
-from job_automation import job_search_cli
-from job_automation.bench import stage_main
 from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
 from job_automation.benchmarks.forms import HtmlPage, Recorded
-from job_automation.benchmarks.match import _mean, _Search
+from job_automation.benchmarks.match import mean
 from job_automation.benchmarks.tailor import build_candidate
-from job_automation.config import AppSettings
-from job_automation.infrastructure.documents.pdf_writer import render_resume_pdf
-from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.shared.llm import LLMPort, ModelRole
+from job_automation.candidate.domain.models import Candidate
+from job_automation.forms.application.service import FormService
+from job_automation.forms.application.submit import SubmissionGate
+from job_automation.infrastructure.browser.jd_page import locate_jd
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
+from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
+from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
+from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
+from job_automation.infrastructure.storage.form_repo import FileFormRepository
+from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache
+from job_automation.jobs.application.form_stage import form_stage
+from job_automation.jobs.application.pipeline import (
+    PipelinePorts,
+    PrescreenProfile,
+    RunReport,
+    run_pipeline,
+)
+from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
+from job_automation.jobs.domain.policies import Qualification
+from job_automation.jobs.ports import PageRead, ReviewCancelled, SearchQuery
+from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.tailoring.application.files import document_files, tailored_files
+from job_automation.tailoring.application.service import Decision, TailoringService
+from job_automation.tailoring.domain.documents import DocumentPair
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "07-run"
 SPLITS = ("tuning", "held-out")
+_TODAY = date(2026, 1, 1)
 _BOARD = "https://www.indeed.com/viewjob?jk="
 _CANDIDATE = json.loads((FORM_CASES / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+_ROLES = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
+_FILLER = " Synthetic benchmark filler so the board text counts as a complete description."
 
 
-def _seed(db: SQLiteDatabase, case: dict[str, Any]) -> None:
-    profile = {**_CANDIDATE["application_profile"], **{k: v for k, v in case.items() if k == "work_authorizations"}}
-    candidate = build_candidate({**_CANDIDATE, "application_profile": profile})
-    columns = {"candidate_id", "revision", "schema_version", "intake_status", "master_artifact_id", "confirmed_at"}
-    with db.transaction() as con:  # a confirmed (ready) candidate as intake leaves it: artifact, row, review
-        con.execute("INSERT INTO artifacts (artifact_id, kind, status, media_type, original_filename, sha256,"
-                    " byte_size, rel_path, created_at, updated_at) VALUES ('art', 'master_resume', 'active',"
-                    " 'text/plain', 'r.txt', ?, 1, 'artifacts/master/art.txt', 'now', 'now')", ("0" * 64,))
-        con.execute("INSERT INTO candidates (candidate_id, schema_version, revision, intake_status, is_active,"
-                    " master_artifact_id, payload_json, created_at, updated_at, confirmed_at) VALUES"
-                    " (?, 3, 0, 'ready', 1, 'art', ?, 'now', 'now', '2026-01-01T00:00:00+00:00')",
-                    (candidate.candidate_id, candidate.model_dump_json(exclude=columns)))
-        con.execute("INSERT INTO intake_reviews VALUES (?, 0, 'art', 1, '[]', '[]', '[]', 'now')",
-                    (candidate.candidate_id,))  # fmt: skip
+class _Terminal:
+    """Scripted terminal answers shared by the document review, the CAPTCHA pause and the final review."""
+
+    def __init__(self, inputs: Sequence[str]) -> None:
+        self.inputs, self.prompts = list(inputs), list[str]()
+
+    def ask(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        if not self.inputs:
+            raise ReviewCancelled
+        return self.inputs.pop(0)
+
+    async def review(self, pair: DocumentPair) -> Decision:
+        while True:
+            choice = self.ask("[a]pprove, change [r]esume, change [l]etter: ").strip().lower()[:1]
+            if choice == "a":
+                return Decision("approve")
+            if choice in ("r", "l"):
+                return Decision("revise", "resume" if choice == "r" else "letter", self.ask("What should change? "))
+
+    async def pause(self, reason: str) -> bool:
+        return self.ask("Complete the verification, then press Enter (q to give up): ").strip().lower() != "q"
+
+    async def final_review(self, rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
+        while True:
+            choice = self.ask("[y]es submit, [c]hange the open page: ").strip().lower()[:1]
+            if choice in ("y", "c"):
+                return "submit" if choice == "y" else "changes"
+
+
+def _posting(item: dict[str, Any]) -> ProviderPosting:
+    text = item["description"]
+    while len(text) < 600:  # the real run re-reads a short board text from the page; the fake board is complete
+        text += _FILLER
+    return ProviderPosting(
+        alias=JobAlias(source=JobSourceKey(provider="indeed", provider_job_id=item["id"]), url=_BOARD + item["id"]),
+        facts=JobPostingFacts(
+            title=item["title"], company=item["company"], work_mode="remote", remote_country_codes=("CA",)
+        ),
+        description=text, apply_url=item.get("apply_url"), requisition_id=item.get("requisition_id"),
+    )  # fmt: skip
+
+
+class _NoPage:
+    async def read(self, url: str) -> PageRead:
+        raise AssertionError("the fake board returns complete descriptions")
+
+
+def _evidence(candidate: Candidate) -> Any:
+    owned = {s.name.casefold() for s in candidate.skills}
+
+    def supported(item: Qualification) -> bool:
+        return item.kind == "skill" and item.minimum_years is None and item.name.casefold() in owned
+
+    return lambda: (supported, tuple(candidate.application_profile.work_authorizations))
+
+
+def _label(report: RunReport) -> str:
+    """The posting's outcome: form status with its first reason, else the skip reason, else why the run stopped."""
+    if report.stopped == "after_form":
+        return f"{report.form_status}:{report.form_reasons[0]}" if report.form_reasons else report.form_status
+    return next((o.reason for o in report.postings if o.reason), report.stopped)
+
+
+async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str, int], list[str], list[int]]:
+    """Run the case's `run` as many times as it expects outcomes. Returns labels, calls by role, prompts, drafting."""
+    candidate = build_candidate(_CANDIDATE)
+    options = dict(zip(case["args"][::2], case["args"][1::2], strict=False))
+    query = SearchQuery(
+        query_ordinal=0, title=options["--title"], country_code=options["--location"].upper(), work_mode="remote",
+        providers=("indeed",),
+    )  # fmt: skip
+    postings = [_posting(item) for item in case["postings"]]
+    items = {p.alias.source.provider_job_id: item for p, item in zip(postings, case["postings"], strict=True)}
+    database = SQLiteDatabase(root / "application.db")
+    database.apply_migrations()
+    history, cache = SQLitePipelineRepository(database), SQLiteJobModelCache(database)
+    counting = {role: CountingLLMPort(Recorded(case["responses"][role])) for role in _ROLES}
+    terminal, catalog = _Terminal(case["inputs"]), tuple(s.name for s in candidate.skills)
+    repository = FileDocumentRepository(root / "data")
+    tailoring = TailoringService(
+        port=LLMTailoringWriter(counting["MODEL_WRITER"]), repository=repository, candidate=lambda: candidate
+    )
+    forms_repo = FileFormRepository(root / "data")
+    forms = FormService(
+        port=LLMFormAnswerer(counting["MODEL_FORM"]), candidate=lambda: candidate, repository=forms_repo,
+        gate=SubmissionGate(forms_repo), pause=terminal.pause, review=terminal.final_review,
+    )  # fmt: skip
+    labels: list[str] = []
+    drafting: list[int] = []
+    files: dict[tuple[str, str], Any] = {}
+    for number in range(len(case["expected"]["outcomes"])):
+        before = counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls
+
+        async def search(request: SearchQuery) -> list[ProviderPosting]:
+            return postings[request.offset : request.offset + 10]
+
+        async def tailor(job: Job) -> dict[str, str | bytes]:
+            return await tailored_files(
+                tailoring, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=_TODAY
+            )
+
+        @asynccontextmanager
+        async def open_page(job: Job, key: str, pair: DocumentPair) -> AsyncIterator[tuple[HtmlPage, str, str | None]]:
+            made = document_files(
+                pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=_TODAY
+            )
+            for name, data in made.items():  # a revised pair replaces the draft
+                files[(key, name)] = data
+            item = items[job.canonical_source.provider_job_id]
+            yield HtmlPage(item["pages"], progress=item.get("progress", ())), "resume.pdf", "letter.pdf"
+
+        form = form_stage(
+            tailoring=tailoring, forms=forms, review=terminal.review, handoff=lambda _: None, open_page=open_page
+        )
+
+        async def no_sleep(_: float) -> None:
+            return None
+
+        ports = PipelinePorts(
+            run_id=f"{case['case_id']}-{number}", query=query, search=search, seen=history.seen, record=history.record,
+            applied=lambda _: False, jd_page=_NoPage(), locate_jd=locate_jd,
+            chunk=lambda text: chunk_jd(text, catalog),
+            extractor=LLMJobModelExtractor(counting["MODEL_EXTRACT"]), evidence=_evidence(candidate),
+            tailor=tailor, write=lambda key, name, data: files.__setitem__((key, name), data), sleep=no_sleep,
+            form=form, cache=cache, prompt_version="bench",
+            profile=lambda: PrescreenProfile(frozenset(n.casefold() for n in catalog), False, False),
+        )  # fmt: skip
+        labels.append(_label(await run_pipeline(ports, max_requests=3, backoff=0.0)))
+        drafting.append(counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls - before)
+    return labels, {r: c.dispatched_calls for r, c in counting.items()}, terminal.prompts, drafting
 
 
 def drive(case: dict[str, Any], root: Path) -> tuple[dict[str, Any], list[str]]:
-    """One `run` with fake boards, pages and models; scripted terminal answers. Returns the report and the prompts."""
-    db, items = SQLiteDatabase(root / "application.db"), {p["id"]: p for p in case["postings"]}
-    db.apply_migrations()
-    if (repo := SQLiteCandidateRepository(db)).get_active_candidate() is None:
-        _seed(db, case)
-    search = _Search(tuple(ProviderPosting(
-        alias=JobAlias(source=JobSourceKey(provider="indeed", provider_job_id=p["id"]), url=_BOARD + p["id"]),
-        facts=JobPostingFacts(title=p["title"], company=p["company"], work_mode="remote", remote_country_codes=("CA",)),
-        description=p["description"], apply_url=p.get("apply_url"), requisition_id=p.get("requisition_id"),
-    ) for p in case["postings"]))  # fmt: skip
-
-    @contextlib.asynccontextmanager
-    async def open_page(_: AppSettings, job: Any, __: str) -> AsyncIterator[tuple[HtmlPage, str]]:
-        item = items[job.canonical_source.provider_job_id]
-        yield HtmlPage(item["pages"], progress=item.get("progress", ())), "resume.docx"
-
-    inputs, prompts = list(case["inputs"]), []
-
-    def scripted(prompt: str = "") -> str:
-        prompts.append(prompt)
-        return inputs.pop(0) if inputs else ""
-
-    args, settings = job_search_cli.build_parser().parse_args(["run", *case["args"]]), AppSettings(app_data_root=root)
-    ports: dict[ModelRole, LLMPort] = {role: Recorded(items) for role, items in case["responses"].items()}
-    with mock.patch("builtins.input", scripted), contextlib.redirect_stdout(io.StringIO()):
-        report = asyncio.run(job_search_cli._run(args, settings, ports=ports, search_port=search, open_page=open_page))
-    if found := repo.get_active_candidate():  # the saved work-authorization facts, for setup checks
-        kept = {"work_authorizations": {"__all__": {"country_code", "authorized", "requires_sponsorship",
-                                                    "confirmed_at"}}}  # fmt: skip
-        (root / "profile.json").write_text(found[0].application_profile.model_dump_json(include=kept), encoding="utf-8")
-    return report, prompts
+    """The case's runs with fake boards, pages and models; scripted terminal answers. Returns the report and prompts."""
+    labels, calls, prompts, drafting = asyncio.run(_drive(case, root))
+    return {"outcomes": labels, "calls": {**calls, "total": sum(calls.values())}, "drafting": drafting}, prompts
 
 
 def _overflowing_resume() -> str:
@@ -113,29 +228,31 @@ def _pdf_auto_fit() -> tuple[bool, float]:
 
 
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
-    data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
+    data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v2.json").read_text(encoding="utf-8"))
     rows = []
     for case in data["cases"]:
         with tempfile.TemporaryDirectory() as folder:
             started = time.perf_counter()
             report, _ = drive(case, Path(folder).resolve())
-        postings = [p for p in report["postings"] if "calls" in p]
         rows.append({
-            "route_ok": [p["outcome"] for p in report["postings"]] == case["expected"]["outcomes"],
-            "budget_ok": report["calls"]["total"] <= case["expected"]["max_calls"], "postings": len(postings),
-            "calls": report["calls"]["total"], "ms": (time.perf_counter() - started) * 1000.0,
-            "drafting_free": sum(p["calls"]["tailoring"] + p["calls"]["form"] == 0 for p in postings),
+            "case_id": case["case_id"], "route_ok": report["outcomes"] == case["expected"]["outcomes"],
+            "budget_ok": report["calls"]["total"] <= case["expected"]["max_calls"],
+            "postings": len(report["outcomes"]), "calls": report["calls"]["total"],
+            "ms": (time.perf_counter() - started) * 1000.0, "drafting_free": report["drafting"].count(0),
         })  # fmt: skip
     fitted, ms = _pdf_auto_fit()  # the pdf_auto_fit case: a row with no postings, no model calls
-    rows.append({"route_ok": fitted, "budget_ok": True, "postings": 0, "calls": 0, "ms": ms, "drafting_free": 0})
+    rows.append({
+        "case_id": "pdf_auto_fit", "route_ok": fitted, "budget_ok": True, "postings": 0, "calls": 0, "ms": ms,
+        "drafting_free": 0,
+    })
     return rows
 
 
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     postings = sum(r["postings"] for r in rows) or 1  # deterministic: decided with no drafting or form call
     return {
-        "route_accuracy": _mean([float(r["route_ok"]) for r in rows]),
-        "calls_within_budget": _mean([float(r["budget_ok"]) for r in rows]),
+        "route_accuracy": mean([float(r["route_ok"]) for r in rows]),
+        "calls_within_budget": mean([float(r["budget_ok"]) for r in rows]),
         "calls_per_posting": round(sum(r["calls"] for r in rows) / postings, 4),
         "deterministic_share": round(sum(r["drafting_free"] for r in rows) / postings, 4),
         "p50_ms": round(statistics.median([r["ms"] for r in rows]), 2) if rows else 0.0,
@@ -144,6 +261,3 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
 
 _ROWS = tuple((k.replace("_", " "), k) for k in ("route_accuracy", "calls_within_budget", "calls_per_posting",
                                                 "deterministic_share", "p50_ms"))  # fmt: skip
-
-
-main = stage_main("07-run")

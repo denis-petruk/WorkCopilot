@@ -1,0 +1,148 @@
+{
+  "suite": "11-pipeline",
+  "dataset": "11-pipeline-v1",
+  "scorer_version": "11-pipeline-v1",
+  "model": "recorded-fake",
+  "prompt_version": "job-model-extract-v6",
+  "split": "held-out",
+  "generated_at": "2026-12-13",
+  "totals": {
+    "accuracy": 1.0,
+    "accuracy_metric": "route_accuracy",
+    "accuracy_threshold": 1.0,
+    "determinism_share": 0.381,
+    "calls_per_item": 0.9048,
+    "p50_ms": 0.78,
+    "gate_passed": true
+  },
+  "cases": [
+    {
+      "case_id": "no-jd-page",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.2,
+      "reason": ""
+    },
+    {
+      "case_id": "login-wall",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.17,
+      "reason": ""
+    },
+    {
+      "case_id": "missing-sections",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 0.61,
+      "reason": ""
+    },
+    {
+      "case_id": "dense-jd",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 0.78,
+      "reason": ""
+    },
+    {
+      "case_id": "applied",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.15,
+      "reason": ""
+    },
+    {
+      "case_id": "extraction-invalid",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 0.52,
+      "reason": ""
+    },
+    {
+      "case_id": "s11-09-run",
+      "passed": true,
+      "score": 1.0,
+      "calls": 5,
+      "latency_ms": 2.73,
+      "reason": ""
+    },
+    {
+      "case_id": "unlabeled-requirement",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 0.84,
+      "reason": ""
+    },
+    {
+      "case_id": "unlabeled-benefits-only",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 0.75,
+      "reason": ""
+    },
+    {
+      "case_id": "long-keyword-chunks",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 1.58,
+      "reason": ""
+    },
+    {
+      "case_id": "unlabeled-only-requirement",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 1.07,
+      "reason": ""
+    },
+    {
+      "case_id": "preferred-heavy-kept",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 1.55,
+      "reason": ""
+    },
+    {
+      "case_id": "cache-hit-rerun",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 1.32,
+      "reason": ""
+    }
+  ],
+  "tuning": {
+    "route_accuracy": 1.0,
+    "jd_found": 1.0,
+    "chunk_accuracy": 1.0,
+    "extraction_accuracy": 1.0,
+    "calls_per_posting": 1.2727,
+    "max_calls_per_posting": 2.0,
+    "jobspy_requests_per_run": 1,
+    "deterministic_share": 0.0909,
+    "p50_ms": 0.83,
+    "baseline_p50_ms": 1.5
+  },
+  "held_out": {
+    "route_accuracy": 1.0,
+    "jd_found": 1.0,
+    "chunk_accuracy": 1.0,
+    "extraction_accuracy": 0.9,
+    "calls_per_posting": 0.9048,
+    "max_calls_per_posting": 2.0,
+    "jobspy_requests_per_run": 1,
+    "deterministic_share": 0.381,
+    "p50_ms": 0.78,
+    "baseline_p50_ms": 1.5
+  }
+}

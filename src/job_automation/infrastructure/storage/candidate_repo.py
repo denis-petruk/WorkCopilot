@@ -9,10 +9,11 @@ from typing import cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from job_automation.candidate.intake_contracts import ArtifactStorePort, IntakeReviewState, PendingArtifact
-from job_automation.candidate.merge import build_review_readiness_snapshot, validate_review_state
-from job_automation.candidate.migration import upgrade_persisted_candidate
-from job_automation.candidate.models import Candidate, IntakeGap, MergeAmbiguity, MergeConflict
+from job_automation.candidate.domain.intake import IntakeReviewState, PendingArtifact
+from job_automation.candidate.domain.merge import build_review_readiness_snapshot, validate_review_state
+from job_automation.candidate.domain.migration import upgrade_persisted_candidate
+from job_automation.candidate.domain.models import Candidate, IntakeGap, MergeAmbiguity, MergeConflict
+from job_automation.candidate.ports import ArtifactStorePort
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     CandidateInvariantError,

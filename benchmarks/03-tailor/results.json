@@ -1,0 +1,140 @@
+{
+  "suite": "03-tailor",
+  "dataset": "03-tailor-v1",
+  "scorer_version": "03-tailor-v1",
+  "model": "recorded-fake",
+  "prompt_version": "tailoring-draft-v3",
+  "split": "held-out",
+  "generated_at": "2026-12-13",
+  "totals": {
+    "accuracy": 1.0,
+    "accuracy_metric": "evidence_coverage",
+    "accuracy_threshold": null,
+    "determinism_share": 0.1818,
+    "calls_per_item": 1.0,
+    "p50_ms": 8.35,
+    "gate_passed": true
+  },
+  "cases": [
+    {
+      "case_id": "held-clean",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.2,
+      "reason": ""
+    },
+    {
+      "case_id": "held-resume-revision",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 9.71,
+      "reason": ""
+    },
+    {
+      "case_id": "held-letter-revision",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 14.98,
+      "reason": ""
+    },
+    {
+      "case_id": "held-invented-employer",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.83,
+      "reason": ""
+    },
+    {
+      "case_id": "held-invented-years",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.06,
+      "reason": ""
+    },
+    {
+      "case_id": "held-invented-resume-metric",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.35,
+      "reason": ""
+    },
+    {
+      "case_id": "held-dropped-posting",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.0,
+      "reason": ""
+    },
+    {
+      "case_id": "held-parked-posting",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.0,
+      "reason": ""
+    },
+    {
+      "case_id": "held-review-off",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.17,
+      "reason": ""
+    },
+    {
+      "case_id": "held-completed-expected",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.99,
+      "reason": ""
+    },
+    {
+      "case_id": "held-invented-letter-number",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 8.95,
+      "reason": ""
+    }
+  ],
+  "tuning": {
+    "unsupported_claim_rate": 0.0,
+    "invented_detected": 1.0,
+    "evidence_coverage": 1.0,
+    "calls_per_posting": 1.0,
+    "deterministic_share": 0.1111,
+    "p50_ms": 10.02,
+    "calls_within_budget": 1.0,
+    "untouched_bytes": 1.0,
+    "render_checks": 1.0,
+    "drafted": 8.0,
+    "unsupported_after_drop": 0.0,
+    "bullets_fact_linked": 1.0,
+    "letter_in_range": 1.0,
+    "calls_per_item": 1.125
+  },
+  "held_out": {
+    "unsupported_claim_rate": 0.0,
+    "invented_detected": 1.0,
+    "evidence_coverage": 1.0,
+    "calls_per_posting": 1.0,
+    "deterministic_share": 0.1818,
+    "p50_ms": 8.35,
+    "calls_within_budget": 1.0,
+    "untouched_bytes": 1.0,
+    "render_checks": 1.0,
+    "drafted": 9.0,
+    "unsupported_after_drop": 0.0,
+    "bullets_fact_linked": 1.0,
+    "letter_in_range": 1.0,
+    "calls_per_item": 1.2222
+  }
+}

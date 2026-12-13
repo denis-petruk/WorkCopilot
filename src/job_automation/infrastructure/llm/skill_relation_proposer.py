@@ -28,7 +28,7 @@ from job_automation.shared.llm import (
     LLMUnsupportedCapability,
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
-from job_automation.skills.contracts import ProposedSkillRelation, SkillRelationProposalBatch
+from job_automation.skills.ports import ProposedSkillRelation, SkillRelationProposalBatch
 
 SKILL_RELATION_VERSION = "skills-propose-relations-v1"
 _NAMES_TAG = "untrusted_skill_names"

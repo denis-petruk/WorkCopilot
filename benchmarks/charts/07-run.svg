@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="435" viewBox="0 0 1010 435">
+<style>text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #0f172a; } .t { font-size: 18px; font-weight: 700; } .s { font-size: 12px; fill: #475569; } .h { font-size: 13px; font-weight: 700; } .m { font-size: 11px; fill: #475569; } .v { font-size: 11.5px; font-weight: 600; } .b { font-size: 11px; font-weight: 700; fill: #ffffff; }</style>
+<rect width="1010" height="435" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="28" y="34" class="t">07-run: does each `run` end with the right outcome per posting</text>
+<text x="28" y="54" class="s">prompt form-answers-v2 · scorer 07-run-v2 · held-out split · recorded-fake · generated 2026-12-13</text>
+<text x="28" y="96" class="h">Accuracy (route_accuracy)</text>
+<rect x="330.0" y="84.0" width="380.0" height="16.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="84.0" width="380.0" height="16.0" rx="3" fill="#2563eb"/>
+<line x1="710.0" y1="81.0" x2="710.0" y2="103.0" stroke="#334155" stroke-width="2" stroke-dasharray="4,2"/>
+<text x="722" y="96" class="v">100.0% (pass threshold 100.0%)</text>
+<text x="28" y="126" class="h">Determinism (no model call)</text>
+<rect x="330.0" y="114.0" width="380.0" height="16.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="114.0" width="69.1" height="16.0" rx="3" fill="#0d9488"/>
+<text x="722" y="126" class="v">18.2%</text>
+<text x="28" y="156" class="h">Model calls per item (lower is cheaper)</text>
+<rect x="330.0" y="144.0" width="380.0" height="16.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="144.0" width="299.4" height="16.0" rx="3" fill="#d97706"/>
+<text x="722" y="156" class="v">2.364 calls/item</text>
+<text x="28" y="186" class="h">Median latency (p50)</text>
+<text x="330" y="186" class="v">15.28 ms</text>
+<text x="28" y="210" class="h">Per-case result (9 cases; failures first)</text>
+<text x="28" y="232" class="m">h-eligible-final-review</text>
+<rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="231" class="m">PASS · 3 calls · 13.3 ms</text>
+<text x="28" y="251" class="m">h-country-skipped</text>
+<rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="250" class="m">PASS · 1 calls · 5.07 ms</text>
+<text x="28" y="270" class="m">h-form-error-parked</text>
+<rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="269" class="m">PASS · 3 calls · 12.8 ms</text>
+<text x="28" y="289" class="m">h-two-requisitions</text>
+<rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="288" class="m">PASS · 5 calls · 24.1 ms</text>
+<text x="28" y="308" class="m">h-next-run-continues</text>
+<rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="307" class="m">PASS · 5 calls · 27 ms</text>
+<text x="28" y="327" class="m">h-match-skipped</text>
+<rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="326" class="m">PASS · 1 calls · 5.17 ms</text>
+<text x="28" y="346" class="m">h-captcha-pause-resume</text>
+<rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="345" class="m">PASS · 3 calls · 15.3 ms</text>
+<text x="28" y="365" class="m">h-next-run-continues-slack</text>
+<rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="364" class="m">PASS · 5 calls · 26.9 ms</text>
+<text x="28" y="384" class="m">pdf_auto_fit</text>
+<rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
+<rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
+<text x="722" y="383" class="m">PASS · 0 calls · 71 ms</text>
+<rect x="28" y="403" width="12" height="12" rx="3" fill="#2563eb"/>
+<text x="45" y="413" class="m">accuracy</text>
+<rect x="102" y="403" width="12" height="12" rx="3" fill="#0d9488"/>
+<text x="119" y="413" class="m">determinism</text>
+<rect x="194" y="403" width="12" height="12" rx="3" fill="#d97706"/>
+<text x="211" y="413" class="m">calls/item</text>
+<rect x="280" y="403" width="12" height="12" rx="3" fill="#16a34a"/>
+<text x="297" y="413" class="m">case passed</text>
+<rect x="372" y="403" width="12" height="12" rx="3" fill="#dc2626"/>
+<text x="389" y="413" class="m">case failed</text>
+<rect x="464" y="403" width="12" height="12" rx="3" fill="#334155"/>
+<text x="481" y="413" class="m">pass threshold (dashed)</text>
+</svg>

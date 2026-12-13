@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.infrastructure.llm.tailoring import _tag
-from job_automation.resolve.service import RecommendAnswer, RecommendRequest
+from job_automation.infrastructure.llm.prompt_text import tag
+from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
 
@@ -23,7 +23,7 @@ class LLMRecommender:
 
     async def recommend(self, request: RecommendRequest) -> RecommendAnswer:
         gaps = "\n".join(f"{g.gap} | jobs: {len(g.jobs)}" for g in request.gaps)
-        user = _tag("gaps", gaps)
+        user = tag("gaps", gaps)
         messages = (LLMMessage(role="system", content=_RULES, cacheable=True), LLMMessage(role="user", content=user))
         budget = output_budget(
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit,

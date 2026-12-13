@@ -10,11 +10,11 @@ Everything runs locally on your machine: résumé files, SQLite database, tailor
 
 ## Benchmark Snapshot (Generated via `pandas`)
 
-Every pipeline stage is evaluated on separate **tuning** and **held-out** splits. Running `python -m job_automation.bench all --update-docs` aggregates metrics in a `pandas.DataFrame`, exports [`benchmarks/metrics_latest.csv`](benchmarks/metrics_latest.csv), and refreshes both charts and [`benchmarks/README.md`](benchmarks/README.md):
+Every pipeline stage is evaluated on separate **tuning** and **held-out** splits. Running `python -m job_automation bench all --update-docs` writes `benchmarks/<suite>/results.json`, aggregates metrics in a `pandas.DataFrame`, exports [`benchmarks/metrics_latest.csv`](benchmarks/metrics_latest.csv), and refreshes the charts and [`benchmarks/README.md`](benchmarks/README.md):
 
-![Benchmark Accuracy and Deterministic Share](benchmarks/charts/benchmark_accuracy_and_determinism.svg)
+![All benchmark suites at a glance](benchmarks/charts/overview.svg)
 
-![LLM Calls and Latency by Stage](benchmarks/charts/llm_calls_and_latency.svg)
+Per-suite charts (case-by-case pass/fail, accuracy vs. pass threshold, determinism, calls/item, p50): `benchmarks/charts/<suite>.svg`, drawn by `src/job_automation/benchmarks/charts.py` from `benchmarks/<suite>/results.json`. Re-draw without running suites: `python -m job_automation bench charts`.
 
 ---
 
@@ -66,42 +66,42 @@ From one screen you can:
 
 ## Architecture & Project Layout
 
-Domain packages (`candidate`, `skills`, `jobs`, `tailoring`, `forms`, `resolve`) are pure Python + Pydantic with **zero** database, HTTP, Patchright, JobSpy, or Ollama imports. All I/O lives in `infrastructure/` and is wired in `bootstrap.py`. Import direction is enforced in CI by [`tests/test_import_boundaries.py`](tests/test_import_boundaries.py).
+Domain packages (`candidate`, `skills`, `jobs`, `tailoring`, `forms`, `resolve`) are pure Python + Pydantic with **zero** database, HTTP, Patchright, JobSpy, or Ollama imports. All I/O lives in `infrastructure/` and is wired in `entrypoints/bootstrap.py`. Import direction is enforced in CI by [`tests/architecture/test_import_boundaries.py`](tests/architecture/test_import_boundaries.py).
 
 ```text
 job_automation/
 ├── CHANGELOG.md                 # Chronological "what & why" engineering change log
 ├── src/job_automation/
-│   ├── __main__.py              # Unified entry point (terminal app or CLI)
-│   ├── app.py                   # Single-file interactive terminal app & CLI dispatcher
-│   ├── config.py                # Validated AppSettings (.env + JOB_AGENT_* overrides)
-│   ├── bootstrap.py             # Composition root (DI, locks, tracing)
-│   ├── bench.py                 # Benchmark CLI runner & doc/chart generator
-│   ├── intake_cli.py            # Low-level intake & skill-catalog CLI
-│   ├── job_search_cli.py        # Low-level search, tailoring & form-stage CLI
-│   ├── candidate/               # Candidate aggregate (v1->v2->v3), PII scrubbing, extraction rules
-│   ├── skills/                  # Skill catalog, cycle-free relation graph, deterministic resolver
-│   ├── jobs/                    # JobPreferences, OD-25 deduplication, policies, bounded pipeline
-│   ├── tailoring/               # Grounded evidence selection, deterministic checks, review flow
-│   ├── forms/                   # ATS form filling, account flow, fail-closed submission gate
-│   ├── resolve/                 # Parked-posting resolution & gap-ranked recommendations
+│   ├── __main__.py              # `python -m job_automation` -> entrypoints.app.main
+│   ├── entrypoints/             # app.py (the single parser: terminal app, intake, search, run, bench),
+│   │                            #   _intake.py / _job_search.py (command handlers), bootstrap.py (composition root),
+│   │                            #   config.py (validated AppSettings: .env + JOB_AGENT_* overrides)
+│   ├── candidate/               # domain/ (aggregate, PII scrubbing, extraction rules), application/, ports.py
+│   ├── skills/                  # domain/ (catalog, relation graph, resolver), application/, ports.py
+│   ├── jobs/                    # domain/ (models, policies), application/ (search service, bounded pipeline), ports.py
+│   ├── tailoring/               # domain/ (evidence selection, deterministic checks), application/, ports.py
+│   ├── forms/                   # domain/ (field rules, page model), application/ (forms, accounts, submission gate)
+│   ├── resolve/                 # domain/ (gap ranking, value types), application/ (parked-posting resolution), ports.py
 │   ├── shared/                  # Errors, typed IDs, LLMPort contract, TraceEvent schema
-│   ├── benchmarks/              # Typed benchmark suites + pandas SVG chart & CSV reporter
+│   ├── benchmarks/              # `bench` runner, typed benchmark suites + pandas SVG chart & CSV reporter
 │   └── infrastructure/
 │       ├── llm/                 # Single Ollama adapter + prompt modules (resume, jobs, tailor, forms)
 │       ├── storage/             # SQLite WAL + forward migrations (0001..0004), atomic file repos
 │       ├── documents/           # PDF/DOCX/TXT/MD decoder & deterministic 1-page Times PDF writer
 │       ├── browser/             # Patchright JD reader (installed Chrome, persistent profile) & windowed ATS form controller
-│       ├── trace_sink.py        # Owner-only JSONL trace sink & TracingLLMPort
-│       ├── jobspy_adapter.py    # Process-isolated JobSpy lookup with coverage & PII guard
-│       ├── credentials.py       # OS Keychain secret storage
-│       └── mail.py              # IMAP verification code reader
+│       ├── search/              # Process-isolated JobSpy lookup with coverage & PII guard; employer text fetch
+│       ├── mail/                # IMAP verification code reader
+│       ├── secrets/             # OS Keychain secret storage
+│       ├── locking/             # Native advisory locks shared by every process using one app-data root
+│       ├── plain_text.py        # Plain text from untrusted HTML/markup (hidden blocks, tags, control chars dropped)
+│       ├── tracing/             # Owner-only JSONL trace sink & TracingLLMPort
+│       └── locking/             # Local single-run lock
 ├── benchmarks/
 │   ├── README.md                # Auto-updated metrics snapshot, charts & prompt revision history
 │   ├── metrics_latest.csv       # Pandas-exported latest benchmark metrics
-│   ├── charts/                  # Pandas-generated vector SVG charts
-│   ├── 02-match/ .. 16-extraction/  # Tuning & held-out benchmark datasets
-└── tests/                       # 740 offline tests (unit, workflow, storage, boundaries, PDF, CLI, charts)
+│   ├── charts/                  # overview.svg + one <suite>.svg per suite (from results.json)
+│   ├── 02-match/ .. 11-pipeline/    # Data only: tuning & held-out cases + results.json (16-extraction is synthetic: results.json only)
+└── tests/                       # offline tests mirroring src: unit/, infrastructure/, entrypoints/, integration/, architecture/, benchmarks/, support/
 ```
 
 ---
@@ -110,13 +110,13 @@ job_automation/
 
 | Stage | Capability | Verification |
 |---|---|---|
-| **Stage 1 — Résumé Intake** | Privacy-first local PII scrubbing before LLM calls, single-call structured extraction (`resume-extraction-v11`), deterministic validation & `v1→v2→v3` migration, SQLite WAL + CAS storage | [`test_intake_workflow.py`](tests/test_intake_workflow.py), [`test_intake_storage.py`](tests/test_intake_storage.py) |
-| **Stage 2 — Skill Graph & Resolver** | Industry-neutral skill catalog with aliases and cycle-free directed relations (`equivalent_to`, `implies`, `related_to`); pure interval-union experience calculator | [`test_skill_catalog_and_resolver.py`](tests/test_skill_catalog_and_resolver.py) |
-| **Stage 3 — Job Search & Requirements** | Process-isolated JobSpy discovery, `OD-25` deduplication, pre-LLM filtering, heading-based JD chunking, verbatim-evidence requirement extraction (`job-model-extract-v5`) | [`test_job_search_workflow.py`](tests/test_job_search_workflow.py), `bench 02-match`, `bench 16-extraction` |
-| **Stage 4 — Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 writer call for résumé + cover letter, Python-rendered headers/dates/employers, deterministic 1-page Times PDF output (`reportlab`) | [`test_tailoring.py`](tests/test_tailoring.py), [`test_pdf_writer.py`](tests/test_pdf_writer.py), `bench 03-tailor` |
-| **Stage 5 — Forms & Human-Gated Submit** | Windowed Patchright ATS filling (Chrome channel, no bundled browser download), Keychain-backed site accounts, IMAP verification codes, CAPTCHA pause, mandatory human final review before submit | [`test_forms.py`](tests/test_forms.py), [`test_run_form_stage.py`](tests/test_run_form_stage.py), `bench 04-forms` |
-| **Stage 6 — Parked Resolution** | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_resolve.py`](tests/test_resolve.py), `bench 05-resolve` |
-| **Stage 7 — Bounded Pipeline, Tracing & Analytics** | End-to-end bounded `run` pipeline, owner-only JSONL LLM traces (`<app_data_root>/traces/`), single-file terminal app, and `pandas`-generated benchmark charts | [`test_run_pipeline.py`](tests/test_run_pipeline.py), [`test_app_and_tracing.py`](tests/test_app_and_tracing.py), [`test_benchmark_charts.py`](tests/test_benchmark_charts.py) |
+| **Stage 1 — Résumé Intake** | Privacy-first local PII scrubbing before LLM calls, single-call structured extraction (`resume-extraction-v11`), deterministic validation & `v1→v2→v3` migration, SQLite WAL + CAS storage | [`test_intake_workflow.py`](tests/integration/test_intake_workflow.py), [`test_candidate_storage.py`](tests/infrastructure/storage/test_candidate_storage.py) |
+| **Stage 2 — Skill Graph & Resolver** | Industry-neutral skill catalog with aliases and cycle-free directed relations (`equivalent_to`, `implies`, `related_to`); pure interval-union experience calculator | [`test_skill_resolver.py`](tests/unit/skills/test_skill_resolver.py) |
+| **Stage 3 — Job Search & Requirements** | Process-isolated JobSpy discovery, `OD-25` deduplication, pre-LLM filtering, heading-based JD chunking, verbatim-evidence requirement extraction (`job-model-extract-v5`) | [`test_job_search_workflow.py`](tests/unit/jobs/test_job_search_workflow.py), `bench 02-match`, `bench 16-extraction` |
+| **Stage 4 — Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 writer call for résumé + cover letter, Python-rendered headers/dates/employers, deterministic 1-page Times PDF output (`reportlab`) | [`test_tailoring_service_draft_review_and_handoff.py`](tests/unit/tailoring/test_tailoring_service_draft_review_and_handoff.py), [`test_pdf_writer.py`](tests/infrastructure/documents/test_pdf_writer.py), `bench 03-tailor` |
+| **Stage 5 — Forms & Human-Gated Submit** | Windowed Patchright ATS filling (Chrome channel, no bundled browser download), Keychain-backed site accounts, IMAP verification codes, CAPTCHA pause, mandatory human final review before submit | [`test_form_service_fill_pause_and_gate.py`](tests/unit/forms/test_form_service_fill_pause_and_gate.py), [`test_run_with_forms.py`](tests/integration/test_run_with_forms.py), `bench 04-forms` |
+| **Stage 6 — Parked Resolution** (not wired into `run` yet; planned in the run-graph work) | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_parked_posting_resolution.py`](tests/unit/resolve/test_parked_posting_resolution.py), `bench 05-resolve` |
+| **Stage 7 — Bounded Pipeline, Tracing & Analytics** | End-to-end bounded `run` pipeline, owner-only JSONL LLM traces (`<app_data_root>/traces/`), single-file terminal app, and `pandas`-generated benchmark charts | [`test_run_pipeline.py`](tests/integration/test_run_pipeline.py), [`test_terminal_app.py`](tests/entrypoints/test_terminal_app.py), [`test_benchmark_charts.py`](tests/benchmarks/test_benchmark_charts.py) |
 
 ---
 
@@ -152,7 +152,7 @@ All checks run strictly offline with zero network or Ollama requirements:
 .venv/bin/ruff check src tests
 .venv/bin/mypy --config-file pyproject.toml --no-incremental src tests
 .venv/bin/pytest -q
-.venv/bin/python -m job_automation.bench all --update-docs
+.venv/bin/python -m job_automation bench all --update-docs
 ```
 
 ## License

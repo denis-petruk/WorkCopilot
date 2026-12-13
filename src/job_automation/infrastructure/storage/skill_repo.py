@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.skills.models import (
+from job_automation.skills.domain.models import (
     CanonicalSkill,
     SkillCatalog,
     SkillRelation,

@@ -1,6 +1,6 @@
 """Stage 05 benchmark: synthetic parked postings through the real resolution service with recorded model output.
 
-Run: ``python -m job_automation.bench <stage>``. Offline; no browser, mail or live model.
+Run: ``python -m job_automation bench <stage>``. Offline; no browser, mail or live model.
 """
 
 from __future__ import annotations
@@ -16,26 +16,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from job_automation.bench import stage_main
 from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
 from job_automation.benchmarks.forms import HtmlPage, Recorded, make_pair
-from job_automation.benchmarks.match import _mean
+from job_automation.benchmarks.match import mean
 from job_automation.benchmarks.tailor import build_candidate, build_job
-from job_automation.candidate.models import ApplicationProfile
-from job_automation.forms.page import PagePort
-from job_automation.forms.service import FormService
-from job_automation.forms.submit import SubmissionGate
+from job_automation.candidate.domain.models import ApplicationProfile
+from job_automation.forms.application.service import FormService
+from job_automation.forms.application.submit import SubmissionGate
+from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
-from job_automation.resolve.service import (
-    Parked,
-    PoolJob,
-    Question,
-    RecommendAnswer,
-    RecommendRequest,
-    ResolveService,
-)
+from job_automation.resolve.application.service import ResolveService
+from job_automation.resolve.domain.models import Parked, PoolJob, Question
+from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
 from job_automation.shared.llm_counting import CountingLLMPort
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "05-resolve"
@@ -142,9 +136,9 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]
 def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     ranked = [r for r in results if r.ranking_ok is not None]
     return {
-        "resume_accuracy": _mean([float(r.resume_ok) for r in results]),
+        "resume_accuracy": mean([float(r.resume_ok) for r in results]),
         "scope_leaks": sum(r.leaks for r in results),
-        "gap_ranking": _mean([float(r.ranking_ok) for r in ranked if r.ranking_ok is not None]),
+        "gap_ranking": mean([float(r.ranking_ok) for r in ranked if r.ranking_ok is not None]),
         "calls_per_run": round(sum(r.calls for r in results) / len(results), 4) if results else 0.0,
         "p50_ms": round(statistics.median([r.elapsed_ms for r in results]), 2) if results else 0.0,
     }
@@ -154,7 +148,3 @@ _ROWS = (
     ("resume-step accuracy", "resume_accuracy"), ("scope leaks", "scope_leaks"),
     ("gap ranking accuracy", "gap_ranking"), ("calls/run", "calls_per_run"), ("p50 ms", "p50_ms"),
 )  # fmt: skip
-
-
-main = stage_main("05-resolve")
-

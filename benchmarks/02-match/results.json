@@ -1,0 +1,278 @@
+{
+  "suite": "02-match",
+  "dataset": "02-match-v1",
+  "scorer_version": "02-match-v1",
+  "model": "recorded-fake",
+  "prompt_version": "job-model-extract-v6",
+  "split": "held-out",
+  "generated_at": "2026-12-13",
+  "totals": {
+    "accuracy": 0.8132,
+    "accuracy_metric": "facts_final",
+    "accuracy_threshold": null,
+    "determinism_share": 0.08,
+    "calls_per_item": 1.08,
+    "p50_ms": 6.41,
+    "gate_passed": true
+  },
+  "cases": [
+    {
+      "case_id": "held-out-fresh",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.45,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-cache-hit",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 5.01,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-repair",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.14,
+      "reason": ""
+    },
+    {
+      "case_id": "previously-repair",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 6.12,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-invalid-twice",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 6.72,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-incomplete-no-repair",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 6.28,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-tracking-only-diff-cache-hit",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 4.97,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-distinct-requisitions",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 6.88,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-score-50-close",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.2,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-score-60-advance",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.09,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-score-0-drop",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.11,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-elig-unknown-park",
+      "passed": true,
+      "score": 0.5,
+      "calls": 1,
+      "latency_ms": 6.58,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-elig-failed-drop",
+      "passed": true,
+      "score": 0.5,
+      "calls": 1,
+      "latency_ms": 6.2,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-elig-met-advance",
+      "passed": true,
+      "score": 0.5,
+      "calls": 1,
+      "latency_ms": 7.08,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-assumed-ca-advance",
+      "passed": true,
+      "score": 0.5,
+      "calls": 1,
+      "latency_ms": 6.95,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-close-unknown-close",
+      "passed": true,
+      "score": 0.6667,
+      "calls": 1,
+      "latency_ms": 6.38,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-dense-v3",
+      "passed": true,
+      "score": 0.7647,
+      "calls": 1,
+      "latency_ms": 6.73,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-49.9",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-50",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-59.6",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-60",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-60-unknown",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-route-55-failed",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": null,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-headed",
+      "passed": true,
+      "score": 0.6667,
+      "calls": 1,
+      "latency_ms": 6.33,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-fallback",
+      "passed": true,
+      "score": 0.5,
+      "calls": 1,
+      "latency_ms": 8.3,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-any-of",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.68,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-preferred",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.54,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-admin-about",
+      "passed": true,
+      "score": 0.6667,
+      "calls": 1,
+      "latency_ms": 5.93,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-override",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 6.48,
+      "reason": ""
+    },
+    {
+      "case_id": "held-out-long-incomplete",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 7.09,
+      "reason": ""
+    }
+  ],
+  "tuning": {
+    "dedupe_accuracy": 1.0,
+    "facts_final": 0.8132,
+    "route_accuracy": 1.0,
+    "calls_per_posting": 1.08,
+    "deterministic_share": 0.08,
+    "p50_ms": 6.29,
+    "calls_within_budget": 1.0
+  },
+  "held_out": {
+    "dedupe_accuracy": 1.0,
+    "facts_final": 0.8132,
+    "route_accuracy": 1.0,
+    "calls_per_posting": 1.08,
+    "deterministic_share": 0.08,
+    "p50_ms": 6.41,
+    "calls_within_budget": 1.0
+  }
+}

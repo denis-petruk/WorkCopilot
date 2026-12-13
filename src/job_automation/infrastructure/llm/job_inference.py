@@ -14,13 +14,15 @@ from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptT
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.jobs.contracts import (
+from job_automation.jobs.domain.models import JobModel, Name, SkillReq
+from job_automation.jobs.domain.policies import evidence_lines, supports_name
+from job_automation.jobs.ports import (
     ExpansionProposal,
     ExpansionRequest,
+    JobChunks,
     JobExpansionError,
     JobQueryExpansionPort,
 )
-from job_automation.jobs.pipeline import JobChunks, JobModel, SkillReq, _Name, _supports_name, evidence_lines
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import (
@@ -52,7 +54,7 @@ class JobModelExtraction(BaseModel):
     clearance_required: bool = False
     min_years: float | None = Field(default=None, ge=0)
     required_skills: tuple[SkillReq, ...] = ()
-    preferred_skills: tuple[_Name, ...] = ()
+    preferred_skills: tuple[Name, ...] = ()
     degree: str | None = None
 
 
@@ -133,7 +135,7 @@ class JobQueryExpansionDTO(BaseModel):
     option_ids: list[str]
 
 
-def _escaped(text: str) -> str:
+def escaped(text: str) -> str:
     return _TAG_RE.sub(r"[\1]", text)
 
 
@@ -199,7 +201,7 @@ def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
     """Split a JD into the six fixed keys by its headings; lines are kept verbatim, nothing is invented."""
     sections: dict[str, list[str]] = {}
     key: str | None = "unheaded"
-    for raw in _escaped(text).splitlines():
+    for raw in escaped(text).splitlines():
         line = raw.strip()
         if not line:
             continue
@@ -213,13 +215,13 @@ def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
                 _YEARS.search(line)
                 or _SIGNAL.search(line)
                 or any(r.search(line) for r in _ADMIN.values())
-                or sum(_supports_name(line, name) for name in skill_names) >= 2
+                or sum(supports_name(line, name) for name in skill_names) >= 2
             )
             sections.setdefault("requirements" if signal else "unlabeled", []).append(line)
             continue
         if key:
             sections.setdefault(key, []).append(line)
-    keywords = sorted(name for name in skill_names if _supports_name(text, name))
+    keywords = sorted(name for name in skill_names if supports_name(text, name))
     chunks = {name: "\n".join(lines) for name, lines in sections.items()}
     if len(unlabeled := chunks.get("unlabeled", "")) > _UNLABELED_CHARS:
         chunks["unlabeled"] = unlabeled[: max(unlabeled.rfind("\n", 0, _UNLABELED_CHARS + 1), 0)]
@@ -347,7 +349,7 @@ class LLMJobQueryExpansion(JobQueryExpansionPort):
         )
         messages = (
             LLMMessage(role="system", content=_EXPANSION_RULES, cacheable=True),
-            LLMMessage(role="user", content=f"<{_OPTIONS_TAG}>\n{_escaped(payload)}\n</{_OPTIONS_TAG}>"),
+            LLMMessage(role="user", content=f"<{_OPTIONS_TAG}>\n{escaped(payload)}\n</{_OPTIONS_TAG}>"),
         )
         output_budget = _output_budget(
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit
@@ -397,7 +399,7 @@ class LLMJobModelExtractor:
         self.timeout_s, self.trace_publisher, self.model_name = timeout_s, trace_publisher, model_name
 
     async def extract(self, chunks: JobChunks) -> JobModel:
-        body = _escaped(chunks.model_dump_json())
+        body = escaped(chunks.model_dump_json())
         rendered = _JOB_MODEL_PROMPT.format_messages(rules=_JOB_MODEL_RULES, chunks=body)
         messages = tuple(
             LLMMessage(role=_ROLES[item.type], content=str(item.content), cacheable=n < len(rendered) - 1)

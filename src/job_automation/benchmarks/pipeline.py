@@ -1,4 +1,4 @@
-"""Stage 11 benchmark (``python -m job_automation.bench 11-pipeline``): the bounded run loop, offline.
+"""Stage 11 benchmark (``python -m job_automation bench 11-pipeline``): the bounded run loop, offline.
 
 Real pre-check, JD locator, chunker, extractor (recorded model output), match and loop; fake board, page,
 history and writer. No real browser, Ollama or network.
@@ -19,15 +19,11 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from job_automation.bench import stage_main
+from job_automation.benchmarks.runner import meets
 from job_automation.infrastructure.browser.jd_page import locate_jd
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, _escaped, chunk_jd
+from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd, escaped
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache
-from job_automation.jobs.contracts import SearchQuery
-from job_automation.jobs.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.pipeline import (
-    JobModelCache,
-    PageRead,
+from job_automation.jobs.application.pipeline import (
     PipelinePorts,
     PrescreenProfile,
     RunReport,
@@ -35,7 +31,9 @@ from job_automation.jobs.pipeline import (
     resolve_jd,
     run_pipeline,
 )
-from job_automation.jobs.policies import Qualification
+from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
+from job_automation.jobs.domain.policies import Qualification
+from job_automation.jobs.ports import JobModelCache, PageRead, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "11-pipeline"
@@ -97,7 +95,7 @@ async def _drive(
             )
 
     recorded = {
-        _escaped(chunk_jd(str(await resolve_jd(p, _Page(), locate_jd)), _CATALOG).model_dump_json()): item["recorded"]
+        escaped(chunk_jd(str(await resolve_jd(p, _Page(), locate_jd)), _CATALOG).model_dump_json()): item["recorded"]
         for p, item in zip(postings, case["postings"], strict=True)
         if item["recorded"] is not None
     }
@@ -168,7 +166,7 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
     placed = "tailored_index" not in case or tailored == [case["tailored_index"]]  # the highest coverage one
     return {
         "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls) and placed,
-        "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
+        "case_id": case["id"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),
     }  # fmt: skip
@@ -224,8 +222,7 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
 
 def passes(h: dict[str, float]) -> bool:
     return (
-        h["jd_found"] >= 0.9 and h["chunk_accuracy"] >= 0.9 and h["extraction_accuracy"] >= 0.85
-        and h["route_accuracy"] == 1.0 and h["max_calls_per_posting"] <= 2 and h["jobspy_requests_per_run"] == 1
+        meets("11-pipeline", h) and h["max_calls_per_posting"] <= 2 and h["jobspy_requests_per_run"] == 1
     )  # fmt: skip
 
 
@@ -233,4 +230,3 @@ _ROWS = tuple((k.replace("_", " "), k) for k in (
     "route_accuracy", "jd_found", "chunk_accuracy", "extraction_accuracy", "calls_per_posting",
     "jobspy_requests_per_run", "deterministic_share", "p50_ms", "baseline_p50_ms",
 ))  # fmt: skip
-main = stage_main("11-pipeline")
