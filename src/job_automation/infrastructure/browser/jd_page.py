@@ -25,25 +25,25 @@ _READ = """() => ({
 
 
 def _default_launcher() -> Any:
-    from playwright.async_api import async_playwright
+    from patchright.async_api import async_playwright as start_runtime
 
-    return async_playwright()
+    return start_runtime()
 
 
-class PlaywrightJDPage:
+class ChromeJDPage:
     def __init__(self, launcher: Any = _default_launcher, *, timeout_s: float = 30.0) -> None:
         self._launcher = launcher
         self._timeout_ms = int(timeout_s * 1000)
 
     async def read(self, url: str) -> PageRead:
         """A fresh headless browser per call; a navigation error reads as status 0, a launch error stops the run."""
-        from playwright.async_api import Error as PlaywrightError  # noqa: PLC0415
+        from patchright.async_api import Error as BrowserError  # noqa: PLC0415
 
         try:
             async with self._launcher() as runtime:
                 try:
-                    browser = await runtime.chromium.launch(headless=True)
-                except PlaywrightError as exc:
+                    browser = await runtime.chromium.launch(headless=True, channel="chrome")
+                except BrowserError as exc:
                     raise DomainError("browser:launch_failed") from exc
                 context = None
                 try:
@@ -55,7 +55,7 @@ class PlaywrightJDPage:
                     if context is not None:
                         await context.close()
                     await browser.close()
-        except PlaywrightError as exc:  # Error covers TimeoutError; import errors and bugs propagate
+        except BrowserError as exc:  # Error covers TimeoutError; import errors and bugs propagate
             print(f"jd_page:{type(exc).__name__}", file=sys.stderr)
             return PageRead(status=0, final_url=url)
         snapshot = PageSnapshot(frames=tuple(raw["frames"]), markers=tuple(raw["markers"]))

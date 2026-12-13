@@ -1,4 +1,4 @@
-"""Windowed Chromium behind ``PagePort``. The page is read as data; only fixed actions are exposed."""
+"""Windowed Chrome behind ``PagePort``. The page is read as data; only fixed actions are exposed."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from playwright.async_api import Page, async_playwright
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from patchright.async_api import Error as BrowserError
+from patchright.async_api import Page
+from patchright.async_api import TimeoutError as BrowserTimeoutError
+from patchright.async_api import async_playwright as start_runtime
 
 from job_automation.forms.page import FormField, PageSnapshot, detect_challenge
 
@@ -52,21 +54,23 @@ async def _settle(page: Page) -> None:
     """Wait for the DOM with a bounded timeout, never for network silence or an artificial sleep."""
     try:
         await page.wait_for_load_state("domcontentloaded", timeout=5_000)
-    except PlaywrightTimeoutError:
+    except BrowserTimeoutError:
         pass
 
 
-class PlaywrightPage:
+class ChromePage:
     def __init__(self, page: Page) -> None:
         self.page = page
 
     @classmethod
-    async def launch(cls, url: str, profile: Path) -> tuple[PlaywrightPage, Any]:
-        """A visible Chromium window with a private profile so the human can take over the live tab."""
-        runtime = await async_playwright().start()
+    async def launch(cls, url: str, profile: Path) -> tuple[ChromePage, Any]:
+        """A visible Chrome window with a private profile so the human can take over the live tab."""
+        runtime = await start_runtime().start()
         context = None
         try:
-            context = await runtime.chromium.launch_persistent_context(str(profile), headless=False)
+            context = await runtime.chromium.launch_persistent_context(
+                str(profile), channel="chrome", headless=False, no_viewport=True
+            )
             page = context.pages[0] if context.pages else await context.new_page()
             await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
         except BaseException:
@@ -77,13 +81,25 @@ class PlaywrightPage:
         return cls(page), runtime
 
     async def snapshot(self) -> PageSnapshot:
-        raw = await self.page.evaluate(_SNAPSHOT)
-        buttons: list[str] = raw["buttons"]
-        final = any(_FINAL.search(b) for b in buttons) and not any(_NEXT.search(b) for b in buttons)
-        return PageSnapshot(
-            fields=tuple(FormField(**{**f, "options": tuple(f["options"])}) for f in raw["fields"]),
-            frames=tuple(raw["frames"]), markers=tuple(raw["markers"]), final=final, auth=bool(raw["auth"]),
-        )  # fmt: skip
+        for attempt in range(4):
+            try:
+                raw = await self.page.evaluate(_SNAPSHOT)
+            except BrowserError as exc:
+                if "Execution context was destroyed" not in str(exc):
+                    raise
+                if attempt < 3:
+                    try:
+                        await self.page.wait_for_load_state("load", timeout=5_000)
+                    except BrowserTimeoutError:
+                        pass
+                continue
+            buttons: list[str] = raw["buttons"]
+            final = any(_FINAL.search(b) for b in buttons) and not any(_NEXT.search(b) for b in buttons)
+            return PageSnapshot(
+                fields=tuple(FormField(**{**f, "options": tuple(f["options"])}) for f in raw["fields"]),
+                frames=tuple(raw["frames"]), markers=tuple(raw["markers"]), final=final, auth=bool(raw["auth"]),
+            )  # fmt: skip
+        raise BrowserError("snapshot:unreachable")
 
     async def fill(self, field_id: str, value: str) -> None:
         target = self.page.locator(f'[data-ja-id="{field_id}"]')
@@ -112,7 +128,7 @@ class PlaywrightPage:
     async def submitted(self) -> bool:
         try:
             await self.page.get_by_text(_DONE).first.wait_for(timeout=15_000)
-        except PlaywrightTimeoutError:  # no confirmation seen is an answer; a closed page is an error
+        except BrowserTimeoutError:  # no confirmation seen is an answer; a closed page is an error
             return False
         return True
 

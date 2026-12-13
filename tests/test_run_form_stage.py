@@ -11,14 +11,16 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
+from patchright.async_api import Error as BrowserError
 from test_forms import _KNOWN, _field, _form, _Rig, _sync
 from test_run_pipeline import _Fakes, posting
 
 from job_automation import job_search_cli
 from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.config import AppSettings
+from job_automation.forms.page import FormField, PageSnapshot
 from job_automation.forms.service import ApplyResult
+from job_automation.infrastructure.browser.chrome_page import ChromePage
 from job_automation.jobs.pipeline import PipelinePorts, RunReport, run_pipeline
 from job_automation.tailoring.documents import Document, DocumentPair
 from job_automation.tailoring.service import Delivery
@@ -120,15 +122,15 @@ def test_form_browser_error_stops_unrecorded_and_closes() -> None:  # E2E-02
     fakes, log = _Fakes([posting("good")]), []  # type: ignore[var-annotated]
 
     async def apply(*args: Any, **kwargs: Any) -> ApplyResult:
-        raise PlaywrightError("Target closed")
+        raise BrowserError("Target closed")
 
     forms = SimpleNamespace(service=SimpleNamespace(apply=apply))
     report = _run(fakes, forms, _Opened(object(), log))
     assert (report.stopped, report.last_step, fakes.recorded) == ("error", "form", [])
-    assert "FormError: form:browser:Error" in report.error and log[-1] == {"closed": True}
-    failing = _Opened(object(), [], fail=PlaywrightError("launch"))
+    assert "FormError: form:browser:Error: Target closed" in report.error and log[-1] == {"closed": True}
+    failing = _Opened(object(), [], fail=BrowserError("launch"))
     again = _run(_Fakes([posting("good")]), forms, failing)
-    assert again.stopped == "error" and "form:browser:Error" in again.error
+    assert again.stopped == "error" and "form:browser:Error: launch" in again.error
 
 
 @_sync
@@ -186,3 +188,146 @@ def test_run_builds_the_form_stage_by_default(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "app"))
     assert job_search_cli.main(["run", "--title", "Dev", "--location", "CA"]) == 0  # after_form is a normal end
     assert callable(seen["form"])
+
+
+def test_patchright_snapshot_retries_after_navigation_redirect() -> None:
+    calls: list[str] = []
+
+    class _RedirectingPage:
+        async def evaluate(self, script: str) -> dict[str, Any]:
+            calls.append("evaluate")
+            if len(calls) == 1:
+                raise BrowserError(
+                    "Page.evaluate: Execution context was destroyed, most likely because of a navigation"
+                )
+            return {"fields": [], "markers": [], "frames": [], "buttons": ["Submit"], "auth": False}
+
+        async def wait_for_load_state(self, state: str, *, timeout: int = 5_000) -> None:
+            calls.append(f"wait:{state}")
+
+    snap = asyncio.run(ChromePage(_RedirectingPage()).snapshot())  # type: ignore[arg-type]
+    assert snap.final is True and calls == ["evaluate", "wait:load", "evaluate"]
+
+
+@_sync
+async def test_fill_page_fills_newly_mounted_known_field(tmp_path: Path) -> None:  # PR-05
+    rig = _Rig(tmp_path)
+    first = PageSnapshot(fields=(FormField(id="f0", label="First name", kind="text", required=True),), final=True)
+    second = PageSnapshot(
+        fields=(
+            FormField(id="f0", label="First name", kind="text", required=True, value="Pat"),
+            FormField(id="f1", label="Email address\u00a0*", kind="text", required=True, value=""),
+        ),
+        final=True,
+    )
+    filled: dict[str, str] = {}
+
+    class _DynamicPage:
+        def __init__(self) -> None:
+            self.snaps = 0
+
+        async def snapshot(self) -> PageSnapshot:
+            self.snaps += 1
+            if self.snaps == 1:
+                return first
+            if self.snaps == 2:
+                return second
+            return PageSnapshot(
+                fields=(
+                    FormField(id="f0", label="First name", kind="text", required=True, value=filled.get("f0", "")),
+                    FormField(
+                        id="f1",
+                        label="Email address\u00a0*",
+                        kind="text",
+                        required=True,
+                        value=filled.get("f1", ""),
+                    ),
+                ),
+                final=True,
+            )
+
+        async def fill(self, field_id: str, value: str) -> None:
+            filled[field_id] = value
+
+    route = await rig.service.fill_page(rig.job, _DynamicPage())  # type: ignore[arg-type]
+    assert route.route == "continue" and filled["f1"] == rig.candidate.personal_info.email
+
+
+def _browser_error_text(message: str) -> str:
+    async def apply(*args: Any, **kwargs: Any) -> ApplyResult:
+        raise BrowserError(message)
+
+    forms = SimpleNamespace(service=SimpleNamespace(apply=apply))
+    report = _run(_Fakes([posting("good")]), forms, _Opened(object(), []))
+    assert report.stopped == "error"
+    return report.error
+
+
+def test_form_browser_error_appends_sanitized_first_line() -> None:  # PR-02
+    text = _browser_error_text("goto https://x.test/a?id=1#top failed\nCall log:\n  - https://x.test/b?q=2")
+    assert "form:browser:Error: goto" in text and " failed" in text
+    assert "id=1" not in text and "#top" not in text and "Call log" not in text and "q=2" not in text
+
+
+def test_form_browser_error_suffix_capped_at_160() -> None:  # PR-02
+    text = _browser_error_text("x" * 500)
+    assert "form:browser:Error: " + "x" * 160 in text and "x" * 161 not in text
+
+
+def test_form_browser_error_malformed_url_and_userinfo() -> None:  # PR-02
+    assert job_search_cli._safe_url("http://[bad") == ""
+    assert "[bad" not in _browser_error_text("bad http://[bad here")
+    assert job_search_cli._safe_url("https://user:token@x.test/p?k=1#f") == "https://x.test/p"
+    assert "token" not in _browser_error_text("open https://user:token@x.test/p?k=1 now")
+
+
+def test_patchright_snapshot_unreachable_after_retries_exhausted() -> None:  # PR-05
+    calls: list[str] = []
+
+    class _Page:
+        async def evaluate(self, script: str) -> dict[str, Any]:
+            calls.append("evaluate")
+            raise BrowserError("Execution context was destroyed")
+
+        async def wait_for_load_state(self, state: str, *, timeout: int = 5_000) -> None:
+            calls.append("wait")
+
+    with pytest.raises(BrowserError, match="snapshot:unreachable"):
+        asyncio.run(ChromePage(_Page()).snapshot())  # type: ignore[arg-type]
+    assert calls.count("evaluate") == 4 and calls.count("wait") == 3
+
+
+def test_patchright_snapshot_non_transient_error_not_retried() -> None:
+    calls: list[str] = []
+
+    class _Page:
+        async def evaluate(self, script: str) -> dict[str, Any]:
+            calls.append("evaluate")
+            raise BrowserError("Target closed")
+
+    with pytest.raises(BrowserError, match="Target closed"):
+        asyncio.run(ChromePage(_Page()).snapshot())  # type: ignore[arg-type]
+    assert calls == ["evaluate"]
+
+
+@_sync
+async def test_form_skips_refill_when_value_already_matches(tmp_path: Path) -> None:  # PR-05
+    rig = _Rig(tmp_path)
+    info = rig.candidate.personal_info
+    f0 = FormField(id="f0", label="First name", kind="text", required=True, value=info.first_name or "")
+    late = FormField(id="f1", label="Email address", kind="text", required=True, value=info.email or "")
+    filled: list[str] = []
+
+    class _Page:
+        snaps = 0
+
+        async def snapshot(self) -> PageSnapshot:
+            self.snaps += 1
+            return PageSnapshot(fields=(f0,) if self.snaps == 1 else (f0, late), final=True)
+
+        async def fill(self, field_id: str, value: str) -> None:
+            filled.append(field_id)
+
+    page = _Page()
+    await rig.service.fill_page(rig.job, page)  # type: ignore[arg-type]
+    assert page.snaps == 2 and filled == []
