@@ -154,6 +154,10 @@ FLAG_HINTS: Final[Mapping[str, str]] = {
     "resume_over_one_page": "the résumé does not fit on one page",
     "letter_length": "the cover letter is outside the expected length",
     "banned_phrase": "the document uses a phrase on the banned list",
+    "project_attribution": "a project is credited to an employer it was not done for",
+    "date_mismatch": "a date in the document does not match the dates in your profile",
+    "gap_admission": "the document admits a gap in your experience",
+    "letter_resume_mismatch": "the cover letter names a tool or detail the résumé does not include",
 }
 
 

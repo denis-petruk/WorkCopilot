@@ -2,6 +2,77 @@
  "version": 1,
  "cases": [
   {
+   "id": "docs-park",
+   "tailor_gate": "parked",
+   "candidate": {
+    "skills": {
+     "Python": 5,
+     "Django": 3,
+     "SQL": 4,
+     "Go": 1
+    },
+    "authorized": [
+     "CA"
+    ]
+   },
+   "seen": [],
+   "applied": [],
+   "postings": [
+    {
+     "id": "docs-park-posting",
+     "description": "Senior Python Developer…",
+     "page": {
+      "status": 200,
+      "final_url": null,
+      "blocks": [
+       "Cookie banner",
+       "Senior Python Developer\nAbout the role\nYou will build billing APIs for example merchants.\nRequirements\n- 4+ years of Python\n- Experience with Django\nBenefits\n- Dental plan",
+       "Footer"
+      ],
+      "challenge": false,
+      "password_field": false
+     },
+     "recorded": {
+      "countries": [
+       "CA"
+      ],
+      "sponsorship": "",
+      "clearance_required": false,
+      "min_years": null,
+      "required_skills": [
+       {
+        "name": "Python",
+        "min_years": 4
+       },
+       {
+        "name": "Django",
+        "min_years": null
+       }
+      ],
+      "preferred_skills": []
+     },
+     "chunks": {
+      "requirements": "- 4+ years of Python",
+      "responsibilities": "About the role",
+      "about_company": "",
+      "keywords": "Django, Python"
+     },
+     "fields": {
+      "countries": [
+       "CA"
+      ],
+      "requirements": [
+       "- 4+ years of Python",
+       "- Experience with Django"
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    "parked"
+   ]
+  },
+  {
    "id": "greenhouse-style",
    "candidate": {
     "skills": {

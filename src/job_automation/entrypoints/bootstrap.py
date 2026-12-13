@@ -54,7 +54,7 @@ from job_automation.infrastructure.tracing.trace_sink import (
     build_trace_publisher,
     build_trace_sink,
 )
-from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile
+from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile, TailoredPosting
 from job_automation.jobs.application.service import JobSearchService
 from job_automation.jobs.domain.models import DegreeLevel, Job, ProviderPosting
 from job_automation.jobs.domain.policies import (
@@ -80,8 +80,14 @@ from job_automation.skills.domain.resolver import (
     skill_kin,
     total_experience_months,
 )
-from job_automation.tailoring.application.files import tailored_files
+from job_automation.tailoring.application.files import (
+    LetterRenderer,
+    ResumeRenderer,
+    document_files,
+    writer_raw_files,
+)
 from job_automation.tailoring.application.service import TailoringService
+from job_automation.tailoring.domain.documents import hard_flags
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,6 +495,25 @@ def _write_private(path: Path, data: str | bytes) -> None:
         raise
 
 
+def gated_tailor(
+    service: TailoringService, *, render_resume: ResumeRenderer, render_letter: LetterRenderer
+) -> Callable[[Job], Awaitable[TailoredPosting]]:
+    """The run loop's tailor step: the A10-R30 gate, the posting's files (PDFs render before any write), writer_raw."""
+
+    async def tailor(job: Job) -> TailoredPosting:
+        result = await service.gated(job)
+        files: dict[str, str | bytes] = dict(
+            document_files(result.pair, job, render_resume=render_resume, render_letter=render_letter, today=None)
+        )
+        files.update(writer_raw_files(result.raw))
+        return TailoredPosting(
+            files, result.resume_flags, result.letter_flags, result.outcome,
+            hard_flags((*result.resume_flags, *result.letter_flags)), result.gate_calls,
+        )  # fmt: skip
+
+    return tailor
+
+
 _SEARCH_DOWN = frozenset({"unavailable", "timeout", "rate_limited", "needs_human"})
 
 
@@ -529,10 +554,7 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         found = jobs.identity_candidates((posting.alias.source,), (fingerprint,) if fingerprint else ())
         return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
 
-    async def tailor(job: Job) -> dict[str, str | bytes]:
-        return await tailored_files(
-            tailoring.service, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf
-        )
+    tailor = gated_tailor(tailoring.service, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
 
     created = False
 

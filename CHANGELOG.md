@@ -4,6 +4,21 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 30 — Document gate
+
+### Changed
+- **Hard flags are gated before the form** (A10-R30, D1–D8, D13–D17): wrong-employer project attribution, gap admission, date mismatch and other hard document flags get one targeted revision. A hard flag that survives the revision parks the posting before the form, and no browser opens. Soft flags never block. Owner approval at document review is unchanged.
+  - *Why*: a letter with an unsupported claim reached the form in run 1.
+- **Attribution, gap and date checks** (S30-01 to S30-03, D9–D11): project attribution, admitted gaps and out-of-range dates are checked deterministically in Python.
+- **Letter and résumé consistency** (S30-07, D12): a letter that names a skill missing from the final résumé is shown as a soft flag at document review.
+- **Gate records** (S30-05, S30-06, D17, D18): the report lists flags and gate outcome per posting. The writer's raw draft and revision are kept in a private `writer_raw.json`.
+
+### Not changed
+- No schema or migration. The writer prompt and `tailoring-draft-v4` are unchanged.
+- Rollback: the bootstrap tailor step returns files only, which turns the gate off.
+
+---
+
 ## Stage 29 — Writer brief: posting asks, relevance-cut evidence, alias-aware grounding, prompt v4
 
 ### Changed

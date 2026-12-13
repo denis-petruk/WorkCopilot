@@ -24,9 +24,11 @@ from job_automation.infrastructure.browser.jd_page import locate_jd
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd, escaped
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache
 from job_automation.jobs.application.pipeline import (
+    FormOutcome,
     PipelinePorts,
     PrescreenProfile,
     RunReport,
+    TailoredPosting,
     posting_key,
     resolve_jd,
     run_pipeline,
@@ -100,8 +102,19 @@ def _background(candidate: dict[str, Any]) -> CandidateBackground:
 
 
 async def _drive(
-    case: dict[str, Any], cache: JobModelCache | None = None, scheme: RankScheme = RANK_SCHEME
+    case: dict[str, Any],
+    cache: JobModelCache | None = None,
+    scheme: RankScheme = RANK_SCHEME,
+    log: list[tuple[str, Any]] | None = None,
 ) -> tuple[RunReport, dict[tuple[str, str], Any]]:
+    def note(name: str) -> None:  # the form and record calls, only when a test asks for them (S10)
+        if log is not None:
+            log.append((name, None))
+
+    async def form(job: Job, key: str) -> FormOutcome:
+        note("form")
+        return FormOutcome("applied")
+
     postings = [_posting(item) for item in case["postings"]]
     by_url = {_URL + item["id"]: item for item in case["postings"]}
     files: dict[tuple[str, str], Any] = {}
@@ -135,8 +148,13 @@ async def _drive(
         def __init__(self, code: str) -> None:
             self.country_code, self.authorized, self.requires_sponsorship = code, True, False
 
-    async def tailor(job: Job) -> dict[str, str]:
-        return {"resume.txt": f"Synthetic résumé for {job.posting.company}", "letter.txt": "Synthetic letter"}
+    async def tailor(job: Job) -> dict[str, str] | TailoredPosting:
+        files = {"resume.txt": f"Synthetic résumé for {job.posting.company}", "letter.txt": "Synthetic letter"}
+        if case.get("tailor_gate") == "parked":  # S10: the gate parks a hard-flagged posting (A10-R30)
+            return TailoredPosting(
+                files=files, resume_flags=(), letter_flags=(), gate="parked", hard=("gap_admission",), gate_calls=1
+            )
+        return files
 
     async def no_sleep(_: float) -> None:
         return None
@@ -148,7 +166,7 @@ async def _drive(
         query=_QUERY,
         search=search,
         seen=lambda keys: {key: "skipped" for key in keys if key in seen},
-        record=lambda *args: None,
+        record=lambda *args: note("record"),
         applied=lambda posting: posting.alias.source.provider_job_id in case["applied"],
         jd_page=_Page(),
         locate_jd=locate_jd,
@@ -156,6 +174,7 @@ async def _drive(
         extractor=LLMJobModelExtractor(_Recorded(recorded)),
         evidence=lambda: (supported, tuple(_Auth(code) for code in authorized)),
         tailor=tailor,
+        form=form if log is not None else None,
         write=lambda key, name, data: files.__setitem__((key, name), data),
         sleep=no_sleep,
         profile=(lambda: PrescreenProfile(owned_keys(catalog, skills), False, False))
@@ -168,7 +187,7 @@ async def _drive(
 
 
 def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str], Any], ms: float) -> dict[str, Any]:
-    got = [o.reason or "tailored" for o in report.postings]
+    got = [o.reason or ("parked" if o.gate == "parked" else "tailored") for o in report.postings]
     jd, chunks, fields = [0, 0], [0, 0], [0, 0]
     for item, outcome in zip(case["postings"], report.postings, strict=False):
         if item["page"] is not None or item["description"]:
