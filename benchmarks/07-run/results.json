@@ -12,7 +12,7 @@
     "accuracy_threshold": 1.0,
     "determinism_share": 0.1818,
     "calls_per_item": 2.3636,
-    "p50_ms": 14.48,
+    "p50_ms": 13.38,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 14.48,
+      "latency_ms": 13.27,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 5.44,
+      "latency_ms": 4.97,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 13.26,
+      "latency_ms": 12.55,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 26.12,
+      "latency_ms": 24.48,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 29.31,
+      "latency_ms": 26.96,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 5.05,
+      "latency_ms": 4.63,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 14.47,
+      "latency_ms": 13.38,
       "reason": ""
     },
     {
@@ -77,7 +77,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 27.91,
+      "latency_ms": 26.64,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 84.5,
+      "latency_ms": 71.79,
       "reason": ""
     }
   ],
@@ -94,13 +94,13 @@
     "calls_within_budget": 1.0,
     "calls_per_posting": 2.8,
     "deterministic_share": 0.2,
-    "p50_ms": 15.88
+    "p50_ms": 14.52
   },
   "held_out": {
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
     "calls_per_posting": 2.3636,
     "deterministic_share": 0.1818,
-    "p50_ms": 14.48
+    "p50_ms": 13.38
   }
 }

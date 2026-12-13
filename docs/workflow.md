@@ -1,0 +1,184 @@
+# Terminal Application Workflow
+
+Current implemented state (updated 2026-12-12; known defects in the run-1 audit). The application (`job_automation/`) serves one user with one candidate profile on Python 3.13 (`.venv`). One posting executes at a time and one local Ollama model call executes at a time (`SerializedLLMPort`). **Python decides every step; the model only reads and writes text.** Quality gates are described in [testing-benchmarks.md](./testing-benchmarks.md). Matching and tailoring policy is in the last section of this file.
+
+## Entry Points & Interactive Terminal App
+
+Primary entry point: `.venv/bin/python -m job_automation` (`src/job_automation/__main__.py` -> `src/job_automation/entrypoints/app.py`).
+
+### Interactive Terminal App (No Arguments)
+Launches a single-screen menu covering the full workflow:
+1. **Load / replace résumé** — PDF, DOCX, TXT, or MD (drag-and-drop paths supported; local PII scrubbing before LLM extraction; immediately ready to run).
+2. **View / quick-edit profile** — human-readable summary, contact details, and country-scoped work authorizations (`profile` / `gaps`).
+3. **Run job search & tailoring** — remembers last title and location; runs bounded discovery -> extraction -> deterministic match -> 1-page PDF résumé & cover letter, with optional continuation into the windowed Patchright form stage.
+4. **Run benchmarks** — all 7 offline suites or one stage (`--live` with Ollama on explicit owner command); updates `benchmarks/README.md`.
+5. **Inspect LLM traces** — displays recent metadata-only JSONL trace events (model, `prompt_id`/`prompt_version`, tokens, latency, errors).
+6. **Settings & DB reset** — toggles document review / final submission review, or archives `application.db` for a clean start.
+
+### Direct One-Step CLI
+- `.venv/bin/python -m job_automation load <resume_path>` — ingest résumé and prepare candidate profile.
+- `.venv/bin/python -m job_automation run [--title ...] [--location ...] [--no-form]` — run the bounded pipeline, one posting per run (`--no-form` stops after PDF generation). All commands live in one argparse tree in `entrypoints/app.py`; benchmarks run as `python -m job_automation bench ...`.
+- Other subcommands of the single app: `profile`, `gaps`, `extract`, `tailor`, `document-review`, `final-review`, `preferences-*`. There is no standalone resolve subcommand.
+- `.venv/bin/python -m job_automation traces [N]` — inspect the last `N` LLM trace events (default 25).
+- `.venv/bin/python -m job_automation bench <stage|all> [--update-docs] [--live] [--compare A B]` — run offline/live benchmarks and refresh `benchmarks/README.md`.
+- `.venv/bin/python -m job_automation reset --yes` — archive `application.db` and start fresh.
+
+## Implemented Pipeline Stages & Benchmarks
+
+All core workflow stages are implemented and backed by 830+ offline tests and 7 offline benchmark suites under `benchmarks/` (typed runners in `src/job_automation/benchmarks/`):
+
+| Stage | Implemented Capability | Benchmark Suite |
+|---|---|---|
+| **1 · Intake & Profile** | Local PII scrubbing, single-call structured extraction (`resume-extraction-v11`), `v1->v2->v3` migration, SQLite WAL + CAS storage, field-by-field `profile`/`gaps` prompts | `16-extraction` (résumé & JD skill recall) |
+| **2 · Search, Extraction & Matching** | Process-isolated JobSpy offset paging, `OD-25` / A08 deduplication, deterministic JD chunker, single-call verbatim-evidence extraction (`job-model-extract-v6`), deterministic match & skip routing | `02-match`, `16-extraction` |
+| **3 · Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 combined writer call for résumé + cover letter, Python-rendered headers/dates/employers, deterministic 1-page Times Letter PDFs (`reportlab`) | `03-tailor` |
+| **4 · Forms, Accounts & Submit Gate** | Windowed Patchright ATS filling (Playwright until 2026-12-12), Keychain-backed site credentials, IMAP verification codes, CAPTCHA pause, mandatory fail-closed human final review | `04-forms` |
+| **5 · Issue Resolution & Recommendations** | Re-routing parked postings after clarifying work authorization or missing facts, plus gap-ranked project/certification recommendations | `05-resolve` |
+| **6 · End-to-End Bounded Pipeline & Tracing** | Bounded `run` pipeline (`JobSpy -> JD -> match -> PDF -> optional form`), owner-only JSONL LLM tracing (`trace_sink.py`), and single-file terminal app (`entrypoints/app.py`) | `07-run`, `11-pipeline` |
+
+The delivery queue and pending hardening tickets are tracked in the project backlog, outside this document.
+
+**Target (owner decision 2026-12-12, A12-R24 / A25):** ticket `stage-31-langgraph-run` turns the whole `run` into one LangGraph state graph (phase 1: graph over the current steps with no behavior change; then `interrupt` for CAPTCHA, document review and final submit; resume through a `SqliteSaver` checkpointer in the private `~/.local/share/job-automation/run-state.db` with parked/applied/failed statuses). Python decides every route; the model never chooses control flow. Intake stays outside the graph. LangGraph is not in the code today (no dependency, no import). Planned queue after the run-1 audit: 24 docs-in-repo, 25 résumé renderer, 26 skill catalog/aliases, 27 extraction v7, 28 matching, 29 writer brief, 30 document gate, 31 langgraph-run. Stage 22 (Patchright) awaits merge in PR #30; the stage 23 live prompt sweep is re-planned after these.
+
+## Verification, Tracing & Owner Handoff
+
+- **Offline verification**: every change passes `compileall`, `pytest -q`, `ruff check src tests`, `mypy --no-incremental src tests`, `.venv/bin/python -m job_automation bench all --update-docs` (7/7 PASS) and an independent architecture and security review of the diff (see [testing-benchmarks.md](./testing-benchmarks.md)).
+- **Owner-only JSONL tracing (`src/job_automation/infrastructure/tracing/trace_sink.py`)**: `TracingLLMPort` writes metadata-only JSONL records to `<app_data_root>/traces/YYYY-MM-DD.jsonl` (mode `0600`, controlled by `JOB_AGENT_TRACE=true|false`) containing timestamps, workflow/node, model tag, `prompt_id`/`prompt_version`, token counts, latency, and error codes — never raw PII or secrets.
+- **Owner handoff**: each ticket specifies one `operator_check` command inside `J:` (`python -m job_automation ...`). Real-data checks stay pending until executed locally by the owner.
+
+## Run Transitions
+
+`python -m job_automation run` handles one bounded batch, scores every posting on the batch page, ranks the postings that pass by required-skill coverage (ties kept in batch order), tailors only rank 1, and continues into the form stage up to the final submit review; `--no-form` stops after the tailored files. Python decides every step; the model is called once per posting for extraction, once for tailoring, and at most once per form page for unresolved eligible fields.
+
+```mermaid
+flowchart TD
+    Start[Explicit run command] --> Preflight{Active candidate + skill catalog?}
+    Preflight -->|no| Err[stopped=error: no_candidate / empty_skill_catalog]
+    Preflight -->|yes| Batch[JobSpy batch: results_wanted=10]
+    Batch --> Next{Unhandled posting in batch?}
+    Next -->|no| Any{Any posting in batch passed match?}
+    Any -->|yes| Rank[Rank by coverage; ties keep batch order]
+    Rank -->|rank 2 and below| Out[Report outranked; not saved as seen or skipped]
+    Rank -->|rank 1| Tailor
+    Any -->|no, request cap left| Page[Next batch at offset+10 after backoff]
+    Page --> Next
+    Any -->|no, cap reached or no results| Report
+    Next -->|yes| Pre{Pre-check}
+    Pre -->|duplicate or applied| Skip[Record skip reason]
+    Pre --> JD{JobSpy description complete?}
+    JD -->|yes| Chunk
+    JD -->|missing or truncated| Page2[Headless page on job_url_direct]
+    Page2 -->|jd_unreachable, jd_blocked, jd_not_found| Skip
+    Page2 --> Chunk[Deterministic chunker: five fixed keys]
+    Chunk --> Prescreen{Python prescreen: clearance cue or skills below 60 percent}
+    Prescreen -->|hard_clearance or skills_below_60| Skip
+    Prescreen --> Cache{JD-hash cache hit?}
+    Cache -->|hit| Match
+    Cache -->|miss| Extract[One slim extraction call: v6 job model]
+    Extract -->|extraction_invalid| Skip
+    Extract --> Match{Python match}
+    Match -->|hard fail or skills_below_60| Skip
+    Match -->|proceed| Scored[Keep coverage score for ranking]
+    Scored --> Next
+    Tailor[One tailoring call: résumé + letter]
+    Tailor --> Files[Write resume and letter as txt and PDF, mode 0600]
+    Files -->|--no-form| Report[report.json; stopped=after_tailoring]
+    Files --> Form[Tailor review, filled browser page, final review]
+    Form -->|typed yes only| Submit[Submit behind fail-closed gate]
+    Form -->|cancel or EOF| Report2[report.json; not recorded]
+    Submit --> Report3[report.json; stopped=after_form]
+    Skip --> Next
+```
+
+0. **Preflight**: no active candidate with intake `ready` (`run:no_candidate`) or an empty skill catalog (`run:empty_skill_catalog`) stops the run with `stopped=error` before any JobSpy request; nothing is recorded and the next step names the intake commands.
+1. One JobSpy request with `results_wanted=10`. Every posting of the batch page is scored before any tailoring. A further request (`offset + 10`, after `jobspy_backoff_seconds`) happens only when no posting of the batch passes the match, up to `jobspy_max_requests` per run.
+2. Pre-check before any browser or model work: a fingerprint seen in this batch or in `pipeline_postings` skips `duplicate`; a terminal APPLIED identity or an earlier tailored row skips `applied` (A08 / `OD-25` keys).
+3. JD source: the JobSpy description unless it is empty, shorter than 600 characters, or ends in an ellipsis or "see more"; otherwise a fresh headless page on `job_url_direct`. Navigation error or HTTP >= 400 skips `jd_unreachable`; a challenge, password field, login URL, or LinkedIn final URL skips `jd_blocked` (never solved), as does a description withheld by the JobSpy sanitizer (identifier or oversize) or a located block failing the same sanitizer; no tagged block with at least two section headings skips `jd_not_found`.
+4. Chunker: keys `about_company, responsibilities, requirements, skills, keywords`; `keywords` are skill-catalog hits over the full JD; an absent section is an empty string. A dropped section (benefits, about, ...) ends at the next mapped heading or at a short unmapped `X:` heading, after which lines route like lines under no heading.
+5. Prescreen (0 tokens, before any model call): an explicit security-clearance or citizenship cue with no confirmed owner fact skips `hard_clearance`; best-case owned share of a headed required section below 60% skips `skills_below_60` (headingless or empty required passes; preferred skills ignored). Cache: `job_model_cache` keyed by JD SHA-256 + prompt version; a hit skips the model call (`calls=0`). Extraction (v6, slim): exactly one call with all chunks and per-chunk keyword hints plus one one-shot example; the model returns no title, company, about_company or requirements (title/company come from posting facts, requirements are verbatim chunk lines recovered in code). Invalid schema, context overflow, or a model with no skills, requirements, or minimum years skips `extraction_invalid` (no repair); `detail` is the code (`schema`, `context_overflow`, `empty`); any other model error (down, timeout, unsupported) stops the run with `stopped=error`, leaves the posting unrecorded, and saves the raw answer as `extract_raw.txt`.
+6. Python match (see below) for every posting of the batch; postings that proceed are ranked by required-skill coverage (ties keep batch order). Only rank 1 gets one tailoring call with no automatic revisions; the rest are reported as `outranked` and are not saved as seen or skipped, so the next run re-ranks them from the JD-hash cache (0 extraction calls on a hit). Résumé and cover letter render as one-page Letter PDFs before anything is written. The résumé is auto-fit to one page deterministically (0 model calls): it shrinks gently to 9pt, then trims the lowest-ranked bullets in tier order (bullet, then project, then position), with a fresh shrink pass after each tier; a PDF that is still too long stops the run (`run:pdf_failed:too_long`). A PDF that is empty or outside cp1252 stops the run (`run:pdf_failed:<kind>`).
+7. Per-posting artifacts in `output/<run_id>/<posting>/` (`jd.json`, `chunks.json`, `job.json`, `match.json`, `resume.txt`, `letter.txt`, `resume.pdf`, `letter.pdf`; all mode `0600`; `resume.pdf` may omit bullets trimmed by the 1-page auto-fit that remain in `resume.txt`) and `report.json` with last step reached, skip reasons per posting, and one next step.
+8. The run stops after the rank-1 posting of the batch is tailored (`after_form` once the form stage ran, `after_tailoring` with `--no-form`) or when no postings are left. After tailoring, the form stage reviews the tailored pair, opens the page in a visible browser with the PDFs, and requires typed `y` at final review to submit; `c` or EOF cancels and leaves the posting unrecorded. `report.json` carries `form_status` (`applied`, `parked`, `cancelled`, `not_run`), `form_reasons`, and written `documents`. An infrastructure failure (search unavailable, Ollama down, browser launch, mail network) stops the run with `stopped=error` and nothing recorded. Issue resolution is not reached by this run.
+9. The legacy hidden `run --apply` path was removed (2026-12-12). `run` with injected ports is refused with exit 2 (`run:offline_unsupported`); the 07-run benchmark drives `run_pipeline` directly with offline fakes.
+10. `load <path>` / `extract --resume-file` ingests a résumé and asks the owner to confirm the extracted profile; `--yes` skips only profile confirmation and never confirms upfront facts (they remain for `profile` / `gaps`).
+
+## Search, Extraction & Matching
+
+- Only an explicit run command starts discovery. LinkedIn is excluded as both source and application destination, redirects included. Candidate location, remote-work, and seniority preferences remain fixed.
+- Paging is by offset only. Title expansion was removed as dead code (2026-12-12). Discovery uses `results_wanted=10` per request, next offset only after the batch is exhausted, up to `jobspy_max_requests` (default 3) per run with `jobspy_backoff_seconds` between requests.
+- Deduplicate with A08 / `OD-25` keys (employer application URL without tracking parameters, or employer plus requisition ID). Permanent history is `pipeline_postings` plus terminal APPLIED identities; rows are written only at a final outcome so a crash reruns the posting.
+- Skip reasons: `duplicate`, `applied`, `jd_unreachable`, `jd_blocked`, `jd_not_found`, `extraction_invalid`, `hard_country`, `hard_visa`, `hard_clearance`, `hard_years`, `skills_below_60`, `outranked` (passed the match but ranked below rank 1 in its batch; report only, never saved as seen or skipped).
+- Match rule: missing work authorization for a posting country is `hard_visa` when sponsorship is not offered, else `hard_country`; an authorized candidate who requires sponsorship in a country not offering it is `hard_visa`; a required clearance is `hard_clearance`; a required skill's minimum years above the candidate's is `hard_years` (no stated years recorded as unchecked); required-skill coverage below 60% is `skills_below_60`. Any hard fail or low coverage skips; otherwise proceed. A posting with no required skills proceeds. No parking, no close-match route on the bounded `run` path.
+- Work authorization and sponsorship come strictly from confirmed country-scoped candidate facts.
+
+## Tailoring, Settings & Accounts
+
+- Generate a factual one-page résumé and cover letter together in one call using selected evidence. Omit missing details. Deterministic grounding in Python (0 model calls, flags kept): `ground_bullets` grounds résumé bullets to profile facts by fact id, dropping bullets that cite an unknown fact or add unsupported terms, and an emptied position falls back to its top fact; `drop_unsupported` removes cover-letter sentences carrying an unsupported number, tech term, or credential-status claim. Factuality flags are listed with short hints at document review before the approve prompt and never block approval, parking, skip, or upload. Invented facts are evaluated in the benchmark (`03-tailor`).
+- Three controls: **document review** (initially on), **final submission review** (initially on), and a **reserved CAPTCHA toggle** (disabled, no assigned action). Document review freezes the run; approval advances to filling; requested changes revise only the flagged document and return to review.
+- Persist final-review settings. Turning review off explicitly authorizes automatic submission, explains the consequence in the terminal, and announces it at each search start while off. Turning review on revokes automatic authorization immediately. When review is on, freeze at the completed form; changes return to filling and re-review; "Yes, submit" authorizes one click on this posting. Check authorization in Python at the execution boundary (fail-closed), persist the attempt before dispatch, count only confirmed applications, and never blind-retry a click.
+- Upload the approved résumé at the first supported opportunity. Store employer site, candidate email, and Keychain reference in SQLite; store generated strong passwords only in the OS Keychain (`KeyringStore` in `infrastructure/secrets/credentials.py`, behind the `CredentialStore` Protocol in `forms/application/account.py`). Reuse site logins; retry a transient site error before employer password recovery; replace stored password after reset.
+- Connect the candidate's Gmail or iCloud mailbox on first authorization request; limit access to the current site's verification/recovery email; never store codes. Sign-in MFA (including email MFA) skips the posting for the run with a reason.
+- Launch application Chromium in a visible window so the live page can be handed to the user. CAPTCHA pauses the entire run for manual verification; resume only on confirmed site success; unclear stays paused. Never automate CAPTCHA solving.
+
+## Form Pages & Saved Answers
+
+1. After upload and page changes, inspect the actual fields. Python fills confirmed facts and scoped defaults, corrects conflicting autofill, and verifies retained values. Candidate notice period defaults to 0 days until overridden in profile.
+2. Map choices deterministically first. Use "Other" with the confirmed answer when offered. Group remaining eligible fields into one resolver call per page that needs it (sending only field handlers, allowed choices, and relevant facts). Validate choices before filling; preserve truthfulness.
+3. Work authorization, consents, and legal declarations require explicit applicable facts or choices. Hard PII (SSN/SIN, DOB, government ID, criminal/credit/drug/clearance) never enters model context or traces (0 calls); fill deterministically from confirmed scoped facts or ask the human privately. Leave optional unresolved fields blank.
+4. If the resolver finds no truthful choice for a required field, skip for the run and list **every** required ERROR on the page with its label and explanation (takes precedence over missing facts and removes the posting from issue resolution). Otherwise collect **all** missing required facts visible on the page before parking.
+5. Answers immediately update the candidate profile within their scope (employer-specific tied to employer; country-specific tied to country) without another save prompt.
+
+## Issue Resolution & Report
+
+**Status: not wired into `run`.** `ResolveService` (`resolve/application/service.py`) is exercised only by the 05-resolve benchmark since the legacy `run --apply` path was removed; wiring it into the run graph is planned in `stage-31-langgraph-run`. The behaviour below is the target.
+
+Show parked postings with employer and reason; the user selects which to finish (unselected skipped for this run only). Batch outstanding questions for selected postings, consolidating equivalent questions within scope, and include close-match country questions for profile enrichment. Resume selected postings sequentially at saved steps using updated facts and original match scores.
+
+If the site discarded the form, reopen and refill with the same approved documents and confirmed facts, reusing matching answers. Ask newly revealed missing required questions immediately during resolution, finishing or skipping the current posting before starting the next.
+
+Report confirmed applications and skipped postings with reasons. Across **applied jobs and close matches**, prioritize shared gaps and link each recommendation to the jobs it helps (up to 3 projects and 3 certifications total, fewer when evidence is thin).
+
+## Model-Call Estimates
+
+| Task | Expected calls |
+|---|---|
+| Identity, filtering, scoring, routing, account access, review, submission, hard PII | 0 |
+| Title expansion | removed (dead code, 2026-12-12) |
+| Job requirements extraction | Run path: exactly 1 batched call per posting, no repair; invalid output skips `extraction_invalid` |
+| Tailoring | 1 combined draft, 1 targeted revision per requested change |
+| Form page | 0 if deterministic; target 1 batched call when unresolved eligible fields remain |
+| Recommendations | Target 1 per qualifying end-of-run pool; 0 for an empty pool |
+
+Measure actual calls (including retries and revisions) via `benchmarks/` and `trace_sink.py` (`python -m job_automation traces`). A fresh eligible posting with one form page costs ~3 model calls before revisions or run-level recommendations.
+
+---
+
+## Matching & Tailoring Policy
+
+The terminal workflow above defines eligibility, weights, cutoffs, evidence selection, review and targeted revision. The pure qualification resolver provides skill and experience facts. Benchmarks: `02-match`, `03-tailor`, `11-pipeline`, `16-extraction` ([testing](./testing-benchmarks.md)).
+
+### Current behavior (as of 2026-12-12, delivery stage 22)
+
+**Extraction** (`job-model-extract-v6`, `infrastructure/llm/job_inference.py`): one model call per new JD (0 on a `job_model_cache` hit). The model fills countries, sponsorship, clearance, `min_years`, `required_skills`, `preferred_skills` and `degree`. Title and company come from posting facts. `requirements` is filled by code with the shortest JD line naming each extracted skill (`evidence_lines`); lines that name no skill (portfolio, tools comfort, duties) are not kept. A deterministic prescreen (`jobs/application/pipeline.py:prescreen`) skips a posting before any model call on an unrelieved clearance cue or when under 60% of the JobSpy keywords in the required section are owned (exact case-folded name match).
+
+**Matching** (`match_job` in `jobs/domain/policies.py`): the first hard failure skips (country authorization, visa sponsorship `not_offered` vs `requires_sponsorship`, security clearance, skill minimum years where stated). Then coverage = owned required skills / all required skills over the **flat** `required_skills` list; below 60% skips with `skills_below_60`. The `any_of` groups built by `model_requirements` are used for tailoring evidence, **not** by `match_job`. `min_years` (overall) and `degree` are recorded but not checked; `unchecked` lists every required skill without a year figure. Skill ownership resolves through the skill catalog (`skills`, `skill_relations`), which holds only a few seeded relations.
+
+**Ranking** (stage 21): each JobSpy page is scored in full, the highest coverage is tailored first (ties keep batch order), the run stops after the first tailored posting, and the rest are reported `outranked` (not recorded).
+
+**Tailoring** (`tailoring-draft-v3`, `tailoring/`): one writer call per posting (0 on an unchanged draft digest).
+- Evidence: positions, skills, positions (max 4, 4 highlights each), skills (24, floor 6), projects (max 2, first 3 highlights), certifications (max 3, word overlap > 0) and coursework (max 6) are ranked by literal word overlap with the requirement terms and quotes.
+- Brief: the model sees a posting brief built from the extracted must-haves, nice-to-haves and required-group quotes only (capped at 1,600 chars), plus `F1..Fn` facts (capped at 2,700 chars, dropped from the end in the fixed order positions → projects → certificates → coursework → summary); total guarded input 4,500 chars.
+- Grounding: each résumé bullet must cite a fact of its own position and add no tool or number absent from that fact (checked via grounding terms), else it is dropped (`bullet_dropped`); a position left empty falls back to its top fact. Letter sentences carrying an unsupported number, tech term or a finished-status claim for an expected credential are dropped. Flags never trigger a call, repair, route change or upload block.
+- Rendering: Python renders contacts, employers, titles, dates, skills (fixed groups), projects, certifications (name, issuer, date) and education; the model writes only the summary, bullets and letter.
+
+### Contract (approved `A10`)
+
+A factual résumé and letter generated together, with targeted revisions and no automatic upload block from a factuality flag alone. One-page résumé. Cover letter: 230–320 words, exactly 4 short paragraphs (`check()` flags `letter_shape` when the count is not 4), direct first-person voice, no admission of missing experience. Excluded phrases: "passionate", "leverage", "synergy", "I am confident that", "grounded in", "drive impact", "cutting-edge", "fast-paced environment", "I am writing to apply".
+
+Legacy `ResumeQualityReport` / `MetricBand` thresholds are historical baselines requiring design validation.
+
+### Known gaps
+
+The run-1 audit lists 48 findings against this behavior (writer no longer sees duties, list-order fact cut, flat matching, permanent skips, rendering defects) and the fix tickets 24–31.
+
+Note: the writer prompt (`tailoring-draft-v3`) is a plain string today and moves to a LangChain `ChatPromptTemplate` in ticket 29 (`A25`); extraction already uses `ChatPromptTemplate` with few-shot examples.

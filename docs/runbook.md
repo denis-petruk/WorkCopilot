@@ -1,0 +1,34 @@
+# Runbook
+
+> **Scope / Area:** Operator procedures for the terminal workflow: pauses, errors, parked applications, and a safe read-only database dump
+> **Owner:** `app maintainer`
+> **Current Links:** [security.md](./security.md) · [persistence.md](./persistence.md)
+
+Procedures below describe what the owner does by hand. The automated handling of some of these cases is planned and is not implemented yet (see the blocker policy in the known-issues list).
+
+## 1. CAPTCHA pause
+
+1. The run stops before any form input when a CAPTCHA is shown. Nothing is submitted.
+2. The owner solves the CAPTCHA by hand in the browser session, or leaves the application parked (section 3).
+3. The owner resumes only after the page is back in its expected state. The run never solves CAPTCHAs itself.
+
+## 2. Form error
+
+1. Read the error shown by the form or by the run output. Record the posting identifier, not the candidate's personal data.
+2. Do not retry a submit that may already have been accepted. Check the posting status first.
+3. If the form cannot be completed safely, park the application (section 3).
+
+## 3. Parked application
+
+1. Mark the application as parked with a short reason, such as "CAPTCHA not solved" or "form error".
+2. A parked application is never submitted automatically. It stays parked until the owner decides on it.
+3. Review parked applications before starting a new run for the same posting.
+
+## 4. Safe read-only database dump
+
+Use this to inspect the local database without changing it.
+
+1. Open the database read-only. The connection must use the read-only mode: `sqlite3.connect("file:<db-path>?mode=ro", uri=True)`.
+2. Write the dump to an output path outside the repo, for example a folder in the home directory that is not under the repository root.
+3. Never write the dump into the repository. Dumps are never committed.
+4. Treat the dump as private: it can contain personal data. Delete it when the inspection is done.

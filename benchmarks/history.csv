@@ -1,0 +1,16 @@
+date,ticket,commit,suite,prompt_versions,accuracy,calls_per_item,det_share,p50_ms,passed
+2026-12-12,baseline,0f45c1d,02-match,job-model-extract-v6,0.8132,1.08,0.08,6.73,True
+2026-12-12,baseline,0f45c1d,03-tailor,tailoring-draft-v3,1.0,1.0,0.1818,9.33,True
+2026-12-12,baseline,0f45c1d,04-forms,form-answers-v2,1.0,0.1053,0.8947,0.12,True
+2026-12-12,baseline,0f45c1d,05-resolve,recommend-v1,1.0,0.3333,,1.78,True
+2026-12-12,baseline,0f45c1d,07-run,form-answers-v2,1.0,2.3636,0.1818,14.48,True
+2026-12-12,baseline,0f45c1d,11-pipeline,job-model-extract-v6,1.0,0.9048,0.381,0.82,True
+2026-12-12,baseline,0f45c1d,16-extraction,job-model-extract-v6,1.0,1.0125,,0.41,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,02-match,job-model-extract-v6,0.8132,1.08,0.08,6.51,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,03-tailor,tailoring-draft-v3,1.0,1.0,0.1818,8.19,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,04-forms,form-answers-v2,1.0,0.1053,0.8947,0.11,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,05-resolve,recommend-v1,1.0,0.3333,,1.53,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,07-run,form-answers-v2,1.0,2.3636,0.1818,13.38,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,11-pipeline,job-model-extract-v6,1.0,0.9048,0.381,0.75,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,16-extraction,job-model-extract-v6,1.0,1.0125,,0.37,True
+2026-12-13,stage-24-docs-in-repo,0f45c1d,16-extraction,job-model-extract-v6,1.0,1.0125,,0.37,True
