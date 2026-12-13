@@ -1,4 +1,4 @@
-# Delivery history (stages 01-22 and fixes)
+# Delivery history (stages 01-31 and fixes)
 Folded from earlier feature folders on 2026-12-09; the full originals are not carried into this repository. Keep only decisions, deviations and open checks here.
 
 ## State on 2026-12-09 (historical)
@@ -7,14 +7,14 @@ Folded from earlier feature folders on 2026-12-09; the full originals are not ca
 - Gates: see [testing benchmarks](testing-benchmarks.md).
 
 ## Current state (2026-12-12)
-- `` head: `stage-22-patchright` @ `cf6f2db`, stacked on stages 19–21 (`728a5bf`, `b7d973b`, `8b7165f`, `ccec167`, `2430383`). Stages 19–22 have receipts; PRs and owner operator checks pending.
-- Works: `python -m job_automation` terminal app and `job_search_cli run` (search → JD → extract → match → rank → tailor → form), 7 offline bench suites.
-- Live runs on 2026-12-12 showed tailoring and matching regressions; see run-1 audit. Fix tickets 24–31 come before stage 23 (live prompt sweep).
+- `main` @ `7b0af94` (PR #42, stage 31b). Stages 19–22 and 24–31 are merged; owner operator checks (live Ollama, browser, Ctrl-C and `run --resume`) are pending.
+- Works: `python -m job_automation` terminal app and `run` (search → JD → extract → match → rank → tailor → document gate → form → final review → resolve) as one LangGraph graph with `run --resume`; 7 offline bench suites PASS.
+- Live runs on 2026-12-12 showed tailoring and matching regressions (run-1 audit); tickets 24–31 addressed them. The stage 23 live prompt sweep is still pending.
 
 ### Decisions 2026-12-12
 - Run-1 audit done; ticket queue 24–31: 24 docs-in-repo, 25 renderer, 26 skill catalog, 27 extraction v7, 28 matching, 29 writer brief, 30 document gate, 31 langgraph-run.
 - D1: the run becomes a LangGraph graph (`A12-R24`, ticket 31, resume via `SqliteSaver` in private `run-state.db`). `A25`: LangChain-first. Desktop shell and API (FastAPI, REST/SSE, EventBus, Electron) dropped to possible improvements.
-- Stage 22 (Patchright) is awaiting merge in PR #30.
+- Stage 22 (Patchright) was merged later.
 - Known inconsistency: a CHANGELOG entry says the "intake ready" gate was removed, but `select_evidence` still raises `tailoring:candidate_not_ready` (`tailoring/documents.py:379-380`). The fix belongs to ticket 24 (the CHANGELOG lives in `job_automation`).
 
 ## stage-01-extraction-baseline
@@ -139,4 +139,16 @@ Folded from earlier feature folders on 2026-12-09; the full originals are not ca
 ## stage-22-patchright
 - Shipped: Patchright replaces Playwright for all browser adapters (installed Chrome channel, persistent profile); form-stage browser fixes (2430383, cf6f2db). Decision recorded in the decision register.
 - Open: the 2026-12-12 live runs (18:40–19:28 UTC) predate this commit (20:48 UTC), so their `FormError`s (context destroyed, `Locator.fill` timeout) and the false `MISSING:Email address` park (run-1 audit F42, F43) must be re-checked on Patchright.
+- Merged later; the re-check is an owner operator check.
+
+## stage-24 to stage-30 (run-1 audit fixes)
+- Shipped: 24 docs and benchmark history in the repository; 25 résumé renderer (grouped skills, certifications, languages, locations); 26 skill catalog aliases and implied skills; 27 `job-model-extract-v7` (verbatim requirement lines, duties, `any_of`); 28 group-based matching with years and degree statuses and W3 ranking; 29 `tailoring-draft-v4` writer brief (posting asks, relevance-ranked facts, full-profile grounding); 30 document gate before the form (hard flags park, one revision).
+- Open: owner operator checks for 25–30 (see known issues).
+
+## stage-31-langgraph-run (PRs #41)
+- Shipped: the whole `run` as one LangGraph graph with interrupts (CAPTCHA, document review, final review, resolve) and `SqliteSaver` resume (`run --resume [RUN_ID]`, `run-state.db`); outcomes `applied` / `parked` / `failed` in migration `0006` (`posting_outcomes`, `submit_attempts` ledger so a replay never clicks twice); sha256 check of recorded documents; resolve step inside `run` (`x<n>` closes a posting); up to `run_max_postings` (default 3) ranked postings per run; report, trace and email-label fixes. Closes F40–F44, F46–F48.
+- Open: owner operator check (live Ollama, browser, Ctrl-C then `--resume`).
+
+## stage-31b-max-postings-clamp (PR #42)
+- Fixed: `run` no longer fails when `RUN_MAX_POSTINGS` is above 5; it is capped at 5 (D19).
 
