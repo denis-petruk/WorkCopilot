@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import date
 
+from job_automation.candidate.domain.models import Candidate, Employment, Position
+from job_automation.skills.domain.models import CandidateSkill
 from job_automation.tailoring.domain.documents import (
+    MAX_SKILLS,
     CredentialStatus,
     EvidencePosition,
     FactBullet,
@@ -13,8 +16,10 @@ from job_automation.tailoring.domain.documents import (
     TailoringFacts,
     check,
     context_block,
+    count_dropped_bullets,
     drop_unsupported,
     ground_bullets,
+    profile_text,
 )
 
 TODAY = date(2026, 12, 12)
@@ -196,3 +201,58 @@ def test_availability_sentence_survives_drop() -> None:  # TW-01
     text = "Built APIs with Python. I can start from January."
 
     assert drop_unsupported(text, g) == (text, ())
+
+
+def _two_position_facts(first: tuple[str, ...], second: tuple[str, ...]) -> TailoringFacts:
+    p1 = EvidencePosition(position_id="p1", company="Acme", title="Dev", dates="2020", highlights=first)
+    p2 = EvidencePosition(position_id="p2", company="Beta", title="Dev", dates="2021", highlights=second)
+    return TailoringFacts(header=(), education=(), positions=(p1, p2), skills=())
+
+
+def test_bullet_alias_of_fact_tool_kept() -> None:  # S29-05
+    facts = _two_position_facts(("Built reports with SQLite",), ())
+    parts = _parts(FactBullet(fact_id="F1", text="Built SQL reports"))
+    kin = {"sqlite": frozenset({"sqlite", "sql"})}
+
+    out, reasons = ground_bullets(parts, _brief(facts), facts, _g(kin=kin))
+
+    assert [b.text for b in out.positions[0].bullets] == ["Built SQL reports"]
+    assert "bullet_dropped" not in reasons
+    assert count_dropped_bullets(parts, _brief(facts), facts, _g(kin=kin)) == 0
+
+
+def test_bullet_invented_number_or_foreign_fact_dropped() -> None:  # S29-05
+    facts = _two_position_facts(("Built reports with SQLite", "Cut latency with Redis"), ("Ran audits",))
+    brief = _brief(facts)
+    parts = _parts(
+        FactBullet(fact_id="F2", text="Cut latency 40% with Redis"),
+        FactBullet(fact_id="F3", text="Ran audits"),
+        FactBullet(fact_id="F1", text="Built SQL reports"),
+    )
+    grounding = _g()
+
+    out, reasons = ground_bullets(parts, brief, facts, grounding)
+
+    assert count_dropped_bullets(parts, brief, facts, grounding) == 3
+    assert reasons.count("bullet_dropped") == 3
+    assert set(reasons) == {"bullet_dropped", "position_fallback"}
+    assert [b.fact_id for b in out.positions[0].bullets] == ["F1"]
+
+
+def test_profile_text_covers_unselected_facts() -> None:  # S29-04
+    employment = [
+        Employment(
+            employment_id=f"e{i}",
+            company=f"Co{i}",
+            positions=[Position(position_id=f"p{i}", title=f"Role{i}", highlights=[f"Highlight number {i}"])],
+        )
+        for i in range(5)
+    ]
+    skills = [CandidateSkill(candidate_skill_id=f"s{i}", name=f"Skill{i}") for i in range(MAX_SKILLS + 2)]
+    candidate = Candidate(candidate_id="c1", employment=employment, skills=skills, professional_summary="Data person")
+
+    text = profile_text(candidate)
+
+    assert "Highlight number 4" in text and "Co4" in text and "Role4" in text
+    assert f"Skill{MAX_SKILLS + 1}" in text
+    assert "Data person" in text

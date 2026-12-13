@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Final
 
@@ -29,8 +29,8 @@ MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
 LETTER_WORDS = (230, 320)
-_POSTING_CAP = 1_600
-_FACTS_CAP = 2700
+_POSTING_CAP: Final = 2_200
+_FACTS_CAP: Final = 3_600
 _CLICHES = (
     "passionate", "leverage", "synergy", "i am confident that", "grounded in", "drive impact",
     "cutting-edge", "fast-paced environment", "i am writing to apply",
@@ -49,6 +49,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v3"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v4"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -172,6 +173,9 @@ class PostingBrief(DomainModel):
     must_haves: tuple[str, ...] = ()
     nice_to_haves: tuple[str, ...] = ()
     duties: tuple[str, ...] = ()
+    details: tuple[str, ...] = ()
+    requirement_lines: tuple[str, ...] = ()
+    asks: tuple[str, ...] = ()
 
 
 class BriefFact(DomainModel):
@@ -186,6 +190,7 @@ class ModelBrief(DomainModel):
     fact_ids: tuple[str, ...]
     items: tuple[BriefFact, ...] = ()
     dropped: int
+    facts_dropped: int = 0
     skills_zero_fill: int = 0
 
 
@@ -203,6 +208,7 @@ class Grounding:
     exempt: tuple[str, ...]
     expected: tuple[CredentialStatus, ...]
     company: str
+    kin: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 def _fit(head: list[str], items: list[str], cap: int) -> tuple[str, int]:
@@ -211,6 +217,18 @@ def _fit(head: list[str], items: list[str], cap: int) -> tuple[str, int]:
     while kept and len("\n".join([*head, *kept])) > cap:
         kept.pop()
     return "\n".join([*head, *kept]), len(items) - len(kept)
+
+
+_OFFER_CUES: Final = re.compile(
+    r"\b(?:benefits?|salary|salaries|pay|per hour|pension|dental|vacation|equal opportunity|eeo|"
+    r"accommodations?|diversity)\b|\$",
+    re.IGNORECASE,
+)
+
+
+def is_offer_line(text: str) -> bool:
+    """True for compensation, benefits and equal-opportunity text the writer must never see (D3)."""
+    return _OFFER_CUES.search(text.casefold()) is not None
 
 
 def posting_brief(job: Job, reqs: JobRequirements) -> PostingBrief:
@@ -226,14 +244,45 @@ def posting_brief(job: Job, reqs: JobRequirements) -> PostingBrief:
     def names(imp: str) -> tuple[str, ...]:
         return tuple(dict.fromkeys(t.name for g in reqs.professional if g.importance == imp for t in g.terms))
 
-    duties = tuple(dict.fromkeys(g.evidence.quote for g in reqs.professional if g.importance == "required"))
+    asks = job.asks
+
+    def clean(lines: Iterable[str]) -> tuple[str, ...]:
+        seen: dict[str, str] = {}
+        for line in lines:
+            text = " ".join(line.split())
+            if text and not is_offer_line(text):
+                seen.setdefault(text.casefold(), text)
+        return tuple(seen.values())
+
+    years = [e.evidence.quote for e in reqs.experience]
+    if not years and asks.min_years:
+        years = [f"{asks.min_years:g}+ years of experience"]
+    degrees = [a.value for a in reqs.administrative if a.kind == "degree"] or ([asks.degree] if asks.degree else [])
+    group_quotes = (g.evidence.quote for g in reqs.professional if g.importance == "required")
     return PostingBrief(
         title=job.posting.title,
         company_line=", ".join(p for p in (job.posting.company, place, mode_label) if p),
         must_haves=names("required"),
         nice_to_haves=names("preferred"),
-        duties=duties,
+        duties=clean(asks.duties or group_quotes),
+        details=clean([*years, *degrees]),
+        requirement_lines=clean(asks.requirement_lines),
+        asks=clean(n.line for n in asks.non_skill),
     )
+
+
+def brief_words(job: Job, reqs: JobRequirements) -> frozenset[str]:
+    """Content words of the posting's requirement lines and duties; falls back to ``relevance_words``."""
+    asks = job.asks
+    lines = (*asks.requirement_lines, *asks.duties)
+    if not lines:
+        return relevance_words(reqs)
+    return frozenset(set().union(*(_words(t) for t in lines)))
+
+
+def fact_score(text: str, terms: frozenset[str], words: frozenset[str]) -> int:
+    """Relevance of one fact: 2 per catalog term hit plus one per shared content word (D4)."""
+    return 2 * sum(1 for t in terms if _has(t, text)) + len(_words(text) & words)
 
 
 class TailoringFacts(DomainModel):
@@ -271,7 +320,9 @@ class TailoringFacts(DomainModel):
             extra.append("Coursework: " + "; ".join(self.coursework))
         return "\n".join((*rows, *projects, "Skills: " + ", ".join(self.skills), *self.education, *extra))
 
-    def model_brief(self, posting: PostingBrief) -> ModelBrief:
+    def model_brief(
+        self, posting: PostingBrief, *, terms: frozenset[str] = frozenset(), words: frozenset[str] = frozenset()
+    ) -> ModelBrief:
         """Capped posting and ranked ``F1..Fn`` fact blocks; whole lowest-ranked items are dropped, never cut."""
         owners = [p.position_id for p in self.positions for _ in p.highlights]
         items: list[tuple[str, str]] = [  # (header, text); header "" = none
@@ -280,52 +331,81 @@ class TailoringFacts(DomainModel):
         skills = [f"Skills: {', '.join(self.skills)}"] if self.skills else []
         n_pos = len(items)
         items += [("", f"Project {p.name}: {h}") for p in self.projects for h in p.highlights]
+        cert_at = len(items)
         items += [
-            ("", f"Cert {c.name}: {', '.join(x for x in (c.issuer, c.date) if x) or (c.description or '')}")
+            ("", f"Cert {c.name}: {', '.join(x for x in (c.issuer, c.date, c.description) if x)}")
             for c in self.certifications
         ]
-        items += [("", t) for t in (*self.coursework, *([self.summary] if self.summary else []))]
+        course_at = len(items)
+        items += [("", t) for t in self.coursework]
+        summary_at = len(items)
+        items += [("", self.summary)] if self.summary else []
 
-        def render(n: int) -> str:
+        scores = [fact_score(text, terms, words) for _, text in items]
+
+        def best(lo: int, hi: int) -> list[int]:
+            return [max(range(lo, hi), key=lambda i: (scores[i], -i))] if hi > lo else []
+
+        pins = {*best(cert_at, course_at), *best(course_at, summary_at), *([summary_at] if self.summary else [])}
+        kept = list(range(len(items)))
+
+        def render(idx: list[int]) -> str:
             out: list[str] = []
             last = ""
-            for i, (hdr, text) in enumerate(items[:n], 1):
+            placed = False
+            for n, i in enumerate(idx, 1):
+                hdr, text = items[i]
                 if hdr and hdr != last:
                     out.append(hdr)
                 last = hdr
-                if i == n_pos + 1:
+                if i >= n_pos and not placed:
                     out.extend(skills)
-                out.append(f"F{i}: {text}")
-            if n <= n_pos:
+                    placed = True
+                out.append(f"F{n}: {text}")
+            if not placed:
                 out.extend(skills)
             return "\n".join(out)
 
-        kept = len(items)
         while kept and len(render(kept)) > _FACTS_CAP:
-            kept -= 1
-        facts, dropped = render(kept), len(items) - kept
+            pool = [i for i in kept if i not in pins] or kept
+            kept.remove(min(pool, key=lambda i: (scores[i], -i)))
+        facts, dropped = render(kept), len(items) - len(kept)
+        facts_dropped = dropped
         must, nice = list(posting.must_haves), list(posting.nice_to_haves)
 
-        def head_of() -> list[str]:
-            out = [f"{posting.title} - {posting.company_line}"[:_POSTING_CAP]]
-            out += ["Must have: " + ", ".join(must)] if must else []
-            return out + (["Nice to have: " + ", ".join(nice)] if nice else [])
+        details = list(posting.details)
+        req_lines, duties, asks = (
+            [f"- {x}" for x in posting.requirement_lines],
+            [f"- {x}" for x in posting.duties],
+            [f"- {x}" for x in posting.asks],
+        )
 
-        while nice and len("\n".join(head_of())) > _POSTING_CAP:
-            nice.pop()
-            dropped += 1
-        while must and len("\n".join(head_of())) > _POSTING_CAP:
-            must.pop()
-            dropped += 1
-        text, cut = _fit(head_of(), [f"- {d}" for d in posting.duties], _POSTING_CAP)
+        def render_posting() -> str:
+            out = [f"{posting.title} - {posting.company_line}"[:_POSTING_CAP], *details]
+            out += ["Must have: " + ", ".join(must)] if must else []
+            out += [*req_lines, *duties, *asks]
+            return "\n".join(out + (["Nice to have: " + ", ".join(nice)] if nice else []))
+
+        # D16: nice terms go first, then whole lines from the end, then must terms and details.
+        text = render_posting()
+        while len(text) > _POSTING_CAP:
+            for bucket in (nice, asks, duties, req_lines, must, details):
+                if bucket:
+                    bucket.pop()
+                    dropped += 1
+                    break
+            else:
+                break
+            text = render_posting()
         return ModelBrief(
             posting=text,
             facts=facts,
-            fact_ids=tuple(f"F{i}" for i in range(1, kept + 1)),
-            dropped=dropped + cut,
+            fact_ids=tuple(f"F{n}" for n in range(1, len(kept) + 1)),
+            dropped=dropped,
+            facts_dropped=facts_dropped,
             items=tuple(
-                BriefFact(fact_id=f"F{i}", position_id=owners[i - 1] if i <= n_pos else None, text=items[i - 1][1])
-                for i in range(1, kept + 1)
+                BriefFact(fact_id=f"F{n}", position_id=owners[i] if i < n_pos else None, text=items[i][1])
+                for n, i in enumerate(kept, 1)
             ),
             skills_zero_fill=self.skills_zero_fill,
         )
@@ -703,6 +783,55 @@ def _tools_nums(text: str, terms: frozenset[str] = frozenset()) -> tuple[set[str
     return tools, _nums(text)
 
 
+def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bool, grounding: Grounding) -> bool:
+    """A bullet must cite a fact of its own position and add no tool (alias kin allowed) or number."""
+    if fact is None or not position_ok:
+        return False
+    f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
+    b_tools, b_nums = _tools_nums(_mask(bullet.text, grounding.exempt), grounding.terms)
+    fact_kin = {
+        v.casefold() for key, values in grounding.kin.items() if _has(key, fact.text) for v in (key, *values)
+    }
+    allowed = {t.casefold() for t in f_tools} | fact_kin
+    folded = {t.casefold() for t in b_tools}
+    return (not f_tools or bool(folded & allowed)) and folded <= allowed and b_nums <= f_nums
+
+
+def count_dropped_bullets(
+    parts: ResumeParts, brief: ModelBrief | None, evidence: TailoringFacts, grounding: Grounding
+) -> int:
+    """Bullets failing ``bullet_supported``, counted before any position fallback."""
+    facts = {f.fact_id: f for f in brief.items} if brief else {}
+    given = {p.position_id: p.bullets for p in parts.positions}
+    count = 0
+    for position in evidence.positions:
+        for bullet in given.get(position.position_id, ()):
+            fact = facts.get(bullet.fact_id)
+            ok = fact is not None and fact.position_id == position.position_id
+            count += not bullet_supported(bullet, fact, ok, grounding)
+    return count
+
+
+def profile_text(candidate: Candidate) -> str:
+    """All confirmed profile text (selected or not) a claim may be checked against."""
+    out: list[str] = [candidate.professional_summary or ""]
+    out += [link.url for link in candidate.links]
+    for job in candidate.employment:
+        out.append(job.company)
+        for position in job.positions:
+            out += [position.title, *position.highlights]
+    out += [skill.name for skill in candidate.skills]
+    for project in candidate.projects:
+        out += [project.name, project.description or "", *project.highlights, project.tech_stack or ""]
+        out += [link.url for link in project.links]
+    for cred in candidate.credentials:
+        label = month_label(_month(cred.date), False)
+        out += [cred.name, cred.issuer or "", label, cred.description or ""]
+    for edu in candidate.education:
+        out += [edu.institution, edu.program or "", edu.credential or "", edu.location or "", *edu.coursework]
+    return "\n".join(x for x in out if x)
+
+
 def ground_bullets(
     parts: ResumeParts, brief: ModelBrief | None, evidence: TailoringFacts, grounding: Grounding
 ) -> tuple[ResumeParts, tuple[str, ...]]:
@@ -716,11 +845,7 @@ def ground_bullets(
         for bullet in given.get(position.position_id, ()):
             fact = facts.get(bullet.fact_id)
             ok = fact is not None and fact.position_id == position.position_id
-            if ok and fact is not None:
-                f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
-                b_tools, b_nums = _tools_nums(_mask(bullet.text, grounding.exempt), grounding.terms)
-                ok = (not f_tools or bool(b_tools & f_tools)) and b_tools <= f_tools and b_nums <= f_nums
-            if ok:
+            if bullet_supported(bullet, fact, ok, grounding):
                 kept.append(bullet)
             else:
                 reasons.append("bullet_dropped")
@@ -760,6 +885,11 @@ def _has(term: str, text: str) -> bool:
 
 def _tech_in(text: str) -> set[str]:
     return {t for t in _TECH if _has(t, text)}
+
+
+def tools_in(text: str, terms: Iterable[str] = ()) -> frozenset[str]:
+    """Known tool names (vocabulary, short skills, given terms) a text mentions."""
+    return frozenset(_tools_nums(text, frozenset(terms))[0])
 
 
 def _claim_flags(text: str, grounding: Grounding) -> tuple[str, ...]:

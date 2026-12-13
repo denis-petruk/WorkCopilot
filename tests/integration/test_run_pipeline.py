@@ -93,7 +93,7 @@ def test_extraction_code_and_raw_answer_are_saved() -> None:  # FRF-04
 
 
 def test_tailoring_job_keeps_pre_ticket_requirement_shape() -> None:  # SCE-01
-    from job_automation.jobs.application.pipeline import _tailoring_job
+    from job_automation.jobs.application.pipeline import _tailoring_job, model_requirements
 
     model = JobModel(
         countries=("US",), sponsorship="not_offered", degree="bachelor degree", min_years=5,
@@ -102,9 +102,33 @@ def test_tailoring_job_keeps_pre_ticket_requirement_shape() -> None:  # SCE-01
     snapshot = _tailoring_job(posting("a"), FULL or "text", model).requirements
     assert snapshot is not None
     reqs = snapshot.requirements
-    assert reqs.administrative == () and reqs.experience == ()
+    full = model_requirements(model)
+    assert reqs.administrative == full.administrative and reqs.experience == full.experience  # S29-01 (scope 1)
     assert [(g.importance, g.terms[0].name) for g in reqs.professional] == [("required", "Python"), ("preferred", "Go")]
     assert reqs.coverage == "requirements_found"
+
+
+def test_tailoring_job_carries_posting_asks() -> None:  # S29-01
+    from job_automation.jobs.application.pipeline import _tailoring_job
+    from job_automation.jobs.domain.models import NonSkillRequirement, PostingAsks
+
+    model = JobModel(
+        requirements=("Build REST APIs", "Know SQL"),
+        duties=("Write production code", "Run code reviews"),
+        non_skill_requirements=(NonSkillRequirement(kind="portfolio", line="Share a portfolio"),),
+        degree="bachelor degree",
+        min_years=2,
+    )
+    job = _tailoring_job(posting("a"), FULL or "text", model)
+    assert job.asks == PostingAsks(
+        requirement_lines=("Build REST APIs", "Know SQL"),
+        duties=("Write production code", "Run code reviews"),
+        non_skill=(NonSkillRequirement(kind="portfolio", line="Share a portfolio"),),
+        degree="bachelor degree",
+        min_years=2,
+    )
+    empty = _tailoring_job(posting("b"), FULL or "text", JobModel())
+    assert empty.asks == PostingAsks() and "asks" not in empty.model_dump()
 
 
 def test_model_requirements_derives_administrative() -> None:  # SCE-01

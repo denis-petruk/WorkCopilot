@@ -4,6 +4,31 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 29 — Writer brief: posting asks, relevance-cut evidence, alias-aware grounding, prompt v4
+
+### Changed
+- **Writer brief carries the posting's asks** (S29-01, D1–D3, D16): requirement lines, duties, non-skill asks, degree and years reach the writer; offer and equal-opportunity lines are filtered out.
+  - *Why*: duties and non-skill asks were dropped before the writer saw them, so the letter did not address them (F13, F16).
+- **Relevant profile facts survive the cut** (S29-02, D4): facts are scored against requirement lines and duties; the lowest-scored are cut, with the master summary and best coursework and certification pinned.
+  - *Why*: list-order cutting removed the strongest coursework and certification (F14, F15).
+- **Caps re-derived** (S29-03, D7): posting and facts caps and the writer input limit are sized so the full output budget still fits.
+- **Letter and bullet grounding** (S29-04, S29-05, D5, D6, D8): the confirmed full profile is the allowed set, and bullets may use an alias or family name of a tool in their cited fact. Tools absent from the whole profile are still flagged.
+  - *Why*: true unselected skills were dropped from letters, and alias bullets were removed (F19, F22).
+- **Trace counts dropped bullets** (S29-05, D9, D15): the writer trace record gains one integer key, `bullets_dropped`. The hook is fail-open.
+- **Prompt `tailoring-draft-v4`** (S29-06, D10, D11): `TAILORING_VERSION` moves to `tailoring/domain/documents.py`, the writer uses a chat prompt template, and the rules address explicit asks. Cached v3 drafts regenerate.
+  - *Why*: explicit asks were ignored (F35).
+- **Benchmark `03-tailor`** (S29-07, D13): new `brief_recall` and `bullets_kept` gates and new cases; history columns unchanged.
+
+### Not changed
+- No schema or migration. `PostingAsks` is in memory only; `result_meta` is not serialized.
+- Rollback: revert the stage change set; old trace readers ignore the extra key.
+
+### Verified
+- `bench all` 7/7 PASS. `03-tailor` held-out: `brief_recall` 1.0, `bullets_kept` 1.0, `unsupported_claim_rate` 0.0, `invented_detected` 1.0, `calls_per_posting` 1.0.
+- Live owner run is pending (local, Denis).
+
+---
+
 ## Stage 28 — Match groups: any_of groups, strict years and degree statuses, W3 ranking
 
 ### Changed

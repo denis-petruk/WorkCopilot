@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from enum import IntEnum
 from typing import Literal, Protocol, TypeVar
@@ -69,6 +70,8 @@ class LLMRequest(BaseModel):
     temperature: float | None = None  # overrides the adapter's configured temperature for this request
     stream_ttft: bool = False
     trace_meta: dict[str, int] = Field(default_factory=dict)  # int-only counts forwarded to traces; no PII
+    # post-result hook for trace counts; never part of cache_key, request_id or any dump
+    result_meta: Callable[[object], Mapping[str, int]] | None = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def _ensure_prompt_from_messages(self) -> LLMRequest:

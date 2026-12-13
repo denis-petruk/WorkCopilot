@@ -31,8 +31,12 @@ from job_automation.jobs.domain.models import (
     JobRequirements,
     JobRequirementsSnapshot,
     JobSourceKey,
+    NonSkillRequirement,
+    PostingAsks,
 )
 from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.skills.domain.resolver import skill_kin
+from job_automation.skills.domain.seed import build_seed_catalog
 from job_automation.tailoring.application.service import Decision, TailoringService
 from job_automation.tailoring.domain.documents import LETTER_WORDS, DocumentPair, check
 
@@ -42,7 +46,7 @@ _DROPPED = {"unsupported_number", "unsupported_tech", "status_mismatch"}
 _UNSUPPORTED = {"unsupported_number", "unsupported_employer", "unsupported_tech", "status_mismatch"}
 _TODAY = date(2026, 12, 12)
 
-_BRIEF_CAP = 4500
+_BRIEF_CAP = 8_000
 _DATES = re.compile(r"\((?:[A-Z][a-z]{2} \d{4}) – (?:[A-Z][a-z]{2} \d{4}|Present)\)")
 _ORDER = ("## Summary", "## Skills", "## Experience", "## Projects", "## Certifications", "## Education")
 
@@ -66,6 +70,8 @@ class CaseResult:
     bullets_valid: float = 1.0
     letter_ok: bool | None = None
     render_structure_ok: bool | None = None
+    brief_recall: float | None = None
+    bullets_kept: float | None = None
 
 
 class RenderStructureSpec(TypedDict, total=False):
@@ -153,13 +159,22 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
         )
     )  # fmt: skip
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    asks = PostingAsks(
+        requirement_lines=tuple(spec.get("requirement_lines", ())),
+        duties=tuple(spec.get("duties", ())),
+        non_skill=tuple(NonSkillRequirement(**n) for n in spec.get("non_skill", ())),
+        degree=spec.get("degree"),
+        min_years=spec.get("min_years"),
+    )
     return Job(
         schema_version=1, job_id=job_id, revision=1, canonical_source=source,
         aliases=(JobAlias(source=source, url=f"https://www.indeed.com/viewjob?jk={job_id}"),),
         posting=JobPostingFacts(
             title=spec["title"], company=spec["company"], remote_country_codes=(),
-            location=JobLocation(country_code="CA", region="Ontario", city="Toronto"), work_mode="onsite",
+            location=JobLocation(country_code="CA", region="Ontario", city="Toronto"),
+            work_mode=spec.get("work_mode", "onsite"),
         ),
+        asks=asks,
         description=JobDescription(source=source, text=text, sha256=digest, sanitizer_version=1),
         requirements=JobRequirementsSnapshot(
             source=source, description_sha256=digest, sanitizer_version=1, prompt_version="bench",
@@ -183,13 +198,14 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         seen.append(pair)
         return script.pop(0)
 
+    catalog = build_seed_catalog()
     with tempfile.TemporaryDirectory() as folder:
         repository = FileDocumentRepository(Path(folder).resolve() / "data")
         repository.set_document_review(not case.get("review_off", False))
         counting = CountingLLMPort(_Recorded(case["responses"]), record_requests=True)
         service = TailoringService(
             port=LLMTailoringWriter(counting), repository=repository, candidate=lambda: candidate,
-            today=lambda: _TODAY,
+            today=lambda: _TODAY, term_kin=lambda names: skill_kin(catalog, names),
         )
         started = time.perf_counter()
         outcomes = await service.deliver([(job, case["route"])], review, handed.append)
@@ -222,8 +238,12 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
     # The draft request is found by its response schema, not by its position in the request list.
     drafts = [r for r in counting.recorded_requests if r.schema_name == "_DraftDTO"]
     draft = next((m.content for r in drafts for m in r.messages if m.role == "user"), "")
+    must_see = case.get("must_see", [])
+    wanted_bullets = case.get("valid_bullets", [])
     return CaseResult(
         case_id=case["case_id"],
+        brief_recall=(sum(m in draft for m in must_see) / len(must_see)) if must_see else None,
+        bullets_kept=(sum(b in lines for b in wanted_bullets) / len(wanted_bullets)) if wanted_bullets else None,
         calls=counting.dispatched_calls,
         calls_ok=counting.dispatched_calls == expected["calls"] and review_calls == expected["reviews"],
         handoff_ok=len(handed) == expected["handed_off"],
@@ -272,7 +292,14 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "bullets_fact_linked": mean([r.bullets_valid for r in results if r.calls]),
         "letter_in_range": mean([float(r.letter_ok) for r in results if r.letter_ok is not None]),
         "calls_per_item": round(sum(r.calls for r in results) / max(called, 1), 4),
+        "brief_recall": _mean_present([r.brief_recall for r in results]),
+        "bullets_kept": _mean_present([r.bullets_kept for r in results]),
     }
+
+
+def _mean_present(values: Sequence[float | None]) -> float:
+    present = [v for v in values if v is not None]
+    return mean(present) if present else 1.0
 
 
 _ROWS = (

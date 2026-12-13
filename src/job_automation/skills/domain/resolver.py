@@ -220,3 +220,34 @@ def expand_terms(catalog: SkillCatalog, terms: Sequence[str], owned: Sequence[st
             seen.add(key)
             out.append(name)
     return tuple(out)
+
+
+def skill_kin(catalog: SkillCatalog, terms: Iterable[str]) -> dict[str, frozenset[str]]:
+    """Per known term: itself, alias/canonical names of its equivalent component, implies ancestors and
+    direct implies children. ``related_to`` never contributes; unknown terms are omitted."""
+    by_id = {skill.skill_id: skill for skill in catalog.skills}
+
+    def names_of(skill_ids: Iterable[str]) -> set[str]:
+        found: set[str] = set()
+        for skill_id in skill_ids:
+            skill = by_id.get(skill_id)
+            if skill is not None:
+                found.add(normalize_skill_name(skill.canonical_name))
+                found.update(normalize_skill_name(alias) for alias in skill.aliases)
+        return found
+
+    out: dict[str, frozenset[str]] = {}
+    for term in terms:
+        key = normalize_skill_name(term)
+        canonical = catalog.resolve_canonical(term)
+        if not key or canonical is None or key in out:
+            continue
+        component = set(catalog.equivalent_component(canonical.skill_id))
+        child_ids: set[str] = set()
+        for relation in catalog.relations:
+            if relation.relation_type == "implies" and relation.target_skill_id in component:
+                child_ids |= catalog.equivalent_component(relation.source_skill_id)
+        kin = {key, *skill_closure(catalog, term), *names_of(child_ids)}
+        kin.discard("")
+        out[key] = frozenset(kin)
+    return out

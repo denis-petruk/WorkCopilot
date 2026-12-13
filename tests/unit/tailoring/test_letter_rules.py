@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from job_automation.benchmarks.tailor import build_job
 from job_automation.infrastructure.llm.tailoring import TAILORING_VERSION
@@ -71,3 +72,75 @@ def test_letter_shape_clean_through_service(tmp_path: Path) -> None:
     assert 230 <= len(pair.letter.text.split()) <= 320
     stored = service.repository.latest(job.job_id)
     assert stored is not None
+
+
+def _five_position_service(tmp_path: Path, letter: str) -> Any:
+    """Profile with five positions: the oldest (HTML5 and Docker) is outside the four selected ones."""
+    import json
+
+    from job_automation.benchmarks.tailor import build_candidate
+    from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
+    from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
+    from job_automation.shared.llm_counting import CountingLLMPort
+    from job_automation.tailoring.application.service import TailoringService
+    from tests.support.tailoring_fakes import _Scripted
+
+    data = json.loads(json.dumps(_CASE["candidate"]))
+    for n in range(3):
+        data["employment"].append({
+            "employment_id": f"emp-x{n}", "company": f"Co{n}",
+            "positions": [{"position_id": f"pos-x{n}", "title": "Developer", "start_date": f"202{n}-01",
+                           "end_date": f"202{n}-12", "is_current": False, "highlights": ["Wrote internal tools"]}],
+        })  # fmt: skip
+    data["employment"].append({
+        "employment_id": "emp-old", "company": "OldCo",
+        "positions": [{"position_id": "pos-old", "title": "Web Developer", "start_date": "2010-01",
+                       "end_date": "2010-12", "is_current": False,
+                       "highlights": ["Built landing pages in HTML5 with Docker"]}],
+    })  # fmt: skip
+    candidate = build_candidate(data)
+    llm = CountingLLMPort(_Scripted(_with_letter(letter)), record_requests=True)
+    service = TailoringService(
+        port=LLMTailoringWriter(llm), repository=FileDocumentRepository(tmp_path / "data"),
+        candidate=lambda: candidate, today=lambda: _DAY,
+    )  # fmt: skip
+    return service, llm
+
+
+def test_letter_keeps_true_unselected_skill(tmp_path: Path) -> None:
+    """S29-04"""
+    service, llm = _five_position_service(tmp_path, "I build APIs in Python.\n\nI also build pages in HTML5.")
+    pair = asyncio.run(service.tailor(_job(" HTML5 is a plus.", ("HTML5",)), "advance"))
+    assert pair is not None
+    user = str(next(m.content for m in llm.recorded_requests[0].messages if m.role == "user"))
+    assert "HTML5" not in user.split("<facts>")[1]
+    assert "HTML5" in pair.letter.text and "unsupported_tech" not in pair.letter.flags
+
+
+def test_letter_drops_tool_absent_from_profile(tmp_path: Path) -> None:
+    """S29-04"""
+    service, _ = _five_position_service(tmp_path, "I build APIs in Python.\n\nI also run Kubernetes clusters daily.")
+    pair = asyncio.run(service.tailor(_job(" Kubernetes is a plus.", ("Kubernetes",)), "advance"))
+    assert pair is not None
+    assert "Kubernetes" not in pair.letter.text and "unsupported_tech" in pair.letter.flags
+
+
+def test_tailoring_version_v4_and_digest_follows(tmp_path: Path) -> None:
+    """S29-06"""
+    from job_automation.tailoring.domain import documents
+
+    assert TAILORING_VERSION == documents.TAILORING_VERSION == "tailoring-draft-v4"
+    assert service_module._DIGEST_VERSION is TAILORING_VERSION
+    service, _ = _service(tmp_path, _payload(_FACT))
+    request, payload = service._input(build_job("job-0", _CASE["job"]))
+    assert request.job_id == "job-0" and payload.startswith("tailoring-draft-v4|")
+
+
+def test_prompts_doc_has_v4_row() -> None:
+    """S29-06: docs/prompts.md carries the v4 section with before/after metrics."""
+    prompts_md = Path(__file__).resolve().parents[3] / "docs" / "prompts.md"
+    text = prompts_md.read_text(encoding="utf-8")
+    assert "## tailoring-draft-v4" in text
+    assert f"Version: {TAILORING_VERSION}" in text
+    section = text.split("## tailoring-draft-v4", 1)[1].split("\n## ", 1)[0]
+    assert "before" in section.lower() and "after" in section.lower()

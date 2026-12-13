@@ -8,7 +8,7 @@ from datetime import date
 from typing import Any
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.jobs.domain.models import JobRequirements
+from job_automation.jobs.domain.models import JobRequirements, PostingAsks
 from job_automation.tailoring.domain.documents import (
     EvidencePosition,
     FactBullet,
@@ -240,7 +240,11 @@ def _brief_job() -> Any:
     from types import SimpleNamespace
 
     posting = SimpleNamespace(title="Backend Dev", company="Acme", location=SimpleNamespace(city="Oslo", region=None))
-    return SimpleNamespace(posting=posting, description=SimpleNamespace(text="Benefits: dental. EEO statement. Pay $5"))
+    return SimpleNamespace(
+        posting=posting,
+        description=SimpleNamespace(text="Benefits: dental. EEO statement. Pay $5"),
+        asks=PostingAsks(),
+    )
 
 
 def _reqs() -> JobRequirements:
@@ -289,9 +293,68 @@ def test_brief_overflow() -> None:
     pos = EvidencePosition(position_id="p9", company="BigCo", title="Big", dates="2020", highlights=tuple(highlights))
     facts = TailoringFacts(header=(), education=(), positions=(pos,), skills=())
     brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
-    assert len(brief.facts) <= 2700 and brief.dropped > 0
+    assert len(brief.facts) <= 3_600 and brief.dropped > 0
     lines = brief.facts.splitlines()
     assert all(line.endswith("x" * 190) for line in lines if "Item" in line)
+
+
+def _bi_facts() -> TailoringFacts:
+    from job_automation.tailoring.domain.documents import EvidenceCredential
+
+    positions = tuple(
+        EvidencePosition(
+            position_id=f"p{n}",
+            company=f"Co{n}",
+            title="Dev",
+            dates="2020",
+            highlights=tuple(f"Generic{n}{i} " + "g" * 260 for i in range(4)),
+        )
+        for n in range(4)
+    )
+    return TailoringFacts(
+        header=(),
+        education=(),
+        positions=positions,
+        skills=(),
+        certifications=(
+            EvidenceCredential(name="Cake Decorating", issuer="Org", date="2023", description="icing"),
+            EvidenceCredential(name="Data Viz", issuer="Org", date="2023", description="Tableau and Excel dashboards"),
+        ),
+        coursework=("Basket Weaving " + "w" * 150, "Database Systems (SQL, T-SQL)"),
+        summary="Master summary " + "s" * 150,
+    )
+
+
+def test_brief_pins_survive_without_terms() -> None:
+    """S29-02 failure: with no terms every score is 0, pins survive, the cut proceeds from the list end."""
+    from job_automation.tailoring.domain.documents import posting_brief
+
+    facts = _bi_facts()
+    total = sum(len(p.highlights) for p in facts.positions) + 2 + 2 + 1
+    brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
+    assert brief.dropped > 0 and len(brief.fact_ids) < total
+    assert "Master summary" in brief.facts
+    assert "Basket Weaving" in brief.facts or "Database Systems" in brief.facts
+    assert "Cert " in brief.facts
+    assert "Generic00 " in brief.facts and "Generic33 " not in brief.facts
+
+
+def test_brief_relevance_cut_counts_facts_dropped() -> None:
+    """S29-02: BI terms keep the tail coursework, cert description and summary; facts_dropped is exact."""
+    from job_automation.tailoring.domain.documents import posting_brief
+
+    facts = _bi_facts()
+    total = sum(len(p.highlights) for p in facts.positions) + 2 + 2 + 1
+    brief = facts.model_brief(
+        posting_brief(_brief_job(), _reqs()),
+        terms=frozenset({"SQL", "Tableau", "Excel"}),
+        words=frozenset({"summary", "dashboards"}),
+    )
+    assert "Database Systems (SQL, T-SQL)" in brief.facts
+    assert "Tableau and Excel dashboards" in brief.facts
+    assert "Master summary" in brief.facts
+    assert brief.facts_dropped > 0
+    assert brief.facts_dropped == total - len(brief.fact_ids)
 
 
 def test_brief_overflow_drops_whole_position() -> None:
@@ -331,7 +394,7 @@ def test_brief_posting_cap() -> None:
         title="Backend Dev", company_line="Acme, Oslo", must_haves=must, nice_to_haves=("Kafka",), duties=()
     )
     brief = TailoringFacts(header=(), education=(), positions=(), skills=()).model_brief(posting)
-    assert len(brief.posting) <= 1800 and brief.dropped > 0
+    assert len(brief.posting) <= 2_400 and brief.dropped > 0
     assert "Nice to have" not in brief.posting and brief.posting.startswith("Backend Dev - Acme, Oslo")
 
 
@@ -343,7 +406,86 @@ def test_brief_title_company_cap() -> None:
         title="T" * 1500, company_line="C" * 1500, must_haves=(), nice_to_haves=(), duties=()
     )
     brief = TailoringFacts(header=(), education=(), positions=(), skills=()).model_brief(posting)
-    assert len(brief.posting) <= 1800
+    assert len(brief.posting) <= 2_400
+
+
+def _v7_job(model_over: dict[str, Any]) -> Any:
+    from job_automation.jobs.application.pipeline import _tailoring_job
+    from job_automation.jobs.domain.models import JobLocation, JobModel, JobPostingFacts, NonSkillRequirement
+    from tests.support.pipeline_fakes import FULL, posting
+
+    base: dict[str, Any] = {
+        "requirements": (
+            "Build REST APIs in Python",
+            "Maintain a public portfolio of projects",
+            "Use modern developer tooling daily",
+            "Write clear technical docs",
+            "Work with relational databases",
+        ),
+        "duties": ("Write production code", "Run code reviews", "Prepare weekly reporting", "Triage bugs"),
+        "non_skill_requirements": (NonSkillRequirement(kind="portfolio", line="Share a portfolio link"),),
+        "degree": "Bachelor degree in computer science",
+        "min_years": 2,
+    }
+    base.update(model_over)
+    post = posting("v7").model_copy(
+        update={
+            "facts": JobPostingFacts(
+                title="Python Developer",
+                company="Example v7",
+                location=JobLocation(city="Toronto", region="ON"),
+                work_mode="hybrid",
+                remote_country_codes=(),
+            )
+        }
+    )
+    return _tailoring_job(post, FULL or "text", JobModel(**base))
+
+
+def test_posting_brief_carries_v7_lines_duties_asks() -> None:
+    """S29-01 happy"""
+    from job_automation.tailoring.domain.documents import _POSTING_CAP, posting_brief
+
+    job = _v7_job({})
+    assert job.requirements is not None
+    reqs = job.requirements.requirements
+    brief = TailoringFacts(header=(), education=(), positions=(), skills=()).model_brief(posting_brief(job, reqs))
+    text = brief.posting
+    for line in (*job.asks.requirement_lines, *job.asks.duties, "Share a portfolio link"):
+        assert line in text
+    assert "Toronto" in text and "Hybrid" in text and "Bachelor degree in computer science" in text
+    assert "2" in text and "year" in text.casefold()
+    assert not any(w in text.casefold() for w in ("benefit", "salary", "equal opportunity"))
+    assert len(text) <= _POSTING_CAP
+
+
+def test_posting_brief_offer_lines_filtered_and_capped() -> None:
+    """S29-01 failure"""
+    from job_automation.tailoring.domain.documents import _POSTING_CAP, is_offer_line, posting_brief
+
+    assert is_offer_line("Competitive salary and dental benefits") and is_offer_line("Pay $50 per hour")
+    assert is_offer_line("We are an Equal Opportunity employer") and not is_offer_line("Handle payment systems")
+    duties = ("Health benefits and vacation days", *(f"Duty{i} " + "w" * 120 for i in range(40)))
+    job = _v7_job({"duties": duties})
+    assert job.requirements is not None
+    posting = posting_brief(job, job.requirements.requirements)
+    assert not any("benefits" in d for d in posting.duties)
+    brief = TailoringFacts(header=(), education=(), positions=(), skills=()).model_brief(posting)
+    assert len(brief.posting) <= _POSTING_CAP and brief.dropped > 0 and "benefits" not in brief.posting
+    assert all(line.endswith("w" * 120) for line in brief.posting.splitlines() if "Duty" in line)
+
+
+def test_brief_words_from_asks_with_fallback() -> None:
+    """S29-01 helper"""
+    from job_automation.tailoring.domain.documents import brief_words
+
+    job = _v7_job({})
+    assert job.requirements is not None
+    words = brief_words(job, job.requirements.requirements)
+    assert "reporting" in words and "apis" in words
+    bare = _v7_job({"requirements": (), "duties": (), "non_skill_requirements": ()})
+    assert bare.requirements is not None
+    assert brief_words(bare, bare.requirements.requirements) == relevance_words(bare.requirements.requirements)
 
 
 def test_tuning_render_checks() -> None:
@@ -424,7 +566,7 @@ def test_writer_brief() -> None:
     asyncio.run(writer.draft(build(True)))
     assert len(llm.users) == 1
     untagged = re.sub(r"</?\w+>\n?", "", llm.users[0])
-    assert len(untagged) <= 4_500
+    assert len(untagged) <= 8_000
     assert not any(w in llm.users[0].lower() for w in ("dental", "eeo", "pay $5"))
     assert "F1:" in llm.users[0] and "<untrusted_posting>" in llm.users[0]
     ids = re.findall(r"^F(\d+):", untagged, re.M)
@@ -533,3 +675,60 @@ def test_tracing_port_trace_meta_row(tmp_path: Any) -> None:
     newest, older = rows[0], rows[1]
     assert "trace_meta" not in newest
     assert older["trace_meta"] == meta and all(type(v) is int for v in older["trace_meta"].values())
+
+
+def test_trace_record_counts_bullets_dropped(tmp_path: Any) -> None:
+    """S29-05: result_meta hook adds bullets_dropped to the trace record; raising/non-int hooks fail open."""
+    import asyncio
+    from collections.abc import Mapping
+
+    from pydantic import BaseModel
+
+    from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink, TracingLLMPort, read_recent_traces
+    from job_automation.shared.ids import RequestId
+    from job_automation.shared.llm import LLMPriority, LLMRequest, LLMResult, UsageSnapshot
+
+    class _Out(BaseModel):
+        ok: bool = True
+
+    class _Inner:
+        async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+            return LLMResult(
+                request_id=request.request_id,
+                parsed=_Out(),
+                model_name="fake-model",
+                usage=UsageSnapshot(prompt_tokens=3, completion_tokens=2),
+            )
+
+    def _boom(_: object) -> Mapping[str, int]:
+        raise RuntimeError("hook failed")
+
+    def _req(hook: Any, rid: str) -> LLMRequest:
+        return LLMRequest(
+            request_id=RequestId(rid),
+            prompt="p",
+            schema_name="_Out",
+            model_role="MODEL_WRITER",
+            priority=LLMPriority.APPLICATION,
+            max_tokens=10,
+            timeout_s=5.0,
+            cache_key="tailoring-draft-v4",
+            trace_meta={"brief_chars": 10},
+            result_meta=hook,
+        )
+
+    port = TracingLLMPort(_Inner(), JsonlTraceSink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="m")
+    ok = _req(lambda _r: {"bullets_dropped": 3}, "r1")
+    assert "result_meta" not in ok.model_dump()
+    res = asyncio.run(port.invoke(ok, _Out))
+    assert res.model_name == "fake-model"
+    asyncio.run(port.invoke(_req(_boom, "r2"), _Out))
+    asyncio.run(port.invoke(_req(lambda _r: {"bullets_dropped": "3", "flag": True}, "r3"), _Out))
+    rows = [r for r in read_recent_traces(tmp_path, limit=10) if r.get("event") == "call.completed"]
+    assert len(rows) == 3
+    bad2, bad1, good = rows[0], rows[1], rows[2]
+    assert good["trace_meta"] == {"brief_chars": 10, "bullets_dropped": 3}
+    assert all(type(v) is int for v in good["trace_meta"].values())
+    assert good["prompt_version"] == "tailoring-draft-v4"
+    for row in (bad1, bad2):
+        assert row["trace_meta"] == {"brief_chars": 10}

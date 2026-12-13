@@ -77,7 +77,7 @@ Constant: recommend.RECOMMEND_VERSION
 ## tailoring-draft-v3
 
 Version: tailoring-draft-v3
-Constant: tailoring.TAILORING_VERSION
+Constant: none (superseded; the current constant is documented in the v4 section below)
 
 - Purpose: draft tailored resume content for a job.
 - Module: `infrastructure/llm/tailoring.py`.
@@ -86,8 +86,41 @@ Constant: tailoring.TAILORING_VERSION
 - Output schema: tailoring draft schema (per request).
 - Budget: shared LLM call budget.
 - Bench suite: none.
-- Version history: v3 current.
+- Version history: v3 superseded by v4 in stage 29 (kept for history; cached v3 drafts regenerate under v4).
 - Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` (`tailoring/domain/documents.py`, bumped from v2 in stage 26) is part of the tailoring digest payload prefix. Bump it on any `render_resume` output change so cached pairs regenerate. Stage 26 added no prompt row; `resume-extraction-v11` is unchanged.
+
+## tailoring-draft-v4
+
+Version: tailoring-draft-v4
+Constant: tailoring.TAILORING_VERSION
+
+- Constant detail: `TAILORING_VERSION: Final[str] = "tailoring-draft-v4"` in `tailoring/domain/documents.py` (beside `RESUME_RENDERER_VERSION`); re-exported by `infrastructure/llm/tailoring.py`. `service._DIGEST_VERSION` is the same constant, so the prompt cache key and the draft digest move together.
+
+- Purpose: draft tailored resume content and cover letter for a job, in one writer call.
+- Module: `infrastructure/llm/tailoring.py` (`_WRITER_PROMPT`, a `ChatPromptTemplate`: system rules, human `{request}\n\n{blocks}`; blocks still built with `tag()`).
+- Template kind: chat messages, structured output.
+- Inputs and caps (scope 3, D7): `max_chars` 8_000; `_POSTING_CAP` 2_200; `_FACTS_CAP` 3_600; system rules pinned <= 2,400 chars; 3,200 arithmetic ceiling; `max_tokens` 2_200 within `context_limit` 8_192. Cap arithmetic is recorded in `docs/workflow.md`.
+- Output schema: tailoring draft schema (per request).
+- Budget: shared LLM call budget (still one writer call per fresh posting).
+- Bench suite: `03-tailor` (new `brief_recall`, `bullets_kept` gates).
+- Version history: v4 current. Changes from v3:
+  - Brief inputs: `posting_brief` reads posting asks (requirement lines, duties, non-skill asks, degree, years, work mode, location) carried on `Job.asks`; offer and EEO lines are filtered.
+  - Relevance cut and pins: profile facts are scored by catalog-term hits and requirement/duty word hits and the lowest-scored are cut; master summary, best coursework and best certification are pinned.
+  - Caps re-derived for the larger brief (see Inputs and caps).
+  - Prompt: `ChatPromptTemplate`; posting blocks are data; every duty and non-skill ask is addressed only with cited facts, never claimed or denied.
+  - Ask and alias rules: a bullet may use an alias or family name of a tool in its cited fact (catalog `skill_kin`: alias, parent and child, never `related_to`); no other tool or number.
+  - Grounding: `allowed` is the full confirmed profile (true unselected skills survive); tools absent from the whole profile are still flagged.
+  - Trace: the writer record gains the integer key `bullets_dropped` (`result_meta` hook, fail-open).
+- Why: F13 and F16 (posting asks ignored), F14 and F15 (relevant facts cut by list order), F19 and F22 (alias bullets and unselected true skills dropped), F35 (explicit asks not addressed).
+- Before/after (03-tailor, history column `det_share` per `benchmarks/history.csv`; results from `benchmarks/03-tailor/results.json`):
+
+| Row | prompt | accuracy | calls/item | det_share (history col 8) | results.json |
+|---|---|---|---|---|---|
+| before (history.csv line 46, stage 28) | tailoring-draft-v3 | 1.0 | 1.0 | 0.125 | n/a (v3 run) |
+| after (history.csv line 53, stage 29) | tailoring-draft-v4 | 1.0 | 1.0 | 0.1176 | `benchmarks/03-tailor/results.json` |
+
+- After, new metrics (`results.json`, held-out split): `brief_recall` 1.0; `bullets_kept` 1.0 (gate >= 0.85); `unsupported_claim_rate` 0.0; `invented_detected` 1.0; `calls_per_posting` 1.0; `evidence_coverage` 1.0 on tuning and held-out. Bench 7/7 PASS.
+- Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` unchanged in this stage.
 
 ## Scorer versions
 

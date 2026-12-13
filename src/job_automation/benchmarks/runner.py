@@ -55,6 +55,7 @@ def _module(name: str) -> ModuleType:
 # Metric floors a held-out run must reach. The gate rules below and the chart accuracy bar both read these.
 MINIMUMS: dict[str, dict[str, float]] = {
     "02-match": {"route_accuracy": 1.0, "calls_within_budget": 1.0},
+    "03-tailor": {"brief_recall": 1.0, "bullets_kept": 0.85},
     "04-forms": {
         "route_accuracy": 1.0, "field_accuracy": 1.0, "captcha_recall": 1.0, "captcha_precision": 0.95,
         "resume_correct": 1.0,
@@ -93,7 +94,7 @@ STAGES: dict[str, _Stage] = {
         "calls_per_posting", "deterministic_share",
         lambda h: h["unsupported_claim_rate"] == 0.0 and h["invented_detected"] == 1.0
         and h["calls_within_budget"] == 1.0 and h["untouched_bytes"] == 1.0
-        and h["render_structure"] == 1.0,
+        and h["render_structure"] == 1.0 and meets("03-tailor", h),
         ("_Recorded", "MODEL_WRITER"),
     ),
     "04-forms": (

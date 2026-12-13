@@ -8,7 +8,7 @@ Offline tests use fixed synthetic responses and fake ports; live model compariso
 |---|---|---|
 | `resume-extraction-v11` | `infrastructure/llm/resume_parser.py` | intake tests (no bench suite) |
 | `job-model-extract-v7` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
-| `tailoring-draft-v3` | `infrastructure/llm/tailoring.py` | `03-tailor` |
+| `tailoring-draft-v4` | `infrastructure/llm/tailoring.py` | `03-tailor` (floors: `brief_recall` 1.0, `bullets_kept` 0.85) |
 | `form-answers-v2` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
 | `recommend-v1` | `infrastructure/llm/recommend.py` | `05-resolve` |
 | `skills-propose-relations-v1` | `infrastructure/llm/skill_relation_proposer.py` | skill catalog tests |
