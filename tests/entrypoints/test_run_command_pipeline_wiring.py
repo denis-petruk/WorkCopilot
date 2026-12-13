@@ -44,6 +44,13 @@ def test_run_calls_the_pipeline(
     assert printed["stopped"] == stopped and printed["report"].endswith("run-1/report.json")
 
 
+@pytest.mark.parametrize(("setting", "expected"), [(20, 5), (None, 3), (2, 2)])
+def test_run_max_postings_is_capped_at_five(tmp_path: Path, setting: int | None, expected: int) -> None:  # D19
+    settings = AppSettings(app_data_root=tmp_path / "application", run_max_postings=setting)
+    ports = bootstrap.build_pipeline_ports(settings, title="Python Developer", location="CA")
+    assert ports.run_max_postings == expected
+
+
 def test_build_pipeline_ports_is_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # S11-09
     import socket
 
