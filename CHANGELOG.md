@@ -4,6 +4,46 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 25 — Résumé renderer: grouped skills, certification descriptions, Languages section, full locations
+
+### Changed
+- **Skills are grouped by stored category, then by name; `Other` is last**:
+  - *What*: `skill_group` uses the stored `source_category` first (when it maps to a non-Other group), then the category hints, then a fallback name map (SQL family, testing, backend, frontend, cloud, Tableau/Excel/Power BI as `Data & BI`), and only then `Other`. Each normalised skill name prints once, keeping the first spelling.
+  - *Why*: Skills lines were scrambled (F24), and SQL tools and others landed in `Other` even when the stored category was known.
+  - *Verified*: `test_resume_skill_groups.py` (grouping, `Other` last, one print per name, unmapped-category fallback, D3 fallback keys); `test_tailoring_evidence.py` skill-group pins unchanged.
+- **Certifications print their stored description**:
+  - *What*: a certification renders as `Name — Issuer, Date: description`. Absent parts are omitted with no trailing colon or comma, and newlines in the description are collapsed to spaces.
+  - *Why*: Descriptions were stored but never rendered (F26).
+  - *Verified*: `test_resume_sections.py` (with and without description, newline collapse).
+- **Spoken languages get their own `## Languages` section after Education**:
+  - *What*: the section is joined with ` · ` and omitted when there are no spoken languages. Education no longer carries a `Languages:` line. The programming-language Skills group keeps its name.
+  - *Why*: The languages text was corrupted and sat inside the Education block (F27).
+  - *Verified*: `test_resume_sections.py`; `test_pdf_languages_section.py` (the PDF writer renders the section); the `test_tailoring_evidence.py` assertion at line 236 changed to the new form (owner-approved).
+- **Co-op and internship status bullets are dropped; the employment type appears once in the title**:
+  - *What*: a highlight that only states a co-op or internship term or a program enrolment is excluded from writer facts and from rendered bullets. A position whose `employment_type` is co-op or internship shows `(Co-op)` or `(Internship)` once after the title, and a title that already says so is not tagged again. Achievements that merely mention co-op stay.
+  - *Why*: Extraction moves prose employment types into highlights, so a status line was rendered as an achievement (F30).
+  - *Verified*: `test_resume_status_bullets.py` (fact and render exclusion, title tagging, no re-tag, achievement kept).
+- **Locations print `City, Region` or `City, Country`**:
+  - *What*: the header and positions use `format_place`. A stored region is printed, otherwise the country as stored. `Remote` is unchanged. The stored city stays plain; the header region and country are carried separately.
+  - *Why*: Locations were truncated, and region-less positions lost their country (F32).
+  - *Verified*: `test_resume_locations.py`; `test_tailoring_evidence.py:230` changed from `Toronto | 555-0100` to `Toronto, ON | 555-0100` (owner decision 2026-12-13).
+- **Renderer version is part of the tailoring cache key**:
+  - *What*: `RESUME_RENDERER_VERSION = "resume-render-v2"` lives in `tailoring/domain/documents.py` and is concatenated into the digest payload prefix in `tailoring/application/service.py`. `_DIGEST_VERSION` and `TAILORING_VERSION` (`tailoring-draft-v3`) are unchanged, so no prompt version changes.
+  - *Why*: A renderer-only fix shipped stale cached résumés (F45). Changing the constant now invalidates cached pairs and regenerates them with the normal single writer call.
+  - *Verified*: `test_renderer_version_digest.py` (a bump makes one writer call and a new digest; an unchanged version reuses the pair with zero calls).
+
+### Added
+- **Benchmark `render_structure` metric for 03-tailor**:
+  - *What*: five synthetic held-out cases (categorised and uncategorised skills, a certification with a description, spoken languages, a co-op status highlight, a region-less location). The new `render_structure` metric is part of the 03-tailor pass rule.
+  - *Why*: The render changes need a measurable gate that the existing accuracy metrics do not cover.
+  - *Verified*: `tests/benchmarks/test_tailor_render_structure.py`; `bench all --update-docs`: 03-tailor `render_structure` 1.0, calls/item 1.0, `unsupported_claim_rate` 0.0, all seven suites PASS.
+
+### Not changed
+- F28 (fill to one page, `MAX_*` caps) and F34 (link prefix, headline) stay open and are deferred to a follow-up ticket.
+- The PDF writer layout is unchanged. The generic `##` parsing already renders the new section.
+
+---
+
 ## [Unreleased] — 2026-12-12
 
 ### Changed
