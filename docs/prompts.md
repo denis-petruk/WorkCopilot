@@ -87,7 +87,7 @@ Constant: tailoring.TAILORING_VERSION
 - Budget: shared LLM call budget.
 - Bench suite: none.
 - Version history: v3 current.
-- Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v2"` (`tailoring/domain/documents.py`, added in stage 25) is part of the tailoring digest payload prefix. Bump it on any `render_resume` output change so cached pairs regenerate. The prompt version above is unchanged by stage 25.
+- Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` (`tailoring/domain/documents.py`, bumped from v2 in stage 26) is part of the tailoring digest payload prefix. Bump it on any `render_resume` output change so cached pairs regenerate. Stage 26 added no prompt row; `resume-extraction-v11` is unchanged.
 
 ## Scorer versions
 

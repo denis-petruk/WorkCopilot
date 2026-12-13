@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
@@ -54,7 +54,9 @@ class TailoringService:
         repository: DocumentRepositoryPort,
         candidate: Callable[[], Candidate | None],
         today: Callable[[], date] = date.today,
+        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
     ) -> None:
+        self.term_expander = term_expander
         self.port = port
         self.repository = repository
         self.candidate = candidate
@@ -66,7 +68,8 @@ class TailoringService:
             raise TailoringError("tailoring:missing_inputs")
         terms = requirement_terms(job.requirements.requirements)
         reqs = job.requirements.requirements
-        evidence = select_evidence(found, relevance_words(reqs))
+        extra = self.term_expander(found, terms) if self.term_expander else ()
+        evidence = select_evidence(found, (*relevance_words(reqs), *extra))
         brief = evidence.model_brief(posting_brief(job, reqs))
         today = self.today()
         creds = evidence.credential_status(today)

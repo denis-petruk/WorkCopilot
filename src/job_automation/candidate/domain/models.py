@@ -214,6 +214,7 @@ class Project(CandidateModel):
     description: str | None = None
     highlights: list[str] = Field(default_factory=list)
     links: list[Link] = Field(default_factory=list)
+    tech_stack: str | None = None  # D8; no schema_version bump (stays 3)
 
 
 class Education(_DatedRange):

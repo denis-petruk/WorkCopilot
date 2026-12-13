@@ -16,32 +16,32 @@
 <rect x="330.0" y="144.0" width="42.2" height="16.0" rx="3" fill="#d97706"/>
 <text x="722" y="156" class="v">0.3333 calls/item</text>
 <text x="28" y="186" class="h">Median latency (p50)</text>
-<text x="330" y="186" class="v">3.02 ms</text>
+<text x="330" y="186" class="v">1.39 ms</text>
 <text x="28" y="210" class="h">Per-case result (6 cases; failures first)</text>
 <text x="28" y="232" class="m">scope</text>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="231" class="m">PASS · 0 calls · 2.89 ms</text>
+<text x="722" y="231" class="m">PASS · 0 calls · 1.71 ms</text>
 <text x="28" y="251" class="m">select</text>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="250" class="m">PASS · 0 calls · 3.3 ms</text>
+<text x="722" y="250" class="m">PASS · 0 calls · 1.07 ms</text>
 <text x="28" y="270" class="m">reveal</text>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="269" class="m">PASS · 1 calls · 4.41 ms</text>
+<text x="722" y="269" class="m">PASS · 1 calls · 2.06 ms</text>
 <text x="28" y="289" class="m">rank</text>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="288" class="m">PASS · 1 calls · 1.15 ms</text>
+<text x="722" y="288" class="m">PASS · 1 calls · 0.56 ms</text>
 <text x="28" y="308" class="m">country</text>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="307" class="m">PASS · 0 calls · 3.14 ms</text>
+<text x="722" y="307" class="m">PASS · 0 calls · 1.87 ms</text>
 <text x="28" y="327" class="m">close</text>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="326" class="m">PASS · 0 calls · 0.04 ms</text>
+<text x="722" y="326" class="m">PASS · 0 calls · 0.02 ms</text>
 <rect x="28" y="346" width="12" height="12" rx="3" fill="#2563eb"/>
 <text x="45" y="356" class="m">accuracy</text>
 <rect x="102" y="346" width="12" height="12" rx="3" fill="#0d9488"/>

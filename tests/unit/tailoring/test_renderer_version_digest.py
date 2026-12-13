@@ -18,7 +18,7 @@ def _run(tmp_path: Path, bump: bool, monkeypatch: pytest.MonkeyPatch) -> tuple[s
     first = service._input(job)[1]
     asyncio.run(service.tailor(job, "advance"))
     if bump:
-        monkeypatch.setattr(service_module, "RESUME_RENDERER_VERSION", "resume-render-v3")
+        monkeypatch.setattr(service_module, "RESUME_RENDERER_VERSION", "resume-render-v4")
     second = service._input(job)[1]
     before = llm.dispatched_calls
     asyncio.run(service.tailor(job, "advance"))

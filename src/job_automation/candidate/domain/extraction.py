@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Literal, cast
@@ -19,13 +19,16 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
     parse_partial_date,
 )
-from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.intake import ExtractedResume, ExtractedSkill, IntakeReviewState
 from job_automation.candidate.domain.models import (
+    SKILL_REF_FIELDS,
     Candidate,
     Education,
     IntakeGap,
     Link,
     Location,
+    MergeAmbiguity,
+    MergeConflict,
     Position,
     PositionLocation,
     Project,
@@ -35,19 +38,31 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.candidate.domain.privacy import (
     LocalPIIExtraction,
+    has_identifier_value,
     recognize_country_name,
+    redact_hard_pii,
     sanitize_redacted_values,
     trim_url_punctuation,
     url_spans,
 )
+from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames
+from job_automation.candidate.domain.skill_names import match_text as match_text
 from job_automation.shared.errors import CandidateInvariantError
 from job_automation.shared.ids import stable_id
 from job_automation.shared.llm import salvage
+from job_automation.skills.domain.models import CandidateSkill
 
 NoticeKind = Literal["position", "project", "education", "resume"]
 _PRESENT_VALUES = {"present", "current"}
 _SKILLS_HEADING = re.compile(r"[^:,;]{0,24}\bskills?\b[^:,;]{0,24}", re.IGNORECASE)
 _TOP_LEVEL_COMMA = re.compile(r"[;,](?![^()]*\))")
+_NON_SKILL_WORDS = frozenset({"skills", "tools", "technologies", "frameworks", "languages", "other", "misc"})
+_NON_SKILL_PATTERNS = (
+    re.compile(r"[A-Z][A-Za-z]+\.[A-Z]\w+"),  # Task.WhenAll
+    re.compile(r"I[A-Z][a-z]+[A-Z]\w*"),  # IHttpClientFactory
+    re.compile(r"[A-Z]{2,}s"),  # DTOs
+)
+_MAX_SKILL_NAME = 80
 _ENTRY_FIELDS = ("experience", "projects", "education", "credentials")
 
 
@@ -292,23 +307,184 @@ def coursework_skill_names(coursework: Sequence[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _section_items(body: str) -> list[str]:
+_PLAIN_NAMES = PlainSkillNames()
+_NO_STACKS: Mapping[str, str] = {}
+_STACK_SPLIT = re.compile(r"[,|·/]")
+_NON_HEADING_START = "-•*–—·"
+
+
+def _stack_line(line: str) -> str | None:
+    """A plain, short, comma-style line of at least two items with no contact or URL content (D8)."""
+    raw = line.strip()
+    if not raw or raw[0] in _NON_HEADING_START or raw.endswith(".") or len(raw) > 160:
+        return None
+    lowered = raw.casefold()
+    digits = sum(ch.isdigit() for ch in raw)
+    if "@" in raw or "://" in raw or "www." in lowered or digits >= 7:
+        return None
+    if has_identifier_value(raw) or redact_hard_pii(raw)[1]:
+        return None
+    if len([item for item in _STACK_SPLIT.split(raw) if item.strip()]) < 2:
+        return None
+    return raw
+
+
+def project_tech_stacks(source_text: str) -> Mapping[str, str]:
+    """match_text(project name) -> the first qualifying line directly below its heading (D8).
+
+    The name is split the same way intake splits it (``Name — subtitle``), so the key matches the stored project."""
+    stacks: dict[str, str] = {}
+    heading: str | None = None
+    for line in source_text.splitlines():
+        if not line.strip():
+            continue
+        if heading is not None and (stack := _stack_line(line)) is not None:
+            stacks.setdefault(match_text(split_project_name(heading, None)[0]), stack)
+        heading = line.strip().replace("**", "").lstrip("#").strip()
+    return stacks
+
+
+def is_skill_name(name: str, *, names: SkillNames) -> bool:
+    """Deterministic non-skill filter (D2); catalog-known names always pass."""
+    text = name.strip()
+    if not text:
+        return False
+    if names.known(text):
+        return True
+    if len(text) > _MAX_SKILL_NAME or names.key(text) in _NON_SKILL_WORDS:
+        return False
+    return not any(pattern.fullmatch(text) for pattern in _NON_SKILL_PATTERNS)
+
+
+def clean_skills(skills: Sequence[ExtractedSkill], *, names: SkillNames) -> list[ExtractedSkill]:
+    """Filter non-skills, then dedup by ``names.key`` (D5).
+
+    Section spelling and category are applied upstream (validate_and_normalize_extraction), so the kept
+    name is the first seen and the kept category is the first non-empty one in the group.
+    """
+    groups: dict[str, list[ExtractedSkill]] = {}
+    for skill in skills:
+        if is_skill_name(skill.name, names=names):
+            groups.setdefault(names.key(skill.name), []).append(skill)
+    kept: list[ExtractedSkill] = []
+    for group in groups.values():
+        category = next((s.source_category for s in group if s.source_category), None)
+        kept.append(ExtractedSkill(name=group[0].name, source_category=category))
+    return kept
+
+
+def clean_candidate_skills(
+    skills: Sequence[CandidateSkill],
+    *,
+    names: SkillNames,
+    confirmed: frozenset[str] = frozenset(),
+    section: Mapping[str, tuple[str, str]] | None = None,
+) -> list[CandidateSkill]:
+    """Filter non-skills (human-confirmed skills exempt), then dedup by ``names.key``, unioning supporting ids (D5, D6).
+
+    ``section`` maps match_text(name) -> (section spelling, section category). A group that the skills section
+    names keeps that spelling and category (D1, D5), whatever the stored order; otherwise the first stored
+    name and first non-empty category are kept.
+    """
+    sect = section or {}
+    groups: dict[str, list[CandidateSkill]] = {}
+    for skill in skills:
+        is_confirmed = any(path.startswith(f"skill:{skill.candidate_skill_id}.") for path in confirmed)
+        if not is_confirmed and not is_skill_name(skill.name, names=names):
+            continue
+        groups.setdefault(names.key(skill.name), []).append(skill)
+    cleaned: list[CandidateSkill] = []
+    for group in groups.values():
+        head = next((s for s in group if match_text(s.name) in sect), group[0])
+        name, category = sect.get(match_text(head.name), (head.name, None))
+        category = category or next((s.source_category for s in group if s.source_category), None)
+        union = {
+            field: list(dict.fromkeys(ref for member in group for ref in getattr(member, field)))
+            for field in SKILL_REF_FIELDS
+        }
+        cleaned.append(head.model_copy(update={**union, "name": name, "source_category": category}))
+    return cleaned
+
+
+def skill_id_map(
+    before: Sequence[CandidateSkill], after: Sequence[CandidateSkill], *, names: SkillNames
+) -> dict[str, str | None]:
+    """Each stored skill id -> the id of the kept skill with the same identity key (None when dropped)."""
+    kept_by_key = {names.key(skill.name): skill.candidate_skill_id for skill in after}
+    return {skill.candidate_skill_id: kept_by_key.get(names.key(skill.name)) for skill in before}
+
+
+def _remap_skill_field_key(field_key: str, mapping: Mapping[str, str | None]) -> str | None:
+    """``skill:<id>.<field>`` re-pointed at the kept id; None when the skill was dropped."""
+    if not field_key.startswith("skill:") or "." not in field_key:
+        return field_key
+    stored_id, _, field = field_key[len("skill:"):].partition(".")
+    kept = mapping.get(stored_id, stored_id)
+    return None if kept is None else f"skill:{kept}.{field}"
+
+
+def remap_review_skill_ids(review: IntakeReviewState, mapping: Mapping[str, str | None]) -> IntakeReviewState:
+    """Re-point review items that reference a stored skill id at the kept duplicate (or drop them) (D6, R7)."""
+    gaps: dict[str, IntakeGap] = {}
+    for gap in review.gaps:
+        field_key = _remap_skill_field_key(gap.field_key, mapping)
+        if field_key is None:
+            continue
+        if field_key != gap.field_key:
+            gap = gap.model_copy(update={"field_key": field_key, "gap_id": stable_id("gap", field_key, gap.reason)})
+        gaps.setdefault(gap.gap_id, gap)
+    ambiguities: list[MergeAmbiguity] = []
+    for item in review.ambiguities:
+        if item.entity_kind == "skill":
+            targets = list(dict.fromkeys(
+                kept for target in item.candidate_entity_ids if (kept := mapping.get(target, target)) is not None
+            ))
+            resolved = item.resolved_target_id
+            resolved = mapping.get(resolved, resolved) if resolved is not None else None
+            item = item.model_copy(update={"candidate_entity_ids": targets, "resolved_target_id": resolved})
+        ambiguities.append(item)
+    conflicts: list[MergeConflict] = []
+    for conflict in review.conflicts:
+        if conflict.target_entity_id is not None and mapping.get(conflict.target_entity_id, "") is None:
+            continue
+        field_key = _remap_skill_field_key(conflict.field_key, mapping)
+        if field_key is None:
+            continue
+        target = conflict.target_entity_id
+        if target is not None:
+            target = mapping.get(target, target)
+        conflicts.append(conflict.model_copy(update={"field_key": field_key, "target_entity_id": target}))
+    return review.model_copy(update={"gaps": tuple(gaps.values()), "ambiguities": tuple(ambiguities),
+                                     "conflicts": tuple(conflicts)})
+
+
+def _keep_detail(detail: str, names: SkillNames) -> bool:
+    text = detail.strip()
+    if re.search(r"\d", text) and not names.known(text):
+        return False
+    if not is_skill_name(text, names=names):
+        return False
+    return text[0].isupper() or text[0] == "." or names.known(text)
+
+
+def _section_items(body: str, names: SkillNames) -> list[str]:
     """Split one skills line into names: ``,`` ``;`` `` and `` split, ``A/B`` splits when each part has 3+ chars,
     parenthesised detail becomes its own skill (digits mean a duration or version, so that detail is dropped)."""
-    names: list[str] = []
+    found: list[str] = []
     for part in _TOP_LEVEL_COMMA.split(body):
         for item in re.split(r"\s+and\s+", part.strip().rstrip(".")):
             detail = re.fullmatch(r"(.+?)\s*\((.*)\)", item.strip())
-            extra = [d for d in _TOP_LEVEL_COMMA.split(detail[2]) if not re.search(r"\d", d)] if detail else []
+            extra = [d for d in _TOP_LEVEL_COMMA.split(detail[2]) if _keep_detail(d, names)] if detail else []
             pieces = [detail[1], *extra] if detail else [item]
             for piece in pieces:
                 halves = [h.strip() for h in piece.split("/")]
-                names.extend(halves if len(halves) > 1 and all(len(h) >= 3 for h in halves) else [piece.strip()])
-    return [name for name in names if 0 < len(name) <= 40]
+                found.extend(halves if len(halves) > 1 and all(len(h) >= 3 for h in halves) else [piece.strip()])
+    return [name for name in found if 0 < len(name) <= 40]
 
 
-def section_skills(source_text: str) -> tuple[tuple[str, str], ...]:
+def section_skills(source_text: str, names: SkillNames | None = None) -> tuple[tuple[str, str], ...]:
     """Every skill listed in a skills section of the source, as (name, category): the line label, else the heading."""
+    names = names or PlainSkillNames()
     found: dict[str, tuple[str, str]] = {}
     heading = ""
     for raw in source_text.splitlines():
@@ -325,12 +501,14 @@ def section_skills(source_text: str) -> tuple[tuple[str, str], ...]:
         else:
             heading = ""
             continue
-        for name in _section_items(body):
+        for name in _section_items(body, names):
             found.setdefault(match_text(name), (name, category))
     return tuple(found.values())
 
 
-def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: str) -> NormalizedExtraction:
+def validate_and_normalize_extraction(
+    payload: ExtractedResume, *, source_text: str, names: SkillNames = _PLAIN_NAMES
+) -> NormalizedExtraction:
     """Apply deterministic corrections the model cannot be trusted to make."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
     notices: list[ExtractionNotice] = []
@@ -346,14 +524,20 @@ def validate_and_normalize_extraction(payload: ExtractedResume, *, source_text: 
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
     _filter_links(data, "resume", 0, notices, source_text)
-    listed = {match_text(str(row.get("name", ""))) for row in _rows(data.get("skills"))}  # entry skills merge later
+    section = {match_text(name): (name, category) for name, category in section_skills(source_text, names)}
+    rows = _rows(data.get("skills"))
+    for row in rows:
+        hit = section.get(match_text(str(row.get("name", ""))))
+        if hit is not None:
+            row["source_category"] = hit[1]  # the section's category wins over the model's (D1)
+            if sum(match_text(str(r.get("name", ""))) == match_text(str(row.get("name", ""))) for r in rows) > 1:
+                row["name"] = hit[0]  # spelling variants of one name collapse to the section's (D5)
+    listed = {match_text(str(row.get("name", ""))) for row in rows}  # entry skills merge later
     missing = [
-        {"name": name, "source_category": category}
-        for name, category in section_skills(source_text)
-        if match_text(name) not in listed
+        {"name": name, "source_category": category} for key, (name, category) in section.items() if key not in listed
     ]
-    if missing:
-        data["skills"] = [*_rows(data.get("skills")), *missing]
+    if missing or rows:
+        data["skills"] = [*rows, *missing]
     normalized = salvage(ExtractedResume, data)  # one bad item or field is dropped, not the whole résumé
     if normalized is None or (
         any(data.get(field) for field in (*_ENTRY_FIELDS, "skills"))
@@ -439,6 +623,8 @@ def map_extracted_resume_indexed(
     *,
     candidate_id: str | None = None,
     id_factory: Callable[[str], str] | None = None,
+    names: SkillNames = _PLAIN_NAMES,
+    tech_stacks: Mapping[str, str] = _NO_STACKS,
 ) -> tuple[Candidate, tuple[str, ...], tuple[IntakeGap, ...]]:
     raw: dict[str, object] = payload.model_dump(exclude_unset=True)
     scrubbed = sanitize_redacted_values(raw)
@@ -495,9 +681,9 @@ def map_extracted_resume_indexed(
 
     skills: dict[str, dict[str, object]] = {}
 
-    def add_skills(names: list[str] | None, relation: str | None = None, row_id: str = "") -> None:
-        for name in names or []:
-            key = match_text(name)
+    def add_skills(skill_names: list[str] | None, relation: str | None = None, row_id: str = "") -> None:
+        for name in skill_names or []:
+            key = names.key(name)
             if not key:
                 continue
             target = skills.setdefault(key, {"candidate_skill_id": make_id("csk"), "name": name.strip()})
@@ -506,8 +692,10 @@ def map_extracted_resume_indexed(
                 if row_id not in refs:
                     refs.append(row_id)
 
-    for skill in payload.skills or []:
-        key = match_text(skill.name)
+    listed_skills = clean_skills(payload.skills or [], names=names)
+    named = frozenset(match_text(skill.name) for skill in listed_skills)
+    for skill in listed_skills:
+        key = names.key(skill.name)
         target = skills.setdefault(key, {"candidate_skill_id": make_id("csk"), "name": skill.name.strip()})
         if skill.source_category is not None:
             target.setdefault("source_category", skill.source_category)
@@ -564,6 +752,7 @@ def map_extracted_resume_indexed(
             name=entry.name,
             description=entry.description,
             highlights=list(entry.highlights or []),
+            tech_stack=tech_stacks.get(match_text(entry.name)),
             links=_map_links(
                 [link.model_dump(exclude_unset=True) for link in entry.links or []],
                 make_id,
@@ -594,7 +783,10 @@ def map_extracted_resume_indexed(
         )
         add_skills(row.skills, "education_ids", education_id)
         if row.coursework:
-            add_skills(list(coursework_skill_names(row.coursework)), "education_ids", education_id)
+            add_skills(  # D4: a course title is a skill only when also named in the skills section
+                [n for n in coursework_skill_names(row.coursework) if match_text(n) in named or names.known(n)],
+                "education_ids", education_id,
+            )
     if payload.education is not None:
         data["education"] = education
 
@@ -664,11 +856,6 @@ def bind_extraction_notices(
         )
         gaps.setdefault(gap.gap_id, gap)
     return tuple(gaps.values())
-
-
-def match_text(value: str) -> str:
-    """Normalize identity keys without interpreting a title or name."""
-    return " ".join(value.casefold().split()).strip(" .,:;–—-")
 
 
 _NAME_PREFIX = re.compile(r"^(?:curriculum vitae|résumé|resume|cv)\s*[-–—:|]\s*", re.IGNORECASE)

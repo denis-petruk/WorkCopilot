@@ -35,11 +35,14 @@ from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, Jo
 from job_automation.jobs.domain.policies import Qualification
 from job_automation.jobs.ports import JobModelCache, PageRead, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
+from job_automation.skills.domain.models import normalize_skill_name
+from job_automation.skills.domain.resolver import owned_keys, skill_closure
+from job_automation.skills.domain.seed import build_seed_catalog
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "11-pipeline"
 SPLITS = ("tuning", "held-out")
 BASELINE = CASES_ROOT / "baseline.json"  # ``{"p50_ms": ...}``: a reference only, wall time differs per machine
-_CATALOG = ("Python", "Django", "SQL", "Go", "AWS", "Kubernetes", "Rust")
+_CATALOG = ("Python", "Django", "SQL", "Go", "AWS", "Kubernetes", "Rust", "MS SQL", "unit tests")
 _QUERY = SearchQuery(query_ordinal=0, title="Developer", country_code="CA", work_mode="remote", providers=("indeed",))
 _URL = "https://jobs.example.test/"
 
@@ -104,9 +107,12 @@ async def _drive(
     async def search(query: SearchQuery) -> list[ProviderPosting]:
         return postings[query.offset : query.offset + 10]
 
+    catalog = build_seed_catalog()
+
     def supported(item: Qualification) -> bool:
-        held = next((years for name, years in skills.items() if name.casefold() == item.name.casefold()), None)
-        return held is not None and (item.minimum_years is None or Decimal(held) >= item.minimum_years)
+        target = normalize_skill_name(item.name)
+        held = [Decimal(years) for name, years in skills.items() if target in skill_closure(catalog, name)]
+        return bool(held) and (item.minimum_years is None or max(held) >= item.minimum_years)
 
     class _Auth:
         def __init__(self, code: str) -> None:
@@ -133,7 +139,7 @@ async def _drive(
         tailor=tailor,
         write=lambda key, name, data: files.__setitem__((key, name), data),
         sleep=no_sleep,
-        profile=(lambda: PrescreenProfile(frozenset(n.casefold() for n in skills), False, False))
+        profile=(lambda: PrescreenProfile(owned_keys(catalog, skills), False, False))
         if case.get("prescreen")
         else None,
         cache=cache,

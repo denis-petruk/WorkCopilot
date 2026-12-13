@@ -48,7 +48,7 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v2"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v3"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -146,6 +146,7 @@ class EvidenceProject(DomainModel):
     name: str
     highlights: tuple[str, ...]
     tagline: str | None = None
+    tech_stack: str | None = None
 
 
 class EvidenceHeader(DomainModel):
@@ -625,7 +626,9 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
         key=lambda r: r[:2],
     )
     projects = tuple(
-        EvidenceProject(name=p.name, highlights=tuple(p.highlights[:3]), tagline=p.description or None)
+        EvidenceProject(
+            name=p.name, highlights=tuple(p.highlights[:3]), tagline=p.description or None, tech_stack=p.tech_stack
+        )
         for _, _, p in scored_projects[:MAX_PROJECTS]
     )
     return TailoringFacts(
@@ -673,8 +676,9 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
+            title = f"**{' — '.join(x for x in (project.name, project.tagline) if x)}**"
             lines += [
-                f"**{' — '.join(x for x in (project.name, project.tagline) if x)}**",
+                f"{title} · {project.tech_stack}" if project.tech_stack else title,
                 *(f"- {h}" for h in project.highlights),
             ]
     if evidence.certifications:

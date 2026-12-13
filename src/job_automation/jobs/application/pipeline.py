@@ -42,6 +42,7 @@ from job_automation.jobs.domain.policies import (
 from job_automation.jobs.ports import JDPage, JobChunks, JobModelCache, JobModelExtractor, PageRead, SearchQuery
 from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
 from job_automation.shared.ids import stable_id
+from job_automation.skills.domain.models import normalize_skill_name
 
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
@@ -232,7 +233,7 @@ _RELIEF = re.compile(r"\b(?:no|not|without)\b|" + _PREFERRED.pattern, re.IGNOREC
 
 @dataclass(frozen=True)
 class PrescreenProfile:
-    skills: frozenset[str]  # casefolded owned skill names
+    skills: frozenset[str]  # owned skill names as confirmed by the resolver, any case; prescreen normalises them
     has_clearance: bool
     citizenship_confirmed: bool
 
@@ -251,7 +252,8 @@ def prescreen(chunks: JobChunks, profile: PrescreenProfile) -> SkipReason | None
     headed = lines[start:]  # signal lines above any real heading never count as required
     cut = next((i for i, line in enumerate(headed) if _PREFERRED.search(line)), len(headed))
     required = [n for n in names if supports_name("\n".join(headed[:cut]), n)]
-    owned = sum(n.casefold() in profile.skills for n in required)
+    have = {normalize_skill_name(s) for s in profile.skills}
+    owned = sum(normalize_skill_name(n) in have for n in required)
     return "skills_below_60" if required and owned / len(required) < 0.6 else None
 
 

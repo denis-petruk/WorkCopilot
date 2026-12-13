@@ -8,8 +8,13 @@ from uuid import uuid4
 
 from job_automation.candidate.domain.extraction import (
     bind_extraction_notices,
+    clean_candidate_skills,
     fill_missing_name,
     map_extracted_resume_indexed,
+    project_tech_stacks,
+    remap_review_skill_ids,
+    section_skills,
+    skill_id_map,
     validate_and_normalize_extraction,
 )
 from job_automation.candidate.domain.intake import (
@@ -26,6 +31,7 @@ from job_automation.candidate.domain.merge import (
 )
 from job_automation.candidate.domain.models import Candidate, PersonalInfo
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
+from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
 from job_automation.candidate.ports import (
     ArtifactStorePort,
     CandidateRepository,
@@ -55,6 +61,7 @@ class CandidateIntakeService:
         repository: CandidateRepository,
         max_extract_chars: int = 20_000,
         clock: Callable[[], datetime] = utc_now,
+        skill_names: Callable[[], SkillNames] = PlainSkillNames,
     ) -> None:
         self._decoder = decoder
         self._artifacts = artifact_store
@@ -62,6 +69,7 @@ class CandidateIntakeService:
         self._repository = repository
         self._max_extract_chars = max_extract_chars
         self._clock = clock
+        self._skill_names = skill_names
 
     def get_active_state(self) -> tuple[Candidate, IntakeReviewState | None] | None:
         return self._repository.get_active_candidate()
@@ -154,9 +162,11 @@ class CandidateIntakeService:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
                 local = extract_and_scrub_local_pii(document.text)
                 extracted = await self._extractor.extract(local.llm_safe_text)
-                normalized = validate_and_normalize_extraction(extracted, source_text=document.text)
+                names = self._skill_names()
+                normalized = validate_and_normalize_extraction(extracted, source_text=document.text, names=names)
                 incoming, position_ids, local_gaps = map_extracted_resume_indexed(
                     normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
+                    names=names, tech_stacks=project_tech_stacks(document.text),
                 )
                 incoming = fill_missing_name(incoming, document.text)
                 merged = merge_candidate(
@@ -171,9 +181,18 @@ class CandidateIntakeService:
                         *local_gaps,
                     ),
                 )
+                section = {match_text(n): (n, c) for n, c in section_skills(document.text, names)}
+                cleaned = clean_candidate_skills(
+                    merged.candidate.skills, names=names, confirmed=merged.candidate.confirmed_fields,
+                    section=section,
+                )
+                final = merged.candidate.model_copy(update={"skills": cleaned})
+                review = remap_review_skill_ids(
+                    merged.review, skill_id_map(merged.candidate.skills, cleaned, names=names)
+                )
                 saved = self._repository.commit_intake_result(
-                    candidate=merged.candidate,
-                    review=merged.review,
+                    candidate=final,
+                    review=review,
                     promote_artifact_id=pending.artifact_id if pending else None,
                     expected_revision=expected_revision,
                     now=self._clock(),
@@ -190,7 +209,7 @@ class CandidateIntakeService:
                         error.add_note("artifact:pending_cleanup_deferred")
                 raise
 
-            return saved, merged.review.model_copy(update={"base_revision": saved.revision})
+            return saved, review.model_copy(update={"base_revision": saved.revision})
 
     def apply_review_edits(self, cmd: ReviewPatchCommand) -> tuple[Candidate, IntakeReviewState]:
         state = self._at_revision(cmd.expected_revision, candidate_id=cmd.candidate_id)

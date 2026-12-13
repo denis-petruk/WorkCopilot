@@ -6,7 +6,7 @@ its inputs plus the caller-supplied reference date.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Literal
 
@@ -154,3 +154,50 @@ def resolve_skill_qualifications(
         resolve_skill_qualification(candidate, catalog, name, reference_date=reference_date)
         for name in requested_skills
     )
+
+
+def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:
+    """Normalised names a skill stands for: itself, aliases, implied and equivalent skills (never ``related_to``)."""
+    normalized = normalize_skill_name(name)
+    canonical = catalog.resolve_canonical(name)
+    if canonical is None:
+        return frozenset({normalized}) if normalized else frozenset()
+    by_id = {skill.skill_id: skill for skill in catalog.skills}
+    seen: set[str] = set()
+    frontier = set(catalog.equivalent_component(canonical.skill_id))
+    while frontier:
+        seen |= frontier
+        nxt: set[str] = set()
+        for relation in catalog.relations:
+            if relation.relation_type == "implies" and relation.source_skill_id in seen:
+                nxt |= catalog.equivalent_component(relation.target_skill_id)
+        frontier = nxt - seen
+    names = {normalized}
+    for skill_id in seen:
+        skill = by_id.get(skill_id)
+        if skill is not None:
+            names.add(normalize_skill_name(skill.canonical_name))
+            names.update(normalize_skill_name(alias) for alias in skill.aliases)
+    names.discard("")
+    return frozenset(names)
+
+
+def owned_keys(catalog: SkillCatalog, names: Iterable[str]) -> frozenset[str]:
+    """Union of the closures of the owned skill names."""
+    keys: set[str] = set()
+    for name in names:
+        keys |= skill_closure(catalog, name)
+    return frozenset(keys)
+
+
+def expand_terms(catalog: SkillCatalog, terms: Sequence[str], owned: Sequence[str]) -> tuple[str, ...]:
+    """Terms first, then owned names whose closure contains a normalised term; stable and deduplicated."""
+    wanted = {normalize_skill_name(term) for term in terms}
+    out: list[str] = []
+    seen: set[str] = set()
+    for name in (*terms, *(n for n in owned if skill_closure(catalog, n) & wanted)):
+        key = normalize_skill_name(name)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(name)
+    return tuple(out)
