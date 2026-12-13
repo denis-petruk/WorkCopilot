@@ -23,18 +23,20 @@ from job_automation.jobs.domain.models import (
     JobRequirements,
     JobRequirementsSnapshot,
     MatchResult,
-    ProfessionalGroup,
-    ProfessionalTerm,
     ProviderPosting,
     SkipReason,
 )
 from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
+    RANK_SCHEME,
     AuthorizationFact,
+    CandidateBackground,
     Qualification,
+    RankScheme,
     identity_fingerprint,
     match_job,
-    naming,
+    rank_key,
+    requirement_groups,
     shortest,
     stating_years,
     supports_name,
@@ -48,7 +50,6 @@ Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailor
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
 PAGE_SIZE = 10
 _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
-_ALTERNATIVES = re.compile(r"\b(?:or|one of|any of|such as)\b|\be\.g\.", re.IGNORECASE)
 
 
 class PostingOutcome(DomainModel):
@@ -181,6 +182,8 @@ class PipelinePorts:
     form: Callable[[Job, str], Awaitable[FormOutcome]] | None = None  # the apply stage; None stops after tailoring
     close: Callable[[], None] = lambda: None  # releases the run's resources, called once in ``finally``
     profile: Callable[[], PrescreenProfile] | None = None  # owned skills and clearance; None skips the pre-screen
+    background: Callable[[], CandidateBackground] | None = None  # None = years and degree stay unknown (D5)
+    rank_scheme: RankScheme = RANK_SCHEME  # benchmark comparison only (D17); production keeps the default
     cache: JobModelCache | None = None
     prompt_version: str = ""  # cache key part
 
@@ -262,35 +265,8 @@ def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
 
 
 def model_requirements(model: JobModel) -> JobRequirements:
-    """The extracted skills as requirement groups; shared by the run and search paths.
-
-    Skill evidence is the shortest requirement line naming the skill, else the shortest duty line; skills
-    of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B") form one
-    ``any_of`` group.
-    """
-    lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
-        ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
-        ("preferred", tuple((name, None) for name in model.preferred_skills)),
-    )
-    grouped: dict[tuple[str, str], list[ProfessionalTerm]] = {}
-    for importance, items in lists:
-        for name, years in items:
-            line = shortest(model.requirements, naming(name)) or shortest(model.duties, naming(name))
-            quote = (line or name)[:500]
-            term = ProfessionalTerm(
-                kind="skill", name=name, minimum_years=_years(years), evidence=JobEvidence(quote=quote)
-            )
-            alternatives = line is not None and _ALTERNATIVES.search(line) is not None
-            grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{name}"), []).append(term)
-    groups = tuple(
-        ProfessionalGroup(
-            importance="required" if key[0] == "required" else "preferred",
-            operator="any_of" if len(terms) > 1 else "all_of",
-            terms=tuple(terms),
-            evidence=terms[0].evidence,
-        )
-        for key, terms in grouped.items()
-    )
+    """The extracted skills as requirement groups (``requirement_groups``) plus the administrative requirements."""
+    groups = requirement_groups(model)
     administrative: list[AdministrativeRequirement] = []
     for raw in model.countries:
         code = raw.strip().upper()
@@ -391,9 +367,9 @@ class _Scored:
     match: MatchResult
 
 
-def rank(scored: Sequence[_Scored]) -> list[_Scored]:
-    """Highest coverage first; equal coverage keeps batch order."""
-    return sorted(scored, key=lambda item: (-item.match.coverage, item.index))
+def rank(scored: Sequence[_Scored], scheme: RankScheme = RANK_SCHEME) -> list[_Scored]:
+    """Best rank key first (D10); equal keys keep batch order."""
+    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match, scheme)), item.index)))
 
 
 async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
@@ -414,6 +390,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
             next_step = _NEXT["not_ready"]
             raise CandidateNotReadyError(not_ready)
         profile = ports.profile() if ports.profile else None
+        background = ports.background() if ports.background else None  # read once per run, like evidence
         async for page in batches.pages():
             scored: list[_Scored] = []
             for index, posting in enumerate(page):
@@ -452,7 +429,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                 if reason is None:
                     ports.write(key, "job.json", model.model_dump(mode="json"))
                     step, evidence = "match", evidence or ports.evidence()
-                    match = match_job(model, evidence)
+                    match = match_job(model, evidence, background)
                     ports.write(key, "match.json", match.model_dump(mode="json"))
                     reason = match.reason
                 if reason is None:
@@ -460,7 +437,7 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                     continue
                 outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
                 ports.record(identity, posting.apply_url, "skipped", reason, ports.run_id)
-            ranked = rank(scored)
+            ranked = rank(scored, ports.rank_scheme)
             if ranked:
                 item = ranked[0]
                 key = item.key

@@ -56,8 +56,15 @@ from job_automation.infrastructure.tracing.trace_sink import (
 )
 from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile
 from job_automation.jobs.application.service import JobSearchService
-from job_automation.jobs.domain.models import Job, ProviderPosting
-from job_automation.jobs.domain.policies import AuthorizationFact, Qualification, identity_fingerprint, normalize_label
+from job_automation.jobs.domain.models import DegreeLevel, Job, ProviderPosting
+from job_automation.jobs.domain.policies import (
+    AuthorizationFact,
+    CandidateBackground,
+    Qualification,
+    degree_level,
+    identity_fingerprint,
+    normalize_label,
+)
 from job_automation.jobs.ports import (
     JobModelExtractor,
     JobSearchPort,
@@ -67,7 +74,7 @@ from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
-from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification
+from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification, total_experience_months
 from job_automation.tailoring.application.files import tailored_files
 from job_automation.tailoring.application.service import TailoringService
 
@@ -207,6 +214,27 @@ def _candidate_evidence(
         return supported, tuple(candidate.application_profile.work_authorizations)
 
     return evidence
+
+
+def _candidate_background(
+    candidates: SQLiteCandidateRepository, today: Callable[[], datetime]
+) -> Callable[[], CandidateBackground]:
+    """Active candidate's total experience and education levels for years and degree checks (S28)."""
+
+    def background() -> CandidateBackground:
+        found = candidates.get_active_candidate()
+        if found is None:
+            return CandidateBackground(None, ())
+        candidate, _ = found
+        months = total_experience_months(candidate, reference_date=today().date())
+        education: list[tuple[DegreeLevel, bool]] = []
+        for item in candidate.education:
+            level = degree_level(item.credential or item.program or "")
+            if level is not None:
+                education.append((level, item.end_date_status == "expected"))
+        return CandidateBackground(months, tuple(education))
+
+    return background
 
 
 def _prescreen_profile(
@@ -536,4 +564,5 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         ),
         cache=SQLiteJobModelCache(database),
         prompt_version=JOB_MODEL_VERSION,
+        background=_candidate_background(SQLiteCandidateRepository(database), utc_now),
     )

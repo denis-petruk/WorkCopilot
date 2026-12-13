@@ -9,9 +9,11 @@ from typing import Any, cast
 
 import pytest
 
+from job_automation.candidate.application.service import utc_now
 from job_automation.entrypoints import _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.jobs.application.pipeline import PipelinePorts, RunReport
+from job_automation.jobs.domain.policies import CandidateBackground
 
 
 def _report(stopped: str) -> RunReport:
@@ -77,3 +79,15 @@ def test_ready_reports_missing_candidate_and_catalog(tmp_path: Path) -> None:  #
         cast(Any, SimpleNamespace(load_catalog=lambda: empty)),
     )
     assert ready() == "run:empty_skill_catalog"
+
+
+def test_run_command_wires_background(tmp_path: Path) -> None:  # S28-07
+    ports = bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
+    assert ports.background is not None
+
+
+def test_candidate_background_without_candidate() -> None:  # S28-02
+    background = bootstrap._candidate_background(
+        cast(Any, SimpleNamespace(get_active_candidate=lambda: None)), utc_now
+    )
+    assert background() == CandidateBackground(None, ())

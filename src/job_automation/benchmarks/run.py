@@ -13,7 +13,7 @@ import json
 import statistics
 import tempfile
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -45,9 +45,10 @@ from job_automation.jobs.application.pipeline import (
     run_pipeline,
 )
 from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.domain.policies import Qualification
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification, degree_level
 from job_automation.jobs.ports import PageRead, ReviewCancelled, SearchQuery
 from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.skills.domain.resolver import total_experience_months
 from job_automation.tailoring.application.files import document_files, tailored_files
 from job_automation.tailoring.application.service import Decision, TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
@@ -118,6 +119,21 @@ def _evidence(candidate: Candidate) -> Any:
     return lambda: (supported, tuple(candidate.application_profile.work_authorizations))
 
 
+def _background(candidate: Candidate) -> Callable[[], CandidateBackground]:
+    """The bench candidate's total experience and education levels, as bootstrap wires them for a real run."""
+
+    def background() -> CandidateBackground:
+        months = total_experience_months(candidate, reference_date=_TODAY)
+        education = tuple(
+            (level, item.end_date_status == "expected")
+            for item in candidate.education
+            if (level := degree_level(item.credential or item.program or "")) is not None
+        )
+        return CandidateBackground(months, education)
+
+    return background
+
+
 def _label(report: RunReport) -> str:
     """The posting's outcome: form status with its first reason, else the skip reason, else why the run stopped."""
     if report.stopped == "after_form":
@@ -186,7 +202,7 @@ async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str,
             chunk=lambda text: chunk_jd(text, catalog),
             extractor=LLMJobModelExtractor(counting["MODEL_EXTRACT"]), evidence=_evidence(candidate),
             tailor=tailor, write=lambda key, name, data: files.__setitem__((key, name), data), sleep=no_sleep,
-            form=form, cache=cache, prompt_version="bench",
+            form=form, cache=cache, prompt_version="bench", background=_background(candidate),
             profile=lambda: PrescreenProfile(frozenset(n.casefold() for n in catalog), False, False),
         )  # fmt: skip
         labels.append(_label(await run_pipeline(ports, max_requests=3, backoff=0.0)))

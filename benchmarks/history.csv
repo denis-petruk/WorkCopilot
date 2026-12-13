@@ -42,3 +42,10 @@ date,ticket,commit,suite,prompt_versions,accuracy,calls_per_item,det_share,p50_m
 2026-12-13,stage-27-extraction-v7,09d1c6b,07-run,form-answers-v2,1.0,2.3636,0.1818,13.39,True
 2026-12-13,stage-27-extraction-v7,09d1c6b,11-pipeline,job-model-extract-v7,1.0,0.9048,0.381,1.05,True
 2026-12-13,stage-27-extraction-v7,09d1c6b,16-extraction,job-model-extract-v7,1.0,1.0115,,0.52,True
+2026-12-13,stage-28-match-groups,69c2e71,02-match,job-model-extract-v7,0.8132,1.08,0.08,6.47,True
+2026-12-13,stage-28-match-groups,69c2e71,03-tailor,tailoring-draft-v3,1.0,1.0,0.125,8.41,True
+2026-12-13,stage-28-match-groups,69c2e71,04-forms,form-answers-v2,1.0,0.1053,0.8947,0.11,True
+2026-12-13,stage-28-match-groups,69c2e71,05-resolve,recommend-v1,1.0,0.3333,,1.42,True
+2026-12-13,stage-28-match-groups,69c2e71,07-run,form-answers-v2,1.0,2.3636,0.1818,13.82,True
+2026-12-13,stage-28-match-groups,69c2e71,11-pipeline,job-model-extract-v7,1.0,1.1471,0.2353,1.23,True
+2026-12-13,stage-28-match-groups,69c2e71,16-extraction,job-model-extract-v7,1.0,1.0115,,0.52,True

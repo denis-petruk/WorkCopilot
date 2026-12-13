@@ -63,6 +63,7 @@ MINIMUMS: dict[str, dict[str, float]] = {
     "07-run": {"route_accuracy": 1.0, "calls_within_budget": 1.0},
     "11-pipeline": {
         "jd_found": 0.9, "chunk_accuracy": 0.9, "extraction_accuracy": 0.85, "route_accuracy": 1.0,
+        "rank_accuracy": 1.0,
     },
     "16-extraction": {
         "any_of_accuracy": 0.95, "section_recall": 1.0, "evidence_verbatim": 1.0,

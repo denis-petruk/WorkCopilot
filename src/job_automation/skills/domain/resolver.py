@@ -156,6 +156,25 @@ def resolve_skill_qualifications(
     )
 
 
+def total_experience_months(candidate: Candidate, *, reference_date: date) -> int | None:
+    """Lower-bound months over all dated positions (overlaps merged); None when no position is dated."""
+    position_ids = [
+        position.position_id
+        for employer in candidate.employment
+        for position in employer.positions
+        if position.start_date
+    ]
+    if not position_ids:
+        return None
+    every_position = CandidateSkill(
+        candidate_skill_id="all-positions", name="all positions", position_ids=position_ids
+    )
+    intervals = _matched_intervals(candidate, [every_position])
+    if not intervals:
+        return None
+    return calculate_experience_bounds(intervals, reference_date=reference_date).min_months
+
+
 def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:
     """Normalised names a skill stands for: itself, aliases, implied and equivalent skills (never ``related_to``)."""
     normalized = normalize_skill_name(name)

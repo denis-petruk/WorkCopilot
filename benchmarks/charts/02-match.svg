@@ -16,76 +16,76 @@
 <rect x="330.0" y="144.0" width="136.8" height="16.0" rx="3" fill="#d97706"/>
 <text x="722" y="156" class="v">1.08 calls/item</text>
 <text x="28" y="186" class="h">Median latency (p50)</text>
-<text x="330" y="186" class="v">6.3 ms</text>
+<text x="330" y="186" class="v">6.47 ms</text>
 <text x="28" y="210" class="h">Per-case result (30 cases; failures first)</text>
 <text x="28" y="232" class="m">held-out-fresh</text>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="231" class="m">PASS · 1 calls · 6.01 ms</text>
+<text x="722" y="231" class="m">PASS · 1 calls · 5.72 ms</text>
 <text x="28" y="251" class="m">held-out-cache-hit</text>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="250" class="m">PASS · 0 calls · 4.97 ms</text>
+<text x="722" y="250" class="m">PASS · 0 calls · 5.14 ms</text>
 <text x="28" y="270" class="m">held-out-repair</text>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="269" class="m">PASS · 1 calls · 6.09 ms</text>
+<text x="722" y="269" class="m">PASS · 1 calls · 6.26 ms</text>
 <text x="28" y="289" class="m">previously-repair</text>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="288" class="m">PASS · 2 calls · 5.98 ms</text>
+<text x="722" y="288" class="m">PASS · 2 calls · 5.73 ms</text>
 <text x="28" y="308" class="m">held-out-invalid-twice</text>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="307" class="m">PASS · 2 calls · 6.3 ms</text>
+<text x="722" y="307" class="m">PASS · 2 calls · 6.26 ms</text>
 <text x="28" y="327" class="m">held-out-incomplete-no-repair</text>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="326" class="m">PASS · 2 calls · 5.94 ms</text>
+<text x="722" y="326" class="m">PASS · 2 calls · 6.13 ms</text>
 <text x="28" y="346" class="m">held-out-tracking-only-diff-cache-hit</text>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="345" class="m">PASS · 0 calls · 5.18 ms</text>
+<text x="722" y="345" class="m">PASS · 0 calls · 5.21 ms</text>
 <text x="28" y="365" class="m">held-out-distinct-requisitions</text>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="364" class="m">PASS · 2 calls · 7.16 ms</text>
+<text x="722" y="364" class="m">PASS · 2 calls · 8.16 ms</text>
 <text x="28" y="384" class="m">held-out-score-50-close</text>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="383" class="m">PASS · 1 calls · 6.34 ms</text>
+<text x="722" y="383" class="m">PASS · 1 calls · 6.7 ms</text>
 <text x="28" y="403" class="m">held-out-score-60-advance</text>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="402" class="m">PASS · 1 calls · 5.87 ms</text>
+<text x="722" y="402" class="m">PASS · 1 calls · 6.16 ms</text>
 <text x="28" y="422" class="m">held-out-score-0-drop</text>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="421" class="m">PASS · 1 calls · 5.46 ms</text>
+<text x="722" y="421" class="m">PASS · 1 calls · 6.73 ms</text>
 <text x="28" y="441" class="m">held-out-elig-unknown-park</text>
 <rect x="330.0" y="429.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="429.0" width="190.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="440" class="m">PASS · 1 calls · 5.4 ms</text>
+<text x="722" y="440" class="m">PASS · 1 calls · 6.62 ms</text>
 <text x="28" y="460" class="m">held-out-elig-failed-drop</text>
 <rect x="330.0" y="448.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="448.0" width="190.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="459" class="m">PASS · 1 calls · 6.17 ms</text>
+<text x="722" y="459" class="m">PASS · 1 calls · 6.32 ms</text>
 <text x="28" y="479" class="m">held-out-elig-met-advance</text>
 <rect x="330.0" y="467.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="467.0" width="190.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="478" class="m">PASS · 1 calls · 6.77 ms</text>
+<text x="722" y="478" class="m">PASS · 1 calls · 6.94 ms</text>
 <text x="28" y="498" class="m">held-out-assumed-ca-advance</text>
 <rect x="330.0" y="486.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="486.0" width="190.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="497" class="m">PASS · 1 calls · 5.48 ms</text>
+<text x="722" y="497" class="m">PASS · 1 calls · 6.25 ms</text>
 <text x="28" y="517" class="m">held-out-close-unknown-close</text>
 <rect x="330.0" y="505.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="505.0" width="253.3" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="516" class="m">PASS · 1 calls · 6.4 ms</text>
+<text x="722" y="516" class="m">PASS · 1 calls · 6.27 ms</text>
 <text x="28" y="536" class="m">held-out-dense-v3</text>
 <rect x="330.0" y="524.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="524.0" width="290.6" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="535" class="m">PASS · 1 calls · 7.29 ms</text>
+<text x="722" y="535" class="m">PASS · 1 calls · 7.39 ms</text>
 <text x="28" y="555" class="m">held-out-route-49.9</text>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
@@ -113,31 +113,31 @@
 <text x="28" y="669" class="m">held-out-long-headed</text>
 <rect x="330.0" y="657.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="657.0" width="253.3" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="668" class="m">PASS · 1 calls · 6.76 ms</text>
+<text x="722" y="668" class="m">PASS · 1 calls · 6.94 ms</text>
 <text x="28" y="688" class="m">held-out-long-fallback</text>
 <rect x="330.0" y="676.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="676.0" width="190.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="687" class="m">PASS · 1 calls · 7.55 ms</text>
+<text x="722" y="687" class="m">PASS · 1 calls · 8 ms</text>
 <text x="28" y="707" class="m">held-out-long-any-of</text>
 <rect x="330.0" y="695.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="695.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="706" class="m">PASS · 1 calls · 6.68 ms</text>
+<text x="722" y="706" class="m">PASS · 1 calls · 6.3 ms</text>
 <text x="28" y="726" class="m">held-out-long-preferred</text>
 <rect x="330.0" y="714.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="714.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="725" class="m">PASS · 1 calls · 6.3 ms</text>
+<text x="722" y="725" class="m">PASS · 1 calls · 6.91 ms</text>
 <text x="28" y="745" class="m">held-out-long-admin-about</text>
 <rect x="330.0" y="733.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="733.0" width="253.3" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="744" class="m">PASS · 1 calls · 6.62 ms</text>
+<text x="722" y="744" class="m">PASS · 1 calls · 6.96 ms</text>
 <text x="28" y="764" class="m">held-out-long-override</text>
 <rect x="330.0" y="752.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="752.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="763" class="m">PASS · 1 calls · 6.6 ms</text>
+<text x="722" y="763" class="m">PASS · 1 calls · 6.88 ms</text>
 <text x="28" y="783" class="m">held-out-long-incomplete</text>
 <rect x="330.0" y="771.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="771.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="782" class="m">PASS · 2 calls · 7.7 ms</text>
+<text x="722" y="782" class="m">PASS · 2 calls · 7.5 ms</text>
 <rect x="28" y="802" width="12" height="12" rx="3" fill="#2563eb"/>
 <text x="45" y="812" class="m">accuracy</text>
 <rect x="102" y="802" width="12" height="12" rx="3" fill="#0d9488"/>

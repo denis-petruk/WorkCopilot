@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +16,7 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
     SkillReq,
 )
+from job_automation.jobs.domain.policies import CandidateBackground
 from job_automation.jobs.ports import JobChunks, PageRead, SearchQuery
 from job_automation.shared.errors import ExtractionInvalid
 
@@ -81,11 +83,12 @@ class _Fakes:
             raise RuntimeError("writer down")
         return {"resume.txt": "Synthetic résumé", "letter.txt": "Synthetic letter"}
 
-    def ports(self) -> PipelinePorts:
+    def ports(self, background: Callable[[], CandidateBackground] | None = None) -> PipelinePorts:
         async def no_sleep(_: float) -> None:
             return None
 
         return PipelinePorts(
+            background=background,
             run_id="run-1",
             query=QUERY,
             search=self.search,

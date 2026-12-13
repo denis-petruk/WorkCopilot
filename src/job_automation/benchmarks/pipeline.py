@@ -32,7 +32,13 @@ from job_automation.jobs.application.pipeline import (
     run_pipeline,
 )
 from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.domain.policies import Qualification
+from job_automation.jobs.domain.policies import (
+    RANK_SCHEME,
+    CandidateBackground,
+    Qualification,
+    RankScheme,
+    degree_level,
+)
 from job_automation.jobs.ports import JobModelCache, PageRead, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 from job_automation.skills.domain.models import normalize_skill_name
@@ -82,8 +88,19 @@ def _key(posting: ProviderPosting) -> str:
     return hashlib.sha256(posting_key(posting).encode()).hexdigest()[:12]
 
 
+def _background(candidate: dict[str, Any]) -> CandidateBackground:
+    """Total years (default: the largest skill year, D14) and education of the case candidate."""
+    years = candidate.get("years", max(candidate["skills"].values(), default=0))
+    education = []
+    for item in candidate.get("education", []):
+        level = degree_level(item["credential"])
+        if level is not None:
+            education.append((level, bool(item["expected"])))
+    return CandidateBackground(round(Decimal(str(years)) * 12), tuple(education))
+
+
 async def _drive(
-    case: dict[str, Any], cache: JobModelCache | None = None
+    case: dict[str, Any], cache: JobModelCache | None = None, scheme: RankScheme = RANK_SCHEME
 ) -> tuple[RunReport, dict[tuple[str, str], Any]]:
     postings = [_posting(item) for item in case["postings"]]
     by_url = {_URL + item["id"]: item for item in case["postings"]}
@@ -125,6 +142,8 @@ async def _drive(
         return None
 
     ports = PipelinePorts(
+        rank_scheme=scheme,
+        background=lambda: _background(case["candidate"]),
         run_id=case["id"],
         query=_QUERY,
         search=search,
@@ -169,16 +188,25 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
                 fields[0] += model.get(key) == want
     position = {_key(_posting(item)): i for i, item in enumerate(case["postings"])}
     tailored = [position.get(o.key) for o in report.postings if o.last_step in ("tailored", "form")]
-    placed = "tailored_index" not in case or tailored == [case["tailored_index"]]  # the highest coverage one
+    rank = tailored == [case["tailored_index"]] if "tailored_index" in case else None  # the best-ranked one
+    matched = True
+    for outcome in report.postings:  # the report is ordered by outcome, not by posting: pair by key
+        item = case["postings"][position[outcome.key]] if outcome.key in position else {}
+        for path, want in item.get("match", {}).items():
+            got_value: Any = files.get((outcome.key, "match.json"), {})
+            for part in path.split("."):
+                got_value = got_value.get(part) if isinstance(got_value, dict) else None
+            matched = matched and got_value == want
     return {
-        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls) and placed,
-        "case_id": case["id"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
+        "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls)
+        and rank is not False and matched,
+        "rank": rank, "case_id": case["id"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),
     }  # fmt: skip
 
 
-def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
+def run_benchmark(split: str, cases_dir: Path | None = None, scheme: RankScheme = RANK_SCHEME) -> list[dict[str, Any]]:
     data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
     rows = []
     for case in data["cases"]:
@@ -188,11 +216,11 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
                 database = SQLiteDatabase(Path(tmp).resolve() / "bench.db")
                 database.apply_migrations()
                 cache = SQLiteJobModelCache(database)
-                asyncio.run(_drive(case, cache))
+                asyncio.run(_drive(case, cache, scheme))
                 started = time.perf_counter()
-                report, files = asyncio.run(_drive(case, cache))
+                report, files = asyncio.run(_drive(case, cache, scheme))
         else:
-            report, files = asyncio.run(_drive(case))
+            report, files = asyncio.run(_drive(case, None, scheme))
         rows.append(_score(case, report, files, (time.perf_counter() - started) * 1000))
     return rows
 
@@ -212,8 +240,10 @@ def _baseline_p50() -> float:
 
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     postings = sum(r["postings"] for r in rows) or 1
+    ranked = [r["rank"] for r in rows if r["rank"] is not None]
     return {
         "route_accuracy": round(sum(r["route"] for r in rows) / len(rows), 4) if rows else 0.0,
+        "rank_accuracy": round(statistics.mean(ranked), 4) if ranked else 0.0,
         "jd_found": _share([r["jd"] for r in rows]),
         "chunk_accuracy": _share([r["chunks"] for r in rows]),
         "extraction_accuracy": _share([r["fields"] for r in rows]),
@@ -233,6 +263,6 @@ def passes(h: dict[str, float]) -> bool:
 
 
 _ROWS = tuple((k.replace("_", " "), k) for k in (
-    "route_accuracy", "jd_found", "chunk_accuracy", "extraction_accuracy", "calls_per_posting",
+    "route_accuracy", "rank_accuracy", "jd_found", "chunk_accuracy", "extraction_accuracy", "calls_per_posting",
     "jobspy_requests_per_run", "deterministic_share", "p50_ms", "baseline_p50_ms",
 ))  # fmt: skip

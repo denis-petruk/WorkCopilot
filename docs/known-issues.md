@@ -11,11 +11,11 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F5 | P1 | Alternatives inside a qualification are lost | fixed | 27 (`non_skill_requirements` with `any_of`) |
 | F6 | P2 | Chunking misfiles sections | fixed | 27 (company description to `about_company`; job summary discarded) |
 | F7 | P1 | Prescreen skips postings before the model runs, without aliases or an audit trail | fixed | 26 (aliases and implied skills count in prescreen and match; stage 26) |
-| F8 | P1 | Matching uses a flat skill list and ignores any-of groups | open | 28 |
-| F9 | P1 | Required years and degree are never checked | open | 28 |
+| F8 | P1 | Matching uses a flat skill list and ignores any-of groups | fixed | 28 (any-of groups count once; required group coverage) |
+| F9 | P1 | Required years and degree are never checked | fixed | 28 (overall `min_years` and degree statuses in `match.json`; alternatives honoured) |
 | F10 | P1 | The skill alias catalog is nearly empty | fixed | 26 (seed expanded and upgraded in place; stage 26) |
-| F11 | P2 | The unchecked outcome is noise instead of explicit matched and missing lists | open | 28 |
-| F12 | P2 | Ranking is too coarse | open | 28 |
+| F11 | P2 | The unchecked outcome is noise instead of explicit matched and missing lists | fixed | 28 (`matched` and `missing` lists on every result; `unchecked` removed) |
+| F12 | P2 | Ranking is too coarse | fixed | 28 (rank by W3: required groups, then preferred, then met required groups, then batch order) |
 | F13 | P0 | The writer no longer sees the job description | open | 29 |
 | F14 | P0 | The most relevant candidate facts are cut before the writer sees them | open | 29 |
 | F15 | P1 | Evidence relevance is literal word overlap against a few requirement lines | open | 29 |

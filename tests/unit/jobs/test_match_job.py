@@ -9,8 +9,8 @@ from decimal import Decimal
 import pytest
 
 from job_automation.candidate.domain.models import WorkAuthorization
-from job_automation.jobs.domain.models import JobModel, SkillReq
-from job_automation.jobs.domain.policies import Qualification, match_job
+from job_automation.jobs.domain.models import JobModel, MatchResult, NonSkillRequirement, SkillReq
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification, match_job
 
 
 def _Auth(country_code: str, authorized: bool = True, requires_sponsorship: bool | None = None) -> WorkAuthorization:  # noqa: N802
@@ -62,10 +62,155 @@ def test_sixty_percent_boundary_proceeds() -> None:  # S11-08
 
 
 def test_no_required_skills_and_general_years_proceed_unchecked() -> None:  # S11-08
-    result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")))
-    assert (result.route, result.coverage, result.unchecked) == ("proceed", 1.0, ("min_years",))
+    result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")), CandidateBackground(84, ()))
+    assert (result.route, result.coverage, result.years.status) == ("proceed", 1.0, "met")
     bare = match_job(JobModel(required_skills=skills("Python")), evidence())
-    assert (bare.route, bare.unchecked) == ("proceed", ("Python",))
+    assert bare.route == "proceed"
+
+
+def _held(*names: str) -> tuple[Callable[[Qualification], bool], tuple[WorkAuthorization, ...]]:
+    return (lambda q: q.name in names), ()
+
+
+def _groups_model() -> JobModel:
+    return JobModel(
+        required_skills=skills("Azure SQL", "MS SQL", "JWT", "OAuth", "RBAC", "Python"),
+        requirements=("Azure SQL, MS SQL, or similar", "JWT, OAuth, or RBAC", "Python"),
+    )
+
+
+def test_any_of_groups_count_once() -> None:  # S28-01
+    result = match_job(_groups_model(), _held("MS SQL", "OAuth", "Python"))
+    assert (result.route, result.coverage, result.missing) == ("proceed", 1.0, ())
+    assert [m.label for m in result.matched] == ["Azure SQL | MS SQL", "JWT | OAuth | RBAC", "Python"]
+    assert {m.importance for m in result.matched} == {"required"}
+
+
+def test_any_of_group_missing_when_no_term_held() -> None:  # S28-01
+    result = match_job(_groups_model(), _held("MS SQL", "Python"))
+    assert result.route == "proceed"
+    assert result.coverage == pytest.approx(2 / 3)
+    assert [(m.label, m.importance) for m in result.missing] == [("JWT | OAuth | RBAC", "required")]
+
+
+def _years(min_years: float, months: int | None, *names: str, req: tuple[SkillReq, ...] = ()) -> MatchResult:
+    model = JobModel(min_years=min_years, required_skills=req)
+    return match_job(model, _held(*names), CandidateBackground(months, ()))
+
+
+def test_overall_years_below_minimum_skips_hard_years() -> None:  # S28-02
+    model = JobModel(min_years=5, required_skills=skills("Python"))
+    result = match_job(model, _held("Python"), CandidateBackground(26, ()))
+    assert (result.route, result.reason, result.coverage) == ("skip", "hard_years", 0.0)
+    assert (result.years.required, result.years.candidate, result.years.status) == (5, 2.2, "missing")
+    assert [m.label for m in result.matched] == ["Python"]
+
+
+def test_years_checked_before_coverage() -> None:  # S28-02
+    model = JobModel(min_years=5, required_skills=skills("Go"))
+    result = match_job(model, _held(), CandidateBackground(26, ()))
+    assert result.reason == "hard_years"
+
+
+def test_overall_years_met() -> None:  # S28-02
+    result = _years(2, 28)
+    assert (result.route, result.years.status, result.years.candidate) == ("proceed", "met", 2.3)
+
+
+def test_years_strict_boundary() -> None:  # S28-02
+    assert (_years(3, 35).route, _years(3, 35).reason) == ("skip", "hard_years")
+    assert _years(3, 36).years.status == "met"
+
+
+def test_undated_positions_fail_closed() -> None:  # S28-02
+    result = _years(1, None)
+    assert (result.reason, result.years.candidate, result.years.status) == ("hard_years", None, "missing")
+
+
+def test_years_unknown_without_background() -> None:  # S28-02
+    result = match_job(JobModel(min_years=7), _held())
+    assert (result.route, result.years.status) == ("proceed", "unknown")
+
+
+def _alt(kind: str, *any_of: str) -> NonSkillRequirement:
+    return NonSkillRequirement(kind=kind, line=" or ".join(any_of), any_of=any_of)  # type: ignore[arg-type]
+
+
+def test_degree_expected_diploma_met_expected() -> None:  # S28-03
+    model = JobModel(degree="Diploma or degree in Computer Science")
+    result = match_job(model, _held(), CandidateBackground(0, (("diploma", True),)))
+    assert (result.route, result.degree.status) == ("proceed", "met_expected")
+    assert result.degree.required == "Diploma or degree in Computer Science"
+    done = match_job(model, _held(), CandidateBackground(0, (("bachelor", False),)))
+    assert done.degree.status == "met"
+
+
+def test_degree_alternative_met_by_years() -> None:  # S28-03
+    model = JobModel(non_skill_requirements=(_alt("degree", "Bachelor's degree", "2 years of experience"),))
+    result = match_job(model, _held(), CandidateBackground(30, ()))
+    assert (result.route, result.degree.status) == ("proceed", "met_by_alternative")
+
+
+def test_degree_missing_never_skips() -> None:  # S28-03
+    model = JobModel(degree="Bachelor's degree", required_skills=skills("Python"))
+    result = match_job(model, _held("Python"), CandidateBackground(6, ()))
+    assert (result.route, result.coverage, result.degree.status) == ("proceed", 1.0, "missing")
+    assert match_job(JobModel(), _held()).degree.status == "not_required"
+
+
+def test_degree_unverifiable_alternative_unknown() -> None:  # S28-03
+    model = JobModel(non_skill_requirements=(_alt("degree", "Bachelor's degree", "a portfolio"),))
+    result = match_job(model, _held(), CandidateBackground(0, ()))
+    assert (result.route, result.degree.status) == ("proceed", "unknown")
+
+
+def test_degree_alternative_needs_same_line() -> None:  # S28-03 / D9 (RF-3)
+    three_years = CandidateBackground(36, ())
+    apart = JobModel(
+        non_skill_requirements=(_alt("degree", "Bachelor's degree", "Master's degree"), _alt("experience", "3 years"))
+    )
+    assert match_job(apart, _held(), three_years).degree.status == "missing"
+    stray = JobModel(
+        non_skill_requirements=(_alt("degree", "Bachelor's degree"), _alt("experience", "a portfolio")),
+    )
+    assert match_job(stray, _held(), three_years).degree.status == "missing"
+    same = JobModel(non_skill_requirements=(_alt("degree", "Bachelor's degree", "3 years"),))
+    assert match_job(same, _held(), three_years).degree.status == "met_by_alternative"
+
+
+def test_years_alternative_honoured_by_degree() -> None:  # S28-03
+    alt = _alt("degree", "Bachelor's degree", "2 years of experience")
+    model = JobModel(min_years=2, non_skill_requirements=(alt,))
+    result = match_job(model, _held(), CandidateBackground(6, (("bachelor", False),)))
+    assert (result.route, result.years.status, result.degree.status) == ("proceed", "met_by_alternative", "met")
+    other = JobModel(min_years=3, non_skill_requirements=(alt,))
+    assert match_job(other, _held(), CandidateBackground(6, (("bachelor", False),))).reason == "hard_years"
+    unver = JobModel(min_years=2, non_skill_requirements=(_alt("experience", "2 years", "a portfolio"),))
+    assert match_job(unver, _held(), CandidateBackground(6, ())).years.status == "unknown"
+
+
+def test_years_alternative_needs_same_line() -> None:  # S28-03 / D7 (R1-2)
+    bachelor = CandidateBackground(6, (("bachelor", False),))
+    apart = JobModel(
+        min_years=5, non_skill_requirements=(_alt("experience", "5 years"), _alt("degree", "Bachelor's degree"))
+    )
+    assert match_job(apart, _held(), bachelor).reason == "hard_years"
+    stray = JobModel(
+        min_years=5, non_skill_requirements=(_alt("experience", "5 years"), _alt("experience", "a portfolio"))
+    )
+    assert match_job(stray, _held(), CandidateBackground(6, ())).reason == "hard_years"
+
+
+def test_duty_evidence_counts_lines() -> None:  # D18
+    model = JobModel(required_skills=skills("Python"), duties=("Write Python services", "Run standups"))
+    assert match_job(model, _held("Python")).duty_evidence == (1, 2)
+
+
+@pytest.mark.parametrize("held", [(), ("Python",), ("MS SQL", "OAuth", "Python")])
+def test_matched_never_in_missing(held: tuple[str, ...]) -> None:  # S28-04
+    result = match_job(_groups_model(), _held(*held))
+    got = {(m.label, m.importance) for m in result.matched}
+    assert got.isdisjoint({(m.label, m.importance) for m in result.missing})
 
 
 def test_match_job_requires_sponsorship_not_offered_skips() -> None:
