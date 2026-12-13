@@ -6,6 +6,9 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ## Stage 31 — LangGraph run graph, phase 4 (run-state hygiene, report and trace fixes)
 
+### Fixed
+- Fix: `run` no longer fails when RUN_MAX_POSTINGS is above 5; the run caps it at 5 (D19).
+
 ### Changed
 - **Stale thread**: a thread that waits at `resolve_select` with no parked posting left is ended cleanly on `--resume`; a thread with resumable work is never deleted.
 - **Report counters**: `model_calls` is the number of model calls dispatched (`CountingLLMPort.dispatched_calls`, held by the run's own ports); a job-model or digest cache hit adds 0. Posting detail carries the matched/missing summary; `facts_dropped` is `None` (not reported) until the gated writer carries the brief's count, never a fake 0.

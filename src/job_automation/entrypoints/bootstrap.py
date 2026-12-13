@@ -703,9 +703,7 @@ def build_pipeline_ports(
     """
     query = _pipeline_query(title or settings.run_title, location or settings.run_location)
     counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
-    max_postings = settings.run_max_postings if settings.run_max_postings is not None else 3
-    if not 1 <= max_postings <= MAX_RUN_POSTINGS:
-        raise ValueError("run:max_postings_out_of_range")
+    max_postings = min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)  # D19: the setting is capped at 5
     checkpointer = open_run_state(settings.app_data_root)  # fail-closed before any search
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
