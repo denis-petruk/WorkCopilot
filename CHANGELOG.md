@@ -4,6 +4,66 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 31 — LangGraph run graph, phase 4 (run-state hygiene, report and trace fixes)
+
+### Changed
+- **Stale thread**: a thread that waits at `resolve_select` with no parked posting left is ended cleanly on `--resume`; a thread with resumable work is never deleted.
+- **Report counters**: `model_calls` is the number of model calls dispatched (`CountingLLMPort.dispatched_calls`, held by the run's own ports); a job-model or digest cache hit adds 0. Posting detail carries the matched/missing summary; `facts_dropped` is `None` (not reported) until the gated writer carries the brief's count, never a fake 0.
+- **Trace rows**: tailoring trace rows carry `trace_id` (uuid4), `prompt_version`, `node`, `run_id` (set by the graph's tailor node, ids only), a `Z` timestamp and an object `trace_meta` of counts. A cache hit writes a `tailor.cache_hit` row with event metadata only (ids, `prompt_version`, timestamp; no counts, no field values). `writer_raw.json` is written for fresh drafts.
+- **Email label**: a form label with a non-breaking space (`Email address\xa0*`) is normalised before matching; `test_email_label_nbsp_fills_the_stored_email` shows the stored email is filled (synthetic data).
+
+### Decisions
+- **P4-F6, owner option b**: the resume metric is counted per process. A fresh process and each resumed process count their own model calls, so a resumed posting's `calls_per_posting` is no longer a delta against the fresh run. The resume bound in `tests/benchmarks/test_pipeline_resume_cases.py` (line 53) is now `<= MAX_CALLS_PER_POSTING` (2, the `max_calls_per_posting` gate) instead of `<=` the fresh-run mean. Value-only change; no test deleted.
+
+### Verified
+- Full G2 1322 passed; ruff and mypy clean; `test_edit_check` WEAKEN 0.
+- `bench all --update-docs --ticket stage-31-langgraph-run` 7/7 PASS (11-pipeline resume cases: `repeated_calls_after_resume` 0, no-redo check passes; a fake repeated-extract row fails it).
+- Operator check (live Ollama, browser, owner): pending (local, owner).
+
+---
+
+## Stage 31 — LangGraph run graph, phase 3 (resume, outcomes, resolution)
+
+### Changed
+- **Resume** (`run --resume [run_id]`): the graph checkpoints to `<app_data_root>/run-state.db` (`SqliteSaver`, file `0600`, directory `0700`, never in git; outside migrations). A restart continues from the last checkpoint with 0 search, extraction and writer calls; a checkpoint from another `graph_version` is refused (`run:resume_incompatible`), none found is `run:no_unfinished`, a second run is `run:locked`.
+- **Posting outcomes**: migration `0006_posting_outcomes.sql` adds `posting_outcomes` and `submit_attempts`; read rule: any `applied` row wins, else the latest row, else the legacy `pipeline_postings` row. A legacy `tailored` row reads as `parked`; a version-dependent skip is re-evaluated when the extractor, matcher, catalog or profile stamp changed.
+- **Failures**: an error records the current posting `failed` with its reason and the report keeps skips and outcomes; `--resume` re-runs the failed node with the recorded documents (cap 3 retries, then parked `RETRY_LIMIT`). A document whose sha256 differs is recorded `failed/artifact_mismatch`, never filled or clicked, and the next `--resume` ends the thread with `no_postings`.
+- **Resolution inside `run`**: after the ranked loop, `resolve` lists parked postings of this and earlier runs; selected ones reopen with their recorded documents (no writer call); only postings marked `x<n>` are closed; the rest stay parked. `ResolveService` gains `pending`/`questions`/`close` and keeps `run`.
+- `run_max_postings` setting (default 3, 1..5) moves on to the next ranked posting after a park.
+
+### Verified
+- `bench 11-pipeline` resume_accuracy 1.0, repeated_calls_after_resume 0; `bench 05-resolve` and `04-forms` PASS.
+
+---
+
+## Stage 31 — LangGraph run graph, phase 2 (interrupts)
+
+### Changed
+- **Interrupts in the run graph** (`orchestration/run_graph.py`, `orchestration/run_edges.py`): CAPTCHA, document review and final review pause the graph with `interrupt`; the terminal handler (`entrypoints/_run_driver.py`) answers them. The form is filled once and continues from a cursor (`FormCursor`, `FillStep`, `SubmitStep` in `forms/application/service.py`); the existing callback entry stays as a facade.
+- **Submit is gated**: `submit` clicks only after an owner approval at final review and a `SubmitLedger.reserve` on `sha256(run_id|key|submit)`; a second dispatch never clicks.
+- **Caps**: CAPTCHA deadline 900 s then parked `CAPTCHA_TIMEOUT`; review changes or revisions beyond 3 then parked `REVIEW_LIMIT`.
+- **Ctrl-C** at an interrupt reports `stopped=paused` with a `report.json`; EOF at a review cancels that posting (not recorded) without an error.
+- **07-run** runs the gated `TailoringService` path through the graph (scripted handler); dataset `07-run-v3` with gated cases (gate passed, gate parked, owner revise, final review changes). OQ2 is closed.
+- `docs/workflow.md` documents the interrupts; the run diagram is regenerated from the compiled graph.
+
+### Not changed
+- Checkpoint persistence (`SqliteSaver`, resume), the posting outcome store and resolve split are phase 3. Benchmarks `04-forms` (captcha recall 1.0, resume correct 1.0) and `11-pipeline` are unchanged.
+
+---
+
+## Stage 31 — LangGraph run graph, phase 1 (no behavior change)
+
+### Changed
+- `run` executes as one LangGraph state graph (`orchestration/run_graph.py`) over the existing steps: `fetch_page`, `score_posting`, `rank`, `tailor`, `form`, `record`, `report`. Edges are pure functions in `orchestration/run_edges.py` (stdlib only); Python decides every route. `run_pipeline` keeps its signature and `RunReport`.
+- `langgraph` and `langgraph-checkpoint-sqlite` are pinned to their current majors in `pyproject.toml` and `uv.lock`.
+- `docs/workflow.md` run diagram is the `get_graph().draw_mermaid()` output of the compiled graph; `docs/architecture.md` documents the `orchestration/` package and the LangGraph import rule; `docs/decisions.md`: `A12-R24` -> `A`, `A12-S11` -> `S`.
+
+### Not changed
+- Interrupts (CAPTCHA, document review, final submit), `SqliteSaver` resume and the posting outcome store are phases 2 and 3 of this ticket.
+- Benchmarks: `11-pipeline` and `07-run` metrics equal the last `benchmarks/history.csv` rows (`route_accuracy` 1.0, `calls_per_posting` unchanged).
+
+---
+
 ## Stage 30 — Document gate
 
 ### Changed

@@ -55,3 +55,10 @@ date,ticket,commit,suite,prompt_versions,accuracy,calls_per_item,det_share,p50_m
 2026-12-13,stage-30-document-gate,922aeef,07-run,form-answers-v2,1.0,2.3636,0.1818,19.88,True
 2026-12-13,stage-30-document-gate,922aeef,11-pipeline,job-model-extract-v7,1.0,1.1471,0.2353,1.41,True
 2026-12-13,stage-30-document-gate,922aeef,16-extraction,job-model-extract-v7,1.0,1.0115,,0.57,True
+2026-12-13,stage-31-langgraph-run,a92a011,02-match,job-model-extract-v7,0.8132,1.08,0.08,7.92,True
+2026-12-13,stage-31-langgraph-run,a92a011,03-tailor,tailoring-draft-v4,1.0,1.0952,0.0952,13.28,True
+2026-12-13,stage-31-langgraph-run,a92a011,04-forms,form-answers-v2,1.0,0.1053,0.8947,0.12,True
+2026-12-13,stage-31-langgraph-run,a92a011,05-resolve,recommend-v1,1.0,0.3333,,1.58,True
+2026-12-13,stage-31-langgraph-run,a92a011,07-run,form-answers-v2,1.0,2.5714,0.1429,54.12,True
+2026-12-13,stage-31-langgraph-run,a92a011,11-pipeline,job-model-extract-v7,1.0,1.1471,0.2353,12.58,True
+2026-12-13,stage-31-langgraph-run,a92a011,16-extraction,job-model-extract-v7,1.0,1.0115,,0.55,True

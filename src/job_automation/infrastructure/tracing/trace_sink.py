@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from pydantic import BaseModel
 
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.llm import LLMPort, LLMRequest, LLMResult, ModelRole
-from job_automation.shared.llm_trace import TraceEvent, TracePublisher
+from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trace_fields
 
 
 def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]) -> None:
@@ -110,12 +111,14 @@ class TracingLLMPort:
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         started = time.perf_counter()
         base: dict[str, Any] = {
-            "ts": datetime.now(UTC).isoformat(),
+            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "trace_id": uuid.uuid4().hex,
             "workflow": self._workflow,
             "node": schema.__name__,
             "role": self._role,
             "model": self._model or self._role,
             "schema_id": schema.__name__,
+            **run_trace_fields(),
         }
         if request.cache_key:
             base["prompt_version"] = request.cache_key

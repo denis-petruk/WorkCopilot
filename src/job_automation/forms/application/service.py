@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -33,6 +33,34 @@ class ApplyResult:
     status: Status
     reasons: tuple[str, ...] = ()
     details: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FormCursor:
+    """Where a posting's form stands; `uploaded`/`letter_sent` keep an upload from repeating after a CAPTCHA."""
+
+    job_key: str
+    page_index: int
+    filled_pages: tuple[int, ...]
+    phase: str
+    captcha_deadline: str | None
+    uploaded: bool = False
+    letter_sent: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FillStep:
+    status: Literal["captcha", "review", "auto_submit", "parked", "skipped", "blocked"]
+    cursor: FormCursor
+    reasons: tuple[str, ...] = ()
+    calls: int = 0  # pages run through `fill_page` in this step
+    details: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitStep:
+    status: Literal["applied", "unconfirmed", "blocked"]
+    reasons: tuple[str, ...] = ()
 
 
 class FormService:
@@ -122,66 +150,111 @@ class FormService:
                 return True
         return False
 
-    async def _submit(self, job: Job, page: PagePort, step: int, pair: DocumentPair) -> ApplyResult:
-        for _ in range(MAX_CHANGES + 1):
-            if not self.gate.reviewing():
-                break
-            rows = tuple((f.label, f.value) for f in (await page.snapshot()).fields if f.kind != "file")
-            if await self.review(rows) == "submit":
-                self.gate.grant(job.job_id)
-                break
-            route = await self.fill_page(job, page)  # changes: back to filling, then review again
-            if route.route != "continue":
-                return (
-                    ApplyResult("skipped", route.reasons, route.details)
-                    if route.route == "skip"
-                    else self._park(job, pair, step, route.reasons)
-                )
-        else:
-            return self._park(job, pair, step, ("REVIEW_LIMIT",))
-        if not self.gate.dispatch(job.job_id):
-            return ApplyResult("blocked", ("NOT_AUTHORIZED",))
-        await page.submit()
-        if not await page.submitted():
-            return ApplyResult("unconfirmed")
-        self.gate.confirm(job.job_id)
-        return ApplyResult("applied")
+    def _stopped(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
+        """A page that cannot continue: skip (nothing kept) or park (what Stage 05 needs)."""
+        if route.route == "skip":
+            return FillStep("skipped", cursor, route.reasons, calls, route.details)
+        self._park(job, pair, cursor.page_index, route.reasons)
+        return FillStep("parked", cursor, route.reasons, calls)
 
-    async def apply(
-        self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
-    ) -> ApplyResult:
-        candidate, uploaded, letter_sent = self._candidate(), False, False
+    def _final(self, cursor: FormCursor, calls: int) -> FillStep:
+        """The last page is filled: owner review when the gate asks for it, else the automatic click."""
+        if self.gate.reviewing():
+            return FillStep("review", replace(cursor, phase="review"), (), calls)
+        return FillStep("auto_submit", replace(cursor, phase="submitting"), (), calls)
+
+    async def fill(
+        self,
+        page: PagePort,
+        job: Job,
+        pair: DocumentPair,
+        cursor: FormCursor | None,
+        *,
+        resume_path: str,
+        letter_path: str | None = None,
+        recheck: bool = False,
+    ) -> FillStep:
+        """Fill from the cursor until the first CAPTCHA, the final page, or a park/skip; never clicks submit."""
+        candidate, calls = self._candidate(), 0
+        cur = cursor or FormCursor(job.job_id, 0, (), "open", None)
+        if recheck:  # changes requested at the final review: the current page only, once
+            return self._routed(job, pair, cur, await self.fill_page(job, page), 1)
         site = urlparse(job.apply_page).hostname or ""
-        for step in range(MAX_PAGES):
+        filled = list(cur.filled_pages)
+        start = cur.page_index + 1 if cur.phase == "captcha" else cur.page_index  # a cleared CAPTCHA used its step
+        for step in range(start, MAX_PAGES):
+            cur = replace(cur, page_index=step, filled_pages=tuple(filled), phase="filling")
             snapshot = await page.snapshot()
             if detect_challenge(snapshot):
-                if not await self._captcha(page):
-                    return self._park(job, pair, step, ("CAPTCHA_TIMEOUT",))
-                continue
+                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
             if snapshot.auth:
                 if self.account is None:
-                    return ApplyResult("skipped", ("ACCOUNT_REQUIRED",))
+                    return FillStep("skipped", cur, ("ACCOUNT_REQUIRED",), calls)
                 access = await self.account.access(site, candidate.personal_info.email or "", page)
                 if not access.ok:
-                    return ApplyResult("skipped", (access.reason,))
+                    return FillStep("skipped", cur, (access.reason,), calls)
                 continue
             files = [f for f in snapshot.fields if f.kind == "file"]
             letter = next((f for f in files if _LETTER.search(f.label)), None) if letter_path else None
             upload = next((f for f in files if f is not letter), None)  # the résumé never goes to the letter field
-            if upload is not None and not uploaded:
+            if upload is not None and not cur.uploaded:
                 await page.upload(upload.id, resume_path)
-                uploaded = True
-            if letter is not None and letter_path and not letter_sent:
+                cur = replace(cur, uploaded=True)
+            if letter is not None and letter_path and not cur.letter_sent:
                 await page.upload(letter.id, letter_path)
-                letter_sent = True
+                cur = replace(cur, letter_sent=True)
             route = await self.fill_page(job, page)
+            calls += 1
             if route.route != "continue":
-                return (
-                    ApplyResult("skipped", route.reasons, route.details)
-                    if route.route == "skip"
-                    else self._park(job, pair, step, route.reasons)
-                )
+                return self._stopped(job, pair, cur, route, calls)
+            filled.append(step)
+            cur = replace(cur, filled_pages=tuple(filled))
             if (await page.snapshot()).final:
-                return await self._submit(job, page, step, pair)
+                return self._final(cur, calls)
             await page.advance()
-        return self._park(job, pair, MAX_PAGES, ("PAGE_LIMIT",))
+        cur = replace(cur, page_index=MAX_PAGES)
+        self._park(job, pair, MAX_PAGES, ("PAGE_LIMIT",))
+        return FillStep("parked", cur, ("PAGE_LIMIT",), calls)
+
+    def _routed(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
+        if route.route == "continue":
+            return self._final(cursor, calls)
+        return self._stopped(job, pair, cursor, route, calls)
+
+    async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
+        """The one click: authorize, persist the attempt, click, confirm. A second call is refused by the gate."""
+        if cursor.phase == "submitting":  # set only after the owner approved (or review is off); never loosened here
+            self.gate.grant(cursor.job_key)
+        if not self.gate.dispatch(cursor.job_key):
+            return SubmitStep("blocked", ("NOT_AUTHORIZED",))
+        await page.submit()
+        if not await page.submitted():
+            return SubmitStep("unconfirmed")
+        self.gate.confirm(cursor.job_key)
+        return SubmitStep("applied")
+
+    async def apply(
+        self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
+    ) -> ApplyResult:
+        """Facade over `fill` and `submit`: the callbacks answer the CAPTCHA pause and the final review."""
+        step = await self.fill(page, job, pair, None, resume_path=resume_path, letter_path=letter_path)
+        while step.status == "captcha":
+            if not await self._captcha(page):
+                return self._park(job, pair, step.cursor.page_index, ("CAPTCHA_TIMEOUT",))
+            step = await self.fill(page, job, pair, step.cursor, resume_path=resume_path, letter_path=letter_path)
+        if step.status == "review":
+            for _ in range(MAX_CHANGES + 1):
+                rows = tuple((f.label, f.value) for f in (await page.snapshot()).fields if f.kind != "file")
+                if await self.review(rows) == "submit":
+                    break
+                step = await self.fill(  # changes: back to filling, then review again
+                    page, job, pair, step.cursor, resume_path=resume_path, letter_path=letter_path, recheck=True
+                )
+                if step.status != "review":
+                    break
+            else:
+                return self._park(job, pair, step.cursor.page_index, ("REVIEW_LIMIT",))
+        if step.status in ("parked", "skipped", "blocked"):
+            return ApplyResult(step.status, step.reasons, step.details)
+        done = await self.submit(page, replace(step.cursor, phase="submitting"))
+        return ApplyResult(done.status, done.reasons)

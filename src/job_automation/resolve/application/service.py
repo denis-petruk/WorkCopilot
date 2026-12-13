@@ -5,6 +5,7 @@ Python decides everything except the wording of recommendations (one call per ru
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 
@@ -16,9 +17,12 @@ from job_automation.forms.application.service import FormError, FormService
 from job_automation.forms.domain.fill import country_codes, is_country_question
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.policies import normalize_label
+from job_automation.jobs.ports import OutcomeStore
+from job_automation.orchestration.run_edges import OutcomeRecord, ParkedItem, ParkedRecord, QuestionItem
 from job_automation.resolve.domain.gaps import rank_gaps
 from job_automation.resolve.domain.models import Parked, PoolJob, Question, Recommendation, Report
 from job_automation.resolve.ports import AnswerStore, RecommendPort, RecommendRequest
+from job_automation.shared.errors import PathTraversalError
 
 MAX_ROUNDS = 3
 MAX_PER_KIND = 3
@@ -30,6 +34,28 @@ def _yes(value: str) -> bool:
     return value.strip().casefold() in ("y", "yes", "true")
 
 
+def _plan_labels(company: str, labels: Sequence[str]) -> tuple[list[tuple[str, str]], set[str]]:
+    """The one pure split of question labels: employer-scoped (scope, label) pairs and the country codes named."""
+    employer: list[tuple[str, str]] = []
+    countries: set[str] = set()
+    for label in labels:
+        named = country_codes(label) if is_country_question(label) else []
+        if named:
+            countries.add(named[0])
+        else:
+            employer.append((company, label))
+    return employer, countries
+
+
+def _country_question(entry: WorkAuthorization | None, name: str) -> str | None:
+    """The next missing country fact: authorization first, sponsorship only once authorized (no entry -> ask first)."""
+    if entry is None:
+        return f"Authorized to work in {name}?"
+    if entry.authorized and entry.requires_sponsorship is None:
+        return f"Will you require visa sponsorship to work in {name}?"
+    return None
+
+
 class ResolveService:
     def __init__(
         self,
@@ -39,10 +65,13 @@ class ResolveService:
         candidate: Callable[[], Candidate | None],
         save_profile: Callable[[ApplicationProfile], None],
         port: RecommendPort,
+        outcomes: OutcomeStore,
     ) -> None:
         self.forms, self.repo, self.candidate, self.save_profile, self.port = (
             forms, repository, candidate, save_profile, port,
         )  # fmt: skip
+        self._held: dict[str, Parked] = {}
+        self.outcomes = outcomes  # required: a close must reach the store that lists the parked postings
 
     def _profile(self) -> ApplicationProfile:
         candidate = self.candidate()
@@ -58,13 +87,14 @@ class ResolveService:
             return  # an unknown code is not a question anyone can answer
         name = country.name
         if entry is None:
+            label = _country_question(None, name)
+            assert label is not None
             entry = WorkAuthorization(
-                country_code=code, authorized=_yes(ask(Question(PROFILE, f"Authorized to work in {name}?"))),
-                confirmed_at=utc_now(),
+                country_code=code, authorized=_yes(ask(Question(PROFILE, label))), confirmed_at=utc_now()
             )  # fmt: skip
             self._store(profile, entry)
-        if entry.authorized and entry.requires_sponsorship is None:
-            answer = ask(Question(PROFILE, f"Will you require visa sponsorship to work in {name}?"))
+        if (label := _country_question(entry, name)) is not None:  # a "no" never reaches the sponsorship question
+            answer = ask(Question(PROFILE, label))
             self._store(self._profile(), entry.model_copy(update={"requires_sponsorship": _yes(answer)}))
 
     def _store(self, profile: ApplicationProfile, entry: WorkAuthorization) -> None:
@@ -73,17 +103,87 @@ class ResolveService:
 
     def _ask_labels(self, item: Parked, labels: Sequence[str], ask: Callable[[Question], str]) -> set[str]:
         """Ask employer-scoped questions; country questions are returned for the profile batch."""
-        countries: set[str] = set()
-        company = item.job.posting.company
-        for label in labels:
-            named = country_codes(label) if is_country_question(label) else []
-            if named:
-                countries.add(named[0])
-            elif (key := (company, normalize_label(label))) not in self._asked:
+        employer, countries = _plan_labels(item.job.posting.company, labels)
+        for company, label in employer:
+            if (key := (company, normalize_label(label))) not in self._asked:
                 self._asked.add(key)
                 if value := ask(Question(company, label)).strip():
                     self.repo.save_answer(company, label, value)
         return countries
+
+    def pending(self, parked: Sequence[ParkedRecord]) -> Sequence[ParkedItem]:
+        """List parked records for selection; an unconfirmed submit offers close only (A20). Reads nothing else."""
+        return [
+            ParkedItem(
+                job_key=record.job_key,
+                employer=record.employer,
+                reasons=[record.reason] if record.reason else [],
+                resumable=record.resumable and "SUBMIT_UNCONFIRMED" not in (record.reason or ""),
+            )
+            for record in parked
+        ]
+
+    def hold(self, item: Parked) -> None:
+        """Remember a loaded parked posting under its job id, so `questions` can be asked by key."""
+        self._held[item.job.job_id] = item
+
+    def questions(self, selected: Sequence[str | Parked]) -> Sequence[QuestionItem]:
+        """Batch the open questions of the selected postings (keys held by `hold`; loaded items also accepted).
+
+        Employer labels are asked once, then the missing country facts. An unknown key has no questions.
+        """
+        items = [self._held.get(s) if isinstance(s, str) else s for s in selected]
+        out: list[QuestionItem] = []
+        seen: set[tuple[str, str]] = set()
+        countries: set[str] = set()
+
+        def add(scope: str, label: str) -> None:
+            if (key := (scope, normalize_label(label))) not in seen:
+                seen.add(key)
+                out.append(QuestionItem(id=f"{scope}|{key[1]}", scope=scope, label=label, choices=[]))
+
+        for item in items:
+            if item is None:
+                continue
+            employer, named = _plan_labels(item.job.posting.company, item.questions)
+            countries |= named
+            for scope, label in employer:
+                add(scope, label)
+        for code in sorted(countries):
+            if (country := pycountry.countries.get(alpha_2=code)) is None:
+                continue
+            entry = next((e for e in self._profile().work_authorizations if e.country_code == code), None)
+            if (profile_label := _country_question(entry, country.name)) is not None:
+                add(PROFILE, profile_label)
+        return out
+
+    def save_answer(self, question: QuestionItem, value: str) -> None:
+        """Save one answer given at the terminal: an employer answer to the store, a country fact to the profile."""
+        if question["scope"] != PROFILE:
+            if value.strip():
+                self.repo.save_answer(question["scope"], question["label"], value.strip())
+            return
+        label = question["label"]
+        profile = self._profile()
+        for country in pycountry.countries:
+            entry = next((e for e in profile.work_authorizations if e.country_code == country.alpha_2), None)
+            if label == _country_question(None, country.name) and entry is None:
+                self._store(
+                    profile,
+                    WorkAuthorization(country_code=country.alpha_2, authorized=_yes(value), confirmed_at=utc_now()),
+                )
+                return
+            if entry is not None and label == _country_question(entry, country.name):
+                self._store(profile, entry.model_copy(update={"requires_sponsorship": _yes(value)}))
+                return
+
+    def close(self, key: str) -> None:
+        """Close one parked posting: unpark the form and record the closing outcome so the list drops it."""
+        with contextlib.suppress(PathTraversalError):  # a key that is no form-park name has nothing to unpark
+            self.repo.unpark(key)
+        self.outcomes.record(
+            f"close-{utc_now().isoformat()}", key, OutcomeRecord("skipped", "CLOSED", None, None, (), None)
+        )
 
     async def _finish(
         self,

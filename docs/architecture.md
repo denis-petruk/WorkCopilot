@@ -1,8 +1,8 @@
 # Target Architecture — DDD + Hexagonal + Event-Driven Modular Monolith
 
 > **Scope / Area:** System topology, bounded contexts, dependency rules, active Stages 1–4 (intake, skill intelligence, job search & requirements extraction), and roadmap stages `0`–`8`
-> **Product Stage:** Terminal pipeline implemented end to end (as of 2026-12-12, delivery stage 22): intake, bounded JobSpy search with chunked JD extraction (`job-model-extract-v7`), matching and batch ranking, tailoring (`tailoring-draft-v4`), form filling and submission with a CAPTCHA pause (Patchright), parked-job resolution, and offline benchmarks. FastAPI/EventBus presentation and a desktop shell are only possible improvements (not planned); the planned orchestration change is a LangGraph run graph (ticket 31).
-> **Claim Status:** `implemented/exists` for v3 intake, Candidate storage, Skill Catalog, pure qualification resolver (`skills/domain/resolver.py`), `JobPreferences`, `JobSpyAdapter`, `jobs/` (policies, service, run pipeline), `tailoring/`, `forms/`, `resolve/`, the terminal app, SQLite `0001`–`0005`, and the offline benchmarks; `approved target` for `applications/` and `orchestration/` (LangGraph run graph); `presentation/` (FastAPI) is a possible improvement, not planned (matching lives in `jobs/domain/policies.py`, not a separate `matching/` package); desktop frontend dropped from the plan (possible improvement only); `proposed` for `P01`/`P03`/`P06`; `deferred` for `LEGACY-D01`/`LEGACY-D02`.
+> **Product Stage:** Terminal pipeline implemented end to end (as of 2026-12-12, delivery stage 22): intake, bounded JobSpy search with chunked JD extraction (`job-model-extract-v7`), matching and batch ranking, tailoring (`tailoring-draft-v4`), form filling and submission with a CAPTCHA pause (Patchright), parked-job resolution, and offline benchmarks. FastAPI/EventBus presentation and a desktop shell are only possible improvements (not planned); the LangGraph run graph (ticket 31) is implemented with interrupts (CAPTCHA, document review, final review, resolve), a durable SQLite checkpointer, restart-safe resume and recorded outcomes.
+> **Claim Status:** `implemented/exists` for v3 intake, Candidate storage, Skill Catalog, pure qualification resolver (`skills/domain/resolver.py`), `JobPreferences`, `JobSpyAdapter`, `jobs/` (policies, service, run pipeline), `tailoring/`, `forms/`, `resolve/`, the terminal app, SQLite `0001`–`0006`, and the offline benchmarks; `implemented/exists` for `orchestration/` (LangGraph run graph, phases 1–4); `approved target` for `applications/`; `presentation/` (FastAPI) is a possible improvement, not planned (matching lives in `jobs/domain/policies.py`, not a separate `matching/` package); desktop frontend dropped from the plan (possible improvement only); `proposed` for `P01`/`P03`/`P06`; `deferred` for `LEGACY-D01`/`LEGACY-D02`.
 > **Owner:** `product architecture maintainer`
 > **Applicable Decision & Acceptance IDs:** `A01`–`A04`, `A05`–`A08`, `A12`–`A13`, `A18`–`A19`, `A22`–`A23`, `D17`–`D18`, `D22`, `EF-AC02`, `EF-AC05`, `EF-AC08`, `EF-AC10`, `RI-D01`–`RI-D15`, `OD-09`–`OD-13`, `OD-25`, `OD-34`, `OD-40`, `AC01`–`AC04`, `AC07`, `AC09`–`AC15`, `AC30`, `AC41`–`AC43`, `AC47`–`AC48`, `EX-01`–`EX-10`, `JS-01`, `P01`, `P03`, `P06`, `P09`, `LEGACY-D01`, `LEGACY-D02`
 > **Current Links:** [product.md](./product.md) · [decisions.md](./decisions.md) · [acceptance-matrix.md](./acceptance-matrix.md) · [api-events.md](./api-events.md) · [persistence.md](./persistence.md) · [workflow.md](./workflow.md) · [source-notes.md](./source-notes.md)
@@ -24,10 +24,11 @@ The accepted candidate fixes add undated projects, structured or remote position
 | Offline synthetic tests | 800+ passed per stage 20–21 CHANGELOG entries (gate baseline 740+): intake, skills, jobs, pipeline, tailoring, forms, resolve, benchmarks, AST dependency boundaries | `implemented/exists` | All delivered stages |
 | FastAPI REST/SSE presentation (`presentation/`, `/api/runs`, `EventBus`, `RunManager`) | **Absent** in active tree; `fastapi`/`uvicorn` are not in `pyproject.toml` | possible improvement, not planned (owner decision 2026-12-12) | — |
 | Installed `job-agent` CLI entry point (`[project.scripts]`) | **Absent** in `J:pyproject.toml` | `approved target` (absent) | Stage 8 |
-| LangGraph run graph (whole `run` as one state graph; `interrupt` for CAPTCHA, document review, final submit; `SqliteSaver` checkpointer in `~/.local/share/job-automation/run-state.db`) | **Absent**: no dependency, no import | `approved target` (ticket `stage-31-langgraph-run`, A12-R24) | Delivery stage 31 |
+| LangGraph run graph (whole `run` as one state graph; `interrupt` for CAPTCHA, document review, final submit; `SqliteSaver` checkpointer in `~/.local/share/job-automation/run-state.db`) | **Present**: `orchestration/run_graph.py` (nodes `fetch_page`, `score_posting`, `rank`, `tailor`, `doc_review`, `form`, `form_fill`, `captcha`, `final_review`, `submit`, `record`, `resolve`, `report`); `interrupt` for CAPTCHA, document review, final review and resolve; `SqliteSaver` on `<app_data_root>/run-state.db` (0600, `durability="sync"`); `run --resume`; `langgraph` pinned in `pyproject.toml` | `implemented/exists` (ticket `stage-31-langgraph-run`, A12-R24) | Delivery stage 31 |
 | LangChain-first rule (A25) | Today only `langchain-ollama` `ChatOllama(...).with_structured_output(json_schema)` in `infrastructure/llm/ollama.py` (every model call) and `ChatPromptTemplate` + `FewShotChatMessagePromptTemplate` in `job-model-extract-v6` (`infrastructure/llm/job_inference.py`); all other prompts are plain strings | `approved target` | Ticket by ticket |
 | React / TypeScript / Electron desktop shell (`frontend/`) | **Absent** in active tree (`FRONTEND_EXPECTED="false"` in CI) | possible improvement, not planned (owner decision 2026-12-12) | — |
-| `applications/`, `orchestration/` (LangGraph), MCP | **Absent** in active tree (form and run logic live in `forms/` and `jobs/application/pipeline.py`) | `approved target` (absent) | Stages 7–8 |
+| `orchestration/` (LangGraph run graph) | **Present**: `orchestration/run_graph.py`, `orchestration/run_edges.py`; interrupts, the SQLite checkpointer and durable resume are implemented | `implemented/exists` | Ticket 31 |
+| `applications/`, MCP | **Absent** in active tree (form and run logic live in `forms/` and `jobs/application/pipeline.py`) | `approved target` (absent) | Stages 7–8 |
 | Known defects in matching and tailoring | See the run-1 audit (48 findings, fix tickets 24–31) | `implemented, defective` | Stages 24–31 |
 
 ### Roadmap Stages (`Design` §9)
@@ -58,7 +59,7 @@ _Superseded; the original overlay is kept in the project archive, outside this r
 flowchart LR
  U[Local user] --> APP["Terminal app (entrypoints/app.py) and module CLIs (implemented)"]
  APP --> RUN["Run pipeline (jobs/application/pipeline.py; target: LangGraph run graph, ticket 31)"]
- RUN --> DB[("SQLite application.db, migrations 0001-0005")]
+ RUN --> DB[("SQLite application.db, migrations 0001-0006")]
  RUN --> FS["Private filesystem (artifacts, traces, advisory locks)"]
  RUN --> KC["macOS Keychain (KeyringStore, implemented)"]
  RUN --> LLM["Local Ollama (OllamaLLMAdapter / ChatOllama)"]
@@ -91,7 +92,7 @@ src/job_automation/
   resolve/                     # parked-job resolution and recommendations [implemented/exists]
   benchmarks/                  # typed offline benchmark runners [implemented/exists]
   applications/                # aggregate, fields, blocker policy, review/submit [approved target, absent]
-  orchestration/               # LangGraph run graph (ticket 31, A12-R24) [approved target, absent]
+  orchestration/               # LangGraph run graph (ticket 31, A12-R24): run_edges.py (stdlib, pure edges), run_graph.py (nodes, compile, driver) [implemented/exists]
   infrastructure/              # ChatOllama adapter, resume parser v11, skill relation proposer, job expansion/extraction inference, JobSpyAdapter, local_lock.py, trace_sink.py, browser/ (Patchright: chrome_page.py, jd_page.py), KeyringStore credentials, IMAP mail, decoder, SQLite (0001–0005), artifact store [implemented/exists]; MCP [approved target, absent]
   presentation/                # FastAPI, DTOs, SSE [possible improvement, not planned, absent]
   shared/                      # errors, ids, llm contracts, llm_trace [implemented/exists]
@@ -106,7 +107,7 @@ frontend/                      # desktop UI [possible improvement, not planned]
 | Matching | Administrative/professional eligibility, deterministic compatibility score/gaps | Candidate/Job/Skill read contracts (`absent`) |
 | Tailoring | Evidence selection, delta, quality, PDF/letter generation | Implemented in `tailoring/` (`implemented/exists`) |
 | Applications | Form policy, `BlockerPolicy`, auth/verification, `SubmissionGate` | Form stage implemented in `forms/` with browser, credential and mail adapters; a separate `applications/` module is `absent` |
-| Orchestration | Sequential run, tailoring, application, issue resolution and recommendations | Today `jobs/application/pipeline.py`; target one LangGraph state graph (A12-R24), Python decides every route (`absent`) |
+| Orchestration | Sequential run, tailoring, application, issue resolution and recommendations | `jobs/application/pipeline.py` lazily imports `orchestration/run_graph.py` (one LangGraph state graph); Python decides every route (`run_edges.py`); interrupts, outcomes (`posting_outcomes`), the submit ledger, in-run resolution and durable resume are implemented |
 
 ---
 
@@ -114,6 +115,7 @@ frontend/                      # desktop UI [possible improvement, not planned]
 
 **Invariants (`A02`, `A19`, `EF-AC05`):**
 - **Domain:** Pure types, value objects, and deterministic policies only. Zero SQL, HTTP, LLM SDK, Playwright, LangGraph, or disk I/O imports.
+- **LangGraph import rule (`S31-02`, D1):** `langgraph` is imported only by `orchestration/run_graph.py` and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` is stdlib plus `jobs.application` DTO types only (no `langgraph`, `langchain*`, or `infrastructure.llm`). `jobs/application/pipeline.py` reaches the graph by a function-local import, so `jobs/` never imports LangGraph at module load. Enforced by `tests/architecture/test_langgraph_boundary.py`.
 - **Application / Use Cases:** Orchestrate domain logic and depend **only** on typed `Protocol` ports (e.g., `LLMPort` in `J:src/job_automation/shared/llm.py:133`).
 - **Adapters (`infrastructure/`):** Implement public ports (e.g., `OllamaLLMAdapter(LLMPort)` in `J:src/job_automation/infrastructure/llm/ollama.py:53`).
 - **Composition Root (`entrypoints/bootstrap.py`):** Instantiates concrete intake adapters and injects them through constructors. No generic `BaseRepository`, service locator, or DI framework.

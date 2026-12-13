@@ -17,7 +17,7 @@ from job_automation.shared.errors import PathTraversalError, PersistenceError, S
 
 _MIGRATIONS = (
     "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
-    "0004_stage11_pipeline.sql", "0005_job_model_cache.sql",
+    "0004_stage11_pipeline.sql", "0005_job_model_cache.sql", "0006_posting_outcomes.sql",
 )
 
 

@@ -24,6 +24,13 @@ Procedures below describe what the owner does by hand. The automated handling of
 2. A parked application is never submitted automatically. It stays parked until the owner decides on it.
 3. Review parked applications before starting a new run for the same posting.
 
+## 3a. Resuming an interrupted run
+
+1. `run --resume` continues the latest unfinished run (`run --resume <run_id>` a specific one) from its checkpoint with no new search, extraction or writer calls. Only one run or resume is active at a time (`run:locked`).
+2. `run:no_unfinished` means nothing is waiting; `run:resume_incompatible` means the checkpoint is from another version: start a normal `run`.
+3. A document changed on disk after it was recorded fails that posting (`artifact_mismatch`); it is never uploaded.
+4. Deleting `<app_data_root>/run-state.db` only loses resumability; outcomes in `application.db` stay.
+
 ## 4. Safe read-only database dump
 
 Use this to inspect the local database without changing it.

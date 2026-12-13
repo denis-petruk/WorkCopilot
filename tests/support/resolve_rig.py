@@ -15,6 +15,8 @@ from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.resolve.application.service import ResolveService
 from job_automation.resolve.domain.models import Parked, Question
 from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
@@ -52,9 +54,11 @@ class _Rig:
             port=LLMFormAnswerer(self.llm), candidate=lambda: self.candidate, repository=self.repo,
             gate=SubmissionGate(self.repo), pause=pause, review=review, answers=self.repo.answer,
         )  # fmt: skip
+        database = SQLiteDatabase(tmp_path / "application.db")
+        database.apply_migrations()
         self.service = ResolveService(
             forms=forms, repository=self.repo, candidate=lambda: self.candidate, save_profile=self._save,
-            port=self.recommender,
+            port=self.recommender, outcomes=SQLiteOutcomeStore(database, applied_identity=lambda key: False),
         )  # fmt: skip
 
     def _save(self, profile: ApplicationProfile) -> None:

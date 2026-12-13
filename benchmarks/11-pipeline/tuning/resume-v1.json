@@ -1,0 +1,132 @@
+{
+  "cases": [
+    {
+      "id": "resume-captcha", "scenario": "captcha", "postings": ["good"],
+      "runs": [
+        {"pause_at": "captcha", "steps": ["captcha"], "answers": {"doc_review": ["approve"]}},
+        {"resume": true, "same_process": true, "steps": ["auto_submit"], "answers": {"captcha": ["done"]}}
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "paused", "kinds": ["doc_review", "captcha"], "extracted": 1, "tailored": 1},
+          {"stopped": "after_form", "kinds": ["captcha"], "extracted": 0, "tailored": 0, "clicks": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-doc-review", "scenario": "doc_review", "postings": ["good"],
+      "runs": [
+        {"pause_at": "doc_review", "steps": []},
+        {"resume": true, "steps": ["auto_submit"], "answers": {"doc_review": ["approve"]}}
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "paused", "kinds": ["doc_review"], "extracted": 1, "tailored": 1, "clicks": 0},
+          {"stopped": "after_form", "kinds": ["doc_review"], "extracted": 0, "tailored": 0, "clicks": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-final-review", "scenario": "final_review", "postings": ["good"],
+      "runs": [
+        {"pause_at": "final_review", "steps": ["review"], "answers": {"doc_review": ["approve"]}},
+        {"resume": true, "steps": ["review"], "answers": {"final_review": ["submit"]}}
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "paused", "kinds": ["doc_review", "final_review"], "extracted": 1, "tailored": 1},
+          {"stopped": "after_form", "kinds": ["final_review"], "extracted": 0, "tailored": 0, "clicks": 1, "fills": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-crash-after-tailor", "scenario": "crash_after_tailor", "postings": ["good"],
+      "runs": [
+        {"pause_at": "doc_review", "steps": []},
+        {"resume": true, "steps": ["auto_submit"], "answers": {"doc_review": ["approve"]}}
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "paused", "extracted": 1, "tailored": 1, "clicks": 0},
+          {"stopped": "after_form", "extracted": 0, "tailored": 0, "clicks": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-parked-next-run", "scenario": "parked_next_run", "postings": ["good", "fresh"], "parks": ["good"],
+      "runs": [
+        {"answers": {"resolve_select": [{"finish": [], "close": []}]}},
+        {"answers": {"doc_review": ["approve"], "resolve_select": [{"finish": [], "close": []}]}, "steps": ["auto_submit"]}
+      ],
+      "expect": {
+        "runs": [
+          {"kinds": ["resolve_select"], "extracted": 2, "tailored": 1},
+          {"kinds": ["doc_review", "resolve_select"], "extracted": 1, "tailored": 1, "clicks": 1}
+        ],
+        "outcomes": {"good": "parked", "fresh": "applied"}
+      }
+    },
+    {
+      "id": "resume-skip-reevaluated", "scenario": "skip_reevaluated", "postings": ["good"],
+      "seeds": {"good": {"outcome": "skipped", "reason": "skills_below_60", "stamp": "A"}},
+      "runs": [{"versions": "B", "steps": ["auto_submit"], "answers": {"doc_review": ["approve"]}}],
+      "expect": {
+        "runs": [{"stopped": "after_form", "extracted": 1, "tailored": 1, "clicks": 1}],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-skip-kept", "scenario": "skip_reevaluated", "postings": ["good"],
+      "seeds": {"good": {"outcome": "skipped", "reason": "skills_below_60", "stamp": "A"}},
+      "runs": [{"versions": "A"}],
+      "expect": {
+        "runs": [{"extracted": 0, "tailored": 0, "clicks": 0, "reasons": ["skills_below_60"]}],
+        "outcomes": {"good": "skipped"}
+      }
+    },
+    {
+      "id": "resume-error-after-tailor", "scenario": "error_after_tailor", "postings": ["good"],
+      "runs": [
+        {"error": true, "steps": [], "answers": {"doc_review": ["approve"]}},
+        {"resume": true, "steps": ["auto_submit"], "answers": {"doc_review": ["approve"]}}
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "error", "extracted": 1, "tailored": 1, "clicks": 0},
+          {"stopped": "after_form", "extracted": 0, "tailored": 0, "clicks": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    },
+    {
+      "id": "resume-park-then-next-ranked", "scenario": "park_then_next_ranked",
+      "postings": ["p1", "p2", "p3"], "parks": ["p1"], "run_max_postings": 2,
+      "runs": [
+        {"steps": ["auto_submit"], "answers": {"doc_review": ["approve"], "resolve_select": [{"finish": [], "close": []}]}}
+      ],
+      "expect": {
+        "runs": [{"tailored": 2, "clicks": 1, "kinds": ["doc_review", "resolve_select"]}],
+        "outcomes": {"p1": "parked", "p2": "applied", "p3": null}
+      }
+    },
+    {
+      "id": "resume-gate-parked-approve", "scenario": "gate_parked_approve", "postings": ["good"], "parks": ["good"],
+      "runs": [
+        {
+          "steps": ["auto_submit"],
+          "answers": {"resolve_select": [{"finish": ["@all"], "close": []}], "doc_review": ["approve"]}
+        }
+      ],
+      "expect": {
+        "runs": [
+          {"stopped": "after_form", "kinds": ["resolve_select", "doc_review"], "extracted": 1, "tailored": 1, "clicks": 1}
+        ],
+        "outcomes": {"good": "applied"}
+      }
+    }
+  ]
+}

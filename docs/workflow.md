@@ -38,7 +38,7 @@ All core workflow stages are implemented and backed by 830+ offline tests and 7 
 
 The delivery queue and pending hardening tickets are tracked in the project backlog, outside this document.
 
-**Target (owner decision 2026-12-12, A12-R24 / A25):** ticket `stage-31-langgraph-run` turns the whole `run` into one LangGraph state graph (phase 1: graph over the current steps with no behavior change; then `interrupt` for CAPTCHA, document review and final submit; resume through a `SqliteSaver` checkpointer in the private `~/.local/share/job-automation/run-state.db` with parked/applied/failed statuses). Python decides every route; the model never chooses control flow. Intake stays outside the graph. LangGraph is not in the code today (no dependency, no import). Planned queue after the run-1 audit: 24 docs-in-repo, 25 résumé renderer, 26 skill catalog/aliases, 27 extraction v7, 28 matching, 29 writer brief, 30 document gate, 31 langgraph-run. Stage 22 (Patchright) awaits merge in PR #30; the stage 23 live prompt sweep is re-planned after these.
+**Stage 31 (implemented, owner decision 2026-12-12, A12-R24 / A25):** the whole `run` is one LangGraph state graph (see Run Transitions) with `interrupt` for CAPTCHA, document review, final submit and resolve, and resume through a `SqliteSaver` checkpointer in the private `~/.local/share/job-automation/run-state.db`. Python decides every route; the model never chooses control flow. Intake stays outside the graph. `langgraph` is imported only by `orchestration/run_graph.py` and bootstrap. **Interrupts:** the run pauses with `interrupt` at CAPTCHA (`captcha`, 900 s deadline, then parked `CAPTCHA_TIMEOUT`), document review (`doc_review`: approve, revise once per decision, cancel; cap 3 then parked `REVIEW_LIMIT`) and final review (`final_review`: submit, changes, cancel; cap 3 then parked `REVIEW_LIMIT`). Only `submit` clicks, and only after `SubmitLedger.reserve` succeeds, so a replayed resume never clicks twice. Interrupt payloads carry keys, codes and sanitized labels only; owner answers are never in resume values. Ctrl-C at an interrupt reports `stopped=paused`. **Outcomes and resume:** the graph checkpoints to `run-state.db` (`SqliteSaver`, `thread_id=run_id`) and `run --resume` continues it with 0 search, extraction and writer calls. Outcomes are `applied`, `parked`, `failed`, `skipped` (cancelled and outranked are not persisted); a parked posting is offered by the `resolve` step of the same `run` (this and earlier runs), where the owner selects postings to finish or close. Planned queue after the run-1 audit: 24 docs-in-repo, 25 résumé renderer, 26 skill catalog/aliases, 27 extraction v7, 28 matching, 29 writer brief, 30 document gate, 31 langgraph-run. Stage 22 (Patchright) awaits merge in PR #30; the stage 23 live prompt sweep is re-planned after these.
 
 ## Verification, Tracing & Owner Handoff
 
@@ -48,7 +48,73 @@ The delivery queue and pending hardening tickets are tracked in the project back
 
 ## Run Transitions
 
-`python -m job_automation run` handles one bounded batch, scores every posting on the batch page, ranks the postings that pass by required group coverage, then preferred coverage, then more met required groups (ties kept in batch order; W3, see the Ranking rule), tailors only rank 1, and continues into the form stage up to the final submit review; `--no-form` stops after the tailored files. Python decides every step; the model is called once per posting for extraction, once for tailoring, and at most once per form page for unresolved eligible fields.
+`python -m job_automation run` handles one bounded batch, scores every posting on the batch page, ranks the postings that pass by required group coverage, then preferred coverage, then more met required groups (ties kept in batch order; W3, see the Ranking rule), tailors the ranked postings in order until `run_max_postings` (default 3, 1..5) have been tailored (a posting that parks or is cancelled lets the next ranked one run), and continues each into the form stage up to the final submit review; `--no-form` stops after the tailored files. Failed postings are recorded `failed` and retried on `run --resume` (cap 3, then parked `RETRY_LIMIT`); a resumed run keeps its original title and location. Python decides every step; the model is called once per posting for extraction, once for tailoring, and at most once per form page for unresolved eligible fields.
+
+**Compiled run graph (`orchestration/run_graph.py`, D29):** the diagram below is the `get_graph().draw_mermaid()` output of the compiled graph (`build_run_graph`, checked by `test_workflow_doc_diagram_is_draw_mermaid_output`). Conditional edges are dotted; routing is decided by `orchestration/run_edges.py`, not by the model.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	fetch_page(fetch_page)
+	score_posting(score_posting)
+	rank(rank)
+	tailor(tailor)
+	doc_review(doc_review)
+	form(form)
+	form_fill(form_fill)
+	captcha(captcha)
+	final_review(final_review)
+	submit(submit)
+	record(record)
+	resolve(resolve)
+	report(report)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> fetch_page;
+	captcha -.-> form_fill;
+	captcha -.-> record;
+	doc_review -.-> form_fill;
+	doc_review -.-> record;
+	fetch_page -.-> report;
+	fetch_page -.-> score_posting;
+	final_review -.-> form_fill;
+	final_review -.-> record;
+	final_review -.-> submit;
+	form -.-> record;
+	form -.-> report;
+	form_fill -.-> captcha;
+	form_fill -.-> final_review;
+	form_fill -.-> record;
+	form_fill -.-> resolve;
+	form_fill -.-> submit;
+	rank --> tailor;
+	record -.-> report;
+	record -.-> resolve;
+	record -.-> tailor;
+	resolve -.-> doc_review;
+	resolve -.-> form_fill;
+	resolve -.-> report;
+	score_posting -.-> fetch_page;
+	score_posting -.-> rank;
+	score_posting -.-> report;
+	submit --> record;
+	tailor -.-> doc_review;
+	tailor -.-> form;
+	tailor -.-> record;
+	tailor -.-> report;
+	report --> __end__;
+	doc_review -.-> doc_review;
+	score_posting -.-> score_posting;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
+The detailed decision diagram for the same run follows.
 
 ```mermaid
 flowchart TD
@@ -90,7 +156,7 @@ flowchart TD
     Skip --> Next
 ```
 
-The document gate (`A10-R30`) sits between tailoring and the form stage. A hard-flagged draft gets at most one targeted revision (`revise` with Python feedback; 0 extra calls on a digest-cache hit), and a hard flag that survives, or a failed revise call, parks the posting with `form_status=parked` and `DOCS:<flag>` reasons, so no browser opens and nothing is recorded. Parked postings are not written to `pipeline_postings`; their files and `writer_raw.json` are kept. Stage 31 owns resolution.
+The document gate (`A10-R30`) sits between tailoring and the form stage. A hard-flagged draft gets at most one targeted revision (`revise` with Python feedback; 0 extra calls on a digest-cache hit), and a hard flag that survives, or a failed revise call, parks the posting with `form_status=parked` and `DOCS:<flag>` reasons, so no browser opens. The posting is recorded `parked` in `posting_outcomes` (documents and `writer_raw.json` kept) and is offered by the `resolve` step of the same run, where the owner may approve the documents and continue to the form.
 
 ```mermaid
 stateDiagram-v2
@@ -103,19 +169,19 @@ stateDiagram-v2
   passed --> document_review
   revised --> document_review
   document_review --> form_opened: owner approves (flags shown, never blocking)
-  parked --> [*]: before form; resolution = stage 31
+  parked --> [*]: before form; recorded parked, offered by resolve
   form_opened --> [*]
 ```
 
 0. **Preflight**: no active candidate with intake `ready` (`run:no_candidate`) or an empty skill catalog (`run:empty_skill_catalog`) stops the run with `stopped=error` before any JobSpy request; nothing is recorded and the next step names the intake commands.
 1. One JobSpy request with `results_wanted=10`. Every posting of the batch page is scored before any tailoring. A further request (`offset + 10`, after `jobspy_backoff_seconds`) happens only when no posting of the batch passes the match, up to `jobspy_max_requests` per run.
-2. Pre-check before any browser or model work: a fingerprint seen in this batch or in `pipeline_postings` skips `duplicate`; a terminal APPLIED identity or an earlier tailored row skips `applied` (A08 / `OD-25` keys).
+2. Pre-check before any browser or model work: a fingerprint seen in this batch or in `pipeline_postings` skips `duplicate`; a terminal APPLIED identity or a recorded `applied` outcome skips `applied` (A08 / `OD-25` keys); a legacy `tailored` row reads as `parked`, not `applied`, and is offered by `resolve`; a skip caused by extraction, prescreen or matching is re-evaluated when the extractor, matcher, skill-catalog or profile version has changed, and otherwise stays `duplicate` with the original reason shown in the report.
 3. JD source: the JobSpy description unless it is empty, shorter than 600 characters, or ends in an ellipsis or "see more"; otherwise a fresh headless page on `job_url_direct`. Navigation error or HTTP >= 400 skips `jd_unreachable`; a challenge, password field, login URL, or LinkedIn final URL skips `jd_blocked` (never solved), as does a description withheld by the JobSpy sanitizer (identifier or oversize) or a located block failing the same sanitizer; no tagged block with at least two section headings skips `jd_not_found`.
 4. Chunker: keys `about_company, responsibilities, requirements, skills, keywords`; `keywords` are skill-catalog hits over the full JD; an absent section is an empty string. A dropped section (benefits, about, ...) ends at the next mapped heading or at a short unmapped `X:` heading, after which lines route like lines under no heading.
 5. Prescreen (0 tokens, before any model call): an explicit security-clearance or citizenship cue with no confirmed owner fact skips `hard_clearance`; best-case owned share of a headed required section below 60% skips `skills_below_60` (headingless or empty required passes; preferred skills ignored). Cache: `job_model_cache` keyed by JD SHA-256 + prompt version; a hit skips the model call (`calls=0`). Extraction (v7): exactly one call with all chunks and per-chunk keyword hints plus one one-shot example; the model returns no title, company, about_company or requirements. Code fills `requirements` with the qualification lines of headed chunks and the verified unlabeled lines the model returns; `duties` come from Responsibilities lines (capped at 20 lines and 2000 characters, whole lines only, overflow traced). Non-skill items (degree, experience, portfolio, and similar) carry their `any_of` alternatives, each verified as a substring of its source line. Generic names (for example "Software Development") are rejected from required and preferred skills, and domain phrases ("... industry") become domain requirements. Company Description text goes to `about_company`; Job Summary text is discarded. Model-returned lines are verified verbatim before storage, and an unverified line is dropped and counted. The validity gate counts model-derived content only, with at most two calls per JD. Invalid schema, context overflow, or a model with no skills, non-skill items, verified model lines, or minimum years skips `extraction_invalid` (no repair); `detail` is the code (`schema`, `context_overflow`, `empty`); any other model error (down, timeout, unsupported) stops the run with `stopped=error`, leaves the posting unrecorded, and saves the raw answer as `extract_raw.txt`.
-6. Python match (see below) for every posting of the batch; postings that proceed are ranked by required group coverage, then preferred coverage, then more met required groups (ties keep batch order). Only rank 1 gets one tailoring call with no automatic revisions; the rest are reported as `outranked` and are not saved as seen or skipped, so the next run re-ranks them from the JD-hash cache (0 extraction calls on a hit). Résumé and cover letter render as one-page Letter PDFs before anything is written. The résumé is auto-fit to one page deterministically (0 model calls): it shrinks gently to 9pt, then trims the lowest-ranked bullets in tier order (bullet, then project, then position), with a fresh shrink pass after each tier; a PDF that is still too long stops the run (`run:pdf_failed:too_long`). A PDF that is empty or outside cp1252 stops the run (`run:pdf_failed:<kind>`).
+6. Python match (see below) for every posting of the batch; postings that proceed are ranked by required group coverage, then preferred coverage, then more met required groups (ties keep batch order). The ranked postings get one tailoring call each (document gate revision at most once per flagged draft) up to `run_max_postings` tailored postings; the rest are reported as `outranked` and are not saved, so the next run re-ranks them from the JD-hash cache (0 extraction calls on a hit). Résumé and cover letter render as one-page Letter PDFs before anything is written. The résumé is auto-fit to one page deterministically (0 model calls): it shrinks gently to 9pt, then trims the lowest-ranked bullets in tier order (bullet, then project, then position), with a fresh shrink pass after each tier; a PDF that is still too long stops the run (`run:pdf_failed:too_long`). A PDF that is empty or outside cp1252 stops the run (`run:pdf_failed:<kind>`).
 7. Per-posting artifacts in `output/<run_id>/<posting>/` (`jd.json`, `chunks.json`, `job.json`, `match.json`, `resume.txt`, `letter.txt`, `resume.pdf`, `letter.pdf`; all mode `0600`; `resume.pdf` may omit bullets trimmed by the 1-page auto-fit that remain in `resume.txt`) and `report.json` with last step reached, skip reasons per posting, and one next step.
-8. The run stops after the rank-1 posting of the batch is tailored (`after_form` once the form stage ran, `after_tailoring` with `--no-form`) or when no postings are left. After tailoring, the form stage reviews the tailored pair, opens the page in a visible browser with the PDFs, and requires typed `y` at final review to submit; `c` or EOF cancels and leaves the posting unrecorded. `report.json` carries `form_status` (`applied`, `parked`, `cancelled`, `not_run`), `form_reasons`, and written `documents`. An infrastructure failure (search unavailable, Ollama down, browser launch, mail network) stops the run with `stopped=error` and nothing recorded. Issue resolution is not reached by this run.
+8. The run stops after `run_max_postings` postings are tailored (`after_form` once the form stage ran, `after_tailoring` with `--no-form`) or when no postings are left; a final `resolve` step then offers parked postings (this and earlier runs). After tailoring, the form stage reviews the tailored pair, opens the page in a visible browser with the PDFs, and requires typed `y` at final review to submit; `c` cancels the posting (not recorded) and the run moves to the next ranked one; EOF cancels and stops the run. `report.json` carries `form_status` (`applied`, `parked`, `cancelled`, `not_run`), `form_reasons`, and written `documents`. An infrastructure failure (search unavailable, Ollama down, browser launch, mail network) stops the run with `stopped=error`; skips and outcomes decided so far are kept, the posting in progress is recorded `failed`, and `run --resume` re-runs it. Issue resolution runs inside this run (the `resolve` step).
 9. The legacy hidden `run --apply` path was removed (2026-12-12). `run` with injected ports is refused with exit 2 (`run:offline_unsupported`); the 07-run benchmark drives `run_pipeline` directly with offline fakes.
 10. `load <path>` / `extract --resume-file` ingests a résumé and asks the owner to confirm the extracted profile; `--yes` skips only profile confirmation and never confirms upfront facts (they remain for `profile` / `gaps`).
 
@@ -123,8 +189,8 @@ stateDiagram-v2
 
 - Only an explicit run command starts discovery. LinkedIn is excluded as both source and application destination, redirects included. Candidate location, remote-work, and seniority preferences remain fixed.
 - Paging is by offset only. Title expansion was removed as dead code (2026-12-12). Discovery uses `results_wanted=10` per request, next offset only after the batch is exhausted, up to `jobspy_max_requests` (default 3) per run with `jobspy_backoff_seconds` between requests.
-- Deduplicate with A08 / `OD-25` keys (employer application URL without tracking parameters, or employer plus requisition ID). Permanent history is `pipeline_postings` plus terminal APPLIED identities; rows are written only at a final outcome so a crash reruns the posting.
-- Skip reasons: `duplicate`, `applied`, `jd_unreachable`, `jd_blocked`, `jd_not_found`, `extraction_invalid`, `hard_country`, `hard_visa`, `hard_clearance`, `hard_years`, `skills_below_60`, `outranked` (passed the match but ranked below rank 1 in its batch; report only, never saved as seen or skipped).
+- Deduplicate with A08 / `OD-25` keys (employer application URL without tracking parameters, or employer plus requisition ID). Permanent history is `posting_outcomes` (migration 0006, append-only: `applied`, `parked`, `failed`, `skipped`), written alongside `pipeline_postings` (first outcome wins) and terminal APPLIED identities. A posting is recorded when its outcome is reached; a `failed` posting is retried on resume and parked `RETRY_LIMIT` after three retries.
+- Skip reasons: `duplicate`, `applied`, `jd_unreachable`, `jd_blocked`, `jd_not_found`, `extraction_invalid`, `hard_country`, `hard_visa`, `hard_clearance`, `hard_years`, `skills_below_60`, `outranked` (passed the match but ranked below the `run_max_postings` cap; report only, never saved).
 - Match rule: missing work authorization for a posting country is `hard_visa` when sponsorship is not offered, else `hard_country`; an authorized candidate who requires sponsorship in a country not offering it is `hard_visa`; a required clearance is `hard_clearance`. Years are checked before coverage: the overall minimum (`min_years`) is strict (`total_months >= 12 * min_years`, no tolerance) and is `hard_years` when short, unless the posting offers a degree or experience alternative stating the same number of years and the candidate meets its degree side (`met_by_alternative`). Undated positions fail closed (`hard_years`); with no candidate background wired, years are `unknown` and nothing is skipped. Requirements are groups: an `any_of` group is one requirement met by any held term, and a held term short on its own minimum years gives `hard_years` unless another term in that group is fully met. Required-group coverage below 60% is `skills_below_60`. The degree ladder is diploma < bachelor < master < doctorate (bare "degree" means bachelor); a degree is never a skip. Any hard fail or low coverage skips; otherwise proceed. A posting with no required groups proceeds. No parking, no close-match route on the bounded `run` path.
 - Work authorization and sponsorship come strictly from confirmed country-scoped candidate facts.
 
@@ -147,7 +213,7 @@ stateDiagram-v2
 
 ## Issue Resolution & Report
 
-**Status: not wired into `run`.** `ResolveService` (`resolve/application/service.py`) is exercised only by the 05-resolve benchmark since the legacy `run --apply` path was removed; wiring it into the run graph is planned in `stage-31-langgraph-run`. The behaviour below is the target.
+**Status: wired into `run`.** The run graph's `resolve` node (after the ranked loop, and on `run --resume`) uses `ResolveService` through its split methods (`pending`, `questions`, `close`); the 05-resolve benchmark exercises the same service. Parked postings are listed with `resumable` set, and a posting whose recorded documents changed fails closed.
 
 Show parked postings with employer and reason; the user selects which to finish (unselected skipped for this run only). Batch outstanding questions for selected postings, consolidating equivalent questions within scope, and include close-match country questions for profile enrichment. Resume selected postings sequentially at saved steps using updated facts and original match scores.
 

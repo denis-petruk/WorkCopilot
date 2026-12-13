@@ -44,6 +44,16 @@ NodeName = Literal[
     "propose_skill_relations",
     "extract_job_requirements",
 ]
+RUN_TRACE: ContextVar[tuple[str, str] | None] = ContextVar("run_trace", default=None)
+"""(graph node, run id) set by the run graph around a node's port call; ids only, never field values."""
+
+
+def run_trace_fields() -> dict[str, str]:
+    """The ``node`` and ``run_id`` row fields of the active run context (empty outside a graph run)."""
+    ctx = RUN_TRACE.get()
+    return {} if ctx is None else {"node": ctx[0], "run_id": ctx[1]}
+
+
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]
 ErrorCode = Literal[
     "transport", "timeout", "model_unavailable", "malformed_response", "schema_validation",

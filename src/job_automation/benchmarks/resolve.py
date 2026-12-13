@@ -27,6 +27,8 @@ from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.resolve.application.service import ResolveService
 from job_automation.resolve.domain.models import Parked, PoolJob, Question
 from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
@@ -91,8 +93,11 @@ async def _run_case(case: dict[str, Any], candidate_data: dict[str, Any]) -> Cas
             port=LLMFormAnswerer(forms_llm), candidate=lambda: holder["candidate"], repository=repo,
             gate=SubmissionGate(repo), pause=pause, review=review, answers=repo.answer,
         )  # fmt: skip
+        database = SQLiteDatabase(Path(folder).resolve() / "application.db")
+        database.apply_migrations()
         service = ResolveService(
-            forms=forms, repository=repo, candidate=lambda: holder["candidate"], save_profile=save, port=spy
+            forms=forms, repository=repo, candidate=lambda: holder["candidate"], save_profile=save, port=spy,
+            outcomes=SQLiteOutcomeStore(database, applied_identity=lambda key: False),
         )  # fmt: skip
         parked = []
         for p in case["parked"]:

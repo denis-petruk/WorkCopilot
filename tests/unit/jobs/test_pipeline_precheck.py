@@ -81,7 +81,7 @@ def test_precheck_skips_duplicates_and_applied() -> None:  # S11-02
     assert precheck(fresh, batch_seen, seen, is_applied) is None
     assert precheck(again, batch_seen, seen, is_applied) == "duplicate"
     assert precheck(old, batch_seen, seen, is_applied) == "duplicate"
-    assert precheck(done, batch_seen, seen, is_applied) == "applied"
+    assert precheck(done, batch_seen, seen, is_applied) == "duplicate"  # S13: legacy tailored no longer applied (D16)
     assert precheck(applied, batch_seen, seen, is_applied) == "applied"
     assert batch_seen == {posting_key(fresh), posting_key(applied)}
     assert precheck(old, set(), seen, lambda _: True) == "duplicate"
