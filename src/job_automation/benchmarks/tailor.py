@@ -38,7 +38,13 @@ from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.skills.domain.resolver import skill_kin
 from job_automation.skills.domain.seed import build_seed_catalog
 from job_automation.tailoring.application.service import Decision, TailoringService
-from job_automation.tailoring.domain.documents import LETTER_WORDS, DocumentPair, check
+from job_automation.tailoring.domain.documents import (
+    HARD_FLAGS,
+    LETTER_WORDS,
+    DocumentPair,
+    check,
+    hard_flags,
+)
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "03-tailor"
 SPLITS = ("tuning", "held-out")
@@ -72,6 +78,25 @@ class CaseResult:
     render_structure_ok: bool | None = None
     brief_recall: float | None = None
     bullets_kept: float | None = None
+    hard_flags: tuple[str, ...] = ()
+    expect_hard_flags: tuple[str, ...] = ()
+    gate_outcome: str | None = None
+    gate_ok: bool = True
+
+
+class _FeedbackTap:
+    """Delegates to the real writer port and records the gate feedback sent with each revision."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.feedback: list[str] = []
+
+    async def draft(self, *args: Any, **kwargs: Any) -> Any:
+        return await self.inner.draft(*args, **kwargs)
+
+    async def revise(self, request: Any, kind: Any, text: str, feedback: str, **kwargs: Any) -> Any:
+        self.feedback.append(feedback)
+        return await self.inner.revise(request, kind, text, feedback, **kwargs)
 
 
 class RenderStructureSpec(TypedDict, total=False):
@@ -208,9 +233,24 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
             today=lambda: _TODAY, term_kin=lambda names: skill_kin(catalog, names),
         )
         started = time.perf_counter()
-        outcomes = await service.deliver([(job, case["route"])], review, handed.append)
+        expect_gate = expected.get("expect_gate")
+        raised: set[str] = set()
+        gate_outcome: str | None = None
+        final: DocumentPair | None
+        if expect_gate:
+            tap = _FeedbackTap(service.port)
+            service.port = tap  # type: ignore[assignment]
+            gated = await service.gated(job)
+            gate_outcome = gated.outcome
+            final = gated.pair
+            raised = set(gated.hard) | {
+                line.split(":", 1)[0] for fb in tap.feedback for line in fb.splitlines()
+            } & HARD_FLAGS
+        else:
+            outcomes = await service.deliver([(job, case["route"])], review, handed.append)
+            final = outcomes[0].pair if outcomes else None
+            raised = set(hard_flags(final.resume.flags + final.letter.flags)) if final else set()
         elapsed_ms = (time.perf_counter() - started) * 1000.0
-    final = outcomes[0].pair if outcomes else None
     request, _ = service._input(job)
     grounding = request.grounding
     ids = set(request.brief.fact_ids) if request.brief else set()
@@ -245,6 +285,10 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
         brief_recall=(sum(m in draft for m in must_see) / len(must_see)) if must_see else None,
         bullets_kept=(sum(b in lines for b in wanted_bullets) / len(wanted_bullets)) if wanted_bullets else None,
         calls=counting.dispatched_calls,
+        hard_flags=tuple(sorted(raised)),
+        expect_hard_flags=tuple(sorted(expected.get("expect_hard_flags", ()))),
+        gate_outcome=gate_outcome,
+        gate_ok=gate_outcome == expect_gate if expect_gate else True,
         calls_ok=counting.dispatched_calls == expected["calls"] and review_calls == expected["reviews"],
         handoff_ok=len(handed) == expected["handed_off"],
         untouched_ok=untouched,
@@ -294,7 +338,23 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "calls_per_item": round(sum(r.calls for r in results) / max(called, 1), 4),
         "brief_recall": _mean_present([r.brief_recall for r in results]),
         "bullets_kept": _mean_present([r.bullets_kept for r in results]),
+        "hard_flag_recall": _hard_flag_recall(results),
+        "false_hard_flag_rate": _false_hard_flag_rate(results),
+        "max_calls_per_posting": float(max((r.calls for r in results), default=0)),
     }
+
+
+def _hard_flag_recall(results: Sequence[CaseResult]) -> float:
+    """Share of expected hard flags that were raised; 1.0 when none are expected."""
+    wanted = [(r.case_id, f) for r in results for f in r.expect_hard_flags]
+    hit = sum(1 for r in results for f in r.expect_hard_flags if f in r.hard_flags)
+    return round(hit / len(wanted), 4) if wanted else 1.0
+
+
+def _false_hard_flag_rate(results: Sequence[CaseResult]) -> float:
+    """Share of cases that raised a hard flag the case does not expect."""
+    bad = sum(1 for r in results if set(r.hard_flags) - set(r.expect_hard_flags))
+    return round(bad / len(results), 4) if results else 0.0
 
 
 def _mean_present(values: Sequence[float | None]) -> float:

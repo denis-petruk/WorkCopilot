@@ -21,7 +21,7 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F15 | P1 | Evidence relevance is literal word overlap against a few requirement lines | open | 29 |
 | F16 | P1 | Administrative and experience requirements are removed before tailoring | open | later (not covered by the audit recommendations) |
 | F17 | P1 | The candidate profile has no commute, relocation or in-person preference facts | open | later: decision D15 (stage 26) puts these in the `JobPreferences` aggregate, asked through the A11 question batch, not inferred from the CV; implementation moved to F38 (needs F16) |
-| F18 | P0 | No quality gate between tailoring and the form | open | 30 |
+| F18 | P0 | No quality gate between tailoring and the form | resolved by stage 30 | 30 |
 | F19 | P1 | Writer bullets are discarded by the grounding check | open | 29 |
 | F20 | P1 | Project-to-employer attribution is not checked | open | 30 |
 | F21 | P1 | Gap admission in the letter is not detected | open | 30 |
@@ -52,6 +52,8 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F46 | P3 | The run report is incomplete and partly misleading | open | later (observability not assigned) |
 | F47 | P3 | Raw writer output is not saved | open | later (observability not assigned) |
 | F48 | P3 | Trace records are inconsistent | open | later (observability not assigned) |
+| OQ2 | P3 | The 07-run bench stays on the ungated `tailored_files` path, so it does not exercise the document gate | open | 31 (moves run onto the graph; re-check 07-run) |
+| OQ3 | P3 | An uncached posting with a gate revision reports 3 calls in `model_calls` (extract, draft, revision) | open | accepted limit for stage 30 |
 
 ## Blocker policy
 

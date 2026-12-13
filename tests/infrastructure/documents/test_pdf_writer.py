@@ -6,7 +6,7 @@ import asyncio
 import io
 import json
 import stat
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -143,7 +143,12 @@ def _ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pair: DocumentPair) 
     async def tailor(job: object, route: str) -> DocumentPair:
         return pair
 
-    container = SimpleNamespace(service=SimpleNamespace(tailor=tailor))
+    async def gated(job: object) -> SimpleNamespace:  # stub ripple for TailoringService.gated (S6 decision)
+        return SimpleNamespace(  # the GateResult fields the bootstrap tailor reads (S7 ripple)
+            pair=pair, outcome="passed", resume_flags=(), letter_flags=(), hard=(), gate_calls=0, raw=None
+        )
+
+    container = SimpleNamespace(service=SimpleNamespace(tailor=tailor, gated=gated))
     monkeypatch.setattr(bootstrap, "build_tailoring_container", lambda settings, database: container)
     return bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
 
@@ -168,8 +173,9 @@ def test_run_writes_two_pdfs_and_txt(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert json.loads(json.dumps(report.model_dump(mode="json")))["documents"]
 
 
-async def _collect(awaitable: Awaitable[Mapping[str, str | bytes]]) -> Mapping[str, str | bytes]:
-    return await awaitable
+async def _collect(awaitable: Awaitable[Any]) -> Any:  # port type widened to Mapping | TailoredPosting (S6)
+    got = await awaitable
+    return getattr(got, "files", got)  # the gated tailor returns a TailoredPosting; its files are the old dict (S7)
 
 
 async def _bytes_tailor(job: object) -> dict[str, str | bytes]:

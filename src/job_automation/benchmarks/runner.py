@@ -55,7 +55,7 @@ def _module(name: str) -> ModuleType:
 # Metric floors a held-out run must reach. The gate rules below and the chart accuracy bar both read these.
 MINIMUMS: dict[str, dict[str, float]] = {
     "02-match": {"route_accuracy": 1.0, "calls_within_budget": 1.0},
-    "03-tailor": {"brief_recall": 1.0, "bullets_kept": 0.85},
+    "03-tailor": {"brief_recall": 1.0, "bullets_kept": 0.85, "hard_flag_recall": 1.0},
     "04-forms": {
         "route_accuracy": 1.0, "field_accuracy": 1.0, "captcha_recall": 1.0, "captcha_precision": 0.95,
         "resume_correct": 1.0,
@@ -73,12 +73,20 @@ MINIMUMS: dict[str, dict[str, float]] = {
 }  # fmt: skip
 
 
+# Ceilings a held-out run must stay at or under (S30-08: false hard flags, gate calls per posting).
+MAXIMUMS: dict[str, dict[str, float]] = {
+    "03-tailor": {"false_hard_flag_rate": 0.0, "max_calls_per_posting": 2.0},
+}
+
+
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
 _DATASETS = {"07-run": "07-run-v2"}  # a suite whose cases were rewritten gets a new dataset id
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:
-    return all(held_out[metric] >= floor for metric, floor in MINIMUMS[stage].items())
+    return all(held_out[metric] >= floor for metric, floor in MINIMUMS[stage].items()) and all(
+        held_out[metric] <= ceiling for metric, ceiling in MAXIMUMS.get(stage, {}).items()
+    )
 
 
 # stage: (module, prompt version, accuracy, calls/item, deterministic share, held-out pass rule, live (stub, role))

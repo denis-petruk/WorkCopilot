@@ -53,12 +53,31 @@ PAGE_SIZE = 10
 _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 
 
+# mirrors tailoring.domain.documents.GateOutcome; a local alias avoids a cross-layer import
+GateOutcome = Literal["passed", "revised", "parked"]
+
+
 class PostingOutcome(DomainModel):
     key: str
     last_step: Step
     reason: SkipReason | None = None
     detail: str = ""
     coverage: float | None = None
+    resume_flags: tuple[str, ...] = ()
+    letter_flags: tuple[str, ...] = ()
+    gate: GateOutcome | None = None
+
+
+@dataclass(frozen=True)
+class TailoredPosting:
+    """A tailored posting with the document gate's result (D2, D4); a plain mapping of files is the old path."""
+
+    files: Mapping[str, str | bytes]
+    resume_flags: tuple[str, ...]
+    letter_flags: tuple[str, ...]
+    gate: GateOutcome
+    hard: tuple[str, ...]
+    gate_calls: int
 
 
 @dataclass(frozen=True)
@@ -176,7 +195,7 @@ class PipelinePorts:
     chunk: Callable[[str], JobChunks]
     extractor: JobModelExtractor
     evidence: Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
-    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes]]]  # document file name -> text or PDF bytes
+    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]]  # file name -> text or PDF bytes
     write: Callable[[str, str, object], None]  # (posting key or "", file name, JSON data or text)
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
     ready: Callable[[], str | None] = lambda: None  # a not-ready reason such as "run:no_candidate"
@@ -445,16 +464,33 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
                 key = item.key
                 job = _tailoring_job(item.posting, item.jd, item.model)
                 step, calls = "tailor", calls + 1
-                for name, data in (await ports.tailor(job)).items():
+                tailored = await ports.tailor(job)
+                gated = tailored if isinstance(tailored, TailoredPosting) else None
+                files: Mapping[str, str | bytes] = tailored.files if isinstance(tailored, TailoredPosting) else tailored
+                calls += gated.gate_calls if gated else 0
+                for name, data in files.items():
                     ports.write(key, name, data)
                     documents.append(f"{key}/{name}")
+                parked = gated is not None and gated.gate == "parked"
                 step, stopped = "tailored", "after_tailoring"
-                if ports.form is not None:
+                if gated is not None and parked:  # D15: no browser, no record for a parked posting
+                    form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
+                    step, stopped = "form", "after_form"
+                elif ports.form is not None:
                     step = "form"
                     form = await ports.form(job, key)
                     stopped = "after_form"
-                outcomes.append(PostingOutcome(key=key, last_step=step, coverage=item.match.coverage))
-                if form.status != "cancelled":  # a cancelled posting is offered again on the next run
+                outcomes.append(
+                    PostingOutcome(
+                        key=key,
+                        last_step=step,
+                        coverage=item.match.coverage,
+                        resume_flags=gated.resume_flags if gated else (),
+                        letter_flags=gated.letter_flags if gated else (),
+                        gate=gated.gate if gated else None,
+                    )
+                )
+                if form.status != "cancelled" and not parked:  # a cancelled posting is offered again on the next run
                     ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
                 outcomes.extend(
                     PostingOutcome(key=r.key, last_step="match", reason="outranked", coverage=r.match.coverage)

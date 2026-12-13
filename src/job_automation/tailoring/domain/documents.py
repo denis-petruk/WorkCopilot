@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Final
+from typing import Final, Literal
 
 from job_automation.candidate.domain.dates import parse_iso_partial_date
 from job_automation.candidate.domain.models import Candidate, plausible_person_name
@@ -202,6 +202,21 @@ class CredentialStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class DatedEntity:
+    name: str
+    org: str
+    aliases: tuple[str, ...]
+    start: date | None
+    end: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectFact:
+    name: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Grounding:
     allowed: str
     terms: frozenset[str]
@@ -209,6 +224,9 @@ class Grounding:
     expected: tuple[CredentialStatus, ...]
     company: str
     kin: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    employers: frozenset[str] = frozenset()
+    positions: tuple[DatedEntity, ...] = ()
+    projects: tuple[ProjectFact, ...] = ()
 
 
 def _fit(head: list[str], items: list[str], cap: int) -> tuple[str, int]:
@@ -463,6 +481,74 @@ class DocumentPair(DomainModel):
     job_id: str
     resume: Document
     letter: Document
+
+
+GateOutcome = Literal["passed", "revised", "parked"]
+HARD_FLAGS: Final = frozenset(
+    {
+        "letter_length",
+        "gap_admission",
+        "project_attribution",
+        "date_mismatch",
+        "unsupported_employer",
+        "status_mismatch",
+    }
+)
+GATE_TEMPLATES: Final[Mapping[str, str]] = {
+    "letter_length": (
+        f"letter_length: keep the letter between {LETTER_WORDS[0]} and {LETTER_WORDS[1]} words."
+    ),
+    "gap_admission": (
+        "gap_admission: remove sentences that apologise for or admit a gap in experience or background;"
+        " state only what the candidate has done."
+    ),
+    "project_attribution": (
+        "project_attribution: do not credit a personal project to an employer or position it was not done in."
+    ),
+    "date_mismatch": (
+        "date_mismatch: dates and durations must match the stored position or program dates."
+    ),
+    "unsupported_employer": (
+        "unsupported_employer: name only employers that appear in the candidate facts."
+    ),
+    "status_mismatch": (
+        "status_mismatch: credential status (completed or expected) must match the candidate facts."
+    ),
+}
+
+
+def hard_flags(flags: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted(set(flags) & HARD_FLAGS))
+
+
+def gate_feedback(flags: Sequence[str]) -> str:
+    return "\n".join(GATE_TEMPLATES[f] for f in hard_flags(flags))
+
+
+@dataclass(frozen=True, slots=True)
+class BulletDrop:
+    position: str
+    index: int
+    reason: Literal["bullet_dropped", "position_fallback"]
+
+
+@dataclass(frozen=True, slots=True)
+class WriterRaw:
+    draft: Mapping[str, object]
+    revision: Mapping[str, object] | None
+    bullet_drops: tuple[BulletDrop, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GateResult:
+    pair: DocumentPair
+    outcome: GateOutcome
+    resume_flags: tuple[str, ...]
+    letter_flags: tuple[str, ...]
+    hard: tuple[str, ...]
+    """PD4: hard flags that survived the gate; non-empty only when outcome is parked."""
+    gate_calls: int  # 0 | 1
+    raw: WriterRaw | None  # None on digest-cache hit
 
 
 def requirement_terms(reqs: JobRequirements) -> tuple[str, ...]:
@@ -919,8 +1005,111 @@ def _known_org(captured: str, known: str) -> bool:
     return any(" ".join(words[:n]).rstrip(".,-").casefold() in known for n in range(len(words), 0, -1))
 
 
+GAP_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"\b(?:experience|background)\b[^.!?\n]{0,60}\bprimarily\b[^.!?\n]{0,80}\brather than\b", re.I),
+    re.compile(r"\blimited (?:professional |hands-on |direct )?experience\b", re.I),
+    re.compile(r"\bnot (?:yet )?had the (?:chance|opportunity)\b", re.I),
+    re.compile(r"\b(?:although|while) my background\b", re.I),
+)
+_MONTH_NUM = {name.casefold(): i for i, name in enumerate(_MONTHS, 1)}
+_DATE_CLAIM = re.compile(
+    r"\b(until|through|to|since|from|ending in)\s+(?:([A-Za-z]{3,9})\.?\s+)?(\d{4})\b",
+    re.I,
+)
+
+
+def grounding_entities(
+    candidate: Candidate,
+) -> tuple[frozenset[str], tuple[DatedEntity, ...], tuple[ProjectFact, ...]]:
+    """Employers, dated positions/programs and project texts that attribution and date checks compare against."""
+    employers = frozenset(job.company for job in candidate.employment)
+    positions: list[DatedEntity] = []
+    for job in candidate.employment:
+        for position in job.positions:
+            coop = employment_tag(position.employment_type) == "Co-op" or _title_carries_tag(position.title, "Co-op")
+            positions.append(
+                DatedEntity(
+                    position.title,
+                    job.company,
+                    ("co-op",) if coop else (),
+                    _month(position.start_date),
+                    _month(position.end_date),
+                )
+            )
+    for edu in candidate.education:
+        name = edu.program or edu.credential or edu.institution
+        positions.append(DatedEntity(name, edu.institution, (), _month(edu.start_date), _month(edu.end_date)))
+    projects = tuple(
+        ProjectFact(p.name, "\n".join(x for x in (p.description or "", *p.highlights, p.tech_stack or "") if x))
+        for p in candidate.projects
+    )
+    return employers, tuple(positions), projects
+
+
+_PARAGRAPH_SPLIT: Final = re.compile(r"\n\s*\n")
+_SENTENCE_SPLIT: Final = re.compile(r"(?<=[.!?])\s+")
+
+
+def _sentences(text: str) -> list[str]:
+    """Same splitter as drop_unsupported: paragraphs first, then sentence ends inside each paragraph."""
+    return [s for para in _PARAGRAPH_SPLIT.split(text) for s in _SENTENCE_SPLIT.split(para.strip()) if s]
+
+
+def _project_attribution(sentences: Iterable[str], grounding: Grounding) -> bool:
+    """A sentence naming a project with an employer (or its stored position title) the project's text does not name."""
+    orgs = [(e, e) for e in grounding.employers] + [
+        (p.name, p.org) for p in grounding.positions if p.org in grounding.employers
+    ]
+    for sentence in sentences:
+        for project in grounding.projects:
+            if not _has(project.name, sentence):
+                continue
+            for named, org in orgs:
+                if _has(named, sentence) and not _has(org, project.text):
+                    return True
+    return False
+
+
+def _date_mismatch(sentences: Iterable[str], grounding: Grounding) -> bool:
+    """A claimed month/year outside the [start, end] of the one entity a sentence names (None = open side)."""
+    for sentence in sentences:
+        hit = [
+            e
+            for e in grounding.positions
+            if _has(e.name, sentence) or _has(e.org, sentence) or any(_has(a, sentence) for a in e.aliases)
+        ]
+        if len(hit) != 1:  # none or ambiguous (an alias shared by two entities hits both): no flag
+            continue
+        entity = hit[0]
+        for _word, month_name, year_text in _DATE_CLAIM.findall(sentence):
+            month = _MONTH_NUM.get(month_name[:3].casefold()) if month_name else None
+            if month_name and month is None:
+                continue
+            year = int(year_text)
+            if month is not None:
+                claim = date(year, month, 1)
+                if (entity.start and claim < entity.start) or (entity.end and claim > entity.end):
+                    return True
+            elif (entity.start and year < entity.start.year) or (entity.end and year > entity.end.year):
+                return True
+    return False
+
+
+def cross_check(letter: str, resume: str) -> tuple[str, ...]:
+    """Soft flag: a tech term the letter names that the final résumé text lacks."""
+    return ("letter_resume_mismatch",) if _tech_in(letter) - _tech_in(resume) else ()
+
+
+def _gap_admission(sentences: Iterable[str]) -> bool:
+    return any(p.search(s) for s in sentences for p in GAP_PATTERNS)
+
+
 def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
-    """Deterministic flags only; a flag never triggers a call, repair, route change or upload block."""
+    """Deterministic flags on the text as given (callers pass the text after drop_unsupported).
+
+    A10-R30 gate: the flags in HARD_FLAGS get one targeted revision and park before the form if they survive;
+    every other flag is soft. project_attribution, gap_admission and date_mismatch are letter-only (PD3).
+    """
     flags = list(_claim_flags(text, grounding))
     if any(not _known_org(org, grounding.allowed.casefold()) for org in _ORG.findall(_mask(text, grounding.exempt))):
         flags.append("unsupported_employer")
@@ -936,6 +1125,14 @@ def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
             flags.append("letter_shape")
     if any(phrase in text.casefold() for phrase in _CLICHES):
         flags.append("banned_phrase")
+    sentences = _sentences(text)
+    if kind == "letter":
+        if grounding.projects and _project_attribution(sentences, grounding):
+            flags.append("project_attribution")
+        if _gap_admission(sentences):
+            flags.append("gap_admission")
+        if grounding.positions and _date_mismatch(sentences, grounding):
+            flags.append("date_mismatch")
     return tuple(flags)
 
 
@@ -943,9 +1140,9 @@ def drop_unsupported(text: str, grounding: Grounding) -> tuple[str, tuple[str, .
     """Remove each sentence that carries a claim flag; kept sentences stay byte-identical."""
     flags: list[str] = []
     paragraphs: list[str] = []
-    for para in re.split(r"\n\s*\n", text):
+    for para in _PARAGRAPH_SPLIT.split(text):
         kept: list[str] = []
-        for sentence in re.split(r"(?<=[.!?])\s+", para.strip()):
+        for sentence in _SENTENCE_SPLIT.split(para.strip()):
             if not sentence:
                 continue
             found = _claim_flags(sentence, grounding)
