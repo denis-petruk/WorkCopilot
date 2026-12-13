@@ -212,6 +212,15 @@ class InferenceMetrics(_StrictModel):
     eval_duration_ns: Nonnegative | None = None
     client_elapsed_ns: Nonnegative | None = None
     ttft_ns: Nonnegative | None = None
+    requirements_n: Nonnegative | None = None
+    duties_n: Nonnegative | None = None
+    unverified_dropped: Nonnegative | None = None
+    duties_capped: Nonnegative | None = None
+    qualification_dropped: Nonnegative | None = None
+    non_skill_n: Nonnegative | None = None
+    generic_dropped: Nonnegative | None = None
+    domain_moved: Nonnegative | None = None
+    preferred_moved: Nonnegative | None = None
 
 
 class ArtifactRef(_StrictModel):

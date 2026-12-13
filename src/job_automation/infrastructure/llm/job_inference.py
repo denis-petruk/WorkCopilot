@@ -6,7 +6,8 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from time import perf_counter_ns
 from typing import Final, Literal
 
@@ -14,7 +15,7 @@ from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptT
 from pydantic import BaseModel, Field, ValidationError
 
 from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.jobs.domain.models import JobModel, Name, SkillReq
+from job_automation.jobs.domain.models import JobModel, Name, NonSkillKind, NonSkillRequirement, SkillReq
 from job_automation.jobs.domain.policies import evidence_lines, supports_name
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
@@ -35,7 +36,13 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION = "job-model-extract-v6"
+JOB_MODEL_VERSION: Final = "job-model-extract-v7"
+
+
+class NonSkillExtraction(BaseModel):
+    kind: str  # mapped to NonSkillKind by code; unknown -> "other" (no retry)
+    line: str
+    any_of: list[str] = []
 
 
 class JobModelExtraction(BaseModel):
@@ -49,6 +56,15 @@ class JobModelExtraction(BaseModel):
     required_skills: tuple[SkillReq, ...] = ()
     preferred_skills: tuple[Name, ...] = ()
     degree: str | None = None
+    requirement_lines: list[str] = []  # qualification lines from <unlabeled> only
+    duty_lines: list[str] = []  # duty lines from <unlabeled> only
+    preferred_lines: list[str] = []  # lines of an unlabeled extras block
+    non_skill_requirements: list[NonSkillExtraction] = []
+
+
+# v7 fields: requirement_lines feed requirements, duty_lines feed duties,
+# preferred_lines feed the preferred block, non_skill_requirements feed the non-skill list.
+_V7_ONLY_FIELDS: Final[set[str]] = {"requirement_lines", "duty_lines", "preferred_lines", "non_skill_requirements"}
 
 
 _RETRY_TEMPERATURE = 0.3
@@ -72,6 +88,11 @@ A field the chunks do not state stays empty. Per field, the rule, then cues to l
 ("A, B or C") list every name, skip none. Cues: required, must, experience with.
 - preferred_skills: optional skills. Cues: nice to have, a plus, bonus, preferred.
 - degree: short verbatim degree phrase, e.g. "bachelor degree"; null if none stated. Cues: degree, bachelor.
+- requirement_lines: qualification lines from unlabeled, verbatim.
+- duty_lines: duty lines from unlabeled, verbatim.
+- preferred_lines: optional-extras lines from unlabeled, verbatim.
+- non_skill_requirements: kind is degree, experience, portfolio, tool_familiarity, work_mode, location, domain \
+or other; line is verbatim; any_of holds the alternatives stated in line.
 Chunk keys and what they hold:
 {_CHUNK_HINT_LINES}
 unlabeled holds lines under no heading; ignore company, benefits and process text."""
@@ -80,7 +101,9 @@ _EXAMPLE_CHUNKS = JobChunks(
     requirements="Requirements\n- 5+ years of Java\n- Experience with Spring, Quarkus or Micronaut\n"
     "- Must be eligible to work in Germany\n- Kafka is a plus",
     keywords="Java, Kafka",
-    unlabeled="Backend Engineer\nYou need a valid work permit; we cannot sponsor visas.\nWe offer 30 days of leave.",
+    unlabeled="Backend Engineer\nYou need a valid work permit; we cannot sponsor visas.\n"
+    "Degree in CS, or two years of experience, or a portfolio.\nYou will build Kafka pipelines.\n"
+    "Bonus: Redis.\nWe offer 30 days of leave.",
 )
 _EXAMPLE_MODEL = JobModelExtraction(
     countries=("DE",),
@@ -92,6 +115,16 @@ _EXAMPLE_MODEL = JobModelExtraction(
         SkillReq(name="Micronaut"),
     ),
     preferred_skills=("Kafka",),
+    requirement_lines=["Degree in CS, or two years of experience, or a portfolio."],
+    duty_lines=["You will build Kafka pipelines."],
+    preferred_lines=["Bonus: Redis."],
+    non_skill_requirements=[
+        NonSkillExtraction(
+            kind="degree",
+            line="Degree in CS, or two years of experience, or a portfolio.",
+            any_of=["Degree in CS", "two years of experience", "a portfolio"],
+        )
+    ],
 )
 _JOB_MODEL_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -150,7 +183,8 @@ def _heading(line: str) -> re.Match[str] | None:
 _SECTION = tuple(
     (re.compile(pattern, re.IGNORECASE), key)
     for pattern, key in (
-        (r"about us|the company|who we are|our company", "about_company"),
+        (r"job summary|position summary|role summary|about the role|overview", "summary"),
+        (r"company description|about us|the company|who we are|our company", "about_company"),
         (r"responsibilit|what you.ll do|the role|duties", "responsibilities"),
         (r"requirement|qualific|must have|what you bring|nice to have|prefer|who you are|about you", "requirements"),
         (r"skills|tech stack|technolog", "skills"),
@@ -199,13 +233,199 @@ def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
             )
             sections.setdefault("requirements" if signal else "unlabeled", []).append(line)
             continue
-        if key:
+        if key and key != "summary":  # job-summary sections are discarded (D12)
             sections.setdefault(key, []).append(line)
     keywords = sorted(name for name in skill_names if supports_name(text, name))
     chunks = {name: "\n".join(lines) for name, lines in sections.items()}
     if len(unlabeled := chunks.get("unlabeled", "")) > _UNLABELED_CHARS:
         chunks["unlabeled"] = unlabeled[: max(unlabeled.rfind("\n", 0, _UNLABELED_CHARS + 1), 0)]
     return JobChunks(**chunks, keywords=", ".join(keywords))
+
+
+_DUTY_MAX_LINES: Final = 20
+_DUTY_MAX_CHARS: Final = 2000
+_MIN_VERBATIM_CHARS: Final = 8
+_QUALIFICATION_MAX_CHARS: Final = 500  # a longer line is a paragraph, not a requirement line
+_BULLET = re.compile(r"^\s*(?:[-*\u2022\u00b7]+|\d+[.)])\s+")
+
+
+@dataclass(frozen=True)
+class RefineCounts:
+    unverified_dropped: int
+    generic_dropped: int
+    domain_moved: int
+    preferred_moved: int
+    duties_capped: int
+
+
+def _plain(line: str) -> str:
+    return _BULLET.sub("", line.strip())
+
+
+def _norm(text: str) -> str:
+    return " ".join(_plain(text).split()).casefold()
+
+
+def _chunk_lines(chunks: JobChunks, *keys: str) -> tuple[str, ...]:
+    """Non-heading lines of the named chunks, verbatim, posting order."""
+    lines = (raw.strip() for key in keys for raw in getattr(chunks, key).splitlines())
+    return tuple(line for line in lines if line and not is_jd_heading(line))
+
+
+def qualification_lines(chunks: JobChunks) -> tuple[str, ...]:
+    lines = _chunk_lines(chunks, "requirements", "skills")
+    return tuple(line for line in lines if len(line) <= _QUALIFICATION_MAX_CHARS)
+
+
+def _qualification_dropped(chunks: JobChunks) -> int:
+    """Qualification lines over the length cap; counted in the trace, never stored (D14)."""
+    return sum(1 for line in _chunk_lines(chunks, "requirements", "skills") if len(line) > _QUALIFICATION_MAX_CHARS)
+
+
+def verified_line(text: str, source_lines: Sequence[str]) -> str | None:
+    """The source line that contains ``text`` after normalisation (D4), else ``None``."""
+    wanted = _norm(text)
+    if len(wanted) < _MIN_VERBATIM_CHARS:
+        return None
+    return next((line.strip() for line in source_lines if wanted in _norm(line)), None)
+
+
+def duty_lines(chunks: JobChunks, model_lines: Sequence[str]) -> tuple[tuple[str, ...], int]:
+    """Whole duty lines in posting order, capped by lines and characters (D5); also the overflow count."""
+    lines = list(dict.fromkeys((*_chunk_lines(chunks, "responsibilities"), *model_lines)))
+    kept: list[str] = []
+    chars = 0
+    for line in lines:
+        if len(kept) >= _DUTY_MAX_LINES or chars + len(line) > _DUTY_MAX_CHARS:
+            break
+        kept.append(line)
+        chars += len(line)
+    return tuple(kept), len(lines) - len(kept)
+
+
+_NON_SKILL_KINDS: Final[Mapping[str, NonSkillKind]] = {
+    "degree": "degree",
+    "experience": "experience",
+    "portfolio": "portfolio",
+    "tool_familiarity": "tool_familiarity",
+    "work_mode": "work_mode",
+    "location": "location",
+    "domain": "domain",
+    "other": "other",
+}
+
+
+def non_skill_requirements(
+    items: Sequence[NonSkillExtraction], source_lines: Sequence[str]
+) -> tuple[NonSkillRequirement, ...]:
+    """Verified non-skill items (D10): the stored line is its source line; only stated alternatives are kept.
+
+    An item whose line is not verbatim in ``source_lines`` is dropped. Unknown kinds become ``other``.
+    """
+    kept: list[NonSkillRequirement] = []
+    for item in items:
+        line = verified_line(item.line, source_lines)
+        if line is None:
+            continue
+        wanted = _norm(line)
+        alternatives = tuple(
+            dict.fromkeys(alt.strip() for alt in item.any_of if _norm(alt) and _norm(alt) in wanted)
+        )
+        kind = _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
+        kept.append(NonSkillRequirement(kind=kind, line=line, any_of=alternatives))
+    return tuple(kept)
+
+
+_GENERIC_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "development", "developer", "software", "application", "applications", "programming", "language",
+        "languages", "industry", "service", "services", "solution", "solutions", "system", "systems",
+        "technology", "technologies", "tool", "tools", "skill", "skills", "computer", "it", "knowledge",
+        "experience",
+    }
+)  # fmt: skip
+_DOMAIN_WORDS: Final[frozenset[str]] = frozenset({"industry", "sector", "domain"})
+_GLUE_WORDS: Final = frozenset({"and", "of", "in"})
+_NAME_SPLIT = re.compile(r"[\s/&,\-]+")
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in _NAME_SPLIT.split(name.casefold()) if w]
+
+
+def is_generic_name(name: str) -> bool:
+    """True when every word of ``name`` is generic (D8); no catalog exemption."""
+    words = [w for w in _words(name) if w not in _GLUE_WORDS]
+    return bool(words) and all(w in _GENERIC_WORDS for w in words)
+
+
+def is_domain_phrase(name: str) -> bool:
+    return any(w in _DOMAIN_WORDS for w in name.casefold().split())
+
+
+def preferred_block_lines(lines: Sequence[str]) -> frozenset[str]:
+    """Cue-led lines plus the lines after them up to the next heading or blank line (D7)."""
+    block: set[str] = set()
+    inside = False
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            inside = False
+        elif any(cue in line.casefold() for cue in _PREFERRED_CUES):
+            inside = line.endswith(":") or is_jd_heading(line)  # an inline cue marks only its own line
+            block.add(line)
+        elif inside and is_jd_heading(line):
+            inside = False
+        elif inside:
+            block.add(line)
+    return frozenset(block)
+
+
+def refine_skills(
+    model: JobModel, *, duties: frozenset[str], preferred: frozenset[str], source_lines: Sequence[str]
+) -> tuple[JobModel, RefineCounts]:
+    """Drop generic names, turn domain phrases into requirements, move duty/preferred-only skills (D6-D9)."""
+    soft = {_norm(line) for line in (*duties, *preferred)}
+    generic = domain = moved = 0
+    non_skill = list(model.non_skill_requirements)
+
+    def named_in(name: str) -> list[str]:
+        return [line for line in source_lines if supports_name(line, name)]
+
+    def kept(name: str) -> bool:
+        nonlocal generic, domain
+        if is_generic_name(name):
+            generic += 1
+            return False
+        if is_domain_phrase(name):
+            if lines := named_in(name):
+                item = NonSkillRequirement(kind="domain", line=min(lines, key=len).strip())
+                if item not in non_skill:
+                    non_skill.append(item)
+                domain += 1
+            return False
+        return True
+
+    required: list[SkillReq] = []
+    demoted: list[str] = []
+    for skill in model.required_skills:
+        if not kept(skill.name):
+            continue
+        lines = named_in(skill.name)
+        if lines and all(_norm(line) in soft for line in lines):
+            demoted.append(skill.name)
+            moved += 1
+        else:
+            required.append(skill)
+    preferred_skills = tuple(dict.fromkeys((*(n for n in model.preferred_skills if kept(n)), *demoted)))
+    refined = model.model_copy(
+        update={
+            "required_skills": tuple(required),
+            "preferred_skills": preferred_skills,
+            "non_skill_requirements": tuple(non_skill),
+        }
+    )
+    return refined, RefineCounts(0, generic, domain, moved, 0)
 
 
 def _trace_failure(error: Exception) -> ErrorCode:
@@ -240,6 +460,7 @@ async def _invoke_traced(
     stage_name: Literal["extract_job_requirements"],
     model_name: str,
     prompt_version: str,
+    counts: Callable[[LLMResult], Mapping[str, int]] | None = None,
 ) -> LLMResult:
     async def run() -> LLMResult:
         with observe_inference(trace_publisher) as attempt:
@@ -274,6 +495,7 @@ async def _invoke_traced(
                         "prompt_eval_count": result.usage.prompt_tokens,
                         "eval_count": result.usage.completion_tokens,
                         "client_elapsed_ns": perf_counter_ns() - started,
+                        **(counts(result) if counts else {}),
                     },
                 )
             return result
@@ -282,6 +504,66 @@ async def _invoke_traced(
         return await run()
     with trace_publisher.scope("job_search", stage_name):
         return await run()
+
+
+def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
+    """The final model, its PII-free trace counts (D14) and whether the answer carries model-derived content."""
+    unlabeled = tuple(ln.strip() for ln in chunks.unlabeled.splitlines() if ln.strip())
+    asked = (*parsed.requirement_lines, *parsed.duty_lines)
+    model_reqs = [v for t in parsed.requirement_lines if (v := verified_line(t, unlabeled))]
+    model_duties = [v for t in parsed.duty_lines if (v := verified_line(t, unlabeled))]
+    verified = (*model_reqs, *model_duties)
+    base = JobModel.model_validate(parsed.model_dump(exclude=_V7_ONLY_FIELDS))
+    duties, capped = duty_lines(chunks, model_duties)
+    duty_keys = {_norm(line) for line in duties}
+    first = base.model_copy(update={"requirements": (*qualification_lines(chunks), *model_reqs)})
+    evidenced = evidence_lines(first, chunks.model_copy(update={"responsibilities": ""}))
+    seen: set[str] = set()
+    kept: list[str] = []
+    for ln in evidenced.requirements:
+        key = _norm(ln)
+        if key in duty_keys or key in seen:
+            continue
+        seen.add(key)
+        kept.append(ln)
+    requirements = tuple(kept)
+    source = _chunk_lines(chunks, "requirements", "skills", "unlabeled")
+    non_skill = non_skill_requirements(parsed.non_skill_requirements, source)
+    alternatives_dropped = sum(
+        len(item.any_of) - len(kept.any_of)
+        for item in parsed.non_skill_requirements
+        if (line := verified_line(item.line, source))
+        for kept in non_skill
+        if kept.line == line and kept.kind == _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
+    )
+    model = evidenced.model_copy(
+        update={"requirements": requirements, "duties": duties, "non_skill_requirements": non_skill}
+    )
+    model_preferred = [v for t in parsed.preferred_lines if (v := verified_line(t, unlabeled))]
+    block = preferred_block_lines(chunks.requirements.splitlines() + chunks.unlabeled.splitlines())
+    preferred = frozenset((*model_preferred, *block))
+    model, refined = refine_skills(
+        model,
+        duties=frozenset(duties),
+        preferred=preferred,
+        source_lines=_chunk_lines(chunks, "requirements", "skills", "unlabeled", "responsibilities"),
+    )
+    counts = {
+        "requirements_n": len(model.requirements),
+        "duties_n": len(duties),
+        "generic_dropped": refined.generic_dropped,
+        "domain_moved": refined.domain_moved,
+        "preferred_moved": refined.preferred_moved,
+        "unverified_dropped": len(asked) - len(verified) + len(parsed.non_skill_requirements) - len(non_skill)
+        + alternatives_dropped,
+        "duties_capped": capped,
+        "qualification_dropped": _qualification_dropped(chunks),
+        "non_skill_n": len(model.non_skill_requirements),
+    }
+    usable = bool(
+        base.required_skills or base.preferred_skills or base.min_years is not None or verified or non_skill
+    )
+    return model, counts, usable
 
 
 class LLMJobModelExtractor:
@@ -323,6 +605,16 @@ class LLMJobModelExtractor:
             )
         except LLMContextOverflow:
             raise ExtractionInvalid("context_overflow") from None
+        processed: dict[int, tuple[JobModel, dict[str, int], bool]] = {}
+
+        def post_processed(parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
+            if id(parsed) not in processed:
+                processed[id(parsed)] = _post_processed(chunks, parsed)
+            return processed[id(parsed)]
+
+        def counts_of(res: LLMResult) -> dict[str, int]:
+            return post_processed(res.parsed)[1] if isinstance(res.parsed, JobModelExtraction) else {}
+
         code: Literal["schema", "empty"] = "schema"
         raw: str | None = None
         parsed: BaseModel | None
@@ -340,6 +632,7 @@ class LLMJobModelExtractor:
                     stage_name="extract_job_requirements",
                     model_name=self.model_name,
                     prompt_version=JOB_MODEL_VERSION,
+                    counts=counts_of,
                 )
                 parsed, raw = result.parsed, result.raw_text
             except LLMCancelled:
@@ -352,8 +645,8 @@ class LLMJobModelExtractor:
             if not isinstance(parsed, JobModelExtraction):
                 code = "schema"
                 continue
-            model = evidence_lines(JobModel.model_validate(parsed.model_dump()), chunks)
-            if model.required_skills or model.preferred_skills or model.requirements or model.min_years is not None:
+            model, _, usable = post_processed(parsed)
+            if usable:
                 return model
             code = "empty"
         raise ExtractionInvalid(code, raw)

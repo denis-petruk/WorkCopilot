@@ -116,7 +116,7 @@ def test_v6_payload() -> None:  # JE-01
     asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
     request, dropped = port.requests[0], {"title", "company", "about_company", "requirements"}
     system, example_out = request.messages[0].content, json.loads(request.messages[-2].content)
-    assert request.cache_key == "job-model-extract-v6"
+    assert request.cache_key == "job-model-extract-v7"
     assert not dropped & set(port.schemas[0].model_json_schema()["properties"])
     assert not dropped & set(example_out) and "countries" in example_out
     assert not any(f"- {key}:" in system.split("Chunk keys")[0] for key in dropped)

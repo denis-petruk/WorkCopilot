@@ -18,19 +18,19 @@ Constant: resume_parser.RESUME_EXTRACTION_VERSION
 - Bench suite: none directly (resume intake, not a bench suite).
 - Version history: v11 current. Earlier versions are not recorded here.
 
-## job-model-extract-v6
+## job-model-extract-v7
 
-Version: job-model-extract-v6
+Version: job-model-extract-v7
 Constant: job_inference.JOB_MODEL_VERSION
 
 - Purpose: extract a structured job model (requirements, skills, seniority) from a job description.
 - Module: `infrastructure/llm/job_inference.py`.
 - Template kind: chat messages, structured output.
 - Inputs and caps: job description body, hashed into the request id; context shaping per architecture section "Job extraction: context shaping".
-- Output schema: job model DTO, validated on read.
+- Output schema: job model DTO, validated on read. v7 adds `requirement_lines`, `duty_lines`, `preferred_lines` and `non_skill_requirements` (kind, line, any_of); post-processing consumes them: `requirement_lines` feed requirements, `duty_lines` feed duties, `preferred_lines` feed the preferred block, and `non_skill_requirements` feed the non-skill list.
 - Budget: shared LLM call budget.
 - Bench suite: `02-match`.
-- Version history: v6 current. Earlier versions are not recorded here.
+- Version history: v7 current (new output fields and few-shot pair; cache key isolates v6 rows). v6 was the prior version. Earlier versions are not recorded here.
 
 ## skills-propose-relations-v1
 

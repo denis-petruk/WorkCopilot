@@ -4,12 +4,12 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 
 | id | severity | finding | status | target |
 |---|---|---|---|---|
-| F1 | P0 | Extraction v6 dropped the verbatim requirement lines | open | 27 |
-| F2 | P0 | Responsibilities are never extracted or modelled | open | 27 |
-| F3 | P1 | Generic phrases are extracted as required skills | open | 27 |
-| F4 | P1 | Preferred items and duties are promoted to required | open | 27 |
-| F5 | P1 | Alternatives inside a qualification are lost | open | 27 |
-| F6 | P2 | Chunking misfiles sections | open | 27 |
+| F1 | P0 | Extraction v6 dropped the verbatim requirement lines | fixed | 27 (`job-model-extract-v7`: code-filled qualification lines) |
+| F2 | P0 | Responsibilities are never extracted or modelled | fixed | 27 (`duties` on `JobModel`) |
+| F3 | P1 | Generic phrases are extracted as required skills | fixed | 27 (generic-name rejection; domain phrases become non-skill requirements) |
+| F4 | P1 | Preferred items and duties are promoted to required | fixed | 27 (duty-only and preferred-block skills move to preferred) |
+| F5 | P1 | Alternatives inside a qualification are lost | fixed | 27 (`non_skill_requirements` with `any_of`) |
+| F6 | P2 | Chunking misfiles sections | fixed | 27 (company description to `about_company`; job summary discarded) |
 | F7 | P1 | Prescreen skips postings before the model runs, without aliases or an audit trail | fixed | 26 (aliases and implied skills count in prescreen and match; stage 26) |
 | F8 | P1 | Matching uses a flat skill list and ignores any-of groups | open | 28 |
 | F9 | P1 | Required years and degree are never checked | open | 28 |

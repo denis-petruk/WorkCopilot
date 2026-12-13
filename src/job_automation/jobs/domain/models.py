@@ -386,6 +386,26 @@ class SkillReq(DomainModel):
     min_years: float | None = Field(default=None, ge=0)
 
 
+NonSkillKind = Literal[
+    "degree",
+    "experience",
+    "portfolio",
+    "tool_familiarity",
+    "work_mode",
+    "location",
+    "domain",
+    "other",
+]
+
+
+class NonSkillRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
+
+    kind: NonSkillKind
+    line: str
+    any_of: tuple[str, ...] = ()
+
+
 class JobModel(DomainModel):
     model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
 
@@ -398,6 +418,8 @@ class JobModel(DomainModel):
     required_skills: tuple[SkillReq, ...] = ()
     preferred_skills: tuple[Name, ...] = ()
     requirements: tuple[str, ...] = ()
+    duties: tuple[str, ...] = ()
+    non_skill_requirements: tuple[NonSkillRequirement, ...] = ()
     degree: str | None = None
 
 
