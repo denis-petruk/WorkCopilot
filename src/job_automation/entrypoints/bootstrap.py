@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -74,7 +74,12 @@ from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
-from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification, total_experience_months
+from job_automation.skills.domain.resolver import (
+    expand_terms,
+    resolve_skill_qualification,
+    skill_kin,
+    total_experience_months,
+)
 from job_automation.tailoring.application.files import tailored_files
 from job_automation.tailoring.application.service import TailoringService
 
@@ -393,6 +398,15 @@ def _term_expander(database: SQLiteDatabase) -> Callable[[Candidate, Sequence[st
     return expand
 
 
+def _term_kin(database: SQLiteDatabase) -> Callable[[Iterable[str]], Mapping[str, frozenset[str]]]:
+    """Catalog read per call; alias and implies kin of the given skill names (never related_to)."""
+
+    def kin(terms: Iterable[str]) -> Mapping[str, frozenset[str]]:
+        return skill_kin(SQLiteSkillRepository(database).load_catalog(), terms)
+
+    return kin
+
+
 @dataclass(frozen=True, slots=True)
 class TailoringContainer:
     service: TailoringService
@@ -417,8 +431,9 @@ def build_tailoring_container(
 
     writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     service = TailoringService(
-        port=writer, repository=repo, candidate=candidate, term_expander=_term_expander(database)
-    )
+        port=writer, repository=repo, candidate=candidate, term_expander=_term_expander(database),
+        term_kin=_term_kin(database),
+    )  # fmt: skip
     return TailoringContainer(service, repo)
 
 

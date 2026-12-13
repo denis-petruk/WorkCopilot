@@ -324,6 +324,36 @@ class TerminalJobRecord(DomainModel):
         return value
 
 
+NonSkillKind = Literal[
+    "degree",
+    "experience",
+    "portfolio",
+    "tool_familiarity",
+    "work_mode",
+    "location",
+    "domain",
+    "other",
+]
+
+
+class NonSkillRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
+
+    kind: NonSkillKind
+    line: str
+    any_of: tuple[str, ...] = ()
+
+
+class PostingAsks(DomainModel):
+    """In-memory posting asks for the writer brief; never persisted (stage 29 D1)."""
+
+    requirement_lines: tuple[str, ...] = ()
+    duties: tuple[str, ...] = ()
+    non_skill: tuple[NonSkillRequirement, ...] = ()
+    degree: str | None = None
+    min_years: float | None = Field(default=None, ge=0)
+
+
 class Job(DomainModel):
     schema_version: Literal[1]
     job_id: str = Field(min_length=1)
@@ -335,6 +365,7 @@ class Job(DomainModel):
     description: JobDescription | None = None
     requirements: JobRequirementsSnapshot | None = None
     terminal: TerminalJobRecord | None = None
+    asks: PostingAsks = Field(default_factory=PostingAsks, exclude=True)
 
     @property
     def apply_page(self) -> str:
@@ -386,26 +417,6 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 class SkillReq(DomainModel):
     name: Name
     min_years: float | None = Field(default=None, ge=0)
-
-
-NonSkillKind = Literal[
-    "degree",
-    "experience",
-    "portfolio",
-    "tool_familiarity",
-    "work_mode",
-    "location",
-    "domain",
-    "other",
-]
-
-
-class NonSkillRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
-
-    kind: NonSkillKind
-    line: str
-    any_of: tuple[str, ...] = ()
 
 
 class JobModel(DomainModel):

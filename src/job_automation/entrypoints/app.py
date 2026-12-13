@@ -179,6 +179,10 @@ def print_traces(settings: AppSettings, *, limit: int = 20) -> int:
         tokens = f"{pt}/{ct}" if pt is not None or ct is not None else "-"
         ms = f"{row['elapsed_ms']:.0f}" if isinstance(row.get("elapsed_ms"), (int, float)) else "-"
         detail = str(row.get("error") or row.get("prompt_version") or row.get("prompt_id") or row.get("node") or "")
+        meta = row.get("trace_meta")
+        if isinstance(meta, dict):
+            pairs = " ".join(f"{k}={v}" for k, v in meta.items() if type(v) is int)
+            detail = f"{detail} {pairs}".strip()
         print(f"{ts:<20} {workflow:<14} {event:<16} {model:<16} {tokens:<11} {ms:>7}  {detail}")
     return 0
 

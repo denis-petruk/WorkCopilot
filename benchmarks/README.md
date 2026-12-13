@@ -63,13 +63,13 @@ Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benc
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 6.47 | PASS |
-| `03-tailor` | `tailoring-draft-v3` | 1 | 1 | 0.125 | 8.41 | PASS |
-| `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.11 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.42 | PASS |
-| `07-run` | `form-answers-v2` | 1 | 2.364 | 0.1818 | 13.82 | PASS |
-| `11-pipeline` | `job-model-extract-v7` | 1 | 1.147 | 0.2353 | 1.23 | PASS |
-| `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 0.52 | PASS |
+| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 10.53 | PASS |
+| `03-tailor` | `tailoring-draft-v4` | 1 | 1 | 0.1176 | 15.26 | PASS |
+| `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.18 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 2.24 | PASS |
+| `07-run` | `form-answers-v2` | 1 | 2.364 | 0.1818 | 23.96 | PASS |
+| `11-pipeline` | `job-model-extract-v7` | 1 | 1.147 | 0.2353 | 2.4 | PASS |
+| `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 0.98 | PASS |
 
 ## Prompt Revision History
 
@@ -78,6 +78,7 @@ Every `--update-docs` run with a ticket also appends one row per suite to `histo
 | Date | Stage | Prompt Version | Mode | Accuracy | Calls/Item | Gate |
 | --- | --- | --- | --- | ---: | ---: | :---: |
 <!-- PROMPT_HISTORY_START -->
+| 2026-12-13 | `03-tailor` | `tailoring-draft-v4` | offline-recorded | 1 | 1 | PASS |
 | 2026-12-13 | `02-match` | `job-model-extract-v7` | offline-recorded | 0.8132 | 1.08 | PASS |
 | 2026-12-13 | `11-pipeline` | `job-model-extract-v7` | offline-recorded | 1 | 0.9048 | PASS |
 | 2026-12-13 | `16-extraction` | `job-model-extract-v7` | offline-recorded | 1 | 1.012 | PASS |

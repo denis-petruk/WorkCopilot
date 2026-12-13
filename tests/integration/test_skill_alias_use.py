@@ -230,3 +230,15 @@ def test_form_answerer_receives_alias_evidence(tmp_path: Path) -> None:
     asyncio.run(forms.service.fill_page(job, cast(PagePort, page)))
     user = str(next(m.content for m in llm.recorded_requests[0].messages if m.role == "user"))
     assert "SQL Server" in user[user.index("<facts>") : user.index("</facts>")]
+
+
+def test_skill_kin_alias_parent_child_not_related() -> None:
+    """skill_kin: alias + implies parent/child kin per known term; related_to never included (S29-05, D5)."""
+    from job_automation.skills.domain.resolver import skill_kin
+
+    kin = skill_kin(build_seed_catalog(), ("sqlite", "sql", "html", "azure sql", "zz unknown skill"))
+    assert "sql" in kin["sqlite"]
+    assert {"sqlite", "t-sql"} <= kin["sql"]
+    assert "html5" in kin["html"]
+    assert "sql server" not in kin["azure sql"]
+    assert "zz unknown skill" not in kin

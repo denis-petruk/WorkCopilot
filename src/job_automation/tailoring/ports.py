@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import Literal, Protocol
 
 from pydantic import Field
@@ -35,8 +36,13 @@ class TailorInput(DomainModel):
 class TailoringPort(Protocol):
     """Model adapter. ``revise`` receives only the flagged document and returns only its replacement."""
 
-    async def draft(self, request: TailorInput) -> Draft: ...
-    async def revise(self, request: TailorInput, kind: Kind, current: str, feedback: str) -> ResumeParts | str: ...
+    async def draft(
+        self, request: TailorInput, *, result_meta: Callable[[object], Mapping[str, int]] | None = None
+    ) -> Draft: ...
+    async def revise(
+        self, request: TailorInput, kind: Kind, current: str, feedback: str, *,
+        result_meta: Callable[[object], Mapping[str, int]] | None = None,
+    ) -> ResumeParts | str: ...  # fmt: skip
 
 
 class DocumentRepositoryPort(Protocol):

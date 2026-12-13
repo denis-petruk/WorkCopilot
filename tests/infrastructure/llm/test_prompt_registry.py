@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 LLM_DIR = ROOT / "src" / "job_automation" / "infrastructure" / "llm"
 SCORER_FILE = ROOT / "src" / "job_automation" / "benchmarks" / "facts.py"
+TAILORING_FILE = ROOT / "src" / "job_automation" / "tailoring" / "domain" / "documents.py"
 PROMPTS_MD = ROOT / "docs" / "prompts.md"
 
 Constants = dict[str, tuple[Path, str]]
@@ -42,7 +43,9 @@ def _version_assignments(path: Path) -> list[tuple[str, str]]:
     return found
 
 
-def collect_version_constants(llm_dir: Path, scorer_file: Path | None = None) -> Constants:
+def collect_version_constants(
+    llm_dir: Path, scorer_file: Path | None = None, tailoring_file: Path | None = None
+) -> Constants:
     constants: Constants = {}
     for path in sorted(llm_dir.glob("*.py")):
         for name, value in _version_assignments(path):
@@ -51,6 +54,10 @@ def collect_version_constants(llm_dir: Path, scorer_file: Path | None = None) ->
         for name, value in _version_assignments(scorer_file):
             if name == "SCORER_VERSION":
                 constants[name] = (scorer_file, value)
+    if tailoring_file is not None:
+        for name, value in _version_assignments(tailoring_file):
+            if name == "TAILORING_VERSION":
+                constants[name] = (tailoring_file, value)
     return constants
 
 
@@ -83,7 +90,7 @@ def check_registry(constants: Constants, registry: dict[str, str]) -> list[str]:
 
 
 def test_registry_matches_current_code() -> None:
-    constants = collect_version_constants(LLM_DIR, SCORER_FILE)
+    constants = collect_version_constants(LLM_DIR, SCORER_FILE, TAILORING_FILE)
     registry = parse_prompt_registry(PROMPTS_MD.read_text(encoding="utf-8"))
     assert len(constants) == 7, sorted(constants)
     assert check_registry(constants, registry) == []

@@ -23,6 +23,7 @@ from job_automation.jobs.domain.models import (
     JobRequirements,
     JobRequirementsSnapshot,
     MatchResult,
+    PostingAsks,
     ProviderPosting,
     SkipReason,
 )
@@ -327,15 +328,16 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
     description = JobDescription(
         source=source, text=encoded, sha256=hashlib.sha256(encoded.encode()).hexdigest(), sanitizer_version=1
     )
-    full = model_requirements(model)
-    requirements = JobRequirements(
-        schema_version=1,
-        coverage="requirements_found" if full.professional else "none_stated",
-        administrative=(),
-        professional=full.professional,
-        experience=(),
+    requirements = model_requirements(model)
+    asks = PostingAsks(
+        requirement_lines=model.requirements,
+        duties=model.duties,
+        non_skill=model.non_skill_requirements,
+        degree=model.degree,
+        min_years=model.min_years,
     )
     return Job(
+        asks=asks,
         schema_version=1,
         job_id=stable_id("pipeline-job", posting_key(posting)),
         revision=1,

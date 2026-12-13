@@ -3,16 +3,16 @@
   "dataset": "03-tailor-v1",
   "scorer_version": "03-tailor-v1",
   "model": "recorded-fake",
-  "prompt_version": "tailoring-draft-v3",
+  "prompt_version": "tailoring-draft-v4",
   "split": "held-out",
   "generated_at": "2026-12-13",
   "totals": {
     "accuracy": 1.0,
     "accuracy_metric": "evidence_coverage",
     "accuracy_threshold": null,
-    "determinism_share": 0.125,
+    "determinism_share": 0.1176,
     "calls_per_item": 1.0,
-    "p50_ms": 8.41,
+    "p50_ms": 15.26,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.56,
+      "latency_ms": 14.72,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 9.99,
+      "latency_ms": 20.95,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 15.77,
+      "latency_ms": 29.34,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.5,
+      "latency_ms": 17.36,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.39,
+      "latency_ms": 15.34,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.45,
+      "latency_ms": 15.17,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.43,
+      "latency_ms": 15.26,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 9.03,
+      "latency_ms": 16.94,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.72,
+      "latency_ms": 16.3,
       "reason": ""
     },
     {
@@ -109,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.36,
+      "latency_ms": 15.8,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 6.91,
+      "latency_ms": 12.4,
       "reason": ""
     },
     {
@@ -125,7 +125,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 5.1,
+      "latency_ms": 8.62,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 5.34,
+      "latency_ms": 9.97,
       "reason": ""
     },
     {
@@ -141,7 +141,15 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 6.36,
+      "latency_ms": 11.24,
+      "reason": ""
+    },
+    {
+      "case_id": "held-alias-bullets",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 18.69,
       "reason": ""
     }
   ],
@@ -150,33 +158,37 @@
     "invented_detected": 1.0,
     "evidence_coverage": 1.0,
     "calls_per_posting": 1.0,
-    "deterministic_share": 0.1111,
-    "p50_ms": 10.72,
+    "deterministic_share": 0.0909,
+    "p50_ms": 20.53,
     "calls_within_budget": 1.0,
     "untouched_bytes": 1.0,
     "render_checks": 1.0,
     "render_structure": 1.0,
-    "drafted": 8.0,
+    "drafted": 10.0,
     "unsupported_after_drop": 0.0,
     "bullets_fact_linked": 1.0,
     "letter_in_range": 1.0,
-    "calls_per_item": 1.125
+    "calls_per_item": 1.1,
+    "brief_recall": 1.0,
+    "bullets_kept": 1.0
   },
   "held_out": {
     "unsupported_claim_rate": 0.0,
     "invented_detected": 1.0,
     "evidence_coverage": 1.0,
     "calls_per_posting": 1.0,
-    "deterministic_share": 0.125,
-    "p50_ms": 8.41,
+    "deterministic_share": 0.1176,
+    "p50_ms": 15.26,
     "calls_within_budget": 1.0,
     "untouched_bytes": 1.0,
     "render_checks": 1.0,
     "render_structure": 1.0,
-    "drafted": 14.0,
+    "drafted": 15.0,
     "unsupported_after_drop": 0.0,
     "bullets_fact_linked": 1.0,
     "letter_in_range": 1.0,
-    "calls_per_item": 1.1429
+    "calls_per_item": 1.1333,
+    "brief_recall": 1.0,
+    "bullets_kept": 1.0
   }
 }

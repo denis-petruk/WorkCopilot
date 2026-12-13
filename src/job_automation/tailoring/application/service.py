@@ -3,36 +3,44 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Final, Literal
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import Job, JobRequirements, Route
 from job_automation.tailoring.domain.documents import (
     RESUME_RENDERER_VERSION,
+    TAILORING_VERSION,
     CredentialStatus,
     Document,
     DocumentPair,
+    Draft,
     Grounding,
     ResumeParts,
     TailoringError,
     TailoringFacts,
+    brief_words,
     check,
     context_block,
+    count_dropped_bullets,
     drop_unsupported,
     ground_bullets,
     posting_brief,
+    profile_text,
     relevance_words,
     render_resume,
     requirement_terms,
     select_evidence,
+    tools_in,
 )
 from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
 
 MAX_REVISIONS = 3
-_DIGEST_VERSION = "tailoring-draft-v3"
+_DIGEST_VERSION: Final = TAILORING_VERSION
+
+
 @dataclass(frozen=True, slots=True)
 class Decision:
     action: Literal["approve", "revise"]
@@ -55,8 +63,10 @@ class TailoringService:
         candidate: Callable[[], Candidate | None],
         today: Callable[[], date] = date.today,
         term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
+        term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] | None = None,
     ) -> None:
         self.term_expander = term_expander
+        self.term_kin = term_kin
         self.port = port
         self.repository = repository
         self.candidate = candidate
@@ -70,7 +80,9 @@ class TailoringService:
         reqs = job.requirements.requirements
         extra = self.term_expander(found, terms) if self.term_expander else ()
         evidence = select_evidence(found, (*relevance_words(reqs), *extra))
-        brief = evidence.model_brief(posting_brief(job, reqs))
+        brief = evidence.model_brief(
+            posting_brief(job, reqs), terms=frozenset((*terms, *extra)), words=brief_words(job, reqs)
+        )
         today = self.today()
         creds = evidence.credential_status(today)
         loc = found.personal_info.location
@@ -78,21 +90,46 @@ class TailoringService:
         request = TailorInput(
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
             description=job.description.text, terms=terms, evidence=evidence, brief=brief,
-            context=context_block(today, creds, location=place), grounding=self._grounding(job, evidence, reqs, creds),
+            context=context_block(today, creds, location=place),
+            grounding=self._grounding(job, found, evidence, reqs, creds),
         )  # fmt: skip
         payload = request.model_dump_json(exclude={"context"}) + repr(creds)
         return request, f"{_DIGEST_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
 
     def _grounding(
-        self, job: Job, evidence: TailoringFacts, reqs: JobRequirements, creds: tuple[CredentialStatus, ...]
+        self,
+        job: Job,
+        found: Candidate,
+        evidence: TailoringFacts,
+        reqs: JobRequirements,
+        creds: tuple[CredentialStatus, ...],
     ) -> Grounding:
+        terms = frozenset(requirement_terms(reqs))
+        profile = profile_text(found)
+        names = (*(s.name for s in found.skills), *terms, *tools_in(evidence.full_text() + "\n" + profile, terms))
+        kin = self.term_kin(names) if self.term_kin else {}
         return Grounding(
-            allowed=evidence.full_text(),
-            terms=frozenset(requirement_terms(reqs)),
+            allowed=evidence.full_text() + "\n" + profile,
+            terms=terms,
             exempt=(job.posting.company, job.posting.title),
             expected=creds,
             company=job.posting.company,
+            kin=kin,
         )
+
+    @staticmethod
+    def _bullet_meta(request: TailorInput) -> Callable[[object], Mapping[str, int]]:
+        """Post-response count of bullets the grounding rule will drop, for the writer trace record."""
+
+        def meta(result: object) -> Mapping[str, int]:
+            parts = result.resume if isinstance(result, Draft) else result
+            if not isinstance(parts, ResumeParts) or request.grounding is None:
+                return {}
+            return {
+                "bullets_dropped": count_dropped_bullets(parts, request.brief, request.evidence, request.grounding)
+            }
+
+        return meta
 
     @staticmethod
     def _required(request: TailorInput) -> Grounding:
@@ -123,7 +160,7 @@ class TailoringService:
         stored = self.repository.latest(job.job_id)
         if stored is not None and stored[1] == digest:
             return stored[0]
-        draft = await self.port.draft(request)
+        draft = await self.port.draft(request, result_meta=self._bullet_meta(request))
         resume = self._resume(request, draft.resume, 1)
         letter = self._letter(request, draft.letter, 1)
         self.repository.save(job.job_id, (resume, letter), digest)
@@ -137,7 +174,8 @@ class TailoringService:
         pair, digest = stored
         request, _ = self._input(job)
         current = pair.resume if kind == "resume" else pair.letter
-        result = await self.port.revise(request, kind, current.text, feedback)
+        hook = self._bullet_meta(request) if kind == "resume" else None
+        result = await self.port.revise(request, kind, current.text, feedback, result_meta=hook)
         if kind == "resume" and isinstance(result, ResumeParts):
             replaced = self._resume(request, result, current.revision + 1)
         elif kind == "letter" and isinstance(result, str):

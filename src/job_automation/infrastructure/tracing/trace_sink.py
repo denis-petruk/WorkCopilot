@@ -117,6 +117,8 @@ class TracingLLMPort:
             "model": self._model or self._role,
             "schema_id": schema.__name__,
         }
+        if request.cache_key:
+            base["prompt_version"] = request.cache_key
         try:
             result = await self._inner.invoke(request, schema)
         except BaseException as exc:
@@ -129,6 +131,13 @@ class TracingLLMPort:
             })
             raise
         elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        extra: dict[str, int] = {}
+        if request.result_meta is not None:
+            try:
+                extra = {k: v for k, v in request.result_meta(result).items() if type(v) is int}
+            except Exception:
+                extra = {}
+        merged = {**request.trace_meta, **extra}
         self._sink.record_direct({
             **base,
             "event": "call.completed",
@@ -136,7 +145,7 @@ class TracingLLMPort:
             "prompt_tokens": result.usage.prompt_tokens,
             "completion_tokens": result.usage.completion_tokens,
             "elapsed_ms": elapsed_ms,
-            **({"trace_meta": dict(request.trace_meta)} if request.trace_meta else {}),
+            **({"trace_meta": merged} if merged else {}),
         })
         return result
 
