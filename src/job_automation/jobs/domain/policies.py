@@ -5,17 +5,22 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from job_automation.jobs.domain.models import (
+    DegreeCheck,
+    DegreeLevel,
+    DegreeStatus,
     Eligibility,
+    GroupMark,
     Job,
     JobChunks,
+    JobEvidence,
     JobFingerprint,
     JobLocation,
     JobModel,
@@ -23,12 +28,16 @@ from job_automation.jobs.domain.models import (
     JobRequirements,
     JobSourceKey,
     MatchResult,
+    ProfessionalGroup,
+    ProfessionalTerm,
     ProviderPosting,
     Route,
     Score,
     SearchScope,
     SearchTarget,
+    SkipReason,
     WorkAuthorizationAssumption,
+    YearsCheck,
 )
 
 
@@ -520,34 +529,146 @@ def work_eligibility(
 def match_job(
     model: JobModel,
     evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
+    background: CandidateBackground | None = None,
 ) -> MatchResult:
-    """S11 rule: first hard fail (country, clearance, skill years) or coverage below 60% skips; else proceed."""
+    """S11 rule: country, visa, clearance, skill years, overall years, then group coverage below 60% skips."""
     supported, authorizations = evidence
+    groups = requirement_groups(model)
+    matched: list[GroupMark] = []
+    missing: list[GroupMark] = []
+    held_names: list[str] = []
+    short_years = False
+    met_required = required_total = 0
+    for group in groups:
+        full = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance, t.minimum_years))]
+        bare = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance))]
+        mark = GroupMark(label=" | ".join(t.name for t in group.terms)[:200], importance=group.importance)
+        (matched if full else missing).append(mark)
+        held_names.extend(t.name for t in full)
+        if group.importance == "required":
+            required_total += 1
+            met_required += bool(full)
+            short_years = short_years or (not full and bool(bare))
+    coverage = met_required / required_total if required_total else 1.0
+    duties = model.duties
+    duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
+    degree = _degree_check(model, background)
+    years = _years_check(model.min_years, background)
+    if years.status == "missing" and years.required is not None and background is not None:
+        alternative = _years_alternative(model, years.required, background)
+        if alternative is not None:
+            years = years.model_copy(update={"status": alternative})
+
+    def result(route: Literal["proceed", "skip"], reason: SkipReason | None, cover: float) -> MatchResult:
+        return MatchResult(
+            route=route,
+            reason=reason,
+            coverage=cover,
+            matched=tuple(matched),
+            missing=tuple(missing),
+            years=years,
+            degree=degree,
+            duty_evidence=(duty_hits, len(duties)),
+        )
+
     allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
-    if any(code.strip().upper() not in allowed for code in model.countries):
-        visa = model.sponsorship == "not_offered"
-        return MatchResult(route="skip", reason="hard_visa" if visa else "hard_country", coverage=0.0)
     posted = {code.strip().upper() for code in model.countries}
+    if any(code not in allowed for code in posted):
+        visa = model.sponsorship == "not_offered"
+        return result("skip", "hard_visa" if visa else "hard_country", 0.0)
     if model.sponsorship == "not_offered" and any(
         fact.authorized and fact.requires_sponsorship is True and fact.country_code.strip().upper() in posted
         for fact in authorizations
     ):
-        return MatchResult(route="skip", reason="hard_visa", coverage=0.0)
+        return result("skip", "hard_visa", 0.0)
     if model.clearance_required:
-        return MatchResult(route="skip", reason="hard_clearance", coverage=0.0)
-    unchecked: tuple[str, ...] = ("min_years",) if model.min_years is not None else ()
-    held = 0
-    for skill in model.required_skills:
-        bare = supported(Qualification("skill", skill.name, "required"))
-        if skill.min_years is None:
-            unchecked += (skill.name,)
-        elif bare and not supported(Qualification("skill", skill.name, "required", Decimal(str(skill.min_years)))):
-            return MatchResult(route="skip", reason="hard_years", coverage=0.0, unchecked=unchecked)
-        held += bare
-    coverage = held / len(model.required_skills) if model.required_skills else 1.0
+        return result("skip", "hard_clearance", 0.0)
+    if short_years or years.status == "missing":
+        return result("skip", "hard_years", 0.0)
     if coverage < 0.6:
-        return MatchResult(route="skip", reason="skills_below_60", coverage=coverage, unchecked=unchecked)
-    return MatchResult(route="proceed", coverage=coverage, unchecked=unchecked)
+        return result("skip", "skills_below_60", coverage)
+    return result("proceed", None, coverage)
+
+
+_LEVEL_ORDER: Final[dict[str, int]] = {"diploma": 0, "bachelor": 1, "master": 2, "doctorate": 3}
+
+
+def _degree_check(model: JobModel, background: CandidateBackground | None) -> DegreeCheck:
+    """Degree ladder (D9); years and unverifiable alternatives count only from a line that holds a degree item (D6)."""
+    degree_items: list[str] = []
+    alt_years: list[Decimal] = []
+    unverifiable = False
+    for req in model.non_skill_requirements:
+        if req.kind not in ("degree", "experience"):
+            continue
+        if not any(degree_level(item) is not None for item in req.any_of):
+            continue
+        for item in req.any_of:
+            if degree_level(item) is not None:
+                degree_items.append(item)
+            elif (stated := stated_years(item)) is not None:
+                alt_years.append(stated)
+            else:
+                unverifiable = True
+    text = model.degree or (degree_items[0] if degree_items else None)
+    if text is None:
+        return DegreeCheck()
+    required = text[:200]
+    level = degree_level(text)
+    if background is None or level is None:
+        return DegreeCheck(required=required, status="unknown")
+    held = [(lvl, exp) for lvl, exp in background.education if _LEVEL_ORDER[lvl] >= _LEVEL_ORDER[level]]
+    status: DegreeStatus
+    if any(not exp for _, exp in held):
+        status = "met"
+    elif held:
+        status = "met_expected"
+    elif background.total_months is not None and any(background.total_months >= 12 * y for y in alt_years):
+        status = "met_by_alternative"
+    else:
+        status = "unknown" if unverifiable else "missing"
+    return DegreeCheck(required=required, status=status)
+
+
+def _years_alternative(
+    model: JobModel, required: float, background: CandidateBackground
+) -> Literal["met_by_alternative", "unknown"] | None:
+    """D7, decided per any_of line: years offered beside a met degree, or beside an unverifiable item."""
+    result: Literal["met_by_alternative", "unknown"] | None = None
+    for req in model.non_skill_requirements:
+        if req.kind not in ("degree", "experience"):
+            continue
+        same_years = False
+        degree_met = False
+        unverifiable = False
+        for item in req.any_of:
+            level = degree_level(item)
+            if level is not None:
+                held = (_LEVEL_ORDER[lvl] >= _LEVEL_ORDER[level] for lvl, _ in background.education)
+                degree_met = degree_met or any(held)
+            elif (stated := stated_years(item)) is not None:
+                same_years = same_years or stated == Decimal(str(required))
+            else:
+                unverifiable = True
+        if same_years and degree_met:
+            return "met_by_alternative"
+        if same_years and unverifiable:
+            result = "unknown"
+    return result
+
+
+def _years_check(required: float | None, background: CandidateBackground | None) -> YearsCheck:
+    """Strict overall-years comparison (D3); no facts -> unknown (D5); no dated position -> missing (D4)."""
+    if required is None:
+        return YearsCheck()
+    if background is None:
+        return YearsCheck(required=required, status="unknown")
+    months = background.total_months
+    if months is None:
+        return YearsCheck(required=required, status="missing")
+    return YearsCheck(
+        required=required, candidate=round(months / 12, 1), status="met" if months >= 12 * required else "missing"
+    )
 
 
 def route(score: float, eligibility: Eligibility) -> Route:
@@ -556,6 +677,41 @@ def route(score: float, eligibility: Eligibility) -> Route:
     if score < 60:
         return "close"
     return "park" if eligibility == "unknown" else "advance"
+
+
+@dataclass(frozen=True, slots=True)
+class RankScheme:
+    name: str
+    weights: tuple[int, int, int]  # (required, preferred, duty) units in one weighted share
+    then: tuple[Literal["preferred", "duties"], ...]  # secondary coverage keys, in order
+
+
+RANK_SCHEMES: Final[Mapping[str, RankScheme]] = {
+    "W0": RankScheme("W0", (1, 0, 0), ()),
+    "W1": RankScheme("W1", (2, 1, 0), ()),
+    "W2": RankScheme("W2", (2, 1, 1), ()),
+    "W3": RankScheme("W3", (1, 0, 0), ("preferred",)),
+    "W4": RankScheme("W4", (1, 0, 0), ("preferred", "duties")),
+}
+RANK_SCHEME: Final[RankScheme] = RANK_SCHEMES["W3"]  # D10
+
+
+def rank_key(match: MatchResult, scheme: RankScheme) -> tuple[float, ...]:
+    """Higher is better: (weighted share, *then shares, met required groups)."""
+    met_required = sum(1 for m in match.matched if m.importance == "required")
+    required = met_required + sum(1 for m in match.missing if m.importance == "required")
+    met_preferred = sum(1 for m in match.matched if m.importance == "preferred")
+    preferred = met_preferred + sum(1 for m in match.missing if m.importance == "preferred")
+    duty_hits, duty_lines = match.duty_evidence
+    shares = {
+        "required": met_required / required if required else 1.0,
+        "preferred": met_preferred / preferred if preferred else 0.0,
+        "duties": duty_hits / duty_lines if duty_lines else 0.0,
+    }
+    w_req, w_pref, w_duty = scheme.weights  # units: one weighted share of met over total (design.md#benchmark)
+    total = w_req * required + w_pref * preferred + w_duty * duty_lines
+    share = (w_req * met_required + w_pref * met_preferred + w_duty * duty_hits) / total if total else 1.0
+    return (share, *(shares[key] for key in scheme.then), float(met_required))
 
 
 _TOKEN = re.compile(r"[a-z0-9+#.]+")
@@ -600,6 +756,56 @@ def stating_years(value: float) -> Callable[[str], bool]:
     return lambda line: pattern.search(line) is not None
 
 
+_DEGREE_LADDER: Final[tuple[tuple[DegreeLevel, re.Pattern[str]], ...]] = (
+    ("diploma", re.compile(r"\bdiploma\b", re.IGNORECASE)),
+    ("bachelor", re.compile(r"\bbachelor", re.IGNORECASE)),
+    ("master", re.compile(r"\bmaster", re.IGNORECASE)),
+    ("doctorate", re.compile(r"\bph\.?d\b|\bdoctorate\b|\bdoctoral\b", re.IGNORECASE)),
+)
+_BARE_DEGREE: Final[re.Pattern[str]] = re.compile(r"\bdegree\b", re.IGNORECASE)
+
+
+def degree_level(text: str) -> DegreeLevel | None:
+    """Lowest degree level named in the text; a bare "degree" means bachelor (D9)."""
+    for level, pattern in _DEGREE_LADDER:
+        if pattern.search(text):
+            return level
+    return "bachelor" if _BARE_DEGREE.search(text) else None
+
+
+_NUMBER_WORDS: Final[dict[str, int]] = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+_STATED_YEARS: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\d.])(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b\+?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+
+def stated_years(text: str) -> Decimal | None:
+    """Years stated as digits, N+, or number words one..ten (D6). None when no years are stated."""
+    match = _STATED_YEARS.search(text)
+    if match is None:
+        return None
+    token = match.group(1).lower()
+    return Decimal(_NUMBER_WORDS[token]) if token in _NUMBER_WORDS else Decimal(int(token))
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateBackground:
+    total_months: int | None  # None = no dated position
+    education: tuple[tuple[DegreeLevel, bool], ...]  # (level, expected)
+
+
 CUES = {
     "countries": re.compile(r"authori[sz]ed to work|work (?:authori[sz]ation|permit)|eligible to work", re.IGNORECASE),
     "sponsorship": re.compile(r"sponsor", re.IGNORECASE),
@@ -610,6 +816,44 @@ CUES = {
 
 def cue(field: str) -> Callable[[str], bool]:
     return lambda line: CUES[field].search(line) is not None
+
+
+_ALTERNATIVES = re.compile(r"\b(?:or|one of|any of|such as)\b|\be\.g\.", re.IGNORECASE)
+
+
+def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
+    """The extracted skills as requirement groups; shared by the run and search paths.
+
+    Skill evidence is the shortest requirement line naming the skill, else the shortest duty line; skills
+    of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B") form one
+    ``any_of`` group.
+    """
+    lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
+        ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
+        ("preferred", tuple((name, None) for name in model.preferred_skills)),
+    )
+    grouped: dict[tuple[str, str], list[ProfessionalTerm]] = {}
+    for importance, items in lists:
+        for name, years in items:
+            line = shortest(model.requirements, naming(name)) or shortest(model.duties, naming(name))
+            quote = (line or name)[:500]
+            term = ProfessionalTerm(
+                kind="skill",
+                name=name,
+                minimum_years=None if years is None else Decimal(str(years)),
+                evidence=JobEvidence(quote=quote),
+            )
+            alternatives = line is not None and _ALTERNATIVES.search(line) is not None
+            grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{name}"), []).append(term)
+    return tuple(
+        ProfessionalGroup(
+            importance="required" if key[0] == "required" else "preferred",
+            operator="any_of" if len(terms) > 1 else "all_of",
+            terms=tuple(terms),
+            evidence=terms[0].evidence,
+        )
+        for key, terms in grouped.items()
+    )
 
 
 def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:

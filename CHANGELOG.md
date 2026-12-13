@@ -4,6 +4,26 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 28 — Match groups: any_of groups, strict years and degree statuses, W3 ranking
+
+### Changed
+- **Matching counts requirement groups** (S28-01, D1, D2): `requirement_groups` in `jobs/domain/policies.py` is the single grouping source for `model_requirements` and `match_job`. An `any_of` group is one requirement met by any held term. Coverage = met required groups / required groups.
+  - *Why*: a flat per-skill share scored the Fix Network posting at 0.40 although its alternatives were held.
+- **Years are strict and checked before coverage** (S28-02, D3, D4, D5): overall `min_years` needs `total_months >= 12 * min_years`. Candidate years are the merged union of all positions, current role up to today, at the lower bound (`total_experience_months`). Undated positions fail closed (`hard_years`). With no background wired, years are `unknown` and nothing is skipped. Production wiring is pinned by a test (`_candidate_background`).
+- **Degree and years alternatives** (S28-03, D6–D9): the degree ladder is diploma < bachelor < master < doctorate, and a bare "degree" is bachelor. An alternative stating the same years as `min_years` is `met_by_alternative` when the degree side is met (`met` or `met_expected`). An unverifiable alternative gives `unknown`. Degree is never a skip.
+- **`match.json` shape** (S28-04, D16): `matched`, `missing`, `years` and `degree` are filled on every result, including skips. `unchecked` is removed. `coverage` stays 0.0 on country, visa, clearance and years skips.
+- **Ranking by W3** (S28-05, D10, D11): `rank` orders by required group coverage, then preferred coverage, then more met required groups, then batch order. Closes P02: the 2:1 weights (W1) are rejected. The scheme comparison is reproducible through `PipelinePorts.rank_scheme`.
+- **Benchmark `11-pipeline`** (S28-06, S28-07, D12–D14): new `candidate.years`, `candidate.education` and `match` case keys, `tailored_index` as the `rank_accuracy` label (gate 1.0 held-out), and 13 new cases (5 tuning, 8 held-out; five rank cases per split).
+  - *Verified*: 11-pipeline accuracy 1.0, `rank_accuracy` 1.0, calls per posting 1.147 on the new history row (from the new two-posting rank batches only); pre-existing held-out cases stay at 0.9048 (`test_existing_cases_calls_unchanged`). Scheme comparison W0 0.6, W1 0.6, W2 0.8, W3 1.0, W4 1.0 on both splits; default W3.
+
+### Not changed
+- No prompt version changed (`job-model-extract-v7` stays), so `docs/prompts.md` has no new row.
+- No SQLite or cache schema change. `JobModel`, `job_model_cache` and `PostingOutcome` are untouched. A09-S11 text is unchanged (D15 reads "required-skill coverage" as required group coverage).
+- Old run folders keep `unchecked` in `match.json`; nothing reads `match.json` back.
+- Rollback: revert the stage commit; caches stay valid.
+
+---
+
 ## Stage 27 — Extraction v7: verbatim qualifications, duties, non-skill alternatives, generic-name rejection
 
 ### Changed

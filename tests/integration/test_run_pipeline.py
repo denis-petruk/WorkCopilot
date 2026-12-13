@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from job_automation.forms.application.service import FormError
 from job_automation.jobs.application.pipeline import FormOutcome, FormStatus, PipelinePorts, posting_key, run_pipeline
 from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkillReq
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.llm import LLMError
 from job_automation.tailoring.domain.documents import TailoringError
@@ -210,8 +212,11 @@ class _Ranked(_Fakes):
         names = [f"own{i}" if i < owned else f"lack{i}" for i in range(8)]
         return JobModel(countries=("CA",), required_skills=tuple(SkillReq(name=n) for n in names))
 
-    def ports(self) -> PipelinePorts:
-        return replace(super().ports(), evidence=lambda: ((lambda q: q.name.startswith("own")), (_Auth("CA"),)))
+    def ports(self, background: Callable[[], CandidateBackground] | None = None) -> PipelinePorts:
+        def evidence() -> tuple[Callable[[Qualification], bool], tuple[_Auth, ...]]:
+            return (lambda q: q.name.startswith("own")), (_Auth("CA"),)
+
+        return replace(super().ports(background), evidence=evidence)
 
 
 def test_tailors_highest_coverage_in_batch() -> None:  # BP-01
@@ -280,3 +285,65 @@ def test_outranked_reranked_next_run_from_cache() -> None:  # BP-01
     second = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
     assert [job.posting.company for job in fakes.tailored] == ["Example lo"]
     assert (fakes.extracted, second.model_calls) == ([], 1)
+
+
+class _Years(_Fakes):
+    """Extractor that states a 2-year minimum; the background supplies 30 months."""
+
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        self.extracted.append(chunks.requirements)
+        return JobModel(countries=("CA",), min_years=2, required_skills=(SkillReq(name="Python"),))
+
+
+def test_match_json_shape() -> None:  # S28-04
+    fakes = _Years([posting("good")])
+    background = CandidateBackground(total_months=30, education=())
+    ports = fakes.ports(background=lambda: background)
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    key = report.postings[-1].key
+    match = fakes.files[(key, "match.json")]
+    assert {"matched", "missing", "years", "degree"} <= set(match)
+    assert "unchecked" not in match
+    assert match["years"] == {"required": 2.0, "candidate": 2.5, "status": "met"}
+
+
+class _Groups(_Fakes):
+    """Every required skill is owned; the posting text sets how many groups the posting asks."""
+
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        self.extracted.append(chunks.requirements)
+        count = 3 if "multi" in chunks.requirements else 1
+        return JobModel(countries=("CA",), required_skills=tuple(SkillReq(name=f"own{i}") for i in range(count)))
+
+    def ports(self, background: Callable[[], CandidateBackground] | None = None) -> PipelinePorts:
+        def evidence() -> tuple[Callable[[Qualification], bool], tuple[_Auth, ...]]:
+            return (lambda q: q.name.startswith("own")), (_Auth("CA"),)
+
+        return replace(super().ports(background), evidence=evidence)
+
+
+def test_multi_group_outranks_single_skill() -> None:  # S28-05
+    fakes = _Groups([posting("single", FULL + "single"), posting("triple", FULL + "multi")])
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert [job.posting.company for job in fakes.tailored] == ["Example triple"]
+    assert [(o.last_step, o.reason) for o in report.postings] == [("tailored", None), ("match", "outranked")]
+
+
+def test_equal_rank_keeps_batch_order() -> None:  # S28-05
+    fakes = _Groups([posting("first", FULL + "multi"), posting("second", FULL + "multi")])
+    report = asyncio.run(run_pipeline(fakes.ports(), max_requests=3, backoff=0.0))
+    assert [job.posting.company for job in fakes.tailored] == ["Example first"]
+    assert [o.reason for o in report.postings] == [None, "outranked"]
+
+
+def test_background_read_once_per_run() -> None:  # S28-02
+    reads: list[int] = []
+
+    def background() -> CandidateBackground:
+        reads.append(1)
+        return CandidateBackground(total_months=30, education=())
+
+    fakes = _Ranked([posting(n, _ranked(c)) for n, c in (("a", 7), ("b", 6), ("c", 5))])
+    report = asyncio.run(run_pipeline(fakes.ports(background=background), max_requests=3, backoff=0.0))
+    assert report.model_calls >= 3
+    assert len(reads) == 1

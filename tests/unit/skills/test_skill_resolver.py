@@ -16,7 +16,11 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import CandidateSkill, CanonicalSkill, SkillCatalog, SkillRelation
-from job_automation.skills.domain.resolver import resolve_skill_qualification, resolve_skill_qualifications
+from job_automation.skills.domain.resolver import (
+    resolve_skill_qualification,
+    resolve_skill_qualifications,
+    total_experience_months,
+)
 from job_automation.skills.domain.seed import build_seed_catalog
 
 REFERENCE = date(2026, 12, 6)
@@ -286,3 +290,49 @@ def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union(
     assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
     assert (result.experience.min_months, result.experience.max_months) == (6, 6)
     assert result.unknown_years is False
+
+
+def test_total_experience_merges_overlaps() -> None:
+    # S28-02 (happy): overlapping positions are merged, so the union is 29 months, not 35.
+    candidate = Candidate(
+        candidate_id="cand-total",
+        employment=[
+            Employment(
+                employment_id="emp-total",
+                company="Harbor Tools",
+                positions=[
+                    Position(
+                        position_id="pos-t1",
+                        title="Developer",
+                        start_date="2020-01",
+                        end_date="2021-01",
+                        is_current=False,
+                    ),
+                    Position(
+                        position_id="pos-t2",
+                        title="Developer",
+                        start_date="2020-07",
+                        end_date="2021-07",
+                        is_current=False,
+                    ),
+                    Position(position_id="pos-t3", title="Developer", start_date="2026-01", is_current=True),
+                ],
+            )
+        ],
+    )
+    assert total_experience_months(candidate, reference_date=date(2026, 12, 1)) == 29
+
+
+def test_total_experience_undated_is_none() -> None:
+    # S28-02 (failure, supports test_undated_positions_fail_closed): no dated position gives None.
+    candidate = Candidate(
+        candidate_id="cand-undated",
+        employment=[
+            Employment(
+                employment_id="emp-undated",
+                company="Harbor Tools",
+                positions=[Position(position_id="pos-u1", title="Developer", is_current=False)],
+            )
+        ],
+    )
+    assert total_experience_months(candidate, reference_date=date(2026, 12, 1)) is None

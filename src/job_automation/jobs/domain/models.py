@@ -362,6 +362,8 @@ class Job(DomainModel):
         return self
 
 
+DegreeLevel = Literal["diploma", "bachelor", "master", "doctorate"]
+
 SkipReason = Literal[
     "duplicate",
     "applied",
@@ -423,11 +425,35 @@ class JobModel(DomainModel):
     degree: str | None = None
 
 
+YearsStatus = Literal["met", "met_by_alternative", "missing", "unknown", "not_required"]
+DegreeStatus = Literal["met", "met_expected", "met_by_alternative", "missing", "unknown", "not_required"]
+
+
+class GroupMark(DomainModel):
+    label: str
+    importance: Literal["required", "preferred"]
+
+
+class YearsCheck(DomainModel):
+    required: float | None = None
+    candidate: float | None = None
+    status: YearsStatus = "not_required"
+
+
+class DegreeCheck(DomainModel):
+    required: str | None = None
+    status: DegreeStatus = "not_required"
+
+
 class MatchResult(DomainModel):
     route: Literal["proceed", "skip"]
     reason: SkipReason | None = None
     coverage: float
-    unchecked: tuple[str, ...] = ()
+    matched: tuple[GroupMark, ...] = ()
+    missing: tuple[GroupMark, ...] = ()
+    years: YearsCheck = Field(default_factory=YearsCheck)
+    degree: DegreeCheck = Field(default_factory=DegreeCheck)
+    duty_evidence: tuple[int, int] = (0, 0)
 
 
 Route = Literal["drop", "close", "advance", "park"]

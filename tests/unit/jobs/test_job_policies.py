@@ -8,21 +8,28 @@ import pytest
 from pydantic import ValidationError
 
 from job_automation.jobs.domain.models import (
+    GroupMark,
     JobAlias,
     JobCompensation,
     JobLocation,
     JobPostingFacts,
     JobSourceKey,
+    MatchResult,
     ProviderPosting,
     SearchScope,
     SearchTarget,
 )
 from job_automation.jobs.domain.policies import (
+    RANK_SCHEME,
+    RANK_SCHEMES,
     QueueCandidate,
+    degree_level,
     fingerprint,
     matches_keywords,
     matches_scope,
     order_queue,
+    rank_key,
+    stated_years,
 )
 
 
@@ -615,3 +622,55 @@ def test_canada_assumption_authorized() -> None:
     assume = (WorkAuthorizationAssumption(country_code="CA", assumes_authorized=True),)
     assert work_eligibility(_reqs(administrative=(req,)), (), assume) == "met"
     assert work_eligibility(_us_required(), (), assume) == "unknown"
+
+
+def test_degree_level_ladder() -> None:
+    # S28-03 / D9: lowest level named wins; a bare "degree" means bachelor.
+    assert degree_level("Diploma in Information Technology") == "diploma"
+    assert degree_level("Bachelor's degree in Computer Science") == "bachelor"
+    assert degree_level("Master's degree in Data Science") == "master"
+    assert degree_level("PhD or doctorate in a related field") == "doctorate"
+    assert degree_level("A degree in a technical field") == "bachelor"
+    assert degree_level("Diploma or degree in Computer Science") == "diploma"
+
+
+def test_degree_level_none_for_unrelated_text() -> None:
+    assert degree_level("a portfolio") is None
+
+
+def test_stated_years_digits_and_words() -> None:
+    # S28-02 / D6: digits, N+, yrs, and number words one..ten.
+    assert stated_years("2 years of experience") == Decimal("2")
+    assert stated_years("two years of experience") == Decimal("2")
+    assert stated_years("3+ yrs of Python") == Decimal("3")
+
+
+def test_stated_years_none_without_years() -> None:
+    assert stated_years("self-taught welcome") is None
+
+
+def _match(met_req: int, req: int, met_pref: int, pref: int) -> MatchResult:
+    def marks(total: int, importance: Literal["required", "preferred"]) -> tuple[GroupMark, ...]:
+        return tuple(GroupMark(label=f"{importance}{i}", importance=importance) for i in range(total))
+
+    required, preferred = marks(req, "required"), marks(pref, "preferred")
+    return MatchResult(
+        route="proceed",
+        coverage=met_req / req if req else 1.0,
+        matched=required[:met_req] + preferred[:met_pref],
+        missing=required[met_req:] + preferred[met_pref:],
+    )
+
+
+def test_preferred_breaks_required_tie() -> None:  # S28-05
+    assert rank_key(_match(2, 2, 1, 2), RANK_SCHEME) > rank_key(_match(2, 2, 0, 2), RANK_SCHEME)
+
+
+def test_required_beats_extras() -> None:  # S28-05
+    assert rank_key(_match(5, 5, 0, 3), RANK_SCHEME) > rank_key(_match(4, 5, 3, 3), RANK_SCHEME)
+
+
+def test_rank_scheme_default_is_w3() -> None:  # S28-06
+    assert RANK_SCHEME is RANK_SCHEMES["W3"] and RANK_SCHEME.name == "W3"
+    assert (RANK_SCHEME.weights, RANK_SCHEME.then) == ((1, 0, 0), ("preferred",))
+    assert RANK_SCHEMES["W4"].then == ("preferred", "duties")
