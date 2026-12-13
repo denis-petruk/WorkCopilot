@@ -29,7 +29,7 @@
 | LangGraph run graph | **Absent** (no dependency, no import) | `approved target`, ticket `stage-31-langgraph-run` | Delivery stage 31 |
 | Desktop shell (React/TypeScript/Electron) | **Absent** | **Possible improvement, not planned** (owner decision 2026-12-12) | — |
 
-Stage 1 evidence is recorded in the Stage 1 verification record, Stage 1–2 evidence in the Stage 1–2 verification record, regression fix evidence in the nested-schema verification record, and Stages 3–4 evidence in the Stages 3–4 verification record (these historical records are not part of this repository; see [source-notes.md](./source-notes.md)). Delivery stages 01–22 are delivered (stage 22, Patchright, awaits merge in PR #30). The next work is the planned queue after the run-1 audit: 24 docs-in-repo, 25 résumé renderer, 26 skill catalog/aliases, 27 extraction v7, 28 matching, 29 writer brief, 30 document gate, 31 langgraph-run; the stage 23 live prompt sweep is re-planned after these. Historical architecture stage numbers in the table are not delivery order.
+Stage 1 evidence is recorded in the Stage 1 verification record, Stage 1–2 evidence in the Stage 1–2 verification record, regression fix evidence in the nested-schema verification record, and Stages 3–4 evidence in the Stages 3–4 verification record (these historical records are not part of this repository; see [source-notes.md](./source-notes.md)). Delivery stages 01–22 and 24–31 (plus the 31b `RUN_MAX_POSTINGS` cap, PR #42) are merged. Open: the owner operator checks and the stage 23 live prompt sweep. Historical architecture stage numbers in the table are not delivery order.
 
 ---
 
@@ -57,7 +57,7 @@ The trade-off is visible and measured. The run-1 audit showed that some caps wer
 | Explainability | Every skip or match carries a reason code and coverage; each run writes per-posting `job.json`, `match.json` and a `report.json`. |
 | Privacy and security | Local inference; hard PII is scrubbed before extraction; contacts never enter model prompts; credentials live only in the macOS Keychain; traces hold metadata only; tests use synthetic data only. |
 | Safety | Posting text is wrapped as untrusted input and instructions inside it are ignored. CAPTCHAs pause for a human and are never solved automatically. No submission happens without the final review. |
-| Controllability | Document review, a revision cap of 3, final review on by default, and one posting per run keep the candidate in charge. |
+| Controllability | Document review, a revision cap of 3, final review on by default, and a per-run cap on tailored postings (`RUN_MAX_POSTINGS`, default 3, at most 5) keep the candidate in charge. |
 | Veracity and robustness | Fact-cited bullets, a claim checker, schema validation with at most one repair, and held-out benchmark sets that are kept apart from tuning data. |
 | Governance | A decision register, versioned prompts, a changelog for every change, test-first development and an independent review gate before merge. |
 | Transparency | The repository documents how the pipeline works, which prompts it uses and its known defects; generated documents can be inspected before anything is sent. |

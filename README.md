@@ -123,6 +123,7 @@ job_automation/
 | **Stage 5 — Forms & Human-Gated Submit** | Windowed Patchright ATS filling (Chrome channel, no bundled browser download), Keychain-backed site accounts, IMAP verification codes, CAPTCHA pause, mandatory human final review before submit | [`test_form_service_fill_pause_and_gate.py`](tests/unit/forms/test_form_service_fill_pause_and_gate.py), [`test_run_with_forms.py`](tests/integration/test_run_with_forms.py), `bench 04-forms` |
 | **Stage 6 — Parked Resolution** (wired into `run` through the run graph's resolve step, stage 31) | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_parked_posting_resolution.py`](tests/unit/resolve/test_parked_posting_resolution.py), `bench 05-resolve` |
 | **Stage 7 — Bounded Pipeline, Tracing & Analytics** | End-to-end bounded `run` pipeline, owner-only JSONL LLM traces (`<app_data_root>/traces/`), single-file terminal app, and `pandas`-generated benchmark charts | [`test_run_pipeline.py`](tests/integration/test_run_pipeline.py), [`test_terminal_app.py`](tests/entrypoints/test_terminal_app.py), [`test_benchmark_charts.py`](tests/benchmarks/test_benchmark_charts.py) |
+| **Stage 31 — Run Graph** | The whole `run` is one LangGraph graph with interrupts (CAPTCHA, document review, final review, resolve), `SqliteSaver` resume (`run --resume`), outcomes `applied`/`parked`/`failed` (migration `0006`), a submit ledger, sha256 document checks, and up to `RUN_MAX_POSTINGS` ranked postings per run (default 3, capped at 5) | [`test_run_resume_command.py`](tests/entrypoints/test_run_resume_command.py), `bench 11-pipeline`, `bench 07-run` |
 
 ---
 
@@ -146,7 +147,7 @@ job_automation/
 
 - **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
 - **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
-- **Tickets 25, 26, 27, 28, 29, 30 (quality work)**: queued quality tickets, one ticket each.
+- **Owner operator checks**: live Ollama, browser and Ctrl-C/`run --resume` checks of stages 25–31 are still pending; open findings are in [`docs/known-issues.md`](docs/known-issues.md).
 - **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
 
 Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).
