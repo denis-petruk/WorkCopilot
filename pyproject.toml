@@ -44,13 +44,13 @@ dependencies = [
     "python-docx>=1.1,<2",
     "keyring>=25,<26",
     "patchright>=1.50,<2.0",
+    "httpx>=0.29,<1.0",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",
-    "httpx>=0.27,<1.0",
     "mypy==1.20.2",
 ]
 browser = [
@@ -77,7 +77,8 @@ include = ["job_automation*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not browser' --strict-markers"
+addopts = "-m 'not browser' --strict-markers --import-mode=importlib"
+pythonpath = ["."]
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "browser: live headless Chromium DOM tests",
@@ -110,5 +111,5 @@ module = "pandas"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["job_automation.benchmarks.charts", "test_benchmark_charts"]
+module = ["job_automation.benchmarks.charts"]
 disallow_any_unimported = false

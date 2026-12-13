@@ -12,7 +12,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from job_automation.candidate.intake_contracts import PendingArtifact
+from job_automation.candidate.domain.intake import PendingArtifact
 from job_automation.infrastructure.storage.sqlite import private_directory, require_private_file
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 
@@ -123,12 +123,6 @@ class LocalFileArtifactStore:
             finally:
                 # Closing releases the lock. Retain the inode for later callers.
                 os.close(descriptor)
-
-    def resolve_path(self, rel_path: str) -> Path:
-        name = _artifact_name(rel_path)
-        with self._directory(master=True) as directory:
-            _file_stat(directory, name)
-        return self._root / _MASTER / name
 
     def write_reserved_artifact(self, artifact: PendingArtifact, raw_bytes: bytes) -> None:
         name = _artifact_name(artifact.rel_path, artifact.artifact_id)

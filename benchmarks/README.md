@@ -9,14 +9,31 @@ for fast deterministic CI; `--live` swaps in local Ollama on stages `02-match`, 
 
 ```bash
 # Run all stages offline and refresh this document + pandas charts + CSV
-python -m job_automation.bench all --update-docs
+python -m job_automation bench all --update-docs
 
 # Run one stage offline or against local Ollama
-python -m job_automation.bench 02-match [--live] [--save-dir /tmp/bench-out]
+python -m job_automation bench 02-match [--live] [--save-dir /tmp/bench-out]
 
 # Compare two saved runs (current vs candidate prompt)
-python -m job_automation.bench --compare /tmp/bench-out/a.json /tmp/bench-out/b.json
+python -m job_automation bench --compare /tmp/bench-out/a.json /tmp/bench-out/b.json
+
+# Re-draw every chart from benchmarks/*/results.json (runs no suite); extra saved runs add a comparison
+python -m job_automation bench charts [--runs /tmp/bench-out/a.json /tmp/bench-out/b.json]
 ```
+
+## Reading the Charts
+
+Each suite folder holds data only (`held-out/`, `tuning/`) plus `results.json`, written by `--update-docs`:
+`suite`, `dataset`, `scorer_version`, `prompt_version`, `model`, `split`, one `generated_at` date,
+`totals` (accuracy, determinism share, calls/item, p50 ms, gate verdict) and one row per held-out case
+(`case_id`, `passed`, `score`, `calls`, `latency_ms`, short `reason` on failure). One script,
+`src/job_automation/benchmarks/charts.py`, turns those files into SVGs (same input, same bytes):
+
+- `charts/<suite>.svg`: what the suite measures in plain words; accuracy bar with the dashed pass
+  threshold; determinism bar (share of items decided with 0 model calls); calls/item; p50 latency;
+  one green (pass) or red (fail) bar per case with its id, failures first; when `--runs` gives two or
+  more runs of the suite, a block showing the change between runs.
+- `charts/overview.svg`: every suite side by side with its gate verdict.
 
 ## Stage Coverage
 
@@ -26,27 +43,33 @@ python -m job_automation.bench --compare /tmp/bench-out/a.json /tmp/bench-out/b.
 | `03-tailor` | Grounded résumé & cover-letter tailoring with zero unsupported claims and untouched facts |
 | `04-forms` | ATS form field mapping, CAPTCHA detection, file upload routing, and final submission gate |
 | `05-resolve` | Parked-posting resolution, scope isolation, and gap-ranked recommendations |
-| `07-run` | End-to-end multi-posting driver across search, tailoring, forms, and resolution |
+| `07-run` | End-to-end `run` use case: search, match, tailoring and the form stage, one posting per run |
 | `11-pipeline` | Bounded single-posting pipeline: JobSpy -> JD extraction -> match -> PDF tailoring |
 | `16-extraction` | Structured any-of job requirements and résumé skill recall (tuning & held-out splits) |
 
-## Latest Snapshot (2026-12-12, `offline-recorded`)
+## Latest Snapshot (2026-12-13, `offline-recorded`)
 
-![Benchmark Accuracy and Deterministic Share](charts/benchmark_accuracy_and_determinism.svg)
+![All benchmark suites at a glance](charts/overview.svg)
 
-![LLM Calls and Latency by Stage](charts/llm_calls_and_latency.svg)
+- [`02-match`](charts/02-match.svg): does the matcher keep or skip the right postings
+- [`03-tailor`](charts/03-tailor.svg): does the tailored résumé stay true to the candidate's real experience
+- [`04-forms`](charts/04-forms.svg): does the form filler put the right answer in the right field
+- [`05-resolve`](charts/05-resolve.svg): does a parked posting get resolved and the right gaps get recommended
+- [`07-run`](charts/07-run.svg): does each `run` end with the right outcome per posting
+- [`11-pipeline`](charts/11-pipeline.svg): does one posting go from search to tailored PDF with the right result
+- [`16-extraction`](charts/16-extraction.svg): does the model read requirements and résumé skills out of the text
 
-Raw metrics exported via `pandas.DataFrame`: [`metrics_latest.csv`](metrics_latest.csv).
+Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benchmarks/<suite>/results.json`.
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v6` | 0.8132 | 1.08 | 0.08 | 6.18 | PASS |
-| `03-tailor` | `tailoring-draft-v3` | 1 | 1 | 0.1818 | 8.34 | PASS |
-| `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.11 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.4 | PASS |
-| `07-run` | `form-answers-v2` | 1 | 2.818 | 0.0909 | 237.2 | PASS |
-| `11-pipeline` | `job-model-extract-v6` | 1 | 0.9048 | 0.381 | 0.81 | PASS |
-| `16-extraction` | `job-model-extract-v6` | 1 | 1.012 | n/a | 0.37 | PASS |
+| `02-match` | `job-model-extract-v6` | 0.8132 | 1.08 | 0.08 | 6.73 | PASS |
+| `03-tailor` | `tailoring-draft-v3` | 1 | 1 | 0.1818 | 9.33 | PASS |
+| `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.12 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.78 | PASS |
+| `07-run` | `form-answers-v2` | 1 | 2.364 | 0.1818 | 14.48 | PASS |
+| `11-pipeline` | `job-model-extract-v6` | 1 | 0.9048 | 0.381 | 0.82 | PASS |
+| `16-extraction` | `job-model-extract-v6` | 1 | 1.012 | n/a | 0.41 | PASS |
 
 ## Prompt Revision History
 

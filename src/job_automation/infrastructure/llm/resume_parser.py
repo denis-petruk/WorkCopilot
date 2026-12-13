@@ -9,15 +9,14 @@ import re
 from functools import cache
 from pathlib import Path
 from time import perf_counter_ns
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import ConfigDict, GetJsonSchemaHandler, ValidationError, model_validator
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from job_automation.candidate.intake_contracts import ExtractedResume
-from job_automation.candidate.privacy import extract_and_scrub_local_pii, sanitize_redacted_values
-from job_automation.config import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT
+from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii, sanitize_redacted_values
 from job_automation.infrastructure.llm.budget import output_budget as compute_output_budget
 from job_automation.shared.errors import EmptyDocumentError
 from job_automation.shared.ids import RequestId, stable_id
@@ -36,6 +35,8 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
+DEFAULT_LLM_NUM_CTX: Final = 16_384
+DEFAULT_OLLAMA_NUM_PREDICT: Final = 8_192
 RESUME_EXTRACTION_VERSION = "resume-extraction-v11"
 _RETRY_TEMPERATURE = 0.3
 _RESUME_TAG = "untrusted_resume_data"

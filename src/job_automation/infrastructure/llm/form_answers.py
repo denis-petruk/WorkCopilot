@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from job_automation.forms.service import FormRequest
+from job_automation.forms.ports import FormRequest
 from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.infrastructure.llm.tailoring import _tag
+from job_automation.infrastructure.llm.prompt_text import tag
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
 
@@ -43,9 +43,9 @@ class LLMFormAnswerer:
         )
         user = "\n".join(
             (
-                _tag("untrusted_posting", f"{request.title} at {request.company}"),
-                _tag("facts", request.evidence),
-                _tag("fields", fields),
+                tag("untrusted_posting", f"{request.title} at {request.company}"),
+                tag("facts", request.evidence),
+                tag("fields", fields),
             )
         )
         messages = (LLMMessage(role="system", content=_RULES, cacheable=True), LLMMessage(role="user", content=user))

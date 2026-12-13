@@ -17,7 +17,7 @@ from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from job_automation.candidate.intake_contracts import DecodedDocument
+from job_automation.candidate.domain.intake import DecodedDocument
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     DocumentDecodeError,

@@ -42,7 +42,6 @@ NodeName = Literal[
     "extract_resume",
     "recover_sections",
     "propose_skill_relations",
-    "expand_titles",
     "extract_job_requirements",
 ]
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]
@@ -58,7 +57,6 @@ SchemaId = Literal[
     "ResumeExtraction",
     "ResumeSectionRecovery",
     "SkillRelationProposal",
-    "JobQueryExpansion",
     "JobRequirements",
     "JobModel",
 ]
@@ -67,7 +65,6 @@ PromptId = Literal[
     "candidate.extract",
     "candidate.recover",
     "skills.propose_relations",
-    "jobs.expand_titles",
     "jobs.extract_requirements",
 ]
 
@@ -87,7 +84,6 @@ _SCHEMA_PROMPTS: dict[str, tuple[SchemaId, PromptId]] = {
     "ResumeExtraction": ("ResumeExtraction", "candidate.extract"),
     "ResumeSectionRecovery": ("ResumeSectionRecovery", "candidate.recover"),
     "SkillRelationProposal": ("SkillRelationProposal", "skills.propose_relations"),
-    "JobQueryExpansion": ("JobQueryExpansion", "jobs.expand_titles"),
     "JobRequirements": ("JobRequirements", "jobs.extract_requirements"),
     "JobModel": ("JobModel", "jobs.extract_requirements"),
 }
@@ -391,21 +387,11 @@ class _Trace:
     trace_id: UUID4 = field(default_factory=uuid4)
     sequence: int = 0
     lock: Lock = field(default_factory=Lock)
-    aggregate_refs: dict[tuple[AggregateType, str], UUID4] = field(default_factory=dict)
 
     def next_sequence(self) -> int:
         with self.lock:
             self.sequence += 1
             return self.sequence
-
-    def aggregate_ref(self, kind: AggregateType, key: str | None) -> UUID4:
-        if key is None:
-            return uuid4()
-        with self.lock:
-            pair = (kind, key)
-            if pair not in self.aggregate_refs:
-                self.aggregate_refs[pair] = uuid4()
-            return self.aggregate_refs[pair]
 
 
 _current_scope: ContextVar[TraceScope | None] = ContextVar("llm_trace_scope", default=None)
@@ -433,29 +419,6 @@ class TraceScope:
         payloads: Sequence[Any] = (),
     ) -> None:
         self._emit("stage.artifact", payloads=payloads, artifact={"kind": kind}, call_ref=call_ref)
-
-    def validation(self, accepted: bool, *, call_ref: CallRef | None = None) -> None:
-        self._emit(
-            "stage.validation", status="accepted" if accepted else "rejected",
-            error=None if accepted else {"code": "business_validation"}, call_ref=call_ref,
-        )
-
-    def persistence(
-        self, status: PersistenceStatus, *, aggregate_type: AggregateType | None = None,
-        aggregate_key: str | None = None, aggregate_ref: UUID4 | None = None, revision: int | None = None,
-    ) -> None:
-        try:
-            commit = None
-            if status == "committed" and aggregate_type is not None:
-                commit = {
-                    "aggregate_type": aggregate_type,
-                    "aggregate_ref": aggregate_ref or self._trace.aggregate_ref(aggregate_type, aggregate_key),
-                    "revision": revision,
-                }
-            self._emit("persistence.outcome", status=status, commit=commit)
-        except (Exception, asyncio.CancelledError):
-            # Failure to prepare a reference cannot undo a confirmed repository outcome.
-            pass
 
     def _emit(
         self,
@@ -696,24 +659,6 @@ class InferenceAttempt:
                     error={"code": code},
                     metrics={"client_elapsed_ns": elapsed_ns},
                 )
-
-    def validation(
-        self,
-        source: Literal["adapter", "gateway"],
-        check: Literal["parse", "schema"],
-        *,
-        error: ErrorCode | None = None,
-        payloads: Sequence[Any] = (),
-    ) -> None:
-        if self._identity is not None:
-            self._emit(
-                "call.validation",
-                payloads=payloads,
-                source=source,
-                check=check,
-                status="accepted" if error is None else "rejected",
-                error={"code": error} if error is not None else None,
-            )
 
     def _emit(self, event_type: str, *, payloads: Sequence[Any] = (), **fields: object) -> None:
         self.parent.publisher._emit(

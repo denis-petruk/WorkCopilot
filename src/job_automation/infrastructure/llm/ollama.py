@@ -1,4 +1,4 @@
-"""ChatOllama structured-output adapter; configuration comes only from AppSettings."""
+"""ChatOllama structured-output adapter; configuration comes only from the injected settings."""
 
 from __future__ import annotations
 
@@ -8,14 +8,13 @@ import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 import ollama
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, ValidationError
 
-from job_automation.config import AppSettings
 from job_automation.shared.llm import (
     LLMCancelled,
     LLMContextOverflow,
@@ -29,6 +28,26 @@ from job_automation.shared.llm import (
     ModelRole,
     UsageSnapshot,
 )
+
+
+class OllamaSettings(Protocol):
+    """The settings the adapter reads; the entry point's ``AppSettings`` satisfies it."""
+
+    @property
+    def llm_num_ctx(self) -> int: ...
+    @property
+    def ollama_host(self) -> str: ...
+    @property
+    def ollama_keep_alive(self) -> str: ...
+    @property
+    def ollama_num_predict(self) -> int: ...
+    @property
+    def ollama_temperature(self) -> float: ...
+    @property
+    def ollama_reasoning(self) -> bool: ...
+    @property
+    def writer_temperature(self) -> float: ...
+
 
 _MODEL_FIELDS: dict[str, str] = {
     "MODEL_EXTRACT": "model_extract",
@@ -59,7 +78,7 @@ class OllamaLLMAdapter(LLMPort):
 
     def __init__(
         self,
-        settings: AppSettings,
+        settings: OllamaSettings,
         role: ModelRole,
         *,
         runnable_factory: RunnableFactory | None = None,

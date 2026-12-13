@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
-from job_automation.jobs.pipeline import JobModel
+from job_automation.jobs.domain.models import JobModel
 from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
 
 _MIGRATIONS = (

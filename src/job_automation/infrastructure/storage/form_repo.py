@@ -14,7 +14,7 @@ from typing import Any
 
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.sqlite import private_directory
-from job_automation.jobs.policies import normalize_label
+from job_automation.jobs.domain.policies import normalize_label
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 
 _SAFE = re.compile(r"[A-Za-z0-9_.-]{1,128}")

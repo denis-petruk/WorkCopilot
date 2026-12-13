@@ -7,10 +7,11 @@ import sys
 from typing import Any
 from urllib.parse import urlsplit
 
-from job_automation.forms.page import PageSnapshot, detect_challenge
-from job_automation.infrastructure.jobspy_adapter import sanitize_description
+from job_automation.forms.domain.page import PageSnapshot, detect_challenge
 from job_automation.infrastructure.llm.job_inference import is_jd_heading
-from job_automation.jobs.pipeline import PageRead, SkipReason
+from job_automation.infrastructure.search.jobspy_adapter import sanitize_description
+from job_automation.jobs.domain.models import SkipReason
+from job_automation.jobs.ports import PageRead
 from job_automation.shared.errors import DomainError
 
 _LOGIN = re.compile(r"(?:^|[/_.-])(?:log-?in|sign[-_]?in|sso|o?auth)(?=$|[/_.-])", re.IGNORECASE)

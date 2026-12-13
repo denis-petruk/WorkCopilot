@@ -1,0 +1,106 @@
+{
+  "suite": "07-run",
+  "dataset": "07-run-v2",
+  "scorer_version": "07-run-v2",
+  "model": "recorded-fake",
+  "prompt_version": "form-answers-v2",
+  "split": "held-out",
+  "generated_at": "2026-12-13",
+  "totals": {
+    "accuracy": 1.0,
+    "accuracy_metric": "route_accuracy",
+    "accuracy_threshold": 1.0,
+    "determinism_share": 0.1818,
+    "calls_per_item": 2.3636,
+    "p50_ms": 14.48,
+    "gate_passed": true
+  },
+  "cases": [
+    {
+      "case_id": "h-eligible-final-review",
+      "passed": true,
+      "score": 1.0,
+      "calls": 3,
+      "latency_ms": 14.48,
+      "reason": ""
+    },
+    {
+      "case_id": "h-country-skipped",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 5.44,
+      "reason": ""
+    },
+    {
+      "case_id": "h-form-error-parked",
+      "passed": true,
+      "score": 1.0,
+      "calls": 3,
+      "latency_ms": 13.26,
+      "reason": ""
+    },
+    {
+      "case_id": "h-two-requisitions",
+      "passed": true,
+      "score": 1.0,
+      "calls": 5,
+      "latency_ms": 26.12,
+      "reason": ""
+    },
+    {
+      "case_id": "h-next-run-continues",
+      "passed": true,
+      "score": 1.0,
+      "calls": 5,
+      "latency_ms": 29.31,
+      "reason": ""
+    },
+    {
+      "case_id": "h-match-skipped",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 5.05,
+      "reason": ""
+    },
+    {
+      "case_id": "h-captcha-pause-resume",
+      "passed": true,
+      "score": 1.0,
+      "calls": 3,
+      "latency_ms": 14.47,
+      "reason": ""
+    },
+    {
+      "case_id": "h-next-run-continues-slack",
+      "passed": true,
+      "score": 1.0,
+      "calls": 5,
+      "latency_ms": 27.91,
+      "reason": ""
+    },
+    {
+      "case_id": "pdf_auto_fit",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 84.5,
+      "reason": ""
+    }
+  ],
+  "tuning": {
+    "route_accuracy": 1.0,
+    "calls_within_budget": 1.0,
+    "calls_per_posting": 2.8,
+    "deterministic_share": 0.2,
+    "p50_ms": 15.88
+  },
+  "held_out": {
+    "route_accuracy": 1.0,
+    "calls_within_budget": 1.0,
+    "calls_per_posting": 2.3636,
+    "deterministic_share": 0.1818,
+    "p50_ms": 14.48
+  }
+}

@@ -1,0 +1,432 @@
+"""Run local résumé intake with private inputs and actionable review output."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import stat
+import sys
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime
+from functools import partial
+from pathlib import Path
+from typing import Any, TypeVar, cast
+
+import pycountry
+from pydantic import ValidationError
+
+from job_automation.candidate.application.service import CandidateIntakeService
+from job_automation.candidate.domain.intake import (
+    ConfirmReadyCommand,
+    IntakeReviewState,
+    ReviewPatchCommand,
+    UpfrontPersonalFactsCommand,
+)
+from job_automation.candidate.domain.models import (
+    Candidate,
+    CandidateModel,
+    Location,
+    PersonalInfo,
+    WorkAuthorization,
+    plausible_person_name,
+)
+from job_automation.entrypoints.bootstrap import IntakeContainer, build_intake_container
+from job_automation.entrypoints.config import AppSettings
+from job_automation.shared.errors import (
+    ArtifactSizeLimitError,
+    CandidateNotFoundError,
+    DomainError,
+    StaleRevisionError,
+)
+from job_automation.skills.domain.models import SkillCatalog
+
+_Command = TypeVar("_Command", bound=CandidateModel)
+_CONTACT_FIELDS = {"email", "phone_number", "date_of_birth"}
+_ADDRESS_FIELDS = {"street", "unit", "postal_code"}
+_PRIVATE_REVIEW_FIELDS = {
+    *(f"personal_info.{field}" for field in _CONTACT_FIELDS),
+    *(f"personal_info.location.{field}" for field in _ADDRESS_FIELDS),
+    "personal_info.location",
+    "application_profile.work_authorizations",
+}
+
+
+def _revision(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative revision")
+    return value
+
+
+def add_commands(actions: Any) -> None:
+    """Register the résumé-intake and skill-catalog subcommands on the app's subparser group."""
+    for action in ("upfront", "review"):
+        entry = actions.add_parser(action, allow_abbrev=False, label="intake")
+        source = entry.add_mutually_exclusive_group(required=action == "review")
+        source.add_argument("--input-file", type=Path, help="Read a private local JSON file.")
+        source.add_argument("--json-stdin", action="store_true", help="Read JSON from stdin.")
+        entry.add_argument("--expected-revision", type=_revision)
+    ingest = actions.add_parser("ingest", allow_abbrev=False, label="intake")
+    ingest.add_argument("--resume-file", type=Path, required=True)
+    ingest.add_argument("--expected-revision", type=_revision)
+    confirm = actions.add_parser("confirm", allow_abbrev=False, label="intake")
+    confirm.add_argument("--expected-revision", type=_revision)
+    actions.add_parser("profile", allow_abbrev=False, label="intake", help="Enter or update your facts (intake form).")
+    gaps = actions.add_parser("gaps", allow_abbrev=False, label="intake", help="Fill the missing intake facts.")
+    gaps.add_argument("--expected-revision", type=_revision)
+    actions.add_parser("status", allow_abbrev=False, label="intake")
+    resolve = actions.add_parser("resolve-skill", allow_abbrev=False, label="intake")
+    resolve.add_argument("skill_names", nargs="+")
+    resolve.add_argument("--reference-date", type=date.fromisoformat)
+    actions.add_parser("catalog-list", allow_abbrev=False, label="intake")
+    enrich = actions.add_parser("enrich-skills", allow_abbrev=False, label="intake")
+    enrich.add_argument("skill_names", nargs="+")
+
+
+def read_file(path: Path, limit: int, *, private: bool) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if private:
+        flags |= os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or (private and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+            raise OSError("intake:invalid_source_file")
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ArtifactSizeLimitError("intake:input_byte_limit")
+    return data
+
+
+def _read_command(args: argparse.Namespace, model: type[_Command], limit: int) -> _Command:
+    path: Path | None = args.input_file
+    data: str | bytes
+    if path is not None:
+        data = read_file(path, limit, private=True)
+    else:
+        data = sys.stdin.buffer.read(limit + 1)
+        if len(data) > limit:
+            raise ArtifactSizeLimitError("intake:input_byte_limit")
+    expected_revision: int | None = args.expected_revision
+    if expected_revision is not None:
+        raw = json.loads(data)
+        if not isinstance(raw, dict):
+            raise ValueError("intake:expected_json_object")
+        fields = cast(dict[str, object], raw)
+        supplied = fields.get("expected_revision", expected_revision)
+        if type(supplied) is not int or supplied != expected_revision:
+            raise ValueError("intake:revision_argument_conflict")
+        fields["expected_revision"] = expected_revision
+        data = json.dumps(fields)
+    return model.model_validate_json(data)
+
+
+def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> None:
+    if state is None:
+        print(json.dumps({"candidate": None, "review": None}))
+        return
+    candidate, review = state
+    facts = candidate.model_dump(
+        mode="json",
+        exclude={
+            "personal_info": {**dict.fromkeys(_CONTACT_FIELDS, True), "location": _ADDRESS_FIELDS},
+            "application_profile": {"work_authorizations"},
+            "confirmed_fields": True,
+            "cleared_fields": True,
+            "deleted_entity_keys": True,
+        },
+    )
+    review_data = None
+    if review is not None:
+        review_data = {
+            "base_revision": review.base_revision,
+            "upfront_facts_reviewed": review.upfront_facts_reviewed,
+            "gaps": [
+                gap.model_dump(
+                    mode="json", exclude={"detail"} if gap.field_key in _PRIVATE_REVIEW_FIELDS else None,
+                )
+                for gap in review.gaps
+            ],
+            "ambiguities": [
+                item.model_dump(mode="json") for item in review.ambiguities if item.resolution_status == "pending"
+            ],
+            "conflicts": [
+                item.model_dump(
+                    mode="json",
+                    exclude={"existing_value", "incoming_value"} if item.field_key in _PRIVATE_REVIEW_FIELDS else None,
+                )
+                for item in review.conflicts if item.resolution_status == "pending"
+            ],
+        }
+    print(json.dumps({"candidate": facts, "review": review_data}))
+
+
+_FIELDS: tuple[tuple[str, str], ...] = (
+    ("first_name", "First name"),
+    ("last_name", "Last name"),
+    ("email", "Email"),
+    ("phone", "Phone number"),
+    ("city", "City"),
+    ("country", "Country"),
+    ("date_of_birth", "Date of birth (YYYY-MM-DD)"),
+)
+_PERSONAL_ATTR = {
+    "first_name": "first_name", "last_name": "last_name", "email": "email",
+    "phone": "phone_number", "date_of_birth": "date_of_birth",
+}
+_KEY_PATH = {
+    **{key: f"personal_info.{attr}" for key, attr in _PERSONAL_ATTR.items()},
+    "city": "personal_info.location.city", "country": "personal_info.location.country",
+}
+_MAX_TRIES = 3
+
+
+class _Cancelled(Exception):
+    """Input ended before the form was confirmed."""
+
+
+def _prompt(text: str) -> str:
+    try:
+        return input(text).strip()
+    except EOFError:
+        raise _Cancelled from None
+
+
+def _ask_field(
+    label: str, current: str | date | None, parse: Callable[[str], str | date],
+) -> str | date | None:
+    for _ in range(_MAX_TRIES):
+        raw = _prompt(f"{label} [{'' if current is None else current}]: ")
+        if not raw:
+            return current
+        if raw == "-":
+            return None
+        try:
+            return parse(raw)
+        except (DomainError, ValueError) as error:
+            print(f"invalid: {error}", file=sys.stderr)  # a short code, never the typed value
+    return current
+
+
+def _parse_field(key: str, raw: str) -> str | date:
+    attr = _PERSONAL_ATTR.get(key, key)
+    try:
+        if key == "city":
+            return raw
+        if key == "country":
+            return str(pycountry.countries.lookup(raw).name)
+        if key == "date_of_birth":
+            value = date.fromisoformat(raw)
+            PersonalInfo.model_validate({"date_of_birth": value})
+            return value
+        if key in ("first_name", "last_name") and not plausible_person_name(raw):
+            raise ValueError("name")
+        parsed = getattr(PersonalInfo.model_validate({attr: raw}), attr)
+        if isinstance(parsed, str):
+            return parsed
+    except (DomainError, LookupError, ValueError):
+        pass
+    raise ValueError(f"{_KEY_PATH[key]}:invalid")
+
+
+def _ask_yes_no(text: str, *, optional: bool = False) -> bool | None:
+    for _ in range(_MAX_TRIES):
+        answer = _prompt(text).lower()
+        if answer in ("y", "yes", "n", "no"):
+            return answer[0] == "y"
+        if optional and not answer:
+            return None
+    raise _Cancelled
+
+
+def _show_auths(prefix: str, entries: Sequence[WorkAuthorization]) -> None:
+    for entry in entries:
+        print(f"{prefix} {entry.country_code}: authorized={entry.authorized} sponsorship={entry.requires_sponsorship}")
+
+
+def _ask_work_auths(current: list[WorkAuthorization]) -> list[WorkAuthorization]:
+    auths = {entry.country_code: entry for entry in current}
+    _show_auths("Current work authorization", current)
+    first, bad = True, 0
+    while bad < _MAX_TRIES:
+        raw = _prompt("Work authorization country (Enter to finish): ")
+        if not raw:
+            break
+        try:
+            code = str(pycountry.countries.lookup(raw).alpha_2)
+        except LookupError:
+            print("invalid: work_authorization.country:unknown", file=sys.stderr)
+            bad += 1
+            continue
+        if first:
+            auths, first = {}, False
+        auths[code] = WorkAuthorization(
+            country_code=code,
+            authorized=bool(_ask_yes_no("Authorized to work? [y/n]: ")),
+            requires_sponsorship=_ask_yes_no("Needs sponsorship? [y/n/Enter=unknown]: ", optional=True),
+            confirmed_at=datetime.now(UTC),
+        )
+    return list(auths.values())
+
+
+def _run_form(
+    service: CandidateIntakeService, keys: Sequence[str], ask_auths: bool, expected_revision: int | None = None,
+) -> int:
+    state = service.get_active_state()
+    candidate = state[0] if state is not None else None
+    info = candidate.personal_info if candidate is not None else PersonalInfo()
+    location = info.location or Location()
+    existing: dict[str, str | date | None] = {
+        "first_name": info.first_name, "last_name": info.last_name, "email": info.email,
+        "phone": info.phone_number, "city": location.city, "country": location.country,
+        "date_of_birth": info.date_of_birth,
+    }
+    profile = candidate.application_profile if candidate is not None else None
+    auths = list(profile.work_authorizations) if profile is not None else []
+    values: dict[str, str | date | None] = {}
+    try:
+        for key, label in _FIELDS:
+            if key in keys:
+                values[key] = _ask_field(label, existing[key], partial(_parse_field, key))
+        if ask_auths:
+            auths = _ask_work_auths(auths)
+        for key, label in _FIELDS:
+            if key in values:
+                print(f"{label.split(' (')[0]}: {'' if values[key] is None else values[key]}")
+        _show_auths("Work authorization", auths)
+        confirmed = _prompt("Save? [y/N]: ").lower() in ("y", "yes")
+    except _Cancelled:
+        confirmed = False
+    if not confirmed:
+        print("intake: not_saved", file=sys.stderr)
+        return 0
+    personal: dict[str, object] = {attr: values[key] for key, attr in _PERSONAL_ATTR.items() if key in values}
+    if "city" in values or "country" in values:
+        personal["location"] = location.model_copy(update={
+            "city": values.get("city", location.city), "country": values.get("country", location.country),
+        })
+    command: dict[str, object] = {
+        "expected_revision": (
+            expected_revision if expected_revision is not None else candidate.revision if candidate else None
+        ),
+        "personal_info": PersonalInfo.model_validate(personal),
+    }
+    if ask_auths:
+        base = profile.model_dump() if profile is not None else {}
+        command["application_profile"] = {**base, "work_authorizations": auths}
+    service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(command))
+    _show_state(service.get_active_state())
+    return 0
+
+
+_FORM_REASONS = ("required_fact_missing", "local_fact_missing")
+_GAP_FIELDS = {path: key for key, path in _KEY_PATH.items() if key != "city"}
+
+
+def _run_interactive_gaps(container: IntakeContainer, expected_revision: int | None) -> int:
+    service = container.service
+    state = service.get_active_state()
+    if state is None:
+        raise CandidateNotFoundError("candidate:not_found")
+    candidate, review = state
+    if expected_revision is not None and candidate.revision != expected_revision:
+        raise StaleRevisionError("candidate:stale_revision")
+    gaps = review.gaps if review is not None else []
+    profile = candidate.application_profile
+    ask_auths = not (profile is not None and profile.work_authorizations)
+    if not gaps and not ask_auths:
+        _show_state(state)
+        return 0
+
+    asked = [g for g in gaps if g.field_key in _GAP_FIELDS and g.reason in _FORM_REASONS]
+    remaining = [g for g in gaps if g not in asked]
+    if remaining:
+        print("Remaining pending gaps:", file=sys.stderr)
+        for idx, gap in enumerate(remaining, 1):
+            print(f"  {idx}. {gap.field_key!r} ({gap.reason!r})", file=sys.stderr)
+
+    missing = {_GAP_FIELDS[g.field_key] for g in asked}
+    keys = tuple(key for key, _ in _FIELDS if key in missing)
+    return _run_form(service, keys, ask_auths, expected_revision)
+
+
+def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
+    return {
+        "skills": [skill.model_dump(mode="json") for skill in catalog.skills],
+        "relations": [relation.model_dump(mode="json") for relation in catalog.relations],
+        "enrichment_note": (
+            "llm_validated relations (for example FastAPI implies Backend Web APIs) are added by enrich-skills"
+        ),
+    }
+
+
+def run(args: argparse.Namespace) -> int:
+    if args.action == "profile":
+        args = argparse.Namespace(action="upfront", input_file=None, json_stdin=False, expected_revision=None)
+    try:
+        settings = AppSettings()
+        container: IntakeContainer = build_intake_container(settings)
+        service = container.service
+        if args.action == "catalog-list":
+            print(json.dumps(_catalog_json(container.skill_service.catalog())))
+            return 0
+        if args.action == "resolve-skill":
+            state = service.get_active_state()
+            if state is None:
+                raise CandidateNotFoundError("candidate:not_found")
+            reference_date: date = args.reference_date or date.today()
+            results = container.skill_service.resolve(
+                state[0], args.skill_names, reference_date=reference_date,
+            )
+            print(
+                json.dumps(
+                    {
+                        "candidate_id": state[0].candidate_id,
+                        "reference_date": reference_date.isoformat(),
+                        "results": [result.model_dump(mode="json") for result in results],
+                    }
+                )
+            )
+            return 0
+        if args.action == "enrich-skills":
+            asyncio.run(container.skill_service.enrich(args.skill_names))
+            print(json.dumps(_catalog_json(container.skill_service.catalog())))
+            return 0
+        if args.action == "upfront" and args.input_file is None and not args.json_stdin:
+            return _run_form(service, tuple(key for key, _ in _FIELDS), True, args.expected_revision)
+        if args.action == "upfront":
+            service.submit_upfront_facts(_read_command(args, UpfrontPersonalFactsCommand, settings.max_resume_bytes))
+        elif args.action == "review":
+            service.apply_review_edits(_read_command(args, ReviewPatchCommand, settings.max_resume_bytes))
+        elif args.action == "ingest":
+            path: Path = args.resume_file
+            raw_bytes = read_file(path, settings.max_resume_bytes, private=False)
+            expected = args.expected_revision
+            if expected is None:
+                current = service.get_active_state()
+                expected = current[0].revision if current is not None else None
+            asyncio.run(
+                service.ingest_and_extract_resume(
+                    raw_bytes=raw_bytes, filename=path.name, expected_revision=expected,
+                ),
+            )
+        elif args.action == "confirm":
+            state = service.get_active_state()
+            if state is None:
+                raise CandidateNotFoundError("candidate:not_found")
+            revision = args.expected_revision if args.expected_revision is not None else state[0].revision
+            service.confirm_candidate_ready(
+                ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=revision),
+            )
+        elif args.action == "gaps":
+            return _run_interactive_gaps(container, args.expected_revision)
+        _show_state(service.get_active_state())
+    except DomainError as error:
+        print(f"intake: {type(error).__name__}", file=sys.stderr)
+        return 1
+    except (EOFError, OSError, ValidationError, ValueError):
+        print("intake: invalid_input", file=sys.stderr)
+        return 1
+    return 0
+

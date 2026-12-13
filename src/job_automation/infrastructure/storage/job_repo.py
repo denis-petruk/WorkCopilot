@@ -7,15 +7,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.contracts import (
-    JobPreferencesNotFound,
-    JobSearchResultEntry,
-    JobSearchRun,
-    QueuedJob,
-    RunPhase,
-    SearchResumeUnavailable,
-)
-from job_automation.jobs.models import (
+from job_automation.jobs.domain.models import (
     Job,
     JobAlias,
     JobFingerprint,
@@ -23,6 +15,14 @@ from job_automation.jobs.models import (
     JobPreferencesPayload,
     JobSourceKey,
     TerminalJobRecord,
+)
+from job_automation.jobs.ports import (
+    JobPreferencesNotFound,
+    JobSearchResultEntry,
+    JobSearchRun,
+    QueuedJob,
+    RunPhase,
+    SearchResumeUnavailable,
 )
 from job_automation.shared.errors import CandidateNotFoundError, PersistenceError, StaleRevisionError
 

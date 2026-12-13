@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-import re
 from typing import TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
 from job_automation.infrastructure.llm.budget import output_budget
+from job_automation.infrastructure.llm.prompt_text import tag
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMContextOverflow, LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
-from job_automation.tailoring.documents import Draft, FactBullet, PositionBullets, ResumeParts
-from job_automation.tailoring.service import Kind, TailorInput
+from job_automation.tailoring.domain.documents import Draft, FactBullet, PositionBullets, ResumeParts
+from job_automation.tailoring.ports import Kind, TailorInput
 
 TAILORING_VERSION = "tailoring-draft-v3"
 _T = TypeVar("_T", bound=BaseModel)
-_TAGS = re.compile(r"<\s*/?\s*(untrusted_posting|facts|context|feedback|current|fields|gaps)\b[^<>]*>", re.IGNORECASE)
 _RULES = """Return JSON only: {"resume":{"summary":str,
 "positions":[{"position_id":str,"bullets":[{"fact_id":str,"text":str}]}]},"letter":str}.
 A revision returns only the key it was asked for, same shape.
@@ -83,10 +82,6 @@ class _LetterDTO(BaseModel):
     letter: str
 
 
-def _tag(name: str, text: str) -> str:
-    return f"<{name}>\n{_TAGS.sub(lambda m: f'[{m.group(1)}]', text)}\n</{name}>"
-
-
 _GUARDED = frozenset({"untrusted_posting", "context", "facts"})
 
 
@@ -114,7 +109,7 @@ class LLMTailoringWriter:
         parts = (("untrusted_posting", posting_text), ("context", request.context), *blocks)
         if sum(len(t) for n, t in parts if n in _GUARDED) > self.max_chars:
             raise LLMContextOverflow(code)
-        user = "\n".join(_tag(n, t) for n, t in parts)
+        user = "\n".join(tag(n, t) for n, t in parts)
         meta = {**meta, "system_chars": len(_RULES), "user_chars": sum(len(t) for _, t in parts)}
         messages = (LLMMessage(role="system", content=_RULES, cacheable=True), LLMMessage(role="user", content=user))
         budget = output_budget(

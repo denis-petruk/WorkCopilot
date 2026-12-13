@@ -1,24 +1,16 @@
-"""Pandas-backed benchmark analytics, CSV export, and SVG chart rendering."""
+"""Benchmark charts: one general renderer from ``benchmarks/<suite>/results.json`` to per-suite and overview SVGs."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
 from html import escape
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
 BenchmarkRow = tuple[str, str, float, float, str, float, bool]
-
-
-@dataclass(frozen=True, slots=True)
-class BenchmarkChartArtifacts:
-    """Paths written by :func:`render_benchmark_charts`."""
-
-    csv_path: Path
-    accuracy_chart: Path
-    efficiency_chart: Path
 
 
 def _parse_det_share(raw: str) -> float:
@@ -60,187 +52,226 @@ def build_metrics_frame(rows: Sequence[BenchmarkRow]) -> pd.DataFrame:
     )
 
 
-def _svg_accuracy_and_determinism(frame: pd.DataFrame, *, mode: str, stamp: str) -> str:
-    width = 920
-    row_h = 58
-    top = 132
-    bottom = 52
-    height = top + len(frame) * row_h + bottom
-
-    passed_count = int(frame["passed"].sum())
-    total_count = len(frame)
-    mean_acc_pct = float(frame["accuracy"].mean()) * 100.0
-    det_series = frame["det_share"].dropna()
-    mean_det_text = f"{float(det_series.mean()) * 100.0:.1f}%" if not det_series.empty else "n/a"
-
-    bar_x = 185
-    bar_w = 540
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        "<style>",
-        "  text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }",
-        "  .title { font-size: 19px; font-weight: 700; fill: #0f172a; }",
-        "  .subtitle { font-size: 12px; fill: #475569; }",
-        "  .kpi-label { font-size: 10px; font-weight: 600; fill: #64748b; text-transform: uppercase; }",
-        "  .kpi-val { font-size: 16px; font-weight: 700; fill: #0f172a; }",
-        "  .stage { font-size: 13px; font-weight: 700; fill: #0f172a; }",
-        "  .prompt { font-size: 10.5px; fill: #64748b; }",
-        "  .val { font-size: 11.5px; font-weight: 600; fill: #1e293b; }",
-        "  .badge-text { font-size: 10.5px; font-weight: 700; fill: #ffffff; }",
-        "  .legend { font-size: 11px; fill: #334155; }",
-        "</style>",
-        f'<rect width="{width}" height="{height}" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>',
-        '<text x="28" y="36" class="title">Benchmark Accuracy &amp; Deterministic Share by Stage</text>',
-        f'<text x="28" y="55" class="subtitle">Mode: {escape(mode)} · Snapshot: {escape(stamp)} '
-        "· Generated via pandas.DataFrame</text>",
-        # KPI cards
-        '<rect x="28" y="70" width="170" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>',
-        '<text x="40" y="86" class="kpi-label">Gates Passed</text>',
-        f'<text x="40" y="106" class="kpi-val">{passed_count}/{total_count}</text>',
-        '<rect x="210" y="70" width="185" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>',
-        '<text x="222" y="86" class="kpi-label">Mean Held-Out Accuracy</text>',
-        f'<text x="222" y="106" class="kpi-val">{mean_acc_pct:.1f}%</text>',
-        '<rect x="407" y="70" width="215" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>',
-        '<text x="419" y="86" class="kpi-label">Mean Deterministic Share</text>',
-        f'<text x="419" y="106" class="kpi-val">{mean_det_text}</text>',
-        # Legend
-        '<rect x="655" y="78" width="12" height="12" rx="3" fill="#2563eb"/>',
-        '<text x="673" y="88" class="legend">Held-Out Accuracy (%)</text>',
-        '<rect x="655" y="96" width="12" height="12" rx="3" fill="#0d9488"/>',
-        '<text x="673" y="106" class="legend">Deterministic Share (0 LLM calls)</text>',
-    ]
-
-    # Grid lines at 0%, 25%, 50%, 75%, 100%
-    for pct in (0, 25, 50, 75, 100):
-        gx = bar_x + bar_w * (pct / 100.0)
-        parts.append(
-            f'<line x1="{gx:.1f}" y1="{top - 6}" x2="{gx:.1f}" y2="{height - bottom + 6}" '
-            'stroke="#e2e8f0" stroke-dasharray="3,3"/>'
-        )
-        parts.append(
-            f'<text x="{gx:.1f}" y="{height - bottom + 24}" text-anchor="middle" class="prompt">{pct}%</text>'
-        )
-
-    for idx, row in enumerate(frame.itertuples(index=False)):
-        y = top + idx * row_h
-        stage = escape(str(row.stage))
-        prompt = escape(str(row.prompt_version))
-        acc = float(row.accuracy)
-        det = float(row.det_share) if not pd.isna(row.det_share) else None
-        passed = bool(row.passed)
-
-        acc_w = max(2.0, bar_w * acc)
-        parts.append(f'<text x="28" y="{y + 18}" class="stage">{stage}</text>')
-        parts.append(f'<text x="28" y="{y + 34}" class="prompt">{prompt}</text>')
-        # Accuracy track & bar
-        parts.append(f'<rect x="{bar_x}" y="{y + 5}" width="{bar_w}" height="15" rx="4" fill="#eff6ff"/>')
-        parts.append(f'<rect x="{bar_x}" y="{y + 5}" width="{acc_w:.1f}" height="15" rx="4" fill="#2563eb"/>')
-        parts.append(f'<text x="{bar_x + bar_w + 10}" y="{y + 17}" class="val">{acc * 100:.1f}%</text>')
-        # Deterministic share track & bar
-        parts.append(f'<rect x="{bar_x}" y="{y + 25}" width="{bar_w}" height="13" rx="4" fill="#f0fdfa"/>')
-        if det is not None:
-            det_w = max(2.0, bar_w * det) if det > 0 else 0.0
-            if det_w > 0:
-                parts.append(f'<rect x="{bar_x}" y="{y + 25}" width="{det_w:.1f}" height="13" rx="4" fill="#0d9488"/>')
-            det_label = f"{det * 100:.1f}%"
-        else:
-            det_label = "n/a"
-        parts.append(f'<text x="{bar_x + bar_w + 10}" y="{y + 36}" class="prompt">det: {det_label}</text>')
-
-        badge_fill = "#16a34a" if passed else "#dc2626"
-        badge_text = "PASS" if passed else "FAIL"
-        parts.append(f'<rect x="832" y="{y + 11}" width="58" height="22" rx="11" fill="{badge_fill}"/>')
-        parts.append(f'<text x="861" y="{y + 26}" text-anchor="middle" class="badge-text">{badge_text}</text>')
-
-    parts.append("</svg>")
-    return "\n".join(parts) + "\n"
-
-
-def _svg_calls_and_latency(frame: pd.DataFrame, *, mode: str, stamp: str) -> str:
-    width = 920
-    row_h = 46
-    top = 120
-    bottom = 44
-    height = top + len(frame) * row_h + bottom
-
-    max_calls = max(float(frame["calls_per_item"].max()), 1.0)
-    max_p50 = max(float(frame["p50_ms"].max()), 1.0)
-    mean_calls = float(frame["calls_per_item"].mean())
-    median_p50 = float(frame["p50_ms"].median())
-
-    left_x, panel_w = 155, 290
-    right_x = 560
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        "<style>",
-        "  text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }",
-        "  .title { font-size: 19px; font-weight: 700; fill: #0f172a; }",
-        "  .subtitle { font-size: 12px; fill: #475569; }",
-        "  .col-head { font-size: 12px; font-weight: 700; fill: #334155; }",
-        "  .stage { font-size: 13px; font-weight: 700; fill: #0f172a; }",
-        "  .val { font-size: 11.5px; font-weight: 600; fill: #1e293b; }",
-        "  .muted { font-size: 10.5px; fill: #64748b; }",
-        "</style>",
-        f'<rect width="{width}" height="{height}" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>',
-        '<text x="28" y="36" class="title">LLM Call Budget &amp; Offline p50 Latency by Stage</text>',
-        f'<text x="28" y="55" class="subtitle">Mode: {escape(mode)} · Snapshot: {escape(stamp)} '
-        f"· Avg calls/item: {mean_calls:.2f} · Median p50: {median_p50:.2f} ms</text>",
-        f'<text x="{left_x}" y="94" class="col-head">LLM Calls / Item (lower = cheaper)</text>',
-        f'<text x="{right_x}" y="94" class="col-head">p50 Runtime in ms (offline CI speed)</text>',
-        f'<line x1="28" y1="104" x2="{width - 28}" y2="104" stroke="#e2e8f0"/>',
-    ]
-
-    for idx, row in enumerate(frame.itertuples(index=False)):
-        y = top + idx * row_h
-        stage = escape(str(row.stage))
-        calls = float(row.calls_per_item)
-        p50 = float(row.p50_ms)
-
-        calls_w = max(3.0, panel_w * (calls / max_calls)) if calls > 0 else 0.0
-        p50_w = max(3.0, panel_w * (p50 / max_p50)) if p50 > 0 else 0.0
-
-        parts.append(f'<text x="28" y="{y + 20}" class="stage">{stage}</text>')
-        # Calls bar
-        parts.append(f'<rect x="{left_x}" y="{y + 6}" width="{panel_w}" height="18" rx="4" fill="#fef3c7"/>')
-        if calls_w > 0:
-            parts.append(f'<rect x="{left_x}" y="{y + 6}" width="{calls_w:.1f}" height="18" rx="4" fill="#d97706"/>')
-        parts.append(f'<text x="{left_x + panel_w + 10}" y="{y + 19}" class="val">{calls:.3g}</text>')
-
-        # Latency bar
-        parts.append(f'<rect x="{right_x}" y="{y + 6}" width="{panel_w}" height="18" rx="4" fill="#ede9fe"/>')
-        if p50_w > 0:
-            parts.append(f'<rect x="{right_x}" y="{y + 6}" width="{p50_w:.1f}" height="18" rx="4" fill="#7c3aed"/>')
-        parts.append(f'<text x="{right_x + panel_w + 10}" y="{y + 19}" class="val">{p50:.3g} ms</text>')
-
-    parts.append("</svg>")
-    return "\n".join(parts) + "\n"
-
-
-def render_benchmark_charts(
-    rows: Sequence[BenchmarkRow],
-    output_dir: Path,
-    *,
-    mode: str,
-    stamp: str,
-) -> BenchmarkChartArtifacts:
-    """Export benchmark metrics to CSV and render SVG charts via :mod:`pandas`."""
+def export_metrics_csv(rows: Sequence[BenchmarkRow], output_dir: Path) -> Path:
+    """Write the validated summary rows to ``metrics_latest.csv`` and return its path."""
     frame = build_metrics_frame(rows)
     output_dir.mkdir(parents=True, exist_ok=True)
-    charts_dir = output_dir / "charts"
-    charts_dir.mkdir(parents=True, exist_ok=True)
-
     csv_path = output_dir / "metrics_latest.csv"
     frame.to_csv(csv_path, index=False)
+    return csv_path
 
-    accuracy_chart = charts_dir / "benchmark_accuracy_and_determinism.svg"
-    accuracy_chart.write_text(_svg_accuracy_and_determinism(frame, mode=mode, stamp=stamp), encoding="utf-8")
 
-    efficiency_chart = charts_dir / "llm_calls_and_latency.svg"
-    efficiency_chart.write_text(_svg_calls_and_latency(frame, mode=mode, stamp=stamp), encoding="utf-8")
+SUITE_TITLES: dict[str, str] = {
+    "02-match": "02-match: does the matcher keep or skip the right postings",
+    "03-tailor": "03-tailor: does the tailored résumé stay true to the candidate's real experience",
+    "04-forms": "04-forms: does the form filler put the right answer in the right field",
+    "05-resolve": "05-resolve: does a parked posting get resolved and the right gaps get recommended",
+    "07-run": "07-run: does each `run` end with the right outcome per posting",
+    "11-pipeline": "11-pipeline: does one posting go from search to tailored PDF with the right result",
+    "16-extraction": "16-extraction: does the model read requirements and résumé skills out of the text",
+}
+_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+_STYLE = (
+    f"<style>text {{ font-family: {_FONT}; fill: #0f172a; }} .t {{ font-size: 18px; font-weight: 700; }} "
+    ".s {{ font-size: 12px; fill: #475569; }} .h {{ font-size: 13px; font-weight: 700; }} "
+    ".m {{ font-size: 11px; fill: #475569; }} .v {{ font-size: 11.5px; font-weight: 600; }} "
+    ".b {{ font-size: 11px; font-weight: 700; fill: #ffffff; }}</style>"
+).replace("{{", "{").replace("}}", "}")
+_COLORS = {
+    "pass": "#16a34a", "fail": "#dc2626", "acc": "#2563eb", "det": "#0d9488", "cost": "#d97706", "track": "#e2e8f0",
+    "threshold": "#334155",
+}
+_WIDTH, _LABEL_W, _BAR_X, _BAR_W = 920, 250, 270, 380
+# Suite SVGs: wider label column (metric labels up to ~300px at 13px bold) and canvas so right-hand value text fits.
+_SUITE_WIDTH, _SUITE_BAR_X, _SUITE_BAR_W = 1010, 330, 380
+_MAX_CASE_ROWS = 40
 
-    return BenchmarkChartArtifacts(
-        csv_path=csv_path,
-        accuracy_chart=accuracy_chart,
-        efficiency_chart=efficiency_chart,
+
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value * 100:.1f}%"
+
+
+def _num(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.4g}"
+
+
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _frame(height: int, body: list[str], width: int = _WIDTH) -> str:
+    head = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
     )
+    box = f'<rect width="{width}" height="{height}" rx="12" fill="#ffffff" stroke="#cbd5e1"/>'
+    return "\n".join([head, _STYLE, box, *body, "</svg>"]) + "\n"
+
+
+def _bar(x: float, y: float, w: float, h: float, share: float | None, colour: str) -> list[str]:
+    out = [f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="3" fill="{_COLORS["track"]}"/>']
+    if share:
+        fill = max(2.0, w * share)
+        out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{fill:.1f}" height="{h:.1f}" rx="3" fill="{colour}"/>')
+    return out
+
+
+def _threshold(x: float, y: float, h: float, share: float | None) -> list[str]:
+    if share is None:
+        return []
+    tx = x + _BAR_W * share
+    return [
+        f'<line x1="{tx:.1f}" y1="{y - 3:.1f}" x2="{tx:.1f}" y2="{y + h + 3:.1f}" stroke="{_COLORS["threshold"]}" '
+        'stroke-width="2" stroke-dasharray="4,2"/>'
+    ]
+
+
+def _text(x: float, y: float, cls: str, text: str) -> str:
+    return f'<text x="{x:.0f}" y="{y:.0f}" class="{cls}">{escape(text)}</text>'
+
+
+def _legend(y: float, items: Sequence[tuple[str, str]]) -> list[str]:
+    out: list[str] = []
+    x = 28.0
+    for colour, label in items:
+        out.append(f'<rect x="{x:.0f}" y="{y - 10:.0f}" width="12" height="12" rx="3" fill="{colour}"/>')
+        out.append(f'<text x="{x + 17:.0f}" y="{y:.0f}" class="m">{escape(label)}</text>')
+        x += 24 + 6.2 * len(label)
+    return out
+
+
+def _totals(doc: dict[str, Any]) -> dict[str, Any]:
+    totals: dict[str, Any] = doc["totals"]
+    return totals
+
+
+def _suite_svg(doc: dict[str, Any], runs: Sequence[dict[str, Any]]) -> str:
+    suite, totals = str(doc["suite"]), _totals(doc)
+    cases = sorted(doc["cases"], key=lambda c: bool(c["passed"]))  # failures first, stable
+    shown = cases[:_MAX_CASE_ROWS]
+    threshold = totals.get("accuracy_threshold")
+    acc, det = totals.get("accuracy"), totals.get("determinism_share")
+    title = SUITE_TITLES.get(suite, suite)
+    body = [
+        f'<text x="28" y="34" class="t">{escape(title)}</text>',
+        _text(28, 54, "s", f"prompt {doc['prompt_version']} · scorer {doc['scorer_version']} · {doc['split']} split"
+              f" · {doc['model']} · generated {doc['generated_at']}"),
+    ]
+    right = _SUITE_BAR_X + _SUITE_BAR_W + 12
+    y = 84.0
+    label = f'Accuracy ({escape(str(totals.get("accuracy_metric", "accuracy")))})'
+    body.append(f'<text x="28" y="{y + 12:.0f}" class="h">{label}</text>')
+    body += _bar(_SUITE_BAR_X, y, _SUITE_BAR_W, 16, acc, _COLORS["acc"]) + _threshold(_SUITE_BAR_X, y, 16, threshold)
+    note = "no accuracy bar in the gate" if threshold is None else f"pass threshold {_pct(threshold)}"
+    body.append(f'<text x="{right}" y="{y + 12:.0f}" class="v">{_pct(acc)} ({escape(note)})</text>')
+    y += 30
+    body.append(f'<text x="28" y="{y + 12:.0f}" class="h">Determinism (no model call)</text>')
+    body += _bar(_SUITE_BAR_X, y, _SUITE_BAR_W, 16, det, _COLORS["det"])
+    body.append(f'<text x="{right}" y="{y + 12:.0f}" class="v">{_pct(det)}</text>')
+    y += 30
+    calls = totals.get("calls_per_item")
+    body.append(f'<text x="28" y="{y + 12:.0f}" class="h">Model calls per item (lower is cheaper)</text>')
+    cost = None if calls is None else min(1.0, calls / max(3.0, calls))
+    body += _bar(_SUITE_BAR_X, y, _SUITE_BAR_W, 16, cost, _COLORS["cost"])
+    body.append(f'<text x="{right}" y="{y + 12:.0f}" class="v">{_num(calls)} calls/item</text>')
+    y += 30
+    body.append(f'<text x="28" y="{y + 12:.0f}" class="h">Median latency (p50)</text>')
+    body.append(f'<text x="{_SUITE_BAR_X}" y="{y + 12:.0f}" class="v">{_num(totals.get("p50_ms"))} ms</text>')
+    y += 36
+    body.append(f'<text x="28" y="{y:.0f}" class="h">Per-case result ({len(cases)} cases; failures first)</text>')
+    y += 10
+    for case in shown:
+        ok = bool(case["passed"])
+        score = float(case["score"]) if case.get("score") is not None else (1.0 if ok else 0.0)
+        colour = _COLORS["pass" if ok else "fail"]
+        body.append(f'<text x="28" y="{y + 12:.0f}" class="m">{escape(_short(str(case["case_id"]), 38))}</text>')
+        body += _bar(_SUITE_BAR_X, y, _SUITE_BAR_W, 14, score if ok else max(score, 0.04), colour)
+        detail = f"{'PASS' if ok else 'FAIL'} · {case.get('calls', 0)} calls"
+        if case.get("latency_ms") is not None:
+            detail += f" · {case['latency_ms']:.3g} ms"
+        if case.get("reason"):
+            detail += f" · {_short(str(case['reason']), 30)}"
+        body.append(f'<text x="{right}" y="{y + 11:.0f}" class="m">{escape(detail)}</text>')
+        y += 19
+    if len(cases) > len(shown):
+        body.append(_text(28, y + 12, "m", f"+ {len(cases) - len(shown)} more passing cases not drawn"))
+        y += 19
+    if len(runs) >= 2:
+        y += 14
+        body.append(f'<text x="28" y="{y:.0f}" class="h">Change between runs (accuracy, calls/item, p50)</text>')
+        y += 10
+        previous: float | None = None
+        for run in runs:
+            t = _totals(run)
+            run_acc = t.get("accuracy")
+            delta = "" if previous is None or run_acc is None else f" ({(run_acc - previous) * 100:+.1f} pts)"
+            previous = run_acc if run_acc is not None else previous
+            body.append(_text(28, y + 12, "m", _short(str(run["prompt_version"]), 38)))
+            body += _bar(_SUITE_BAR_X, y, _SUITE_BAR_W, 14, run_acc, _COLORS["acc"])
+            text = f"{_pct(run_acc)}{delta} · {_num(t.get('calls_per_item'))} calls · {_num(t.get('p50_ms'))} ms"
+            body.append(f'<text x="{right}" y="{y + 11:.0f}" class="m">{escape(text)}</text>')
+            y += 19
+    y += 22
+    body += _legend(y, [
+        (_COLORS["acc"], "accuracy"), (_COLORS["det"], "determinism"), (_COLORS["cost"], "calls/item"),
+        (_COLORS["pass"], "case passed"), (_COLORS["fail"], "case failed"),
+        (_COLORS["threshold"], "pass threshold (dashed)"),
+    ])
+    return _frame(int(y + 22), body, _SUITE_WIDTH)
+
+
+def _overview_svg(docs: Sequence[dict[str, Any]]) -> str:
+    body = [
+        '<text x="28" y="34" class="t">All benchmark suites at a glance</text>',
+        _text(28, 54, "s", "Held-out split. Bars: accuracy and determinism (0-100%); dashed line: accuracy threshold."),
+        '<text x="270" y="82" class="h">Accuracy / determinism</text>',
+        '<text x="690" y="82" class="h">Calls/item · p50 ms</text>',
+    ]
+    y = 96.0
+    for doc in docs:
+        t = _totals(doc)
+        body.append(f'<text x="28" y="{y + 15:.0f}" class="h">{escape(str(doc["suite"]))}</text>')
+        body += _bar(_BAR_X, y, _BAR_W, 14, t.get("accuracy"), _COLORS["acc"])
+        body += _threshold(_BAR_X, y, 14, t.get("accuracy_threshold"))
+        body += _bar(_BAR_X, y + 18, _BAR_W, 10, t.get("determinism_share"), _COLORS["det"])
+        body.append(f'<text x="{_BAR_X + _BAR_W + 8}" y="{y + 12:.0f}" class="v">{_pct(t.get("accuracy"))}</text>')
+        body.append(_text(_BAR_X + _BAR_W + 8, y + 27, "m", f"det {_pct(t.get('determinism_share'))}"))
+        body.append(f'<text x="750" y="{y + 12:.0f}" class="v">{_num(t.get("calls_per_item"))} calls</text>')
+        body.append(f'<text x="750" y="{y + 27:.0f}" class="m">{_num(t.get("p50_ms"))} ms</text>')
+        ok = bool(t.get("gate_passed", all(c["passed"] for c in doc["cases"])))
+        colour = _COLORS["pass" if ok else "fail"]
+        body.append(f'<rect x="840" y="{y + 4:.0f}" width="54" height="20" rx="10" fill="{colour}"/>')
+        body.append(f'<text x="867" y="{y + 18:.0f}" text-anchor="middle" class="b">{"PASS" if ok else "FAIL"}</text>')
+        y += 46
+    body += _legend(y + 8, [
+        (_COLORS["acc"], "accuracy"), (_COLORS["det"], "determinism (0 model calls)"),
+        (_COLORS["threshold"], "accuracy pass threshold (dashed)"), (_COLORS["fail"], "gate FAIL"),
+        (_COLORS["pass"], "gate PASS"),
+    ])
+    return _frame(int(y + 40), body)
+
+
+def _load(path: Path) -> dict[str, Any] | None:
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    return doc if isinstance(doc, dict) and "totals" in doc and "cases" in doc and "suite" in doc else None
+
+
+def render_result_charts(benchmarks_dir: Path, runs: Sequence[Path] = ()) -> list[Path]:
+    """Render ``charts/<suite>.svg`` and ``charts/overview.svg`` from each ``<suite>/results.json`` (no suite is run).
+
+    ``runs`` are extra saved result files (``--save-dir`` output); two or more runs of a suite add a comparison.
+    """
+    docs = [d for p in sorted(benchmarks_dir.glob("*/results.json")) if (d := _load(p)) is not None]
+    extra = [d for p in runs if (d := _load(p)) is not None]
+    out = benchmarks_dir / "charts"
+    out.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for doc in docs:
+        suite_runs = [doc, *(e for e in extra if e["suite"] == doc["suite"])]
+        path = out / f"{doc['suite']}.svg"
+        path.write_text(_suite_svg(doc, suite_runs), encoding="utf-8")
+        written.append(path)
+    if docs:
+        overview = out / "overview.svg"
+        overview.write_text(_overview_svg(docs), encoding="utf-8")
+        written.append(overview)
+    return written
