@@ -4,7 +4,23 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
-## [Unreleased] — 2026-12-12
+## Stage 24 — Docs in the repository and benchmark history
+
+### Added
+- **Project docs live in the repository; benchmark runs keep a history**:
+  - *What*: The `docs/` folder holds the product, architecture, workflow, decisions, persistence, security, testing, API events, known-issues, runbook and prompt-registry documents. A test checks that every prompt version constant in the code matches its entry in `docs/prompts.md`. `benchmarks/history.csv` is append-only: each `bench` run with `--update-docs` adds one row per suite (date, ticket, commit, prompt versions, accuracy, calls per item, deterministic share, p50 latency, pass flag). `bench` accepts several suite names, `all`, or `charts`, and takes `--ticket` to label the rows. `benchmarks/metrics_latest.csv` keeps the latest row per suite.
+  - *Why*: Product and architecture knowledge was kept outside the repository, so it could drift from the code. Benchmark results were overwritten on each run, so quality could not be compared over time.
+  - *Verified*: New tests cover the prompt registry, history append (byte-prefix preserved, header written once, foreign header refused), ticket resolution and rejection, and the seeded baseline rows. The full test suite passes, and the seven benchmark suites pass their gates.
+
+### Changed
+- **`bench charts` rebuilds the README and CSV from results**:
+  - *What*: `bench charts` now also rewrites `benchmarks/README.md` and `benchmarks/metrics_latest.csv` from each suite's `benchmarks/<suite>/results.json` before drawing the charts. It runs no suite and appends no row to `benchmarks/history.csv`.
+  - *Why*: Owner-approved fix (F1). Charts and the README could previously drift apart after a single-suite run, and a single-suite run now keeps the other suites' rows.
+  - *Verified*: `test_single_suite_run_keeps_all_seven_readme_rows` covers a one-suite `--update-docs` run and `bench charts`, both keeping all seven README rows.
+
+---
+
+## Stage 23a — Architecture layout
 
 ### Changed
 - **Source, tests and benchmarks follow the hexagonal layout; one entry point; per-suite benchmark charts**:
@@ -12,35 +28,7 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
   - *Why*: The code did not match its own architecture rules (domain types depended on application code, three separate CLIs, test files named after review rounds), and the 07-run benchmark measured a legacy path instead of the run people actually use. A layout enforced by tests keeps every following change in the right place, and readable charts show benchmark results without reading raw numbers.
   - *Verification*: Test-first for every behaviour change; new architecture rules in `tests/architecture/test_import_boundaries.py` (domain purity, domain imports no ports, infrastructure imports no application, every context has `domain/` and `ports.py`, only the entry point imports `entrypoints`, no cross-module private imports). Full suite 862 passed (845 before; tests whose only subject was removed code deleted), ruff and mypy (115 files) clean, `bench all --update-docs` 7/7 PASS. 07-run held-out: route accuracy 1.0 → 1.0, calls/item 2.82 → 2.36, deterministic share 0.09 → 0.18. Dead code with no product caller is removed: the unused job-title expansion path (`jobs-expand-titles-v1` prompt, adapter, ports and wiring), the `should_end` stop hook, and unused candidate, storage, skill-catalog and trace helpers; skill-catalog cycle, duplicate and self-loop checks are now tested through the real `enrich` path. `httpx`, imported by the product, is now a declared dependency instead of arriving transitively. `form_stage` depends on narrow `DeliveryPort`/`FormFillPort` ports; `mypy src tests` is clean. Known gap: parked-posting resolution (`ResolveService`) is no longer reachable from `run`; it is planned for the run graph work.
 
-### Added
-- **Batch ranking, single-run tailoring, one-page résumé and pipeline cleanup (stage 21, BP-01..BP-04)**:
-  - *What*: Each JobSpy page is scored in full before any tailoring, then postings are tailored in highest-coverage order (ties keep batch order) with the run stopping at the first tailored posting; the rest of the page is reported as `outranked` and offered again on a later run. Résumé PDFs that overflow one page trim the lowest-priority bullets (projects, then the oldest position (4th or later)) until they fit. The job search runs one lookup pass, indeed only, with no LinkedIn or title expansion. Review lists document flags before the approve prompt.
-  - *Why*: The best matching posting gets tailored first, extra lookups and expansion passes are gone, and tailored résumés stay on one page without manual edits.
-  - *Verification*: Test-first (`tests/test_run_pipeline.py`, `tests/test_pdf_writer.py`, `tests/test_review_warnings.py`, `tests/test_job_search_workflow.py`); full suite 804 passed, ruff and mypy clean, `bench all --update-docs` 7/7 PASS. New bench cases: 11-pipeline `batch_ranking` (tailored index 2, 4 calls) and 07-run `pdf_auto_fit` (one page, no model calls). Not covered offline: the live `run --no-form` operator check.
-- **Tailoring writer v3: fact-linked bullets, facts-only checker and deterministic letter drop (stage 20, S1–S10)**:
-  - *What*: Each résumé bullet must cite a valid fact id (`F1..Fn`) or fall back to the top fact of its position; unknown ids are dropped. A facts-only checker flags claims that are not in the profile or the stored facts (posting-only tools and numbers, status mismatches such as "completed" for an expected credential, and letter shape problems). Flagged letter sentences are dropped deterministically and the letter is re-checked. Credential status and a dated context block are passed to the writer; grounding stays in the service. The writer's user content is capped at 4,500 chars (posting brief cap lowered to 1,600) and over-size input fails closed without truncation. The service re-grounds bullets and the letter after each revision. The 03-tailor bench gains tuning and held-out fixtures in the v3 shape plus four adversarial cases (posting-only tech, unknown fact id, completed-expected credential, invented letter number).
-  - *Why*: The letter and bullets should claim nothing beyond the profile, an expected credential should never read as completed, and an unknown fact reference should never reach the résumé.
-  - *Verification*: Test-first (`tests/test_tailoring_grounding.py`, `tests/test_tailoring_v3.py`, `tests/test_tailoring.py`, `tests/test_benchmark_charts.py` v3 row re-pin); full suite 833 passed, ruff and mypy clean, compileall clean, `bench all --update-docs` 7/7 PASS (03-tailor `tailoring-draft-v3`: accuracy 1.0, calls/item 1.0, determinism 1.0 on both splits; zero unsupported claims after drop on held-out). Not covered offline: the `--live` 03-tailor run (reported, not gated) and the live `job_search_cli tailor --max-postings 1` operator check, which remain pending for the owner.
-- **Tailoring evidence and résumé render (stage 19)**:
-  - *What*: Evidence ranking picks posting-relevant skills (fixed groups), dated positions, header links, top 3 certifications, project taglines and coursework; the writer now receives a capped posting brief and ranked `F1..Fn` facts instead of the raw description. Certification dates count as allowed text for the number check. 03-tailor gains three messy-profile cases (JVM+security, Azure+React, Python+agents) with deterministic render checks.
-  - *Why*: Fewer prompt tokens, résumés with real dates and links, no noise skills for unrelated postings.
-  - *Verification*: Test-first (`tests/test_tailoring_evidence.py`); full suite 782 passed, ruff clean, `bench all --update-docs` 7/7 PASS, 03-tailor 100%. Not covered offline: the live `tailor --max-postings 1` operator check.
-- **Slim job extraction v6 (stage 18)**:
-  - *What*: `job-model-extract-v6` asks the model only for skills, years and facts; title, company, about-company and requirements are filled from posting facts and JD lines. Headingless JDs keep their requirement/years signal lines past the unlabeled cap. A deterministic pre-screen skips explicit clearance cues and postings whose required section is below 60% owned (best case) before any model call, and a JD-hash cache (`job_model_cache`, migration 0005) skips repeat extraction. New benchmark case: a 2,400+ char headingless JD (16-extraction) and a preferred-heavy JD kept (11-pipeline).
-  - *Why*: Fewer prompt and output tokens per posting, zero model calls for hopeless or repeated postings, no lost requirement lines on headingless JDs.
-  - *Verification*: Test-first (`tests/test_extraction_quality.py`, `test_job_model_extractor.py`, `test_job_prescreen.py`, `test_job_model_cache.py`); full suite 759 passed, mypy clean, `bench all --update-docs` 7/7 PASS (02-match 0.8132 unchanged, 11-pipeline Det. Share 0.40); the 11-pipeline bench now covers a clearance-skip case and a cache-hit re-run case (0 calls). Not covered offline: the live Ollama token check.
-- **Pandas-backed benchmark analytics & SVG charts (`src/job_automation/benchmarks/charts.py`)**:
-  - *What*: Added `build_metrics_frame` and `render_benchmark_charts` powered by `pandas.DataFrame`, exporting `benchmarks/metrics_latest.csv` and two vector SVG charts (`benchmarks/charts/benchmark_accuracy_and_determinism.svg`, `benchmarks/charts/llm_calls_and_latency.svg`) automatically during `python -m job_automation.bench all --update-docs`.
-  - *Why*: Makes per-stage accuracy, deterministic share, LLM call budgets, and offline p50 latency immediately readable for reviewers and engineers without requiring external plotting servers or manual chart edits.
-  - *Verification*: Written test-first in `tests/test_benchmark_charts.py` (5 tests covering DataFrame validation, NaN handling, CSV round-trip, valid XML/SVG output, and XML escaping).
-- **Single-file interactive terminal app & 1-step CLI (`src/job_automation/app.py`)**:
-  - *What*: Unified entry point (`python -m job_automation`) launching an interactive terminal menu (résumé load, profile view/edit, job search & tailoring, benchmark runner, trace viewer, DB reset) plus direct 1-step CLI commands (`load`, `run`, `traces`, `bench`, `reset`).
-  - *Why*: Replaced a multi-step manual workflow (`ingest` -> `profile` -> `gaps` -> `status` -> `confirm --expected-revision N` -> `run`) that blocked everyday local use and quick testing.
-  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
-- **Owner-only JSONL LLM tracing (`src/job_automation/infrastructure/trace_sink.py`)**:
-  - *What*: Wired `JsonlTraceSink` and `TracingLLMPort` in `bootstrap.py` across all model roles (`MODEL_EXTRACT`, `MODEL_WRITER`, `MODEL_FORM`), writing `0o600` metadata-only traces to `<app_data_root>/traces/YYYY-MM-DD.jsonl` (toggleable via `JOB_AGENT_TRACE`).
-  - *Why*: Provides full observability into model tags, prompt versions, token counts, latency, and error codes while never logging hard PII or credentials.
-  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
+## Stage 22 — Patchright browser layer
 
 ### Changed
 - **Patchright replaces Playwright for the browser layer (stage 22, S1–S8)**:
@@ -49,12 +37,67 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
   - *Import guard*: `tests/test_import_boundaries.py` fails if `src/` imports `playwright`, and the scan is covered by its own detection test.
   - *Why*: With Playwright, application sites kept blocking the CAPTCHA step: the challenge failed every time, even when a real person took over the visible window to solve it by hand, because the site still detected the automated browser. Patchright drives the same installed Chrome without those automation markers, so a person can complete the CAPTCHA again. Owner decision (2026-12-12). Domain code and ports keep their signatures.
   - *Verification*: PR-04 and PR-06 tests were written test-first; the working-tree and fix-back tests (`tests/test_run_form_stage.py`, `tests/test_import_boundaries.py`, `tests/test_audit_hardening.py`) were retro-checked by mutation; full suite 845 passed, 0 failed; `compileall` clean; ruff check and mypy (137 files) clean; `uv lock --check` ok; `grep -ci playwright pyproject.toml uv.lock` = 0. `bench all --update-docs` 7/7 PASS. 04-forms accuracy 1.0 and 07-run accuracy 1.0 with calls/item unchanged (0.1053 and 2.8182); only p50 timings moved. Not covered offline: the live operator check (`run --title "Junior AI Developer" --location "Toronto, ON, CA"`), which the owner runs.
+
+## Stage 21 — Batch ranking and pipeline cleanup
+
+### Added
+- **Batch ranking, single-run tailoring, one-page résumé and pipeline cleanup (stage 21, BP-01..BP-04)**:
+  - *What*: Each JobSpy page is scored in full before any tailoring, then postings are tailored in highest-coverage order (ties keep batch order) with the run stopping at the first tailored posting; the rest of the page is reported as `outranked` and offered again on a later run. Résumé PDFs that overflow one page trim the lowest-priority bullets (projects, then the oldest position (4th or later)) until they fit. The job search runs one lookup pass, indeed only, with no LinkedIn or title expansion. Review lists document flags before the approve prompt.
+  - *Why*: The best matching posting gets tailored first, extra lookups and expansion passes are gone, and tailored résumés stay on one page without manual edits.
+  - *Verification*: Test-first (`tests/test_run_pipeline.py`, `tests/test_pdf_writer.py`, `tests/test_review_warnings.py`, `tests/test_job_search_workflow.py`); full suite 804 passed, ruff and mypy clean, `bench all --update-docs` 7/7 PASS. New bench cases: 11-pipeline `batch_ranking` (tailored index 2, 4 calls) and 07-run `pdf_auto_fit` (one page, no model calls). Not covered offline: the live `run --no-form` operator check.
+
+## Stage 20 — Tailoring writer v3
+
+### Added
+- **Tailoring writer v3: fact-linked bullets, facts-only checker and deterministic letter drop (stage 20, S1–S10)**:
+  - *What*: Each résumé bullet must cite a valid fact id (`F1..Fn`) or fall back to the top fact of its position; unknown ids are dropped. A facts-only checker flags claims that are not in the profile or the stored facts (posting-only tools and numbers, status mismatches such as "completed" for an expected credential, and letter shape problems). Flagged letter sentences are dropped deterministically and the letter is re-checked. Credential status and a dated context block are passed to the writer; grounding stays in the service. The writer's user content is capped at 4,500 chars (posting brief cap lowered to 1,600) and over-size input fails closed without truncation. The service re-grounds bullets and the letter after each revision. The 03-tailor bench gains tuning and held-out fixtures in the v3 shape plus four adversarial cases (posting-only tech, unknown fact id, completed-expected credential, invented letter number).
+  - *Why*: The letter and bullets should claim nothing beyond the profile, an expected credential should never read as completed, and an unknown fact reference should never reach the résumé.
+  - *Verification*: Test-first (`tests/test_tailoring_grounding.py`, `tests/test_tailoring_v3.py`, `tests/test_tailoring.py`, `tests/test_benchmark_charts.py` v3 row re-pin); full suite 833 passed, ruff and mypy clean, compileall clean, `bench all --update-docs` 7/7 PASS (03-tailor `tailoring-draft-v3`: accuracy 1.0, calls/item 1.0, determinism 1.0 on both splits; zero unsupported claims after drop on held-out). Not covered offline: the `--live` 03-tailor run (reported, not gated) and the live `job_search_cli tailor --max-postings 1` operator check, which remain pending for the owner.
+
+## Stage 19 — Tailoring evidence and résumé render
+
+### Added
+- **Tailoring evidence and résumé render (stage 19)**:
+  - *What*: Evidence ranking picks posting-relevant skills (fixed groups), dated positions, header links, top 3 certifications, project taglines and coursework; the writer now receives a capped posting brief and ranked `F1..Fn` facts instead of the raw description. Certification dates count as allowed text for the number check. 03-tailor gains three messy-profile cases (JVM+security, Azure+React, Python+agents) with deterministic render checks.
+  - *Why*: Fewer prompt tokens, résumés with real dates and links, no noise skills for unrelated postings.
+  - *Verification*: Test-first (`tests/test_tailoring_evidence.py`); full suite 782 passed, ruff clean, `bench all --update-docs` 7/7 PASS, 03-tailor 100%. Not covered offline: the live `tailor --max-postings 1` operator check.
+
+## Stage 18 — Slim job extraction
+
+### Added
+- **Slim job extraction v6 (stage 18)**:
+  - *What*: `job-model-extract-v6` asks the model only for skills, years and facts; title, company, about-company and requirements are filled from posting facts and JD lines. Headingless JDs keep their requirement/years signal lines past the unlabeled cap. A deterministic pre-screen skips explicit clearance cues and postings whose required section is below 60% owned (best case) before any model call, and a JD-hash cache (`job_model_cache`, migration 0005) skips repeat extraction. New benchmark case: a 2,400+ char headingless JD (16-extraction) and a preferred-heavy JD kept (11-pipeline).
+  - *Why*: Fewer prompt and output tokens per posting, zero model calls for hopeless or repeated postings, no lost requirement lines on headingless JDs.
+  - *Verification*: Test-first (`tests/test_extraction_quality.py`, `test_job_model_extractor.py`, `test_job_prescreen.py`, `test_job_model_cache.py`); full suite 759 passed, mypy clean, `bench all --update-docs` 7/7 PASS (02-match 0.8132 unchanged, 11-pipeline Det. Share 0.40); the 11-pipeline bench now covers a clearance-skip case and a cache-hit re-run case (0 calls). Not covered offline: the live Ollama token check.
+
+## Stage 7 — Bounded pipeline, tracing and analytics
+
+### Added
+- **Pandas-backed benchmark analytics & SVG charts (`src/job_automation/benchmarks/charts.py`)**:
+  - *What*: Added `build_metrics_frame` and `render_benchmark_charts` powered by `pandas.DataFrame`, exporting `benchmarks/metrics_latest.csv` and two vector SVG charts (`benchmarks/charts/benchmark_accuracy_and_determinism.svg`, `benchmarks/charts/llm_calls_and_latency.svg`) automatically during `python -m job_automation.bench all --update-docs`.
+  - *Why*: Makes per-stage accuracy, deterministic share, LLM call budgets, and offline p50 latency immediately readable for reviewers and engineers without requiring external plotting servers or manual chart edits.
+  - *Verification*: Written test-first in `tests/test_benchmark_charts.py` (5 tests covering DataFrame validation, NaN handling, CSV round-trip, valid XML/SVG output, and XML escaping).
+
+- **Single-file interactive terminal app & 1-step CLI (`src/job_automation/app.py`)**:
+  - *What*: Unified entry point (`python -m job_automation`) launching an interactive terminal menu (résumé load, profile view/edit, job search & tailoring, benchmark runner, trace viewer, DB reset) plus direct 1-step CLI commands (`load`, `run`, `traces`, `bench`, `reset`).
+  - *Why*: Replaced a multi-step manual workflow (`ingest` -> `profile` -> `gaps` -> `status` -> `confirm --expected-revision N` -> `run`) that blocked everyday local use and quick testing.
+  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
+
+- **Owner-only JSONL LLM tracing (`src/job_automation/infrastructure/trace_sink.py`)**:
+  - *What*: Wired `JsonlTraceSink` and `TracingLLMPort` in `bootstrap.py` across all model roles (`MODEL_EXTRACT`, `MODEL_WRITER`, `MODEL_FORM`), writing `0o600` metadata-only traces to `<app_data_root>/traces/YYYY-MM-DD.jsonl` (toggleable via `JOB_AGENT_TRACE`).
+  - *Why*: Provides full observability into model tags, prompt versions, token counts, latency, and error codes while never logging hard PII or credentials.
+  - *Verification*: Covered by `tests/test_app_and_tracing.py`.
+
+## Earlier changes without a stage tag
+
+### Changed
 - **Benchmarks package reorganization (`src/job_automation/benchmarks/`)**:
   - *What*: Moved 7 root-level `*_benchmark.py` modules into `src/job_automation/benchmarks/` (`facts.py`, `match.py`, `tailor.py`, `forms.py`, `resolve.py`, `run.py`, `pipeline.py`) and updated `bench.py` to auto-refresh `benchmarks/README.md` with deduplicated prompt revision history.
   - *Why*: Keeps the top-level package clean and separates evaluation harnesses cleanly from production domain and infrastructure modules.
+
 - **Direct résumé readiness (`src/job_automation/bootstrap.py`, `src/job_automation/intake_cli.py`)**:
-  - *What*: Removed the mandatory `intake_status == "ready"` gate before running search/tailoring and made `--expected-revision` optional on `ingest`/`confirm`.
-  - *Why*: A loaded résumé is immediately usable without repetitive manual confirmation loops.
+  - *What*: The mandatory intake gate was dropped from `bootstrap.py` and `intake_cli.py`, and `--expected-revision` became optional on `ingest`/`confirm`. Correction (2026-12-12): the gate still applies to tailoring. `select_evidence` raises `tailoring:candidate_not_ready` when `intake_status` is not `ready`.
+  - *Why*: A loaded résumé can start job search without repetitive manual confirmation loops.
 
 ### Fixed
 - **Engineering audit & static gate hardening**:

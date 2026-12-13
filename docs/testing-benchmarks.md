@@ -1,0 +1,47 @@
+# Terminal benchmark and human evaluation
+
+Offline tests use fixed synthetic responses and fake ports; live model comparisons run only when the operator explicitly starts them (`bench <suite> --live`; works only for `02-match`, `03-tailor`, `04-forms`, `16-extraction`, `benchmarks/runner.py:113`). See testing standards.
+
+## Current prompts and suites (as of 2026-12-12)
+
+| Prompt (version constant) | Source | Suite(s) |
+|---|---|---|
+| `resume-extraction-v11` | `infrastructure/llm/resume_parser.py` | intake tests (no bench suite) |
+| `job-model-extract-v6` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
+| `tailoring-draft-v3` | `infrastructure/llm/tailoring.py` | `03-tailor` |
+| `form-answers-v2` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
+| `recommend-v1` | `infrastructure/llm/recommend.py` | `05-resolve` |
+| `skills-propose-relations-v1` | `infrastructure/llm/skill_relation_proposer.py` | skill catalog tests |
+| `factual-scorer-v1` (scorer, not a prompt) | `benchmarks/facts.py` | `02-match` (imported by `benchmarks/match.py`) |
+
+`python -m job_automation bench all --update-docs` runs the 7 offline suites (`02-match`, `03-tailor`, `04-forms`, `05-resolve`, `07-run`, `11-pipeline`, `16-extraction`) and overwrites `benchmarks/metrics_latest.csv`, `benchmarks/README.md` and the SVG charts. `bench charts` also rebuilds `benchmarks/README.md` and `benchmarks/metrics_latest.csv` from each suite's `results.json` (runs no suite, appends no history row). `--save-dir` already writes per-run JSON with the commit SHA and a dirty flag, and `--compare A B` compares two saved runs (`benchmarks/runner.py`). The append-only `benchmarks/history.csv` keeps one row per suite run with `--update-docs` (date, ticket, commit, suite, prompt versions, accuracy, calls/item, det. share, p50, passed), so per-ticket numbers compare without reruns. Record the application revision and whether the checkout has local changes with each result.
+
+## Cases and measurements
+
+- Version synthetic résumés, postings and form pages with human-reviewed facts and expected actions. Separate tuning and held-out sets. Compare versions on identical held-out cases, keep them out of tuning, and keep reference answers outside all worker inputs, including repair prompts.
+- Score both extractors against source facts. Accept equivalent wording. Count missing, changed and invented facts and misclassified requirements. Preserve genuine uncertainty. Use the preferred default for relevant qualifications with unstated priority.
+- Track first-pass and post-repair accuracy separately. Invalid job-requirements output gets one targeted repair. Valid uncertainty gets none. A factually wrong output that passes validation still fails factual evaluation. Verify invalid final results cause a run-only skip with a reason and no valid cache entry. Valid cache hits incur zero extraction calls.
+- Matching cases check both full-precision scores and routing at 50%, 59.6% and 60%, including unknown and failed eligibility. Tailoring cases evaluate evidence and human preference. An unsupported claim is a benchmark error even when review is off.
+- Form cases judge the resolver answer and Python’s observed field value, verified corrections, optional blanks, continue/park/skip decision, and every required ERROR and explanation. Include a page with both missing facts and an ERROR. Exercise the [run transitions](workflow.md) using synthetic pages.
+- Keep a local trace of case and dataset revision, model/version and settings, prompt and schema revisions, workflow/validator version, attempts, actual model calls, elapsed runtime, outcomes and human ratings. Separate retries, cache hits and first attempts. Use synthetic data and keep run outputs outside Git.
+- **Target, not implemented:** show anonymous A/B outputs side by side in the terminal with the same synthetic source. Record A better, B better, tie or both unacceptable before revealing identities, versions, accuracy, call counts and runtime. Future comparisons use the saved baseline.
+
+## Delivery and owner check
+See delivery queue and [history](history.md).
+
+## Gates G1–G5
+Run from the project root with the project virtual environment (Python 3.13):
+- **G1**: `.venv/bin/python -m compileall -q src tests`
+- **G2**: `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider` (must collect more than 0 tests; baseline 740+ passed)
+- **G3**: `.venv/bin/ruff check src tests` and `.venv/bin/python -m mypy --config-file pyproject.toml --no-incremental src tests`
+- **Bench and charts**: `.venv/bin/python -m job_automation bench all --update-docs` (7 of 7 offline benchmark suites PASS; refreshes `benchmarks/README.md`, `benchmarks/metrics_latest.csv`, and `benchmarks/charts/*.svg`)
+- **G4+G5**: fresh-context review of the diff against the review standard and the acceptance tests
+
+Each implementation step runs G1–G3 on the touched paths and tests. The full suite and the bench run once in the final verification. A passing suite is not rerun when no file changed.
+
+## Test quality rules
+- **Strict TDD (test first, never retrofit)**: write the failing test first and confirm it fails for the right reason before implementing the feature or fix. Never adjust, weaken, or rewrite a test just to make a failing implementation pass.
+- **Changing or deleting tests**: change an existing test only when the behaviour it checks was intentionally changed. Delete a test only when its subject no longer exists in the code. Record each change and its reason in the commit message or the changelog.
+- **Black-box first**: define acceptance and integration test contracts before writing the plan, and verify conformance in the final verification.
+- **Mutation mindset on core logic**: tests must assert observable outputs and state transitions, so that flipping a key branch condition (`>` vs `<`, `and` vs `or`, a missing check) breaks at least one test. Never write tautological mocks that only assert a mock was called.
+- **Document every change**: each feature or fix updates the changelog (what changed, why, how verified). When prompts or benchmarked stages change, refresh the benchmark README and the charts.

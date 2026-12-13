@@ -1,0 +1,66 @@
+# Known issues
+
+Backlog taken from the first end-to-end audit of the local pipeline. Each row is a one-line paraphrase. Status values: `open`, `partly fixed`, `fixed`; a row is `fixed` only with audit or later-ticket evidence, otherwise it stays `open`. Target is the planned ticket number (24-31) or `later` with a reason.
+
+| id | severity | finding | status | target |
+|---|---|---|---|---|
+| F1 | P0 | Extraction v6 dropped the verbatim requirement lines | open | 27 |
+| F2 | P0 | Responsibilities are never extracted or modelled | open | 27 |
+| F3 | P1 | Generic phrases are extracted as required skills | open | 27 |
+| F4 | P1 | Preferred items and duties are promoted to required | open | 27 |
+| F5 | P1 | Alternatives inside a qualification are lost | open | 27 |
+| F6 | P2 | Chunking misfiles sections | open | 27 |
+| F7 | P1 | Prescreen skips postings before the model runs, without aliases or an audit trail | open | 26 |
+| F8 | P1 | Matching uses a flat skill list and ignores any-of groups | open | 28 |
+| F9 | P1 | Required years and degree are never checked | open | 28 |
+| F10 | P1 | The skill alias catalog is nearly empty | open | 26 |
+| F11 | P2 | The unchecked outcome is noise instead of explicit matched and missing lists | open | 28 |
+| F12 | P2 | Ranking is too coarse | open | 28 |
+| F13 | P0 | The writer no longer sees the job description | open | 29 |
+| F14 | P0 | The most relevant candidate facts are cut before the writer sees them | open | 29 |
+| F15 | P1 | Evidence relevance is literal word overlap against a few requirement lines | open | 29 |
+| F16 | P1 | Administrative and experience requirements are removed before tailoring | open | later (not covered by the audit recommendations) |
+| F17 | P1 | The candidate profile has no commute, relocation or in-person preference facts | open | later (needs a profile schema decision) |
+| F18 | P0 | No quality gate between tailoring and the form | open | 30 |
+| F19 | P1 | Writer bullets are discarded by the grounding check | open | 29 |
+| F20 | P1 | Project-to-employer attribution is not checked | open | 30 |
+| F21 | P1 | Gap admission in the letter is not detected | open | 30 |
+| F22 | P2 | Grounding checks against the trimmed selection, not the confirmed profile | open | 29 |
+| F23 | P2 | Letter length is enforced only as a flag | open | 30 |
+| F24 | P1 | Skill groups in the résumé are scrambled | open | 25, 26 |
+| F25 | P1 | The stored skill list contains non-skills and duplicates | open | 26 |
+| F26 | P1 | Certification descriptions are never rendered | open | 25 |
+| F27 | P1 | The languages paragraph is corrupted and sits inside education | open | 25 |
+| F28 | P2 | Content is over-trimmed and the résumé fills about half a page | open | 25 |
+| F29 | P2 | Experience bullets are verbatim facts, not tailored | open | later (no planned ticket; depends on the writer work) |
+| F30 | P2 | A non-achievement bullet is rendered | open | 25 |
+| F31 | P2 | The summary is weak and written in first person | open | 29 |
+| F32 | P2 | Locations are truncated in the header and positions | open | 25 |
+| F33 | P2 | Project tech-stack lines are missing | open | 25, 26 |
+| F34 | P3 | Minor header and format points | open | 25 |
+| F35 | P1 | The letter misses the posting's explicit asks | open | 29 |
+| F36 | P2 | The letter spends space on irrelevant detail | open | later (follows the writer brief work) |
+| F37 | P2 | Letter and résumé are inconsistent | open | later (follows the writer brief work) |
+| F38 | P1 | Timing and location statements are wrong or missing | open | later (needs F16 and F17 first) |
+| F39 | P2 | The letter opening is generic | open | later (follows the writer brief work) |
+| F40 | P1 | Postings skipped by a bad match are lost permanently | open | 31 |
+| F41 | P1 | Parked applications are reported as applied | open | 31 |
+| F42 | P1 | The form filler reports a stored email as missing | open | later (form fixes are not assigned; re-check on the current browser adapter) |
+| F43 | P1 | Form steps are fragile and an error discards the run's results | open | 31 |
+| F44 | P2 | Each run processes only one posting | open | 31 |
+| F45 | P2 | Cached documents hide fixes | open | later (version bump rides with the ticket that changes the output) |
+| F46 | P3 | The run report is incomplete and partly misleading | open | later (observability not assigned) |
+| F47 | P3 | Raw writer output is not saved | open | later (observability not assigned) |
+| F48 | P3 | Trace records are inconsistent | open | later (observability not assigned) |
+
+## Blocker policy
+
+Status: not implemented; rules land in the next ticket that touches forms.
+
+Planned behaviour when a posting or application step needs something the pipeline must not do on its own:
+
+- Video interview required: `SKIP_JOB`.
+- Payment required: `SKIP_JOB`.
+- Identity verification required: `ASK_USER`, with the application parked until the owner decides.
+
+Until the rules exist, such cases are handled by hand following the runbook.

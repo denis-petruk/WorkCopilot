@@ -10,7 +10,7 @@ Everything runs locally on your machine: résumé files, SQLite database, tailor
 
 ## Benchmark Snapshot (Generated via `pandas`)
 
-Every pipeline stage is evaluated on separate **tuning** and **held-out** splits. Running `python -m job_automation bench all --update-docs` writes `benchmarks/<suite>/results.json`, aggregates metrics in a `pandas.DataFrame`, exports [`benchmarks/metrics_latest.csv`](benchmarks/metrics_latest.csv), and refreshes the charts and [`benchmarks/README.md`](benchmarks/README.md):
+Every pipeline stage is evaluated on separate **tuning** and **held-out** splits. Running `python -m job_automation bench all --update-docs` writes `benchmarks/<suite>/results.json`, aggregates metrics in a `pandas.DataFrame`, exports [`benchmarks/metrics_latest.csv`](benchmarks/metrics_latest.csv), appends one row per suite to [`benchmarks/history.csv`](benchmarks/history.csv), and refreshes the charts and [`benchmarks/README.md`](benchmarks/README.md):
 
 ![All benchmark suites at a glance](benchmarks/charts/overview.svg)
 
@@ -99,6 +99,7 @@ job_automation/
 ├── benchmarks/
 │   ├── README.md                # Auto-updated metrics snapshot, charts & prompt revision history
 │   ├── metrics_latest.csv       # Pandas-exported latest benchmark metrics
+│   ├── history.csv              # Append-only: one row per suite run with --update-docs
 │   ├── charts/                  # overview.svg + one <suite>.svg per suite (from results.json)
 │   ├── 02-match/ .. 11-pipeline/    # Data only: tuning & held-out cases + results.json (16-extraction is synthetic: results.json only)
 └── tests/                       # offline tests mirroring src: unit/, infrastructure/, entrypoints/, integration/, architecture/, benchmarks/, support/
@@ -139,8 +140,12 @@ job_automation/
 ## Roadmap (Next Planned Work)
 
 - **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
-- **Live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
+- **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
+- **Tickets 25, 26, 27, 28, 29, 30 (quality work)**: queued quality tickets, one ticket each.
+- **Ticket 31 (`stage-31-langgraph-run`)**: the `run` pipeline as a LangGraph state graph with interrupts for CAPTCHA, document review and final submit, and checkpointer resume.
 - **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
+
+Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).
 
 ---
 

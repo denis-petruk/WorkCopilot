@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import importlib
 import io
 import json
 import os
+import re
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -256,19 +259,51 @@ def _prompt_version(stage: str) -> str:
 _HISTORY_MARKER = "<!-- PROMPT_HISTORY_START -->"
 
 
+def _with_stored_suites(
+    rows: Sequence[tuple[str, str, float, float, str, float, bool]], benchmarks_dir: Path
+) -> list[tuple[str, str, float, float, str, float, bool]]:
+    """Fresh rows plus each other suite's latest ``results.json`` (``STAGES`` order): a subset run keeps every row."""
+    by_stage = {row[0]: row for row in rows}
+    for stage in STAGES:
+        path = benchmarks_dir / stage / "results.json"
+        if stage in by_stage or not path.is_file():
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        totals = doc["totals"]
+        share = totals.get("determinism_share")
+        by_stage[stage] = (
+            stage, doc["prompt_version"], float(totals["accuracy"]), float(totals["calls_per_item"]),
+            "n/a" if share is None else f"{share:.4g}", float(totals["p50_ms"]), bool(totals["gate_passed"]),
+        )  # fmt: skip
+    return [by_stage[stage] for stage in STAGES if stage in by_stage]
+
+
 def update_benchmark_docs(
     rows: Sequence[tuple[str, str, float, float, str, float, bool]],
     *,
     live: bool = False,
     doc_path: Path | None = None,
+    ticket: str | None = None,
 ) -> Path:
-    """Write ``benchmarks/README.md``, CSV metrics, and pandas-generated SVG charts."""
+    """Write ``benchmarks/README.md``, CSV metrics, and pandas-generated SVG charts.
+
+    With a ticket (and not ``live``) one line per row is also appended to ``history.csv`` beside the README.
+    """
     from job_automation.benchmarks.charts import SUITE_TITLES, export_metrics_csv
 
     target = doc_path or (_ROOT / "benchmarks" / "README.md")
     mode = "ollama-live" if live else "offline-recorded"
     stamp = datetime.now(UTC).strftime("%Y-%m-%d")
-    csv_path = export_metrics_csv(rows, target.parent) if rows else None
+    if ticket is not None and not live and rows:
+        append_history_rows(
+            rows, ticket=ticket, commit=_provenance()[0][:7], date=stamp, path=target.with_name("history.csv")
+        )
+    rows = _with_stored_suites(rows, target.parent)
+    csv_path = (
+        export_metrics_csv(merge_with_latest(rows, target.parent / "metrics_latest.csv"), target.parent)
+        if rows
+        else None
+    )
     existing_history: list[str] = []
     if target.is_file():
         text = target.read_text(encoding="utf-8")
@@ -355,6 +390,8 @@ def update_benchmark_docs(
         "",
         "## Prompt Revision History",
         "",
+        "Every `--update-docs` run with a ticket also appends one row per suite to `history.csv` (append-only).",
+        "",
         "| Date | Stage | Prompt Version | Mode | Accuracy | Calls/Item | Gate |",
         "| --- | --- | --- | --- | ---: | ---: | :---: |",
         _HISTORY_MARKER,
@@ -364,6 +401,131 @@ def update_benchmark_docs(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(lines), encoding="utf-8")
     return target
+
+
+HISTORY_COLUMNS: tuple[str, ...] = (
+    "date", "ticket", "commit", "suite", "prompt_versions", "accuracy", "calls_per_item", "det_share", "p50_ms",
+    "passed",
+)  # fmt: skip
+
+
+class HistoryError(ValueError):
+    """``history.csv`` has a foreign header or cannot be read or written."""
+
+
+def _history_cell(value: object) -> str:
+    """Format a value exactly as ``export_metrics_csv`` (pandas) does: float repr, bool as True/False."""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    return str(value)
+
+
+def _history_share(raw: str) -> str:
+    text = raw.strip().lower()
+    return "" if text in {"", "n/a", "na", "none"} else _history_cell(float(text))
+
+
+def append_history_rows(
+    rows: Sequence[tuple[str, str, float, float, str, float, bool]],
+    *,
+    ticket: str,
+    commit: str,
+    date: str,
+    path: Path,
+) -> int:
+    """Append one line per row in a single write; the header is written only when the file is missing or empty."""
+    if not rows:
+        return 0
+    header = ",".join(HISTORY_COLUMNS)
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            first = handle.readline().rstrip("\r\n")
+    except FileNotFoundError:
+        first = ""
+    except (OSError, UnicodeDecodeError) as exc:
+        raise HistoryError(f"benchmark history unreadable: {path}") from exc
+    if first and first != header:
+        raise HistoryError(f"benchmark history has a foreign header: {path}")
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    if not first:
+        writer.writerow(HISTORY_COLUMNS)
+    for stage, version, accuracy, calls, share, p50, passed in rows:
+        writer.writerow([
+            date, ticket, commit, stage, version, _history_cell(accuracy), _history_cell(calls),
+            _history_share(share), _history_cell(p50), _history_cell(passed),
+        ])  # fmt: skip
+    try:
+        with path.open("a", encoding="utf-8", newline="") as handle:
+            handle.write(buffer.getvalue())
+    except OSError as exc:
+        raise HistoryError(f"benchmark history not writable: {path}") from exc
+    return len(rows)
+
+
+class TicketError(ValueError):
+    """The ticket id is invalid or cannot be resolved from the branch."""
+
+
+_TICKET_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+def _current_branch() -> str:
+    try:
+        out = _git("rev-parse", "--abbrev-ref", "HEAD")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TicketError("cannot read the git branch; pass --ticket") from exc
+    if out.returncode:
+        raise TicketError("cannot read the git branch; pass --ticket")
+    return out.stdout.strip()
+
+
+def resolve_ticket(explicit: str | None, *, branch_reader: Callable[[], str] = _current_branch) -> str:
+    """The explicit ticket, else the current ``stage-*`` branch name; both must be a safe id."""
+    if explicit is not None:
+        ticket = explicit
+    else:
+        ticket = branch_reader()
+        if not ticket.startswith("stage-"):
+            raise TicketError(f"branch {ticket!r} is not a stage-* branch; pass --ticket")
+    if not _TICKET_RE.fullmatch(ticket):
+        raise TicketError(f"invalid ticket id {ticket!r}")
+    return ticket
+
+
+def merge_with_latest(
+    rows: Sequence[tuple[str, str, float, float, str, float, bool]], latest_csv: Path
+) -> list[tuple[str, str, float, float, str, float, bool]]:
+    """Fresh rows replace same-suite rows of ``metrics_latest.csv``; suites keep ``STAGES`` order."""
+    merged: dict[str, tuple[str, str, float, float, str, float, bool]] = {}
+    try:
+        if latest_csv.is_file():
+            with latest_csv.open(encoding="utf-8", newline="") as handle:
+                for rec in csv.DictReader(handle):
+                    merged[rec["stage"]] = (
+                        rec["stage"], rec["prompt_version"], float(rec["accuracy"]), float(rec["calls_per_item"]),
+                        rec["det_share"] or "n/a", float(rec["p50_ms"]), rec["passed"] == "True",
+                    )  # fmt: skip
+    except (OSError, KeyError, ValueError, csv.Error):
+        # Design fallback: unreadable latest file -> fresh rows only, with a warning.
+        print(
+            f"benchmark: warning: {latest_csv} unreadable; metrics_latest.csv rebuilt from fresh rows",
+            file=sys.stderr,
+        )
+        merged = {}
+    for row in rows:
+        merged[row[0]] = row
+    order = {stage: n for n, stage in enumerate(STAGES)}
+    return sorted(merged.values(), key=lambda row: order.get(row[0], len(order)))
+
+
+def _rebuild_docs_from_results() -> None:
+    """Rewrite README and CSV from every suite's results.json: runs no suite, appends no history."""
+    rows = _with_stored_suites([], _ROOT / "benchmarks")
+    if rows:
+        update_benchmark_docs(rows)
 
 
 def _render_charts(args: argparse.Namespace) -> int:
@@ -376,7 +538,8 @@ def _render_charts(args: argparse.Namespace) -> int:
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """Declare the ``bench`` subcommand's arguments on the single app parser."""
-    parser.add_argument("stage", nargs="?", choices=("all", "charts", *STAGES))
+    parser.add_argument("stage", nargs="*", choices=("all", "charts", *STAGES), help="suite names, `all` or `charts`")
+    parser.add_argument("--ticket", default=None, help="ticket id for history.csv (default: the stage-* branch)")
     parser.add_argument("--runs", nargs="*", type=Path, default=(), help="`charts`: extra --save-dir result files")
     parser.add_argument("--cases", type=Path, default=None)
     parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
@@ -385,29 +548,49 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("A", "B"), help="saved current vs candidate")
 
 
+def _usage_error(message: str) -> SystemExit:
+    print(f"benchmark: {message}", file=sys.stderr)
+    return SystemExit(2)
+
+
 def run_benchmarks(args: argparse.Namespace, *, live_settings: Callable[[], OllamaSettings] | None = None) -> int:
     if args.compare:
         return _compare(*args.compare)
-    if args.stage == "charts":
+    names: list[str] = list(args.stage or [])
+    if ("all" in names or "charts" in names) and len(names) > 1:
+        raise _usage_error("`all` and `charts` cannot be combined with other suites")
+    if names == ["charts"]:
+        _rebuild_docs_from_results()
         return _render_charts(args)
-    if args.stage in STAGES:
-        summary, passed, payload = _run(args.stage, args, live_settings)
+    ticket: str | None = None
+    if args.update_docs and not args.live:  # validated before any suite runs
+        try:
+            ticket = resolve_ticket(args.ticket, branch_reader=_current_branch)
+        except TicketError as exc:
+            raise _usage_error(str(exc)) from exc
+    if names and names != ["all"]:
+        failed = False
+        doc_rows: list[tuple[str, str, float, float, str, float, bool]] = []
+        for stage in names:
+            summary, passed, payload = _run(stage, args, live_settings)
+            failed |= not passed
+            if args.update_docs:
+                _write_results(stage, payload)
+                *_, acc, calls, det, _gate, _live = STAGES[stage]
+                h = summary["held-out"]
+                share = "n/a" if det is None else f"{h[det]:.4g}"
+                doc_rows.append((stage, _prompt_version(stage), h[acc], h[calls], share, h["p50_ms"], passed))
         if args.update_docs:
-            _write_results(args.stage, payload)
-            *_, acc, calls, det, _gate, _live = STAGES[args.stage]
-            h = summary["held-out"]
-            share = "n/a" if det is None else f"{h[det]:.4g}"
-            update_benchmark_docs(
-                [(args.stage, _prompt_version(args.stage), h[acc], h[calls], share, h["p50_ms"], passed)],
-                live=args.live,
-            )
+            if not doc_rows:
+                return 1
+            update_benchmark_docs(doc_rows, live=args.live, ticket=ticket)
             _render_charts(args)
-        return 0 if passed else 1
+        return 1 if failed else 0
     print(f"{'stage':<12}{'accuracy':>10}{'calls/item':>12}{'det.share':>11}{'p50 ms':>9}  gate")
     failed = False
-    doc_rows: list[tuple[str, str, float, float, str, float, bool]] = []
+    doc_rows = []
     for stage, (*_, acc, calls, det, _gate, _live) in STAGES.items():
-        args.stage, args.save_dir = stage, None
+        args.save_dir = None
         with contextlib.redirect_stdout(io.StringIO()):
             summary, passed, payload = _run(stage, args, live_settings)
         if args.update_docs:
@@ -419,8 +602,7 @@ def run_benchmarks(args: argparse.Namespace, *, live_settings: Callable[[], Olla
         doc_rows.append((stage, _prompt_version(stage), h[acc], h[calls], share, h["p50_ms"], passed))
         failed |= not passed
     if args.update_docs:
-        doc_path = update_benchmark_docs(doc_rows, live=args.live)
+        doc_path = update_benchmark_docs(doc_rows, live=args.live, ticket=ticket)
         print(f"Updated {doc_path}")
         _render_charts(args)
     return 1 if failed else 0
-
