@@ -97,7 +97,8 @@ def test_update_docs_writes_results_json_with_documented_keys(
 ) -> None:
     monkeypatch.setattr(runner, "_ROOT", tmp_path)
     (tmp_path / "benchmarks").mkdir()
-    assert app.main(["bench", "07-run", "--update-docs"]) == 0
+    # Explicit ticket: the default reads the git branch, which is not a stage-* branch on main or a PR merge ref in CI.
+    assert app.main(["bench", "07-run", "--update-docs", "--ticket", "stage-99-test"]) == 0
     data = json.loads((tmp_path / "benchmarks" / "07-run" / "results.json").read_text(encoding="utf-8"))
     assert KEYS <= set(data) and TOTAL_KEYS <= set(data["totals"])
     assert data["suite"] == "07-run" and data["split"] == "held-out" and data["cases"]
