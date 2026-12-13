@@ -12,7 +12,7 @@ import stat
 import sys
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -24,9 +24,17 @@ from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
 from job_automation.entrypoints import _intake
+from job_automation.entrypoints._run_driver import (
+    BrowserRunSession,
+    PairBox,
+    TerminalInterruptHandler,
+    track_pairs,
+    track_revisions,
+)
 from job_automation.entrypoints.bootstrap import (
     FormsContainer,
     JobSearchContainer,
+    RunCounters,
     TailoringContainer,
     build_forms_container,
     build_intake_container,
@@ -34,6 +42,8 @@ from job_automation.entrypoints.bootstrap import (
     build_pipeline_ports,
     build_run_form_stage,
     build_tailoring_container,
+    open_run_state,
+    owner_revise,
 )
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import FormError
@@ -41,7 +51,13 @@ from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.jobs.application.form_stage import form_stage
-from job_automation.jobs.application.pipeline import FormOutcome, PipelinePorts, run_pipeline
+from job_automation.jobs.application.pipeline import (
+    FormOutcome,
+    PipelinePorts,
+    RunReport,
+    resume_pipeline,
+    run_pipeline,
+)
 from job_automation.jobs.domain.models import Job, JobPreferencesPayload
 from job_automation.jobs.ports import (
     BoardSearchResult,
@@ -52,6 +68,8 @@ from job_automation.jobs.ports import (
     RunJobSearch,
     SearchQuery,
 )
+from job_automation.orchestration.run_graph import latest_unfinished
+from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.application.files import document_files
@@ -126,6 +144,14 @@ def add_commands(actions: Any) -> None:
     run.add_argument("--title", default="")
     run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
+    run.add_argument(
+        "--resume",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="RUN_ID",
+        help="Continue an unfinished run (default: the latest unfinished one) from its checkpoint.",
+    )
     extract = actions.add_parser("extract", allow_abbrev=False, help="Ingest a résumé and confirm the profile.")
     extract.add_argument("--resume-file", type=Path, required=True)
     extract.add_argument("--yes", action="store_true", help="Confirm the profile without asking.")
@@ -206,6 +232,28 @@ async def _terminal_pause(reason: str, *, user: str) -> bool:
     return answer.strip().lower() != "q"
 
 
+async def _terminal_resolve_select(parked: list[Any]) -> dict[str, list[str]]:
+    """List the parked postings; the owner picks which to finish or close (x<n>); the rest stay parked."""
+    print("\n=== PARKED POSTINGS ===")
+    for number, entry in enumerate(parked, 1):
+        suffix = "" if entry["resumable"] else " (cannot be resumed; close only)"
+        print(f"{number}. {entry['employer']}: {', '.join(entry['reasons'])}{suffix}")
+    raw = _ask("Numbers to finish, x<n> to close for good (others stay parked; q cancels): ").strip().lower()
+    if raw == "q":
+        raise ReviewCancelled
+    parts = raw.replace(",", " ").split()
+    picked = {int(part) for part in parts if part.isdigit()}
+    dropped = {int(part[1:]) for part in parts if part[:1] == "x" and part[1:].isdigit()}
+    finish = [e["job_key"] for n, e in enumerate(parked, 1) if n in picked and e["resumable"]]
+    close = [e["job_key"] for n, e in enumerate(parked, 1) if n in dropped and n not in picked]
+    return {"finish": finish, "close": close}
+
+
+async def _terminal_resolve_ask(question: Any) -> str:
+    """One open question; a blank answer leaves it unanswered."""
+    return _ask(f"{question['label']} ")
+
+
 async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
     print("\n=== FINAL REVIEW ===\n" + "\n".join(f"{label}: {value}" for label, value in rows))
     while True:
@@ -250,6 +298,12 @@ def _safe_url(url: str) -> str:
         return ""
 
 
+def _run_counters(ports: PipelinePorts) -> AbstractContextManager[None]:
+    """Collect model ports built inside the block into the built run's own counters (no-op for other ports)."""
+    counters = ports.dispatched_calls
+    return counters.collecting() if isinstance(counters, RunCounters) else nullcontext()
+
+
 def _pipeline_form(
     settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
     open_page: Any = _browser,
@@ -278,6 +332,89 @@ def _pipeline_form(
         tailoring=documents.service, forms=forms.service, review=_terminal_review,
         handoff=lambda pair: print(_handoff_line(pair)), open_page=opened,
     )
+
+
+def _unfinished_run(settings: AppSettings) -> str | None:
+    """The latest run with a stored checkpoint (S18); fail-closed if the run-state file is unavailable."""
+    saver = open_run_state(settings.app_data_root)
+    try:
+        return latest_unfinished(saver)
+    finally:
+        saver.conn.close()
+
+
+def _resume_target(settings: AppSettings, given: str | None) -> str | None:
+    """The run to resume: the given id, else the latest unfinished one; its folder is what the ports must read."""
+    return given or _unfinished_run(settings)
+
+
+def _with_interrupts(
+    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer
+) -> tuple[PipelinePorts, BrowserRunSession]:
+    """The form-on run on the graph: terminal handler, run-scoped browser session, step API and owner revise."""
+    box = PairBox()
+
+    @asynccontextmanager
+    async def launch(key: str, url: str) -> AsyncIterator[PagePort]:
+        from patchright.async_api import Error as BrowserError  # noqa: PLC0415
+
+        if box.job is None or not box.holds(session, key):
+            raise FormError("form:browser:no_job")
+        folder = settings.app_data_root / "output" / ports.run_id / key
+        text = box.pair.resume.text if box.pair is not None else ""
+        try:
+            async with _browser(settings, box.job, text, resume_pdf=folder / "resume.pdf") as (page, _path):
+                yield page
+        except BrowserError as exc:
+            first = next((line.strip() for line in str(exc).splitlines() if line.strip()), "")
+            clean = re.sub(r"https?://\S+", lambda m: _safe_url(m.group(0)), first)
+            raise FormError(f"form:browser:{type(exc).__name__}" + (f": {clean[:160]}" if clean else "")) from exc
+
+    session = BrowserRunSession(launch)
+    handler = TerminalInterruptHandler(
+        pause=partial(_terminal_pause, user=settings.mail_user),
+        final_review=_terminal_final_review,
+        review=_terminal_review,
+        box=box,
+        session=session,
+        select=_terminal_resolve_select,
+        ask=_terminal_resolve_ask,
+        save_answer=ports.resolver.save_answer if isinstance(ports.resolver, ResolveService) else None,
+    )
+    revise = owner_revise(
+        documents.service, target=box.target, render_resume=render_resume_pdf, render_letter=render_letter_pdf
+    )
+    wired = replace(
+        ports,
+        interrupts=handler,
+        session=session,
+        form_steps=forms.service,
+        on_posting=box.set_posting,
+        tailor=track_pairs(ports.tailor, box),
+        revise=track_revisions(revise, box),
+    )
+    return wired, session
+
+
+async def _drive(
+    pipeline: PipelinePorts,
+    session: BrowserRunSession | None,
+    *,
+    max_requests: int,
+    backoff: float,
+    resume: bool = False,
+    run_id: str | None = None,
+) -> RunReport:
+    """Run the pipeline or resume its checkpoint; the browser session lives on this loop and closes before it ends."""
+    if session is not None:
+        session.loop = asyncio.get_running_loop()
+    try:
+        if resume:
+            return await resume_pipeline(pipeline, run_id=run_id, max_requests=max_requests, backoff=backoff)
+        return await run_pipeline(pipeline, max_requests=max_requests, backoff=backoff)
+    finally:
+        if session is not None:
+            await session.aclose()
 
 
 def _read_file(path: Path, limit: int) -> bytes:
@@ -437,13 +574,24 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
         if args.action == "tailor":
             return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
         if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
-            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location)
+            resuming = args.resume is not None
+            target = _resume_target(settings, args.resume or None) if resuming else None
+            earlier: dict[str, str] = {} if target is None else {"run_id": target}  # a fresh run adds no argument
+            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location, **earlier)
+            session: BrowserRunSession | None = None
             if not args.no_form:
                 pause = partial(_terminal_pause, user=settings.mail_user)
-                forms, documents = build_run_form_stage(settings, pause=pause, review=_terminal_final_review)
+                with _run_counters(pipeline):  # the form stage's model ports count toward this run only
+                    forms, documents = build_run_form_stage(settings, pause=pause, review=_terminal_final_review)
                 pipeline = replace(pipeline, form=_pipeline_form(settings, pipeline, forms=forms, documents=documents))
+                pipeline, session = _with_interrupts(settings, pipeline, forms=forms, documents=documents)
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
-            report = asyncio.run(run_pipeline(pipeline, max_requests=limit, backoff=backoff))
+            report = asyncio.run(
+                _drive(
+                    pipeline, session, max_requests=limit, backoff=backoff,
+                    resume=resuming, run_id=target,
+                )
+            )  # fmt: skip
             path = settings.app_data_root / "output" / report.run_id / "report.json"
             print(json.dumps({"report": str(path), "stopped": report.stopped, "next_step": report.next_step}))
             return 1 if report.stopped == "error" else 0

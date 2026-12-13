@@ -40,6 +40,8 @@ from job_automation.jobs.domain.models import (
     YearsCheck,
 )
 
+MATCHER_VERSION: Final[str] = "matcher-v1"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+
 
 def normalize_label(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())

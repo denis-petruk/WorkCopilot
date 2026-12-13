@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
+import sqlite3
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+from langgraph.checkpoint.sqlite import SqliteSaver
+
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.intake import ReviewPatchCommand
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
@@ -28,6 +35,7 @@ from job_automation.infrastructure.llm.job_inference import (
     chunk_jd,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
@@ -46,6 +54,7 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, SQLiteSubmitLedger
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
@@ -54,10 +63,11 @@ from job_automation.infrastructure.tracing.trace_sink import (
     build_trace_publisher,
     build_trace_sink,
 )
-from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile, TailoredPosting
+from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile
 from job_automation.jobs.application.service import JobSearchService
-from job_automation.jobs.domain.models import DegreeLevel, Job, ProviderPosting
+from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting
 from job_automation.jobs.domain.policies import (
+    MATCHER_VERSION,
     AuthorizationFact,
     CandidateBackground,
     Qualification,
@@ -70,7 +80,14 @@ from job_automation.jobs.ports import (
     JobSearchPort,
     SearchQuery,
 )
+from job_automation.orchestration.run_edges import VersionStamp
+from job_automation.orchestration.run_graph import gated_tailor as gated_tailor  # shared with the 07-run bench
+from job_automation.orchestration.run_graph import open_sqlite_checkpointer
+from job_automation.orchestration.run_graph import owner_revise as owner_revise
+from job_automation.resolve.application.service import ResolveService
+from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm import LLMPort, ModelRole
+from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
@@ -80,14 +97,8 @@ from job_automation.skills.domain.resolver import (
     skill_kin,
     total_experience_months,
 )
-from job_automation.tailoring.application.files import (
-    LetterRenderer,
-    ResumeRenderer,
-    document_files,
-    writer_raw_files,
-)
 from job_automation.tailoring.application.service import TailoringService
-from job_automation.tailoring.domain.documents import hard_flags
+from job_automation.tailoring.domain.documents import TAILORING_VERSION, DocumentPair
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +117,38 @@ class JobSearchContainer:
     search: JobSearchPort
     db: SQLiteDatabase
     close: Callable[[], None]
+
+
+class RunCounters:
+    """The counting ports of one built run (R8); ``ports.dispatched_calls`` is this object, so runs never mix."""
+
+    def __init__(self) -> None:
+        self.ports: list[CountingLLMPort] = []
+
+    def wrap(self, port: LLMPort) -> LLMPort:
+        counting = CountingLLMPort(port)
+        self.ports.append(counting)
+        return counting
+
+    def __call__(self) -> int:
+        return sum(counter.dispatched_calls for counter in self.ports)
+
+    @contextlib.contextmanager
+    def collecting(self) -> Iterator[None]:
+        """Model ports built inside this block (the run's form stage) join these counters; nothing else does."""
+        token = _COLLECTING.set(self)
+        try:
+            yield
+        finally:
+            _COLLECTING.reset(token)
+
+
+_COLLECTING: ContextVar[RunCounters | None] = ContextVar("run_counters_collecting", default=None)
+
+
+def _counted(port: LLMPort, counters: RunCounters | None) -> LLMPort:
+    target = counters or _COLLECTING.get()
+    return port if target is None else target.wrap(port)
 
 
 def _shared_extraction_port(
@@ -368,10 +411,13 @@ def build_forms_container(
     pause: Callable[[str], Awaitable[bool]],
     review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     llm_port: LLMPort | None = None,
+    counters: RunCounters | None = None,
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock)
+    base_llm = llm_port or _counted(
+        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock), counters
+    )
     llm = _traced_llm(
         settings, base_llm, workflow="forms", role="MODEL_FORM", model=settings.model_form or "local-form"
     )
@@ -420,11 +466,17 @@ class TailoringContainer:
 
 
 def build_tailoring_container(
-    settings: AppSettings, database: SQLiteDatabase, *, llm_port: LLMPort | None = None
+    settings: AppSettings,
+    database: SQLiteDatabase,
+    *,
+    llm_port: LLMPort | None = None,
+    counters: RunCounters | None = None,
 ) -> TailoringContainer:
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = llm_port or SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock)
+    base_llm = llm_port or _counted(
+        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters
+    )
     llm = _traced_llm(
         settings, base_llm, workflow="tailoring", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
     )
@@ -466,7 +518,10 @@ def build_run_form_stage(
     pause: Callable[[str], Awaitable[bool]],
     review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
 ) -> tuple[FormsContainer, TailoringContainer]:
-    """The form and tailoring services ``run`` hands its tailored posting to, on the same app database."""
+    """The form and tailoring services ``run`` hands its tailored posting to, on the same app database.
+
+    Called inside ``with ports.dispatched_calls.collecting():`` their model calls join that run's counters.
+    """
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     return (
         build_forms_container(settings, database, pause=pause, review=review),
@@ -495,40 +550,218 @@ def _write_private(path: Path, data: str | bytes) -> None:
         raise
 
 
-def gated_tailor(
-    service: TailoringService, *, render_resume: ResumeRenderer, render_letter: LetterRenderer
-) -> Callable[[Job], Awaitable[TailoredPosting]]:
-    """The run loop's tailor step: the A10-R30 gate, the posting's files (PDFs render before any write), writer_raw."""
-
-    async def tailor(job: Job) -> TailoredPosting:
-        result = await service.gated(job)
-        files: dict[str, str | bytes] = dict(
-            document_files(result.pair, job, render_resume=render_resume, render_letter=render_letter, today=None)
-        )
-        files.update(writer_raw_files(result.raw))
-        return TailoredPosting(
-            files, result.resume_flags, result.letter_flags, result.outcome,
-            hard_flags((*result.resume_flags, *result.letter_flags)), result.gate_calls,
-        )  # fmt: skip
-
-    return tailor
-
-
 _SEARCH_DOWN = frozenset({"unavailable", "timeout", "rate_limited", "needs_human"})
+MAX_RUN_POSTINGS = 5  # `run_max_postings` is validated 1..5 (default 3, D19)
 
 
-def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) -> PipelinePorts:
-    """Adapters for ``run_pipeline``; nothing here touches the network until the run starts."""
+def open_run_state(app_data_root: Path) -> SqliteSaver:
+    """The checkpoint file ``<app_data_root>/run-state.db``: dir 0700, file 0600; fail-closed before any search."""
+    try:
+        private_directory(app_data_root)
+        return open_sqlite_checkpointer(app_data_root / "run-state.db")
+    except (OSError, sqlite3.Error, PersistenceError):
+        raise PersistenceError("run_state:unavailable") from None
+
+
+def _applied_identity(jobs: SQLiteJobRepository) -> Callable[[str], bool]:
+    """Whether a stored posting key (an identity JSON or ``provider:id``) belongs to a terminal APPLIED job."""
+
+    def applied(key: str) -> bool:
+        try:
+            if key.startswith("{"):
+                found = jobs.identity_candidates((), (JobFingerprint.model_validate_json(key),))
+            else:
+                provider, _, job_id = key.partition(":")
+                found = jobs.identity_candidates(
+                    (JobSourceKey.model_validate({"provider": provider, "provider_job_id": job_id}),), ()
+                )
+        except ValueError:
+            return False
+        return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
+
+    return applied
+
+
+def _employer_of(database: SQLiteDatabase, output: Path) -> Callable[[str], str]:
+    """The company of a recorded posting: read from the ``jd.json`` its latest outcome row points at."""
+
+    def employer(key: str) -> str:
+        with database.transaction(write=False) as connection:
+            row = connection.execute(
+                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
+                "ORDER BY id DESC LIMIT 1",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return ""
+        run, folder = str(row["run_id"]), str(row["artifact_dir"])
+        if Path(run).name != run or Path(folder).name != folder:  # a stored name never leaves the output folder
+            return ""
+        try:
+            data = json.loads((output / run / folder / "jd.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        company = data.get("company") if isinstance(data, dict) else None
+        return company if isinstance(company, str) else ""
+
+    return employer
+
+
+def _earlier_reader(database: SQLiteDatabase, output: Path) -> Callable[[str, str], bytes | None]:
+    """Bytes of a file in the run folder where the posting's latest outcome row stored its artifacts (P4-F5)."""
+
+    def read(identity: str, relpath: str) -> bytes | None:
+        with database.transaction(write=False) as connection:
+            row = connection.execute(
+                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
+                "ORDER BY id DESC LIMIT 1",
+                (identity,),
+            ).fetchone()
+        if row is None:
+            return None
+        run = str(row["run_id"])
+        parts = Path(relpath).parts
+        if Path(run).name != run or not parts or Path(relpath).is_absolute() or ".." in parts:
+            return None  # a stored or given name never leaves the output folder
+        path = output / run / relpath
+        if any(part.is_symlink() for part in (path, *path.parents) if output in part.parents) or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    return read
+
+
+def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None]:
+    """Save owner answers to the application profile through the intake service; built on first use."""
+
+    def save(profile: ApplicationProfile) -> None:
+        container = build_intake_container(settings)
+        found = container.repo.get_active_candidate()
+        if found is None:
+            raise PersistenceError("forms:no_candidate")
+        candidate = found[0]
+        container.service.apply_review_edits(
+            ReviewPatchCommand(
+                candidate_id=candidate.candidate_id, expected_revision=candidate.revision, application_profile=profile
+            )
+        )
+
+    return save
+
+
+def build_resolve_service(
+    settings: AppSettings, database: SQLiteDatabase, outcomes: SQLiteOutcomeStore
+) -> ResolveService:
+    """The resolver behind the graph's resolve node (D21), on the real outcome store; no network until used."""
+    async def no_pause(_: str) -> bool:
+        return False
+
+    async def no_submit(_: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
+        return "changes"  # the graph's form steps own the review; this legacy path never submits
+
+    forms = build_forms_container(settings, database, pause=no_pause, review=no_submit)
+    _, inference_lock = job_locks(settings.app_data_root)
+    writer = _traced_llm(
+        settings,
+        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock),
+        workflow="resolve", role="MODEL_WRITER", model=settings.model_writer or "local-writer",
+    )  # fmt: skip
+    candidates = SQLiteCandidateRepository(database)
+
+    def candidate() -> Candidate | None:
+        found = candidates.get_active_candidate()
+        return None if found is None else found[0]
+
+    return ResolveService(
+        forms=forms.service, repository=forms.repo, candidate=candidate, save_profile=_profile_saver(settings),
+        port=LLMRecommender(writer, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
+        outcomes=outcomes,
+    )  # fmt: skip
+
+
+_QUERY_FILE = "query.json"
+
+
+def _stored_query(root: Path) -> SearchQuery | None:
+    """The title and location a run was started with, or None when its folder has none (older run)."""
+    path = root / _QUERY_FILE
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return _pipeline_query(str(data["title"]), str(data["location"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def build_pipeline_ports(
+    settings: AppSettings, *, title: str, location: str, run_id: str | None = None
+) -> PipelinePorts:
+    """Adapters for ``run_pipeline``; nothing here touches the network until the run starts.
+
+    ``run_id`` names an existing run to resume: its folder is reused instead of created.
+    """
     query = _pipeline_query(title or settings.run_title, location or settings.run_location)
+    counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
+    max_postings = settings.run_max_postings if settings.run_max_postings is not None else 3
+    if not 1 <= max_postings <= MAX_RUN_POSTINGS:
+        raise ValueError("run:max_postings_out_of_range")
+    checkpointer = open_run_state(settings.app_data_root)  # fail-closed before any search
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     _, inference_lock = job_locks(settings.app_data_root)
     history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
-    tailoring = build_tailoring_container(settings, database)
-    run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    root = settings.app_data_root / "output" / run_id
+    catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
+    candidates = SQLiteCandidateRepository(database)
+    with counters.collecting():  # the writer port built here counts toward this run
+        tailoring = build_tailoring_container(settings, database)
+    resuming = run_id is not None
+    run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+    output = settings.app_data_root / "output"
+    root = output / run_id
+    if resuming:  # the run being resumed keeps its own query (non-PII title and location), not today's arguments
+        query = _stored_query(root) or query
+    outcomes =SQLiteOutcomeStore(
+        database, applied_identity=_applied_identity(jobs), employer_of=_employer_of(database, output)
+    )
+
+    def versions() -> VersionStamp:
+        found = candidates.get_active_candidate()
+        return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(found[0].revision) if found else "0")
+
+    def stored(key: str, name: str) -> bytes | None:
+        path = root / key / name if key else root / name
+        if path.is_symlink() or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    def stored_pair(job_id: str) -> DocumentPair | None:
+        found = tailoring.repo.latest(job_id)
+        return None if found is None else found[0]
+
+    def locate(identity: str | None, relpath: str) -> str | None:
+        """Absolute path of a stored file of this run (identity None) or of the posting's earlier run folder."""
+        folder = root
+        if identity is not None:
+            with database.transaction(write=False) as connection:
+                row = connection.execute(
+                    "SELECT run_id FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
+                    "ORDER BY id DESC LIMIT 1",
+                    (identity,),
+                ).fetchone()
+            if row is None or Path(str(row["run_id"])).name != str(row["run_id"]):
+                return None
+            folder = output / str(row["run_id"])
+        parts = Path(relpath).parts
+        if not parts or Path(relpath).is_absolute() or ".." in parts:
+            return None  # a given name never leaves the run folder
+        path = folder / relpath
+        if any(part.is_symlink() for part in (path, *path.parents) if output in part.parents) or not path.is_file():
+            return None
+        return str(path.resolve())
+
     adapters: list[JobSpyAdapter] = []  # one per run, created on the first search
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
@@ -548,21 +781,30 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
     def close() -> None:
         for adapter in adapters:
             adapter.close()
+        checkpointer.conn.close()
 
     def applied(posting: ProviderPosting) -> bool:
         fingerprint = identity_fingerprint(posting)
         found = jobs.identity_candidates((posting.alias.source,), (fingerprint,) if fingerprint else ())
         return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
 
-    tailor = gated_tailor(tailoring.service, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
+    tailor = gated_tailor(
+        tailoring.service,
+        render_resume=render_resume_pdf,
+        render_letter=render_letter_pdf,
+        trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
+        prompt_version=TAILORING_VERSION,
+    )
 
-    created = False
+    created = resuming
 
     def write(key: str, name: str, data: object) -> None:
         nonlocal created
         if not created:
             private_directory(root, exist_ok=False)  # a run folder is never shared with another run
             created = True
+            started = {"title": title or settings.run_title, "location": location or settings.run_location}
+            _write_private(root / _QUERY_FILE, json.dumps(started))
         folder = root / key if key else root
         private_directory(folder)
         text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
@@ -579,7 +821,7 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
         chunk=lambda text: chunk_jd(text, skill_names),
         extractor=LLMJobModelExtractor(
-            _shared_extraction_port(settings, llm_port=None, lock=inference_lock),
+            _counted(_shared_extraction_port(settings, llm_port=None, lock=inference_lock), counters),
             max_tokens=settings.job_extraction_max_tokens,
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
@@ -602,4 +844,16 @@ def build_pipeline_ports(settings: AppSettings, *, title: str, location: str) ->
         cache=SQLiteJobModelCache(database),
         prompt_version=JOB_MODEL_VERSION,
         background=_candidate_background(SQLiteCandidateRepository(database), utc_now),
+        run_max_postings=max_postings,
+        checkpointer=checkpointer,
+        outcomes=outcomes,
+        versions=versions,
+        submit_ledger=SQLiteSubmitLedger(database),  # per-posting reservation before any click (D22)
+        resolver=build_resolve_service(settings, database, outcomes),
+        read=stored,
+        stored_pair=stored_pair,
+        earlier=_earlier_reader(database, output),
+        locate=locate,
+        run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
+        dispatched_calls=counters,
     )

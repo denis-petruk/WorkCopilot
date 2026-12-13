@@ -52,6 +52,11 @@ From one screen you can:
 # Run bounded pipeline (JobSpy -> JD extraction -> matching -> 1-page PDF résumé & cover letter)
 .venv/bin/python -m job_automation run --title "Junior AI Developer" --location CA --no-form
 
+# Stop a run with Ctrl-C at a form pause, then continue it from its checkpoint
+# (the latest unfinished run, or a named RUN_ID); no search is repeated
+.venv/bin/python -m job_automation run --resume
+.venv/bin/python -m job_automation run --resume run-20261212T192839222395Z
+
 # Inspect the last 25 LLM trace events
 .venv/bin/python -m job_automation traces 25
 
@@ -116,7 +121,7 @@ job_automation/
 | **Stage 3 — Job Search & Requirements** | Process-isolated JobSpy discovery, `OD-25` deduplication, pre-LLM filtering, heading-based JD chunking, verbatim-evidence requirement extraction (`job-model-extract-v5`) | [`test_job_search_workflow.py`](tests/unit/jobs/test_job_search_workflow.py), `bench 02-match`, `bench 16-extraction` |
 | **Stage 4 — Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 writer call for résumé + cover letter, Python-rendered headers/dates/employers, deterministic 1-page Times PDF output (`reportlab`) | [`test_tailoring_service_draft_review_and_handoff.py`](tests/unit/tailoring/test_tailoring_service_draft_review_and_handoff.py), [`test_pdf_writer.py`](tests/infrastructure/documents/test_pdf_writer.py), `bench 03-tailor` |
 | **Stage 5 — Forms & Human-Gated Submit** | Windowed Patchright ATS filling (Chrome channel, no bundled browser download), Keychain-backed site accounts, IMAP verification codes, CAPTCHA pause, mandatory human final review before submit | [`test_form_service_fill_pause_and_gate.py`](tests/unit/forms/test_form_service_fill_pause_and_gate.py), [`test_run_with_forms.py`](tests/integration/test_run_with_forms.py), `bench 04-forms` |
-| **Stage 6 — Parked Resolution** (not wired into `run` yet; planned in the run-graph work) | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_parked_posting_resolution.py`](tests/unit/resolve/test_parked_posting_resolution.py), `bench 05-resolve` |
+| **Stage 6 — Parked Resolution** (wired into `run` through the run graph's resolve step, stage 31) | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_parked_posting_resolution.py`](tests/unit/resolve/test_parked_posting_resolution.py), `bench 05-resolve` |
 | **Stage 7 — Bounded Pipeline, Tracing & Analytics** | End-to-end bounded `run` pipeline, owner-only JSONL LLM traces (`<app_data_root>/traces/`), single-file terminal app, and `pandas`-generated benchmark charts | [`test_run_pipeline.py`](tests/integration/test_run_pipeline.py), [`test_terminal_app.py`](tests/entrypoints/test_terminal_app.py), [`test_benchmark_charts.py`](tests/benchmarks/test_benchmark_charts.py) |
 
 ---
@@ -142,7 +147,6 @@ job_automation/
 - **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
 - **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
 - **Tickets 25, 26, 27, 28, 29, 30 (quality work)**: queued quality tickets, one ticket each.
-- **Ticket 31 (`stage-31-langgraph-run`)**: the `run` pipeline as a LangGraph state graph with interrupts for CAPTCHA, document review and final submit, and checkpointer resume.
 - **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
 
 Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).

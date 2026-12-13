@@ -43,17 +43,17 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F37 | P2 | Letter and résumé are inconsistent | open | later (follows the writer brief work) |
 | F38 | P1 | Timing and location statements are wrong or missing | open | later (needs F16 and F17 first) |
 | F39 | P2 | The letter opening is generic | open | later (follows the writer brief work) |
-| F40 | P1 | Postings skipped by a bad match are lost permanently | open | 31 |
-| F41 | P1 | Parked applications are reported as applied | open | 31 |
-| F42 | P1 | The form filler reports a stored email as missing | open | later (form fixes are not assigned; re-check on the current browser adapter) |
-| F43 | P1 | Form steps are fragile and an error discards the run's results | open | 31 |
-| F44 | P2 | Each run processes only one posting | open | 31 |
+| F40 | P1 | Postings skipped by a bad match are lost permanently | closed (stage 31): skips carry version stamps and are re-evaluated when extractor, matcher, catalog or profile changes | 31 |
+| F41 | P1 | Parked applications are reported as applied | closed (stage 31): `posting_outcomes` records `parked`; a parked posting is offered by `resolve`, never reported as applied | 31 |
+| F42 | P1 | The form filler reports a stored email as missing | closed (stage 31 phase 4): the label with a non-breaking space is matched; pinned by `test_email_label_nbsp_fills_the_stored_email` | 31 |
+| F43 | P1 | Form steps are fragile and an error discards the run's results | closed (stage 31): an error keeps skips and outcomes, records the posting `failed`, and `run --resume` re-runs it (cap 3, then parked `RETRY_LIMIT`) | 31 |
+| F44 | P2 | Each run processes only one posting | closed (stage 31): the run tailors up to `run_max_postings` (default 3) ranked postings | 31 |
 | F45 | P2 | Cached documents hide fixes | open | 25 (renderer version in the cache key; awaiting the operator check) |
-| F46 | P3 | The run report is incomplete and partly misleading | open | later (observability not assigned) |
-| F47 | P3 | Raw writer output is not saved | open | later (observability not assigned) |
-| F48 | P3 | Trace records are inconsistent | open | later (observability not assigned) |
-| OQ2 | P3 | The 07-run bench stays on the ungated `tailored_files` path, so it does not exercise the document gate | open | 31 (moves run onto the graph; re-check 07-run) |
-| OQ3 | P3 | An uncached posting with a gate revision reports 3 calls in `model_calls` (extract, draft, revision) | open | accepted limit for stage 30 |
+| F46 | P3 | The run report is incomplete and partly misleading | closed (stage 31 phase 4): report carries dispatched `model_calls`, matched/missing counts, flags, per-posting detail | 31 |
+| F47 | P3 | Raw writer output is not saved | closed (stage 31 phase 4): `writer_raw.json` is kept in the posting folder | 31 |
+| F48 | P3 | Trace records are inconsistent | closed (stage 31 phase 4): tailoring rows carry `trace_id`, `prompt_version`, UTC `Z` timestamp, node and run id; cache hits have a row | 31 |
+| OQ2 | P3 | The 07-run bench stays on the ungated `tailored_files` path, so it does not exercise the document gate | closed (stage 31): 07-run runs the gated `TailoringService` path through the graph; gated cases in `07-run-v3` (gate passed, gate parked, owner revise, final review changes) | 31 |
+| OQ3 | P3 | An uncached posting with a gate revision reports 3 calls in `model_calls` (extract, draft, revision) | closed (stage 31 phase 4): `model_calls` = dispatched calls (`CountingLLMPort.dispatched_calls`); a cache hit adds 0 | 31 |
 
 ## Blocker policy
 

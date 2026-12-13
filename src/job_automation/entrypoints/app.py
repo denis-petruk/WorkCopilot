@@ -42,7 +42,6 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
-from job_automation.jobs.application.pipeline import run_pipeline
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMPort
 
@@ -252,6 +251,11 @@ def _edit_profile_interactive(settings: AppSettings, reader: Callable[[str], str
     print(format_profile_summary(saved))
 
 
+def _unfinished_run(settings: AppSettings) -> str | None:
+    """The latest run with a stored checkpoint (S18); fail-closed if the run-state file is unavailable."""
+    return _job_search._unfinished_run(settings)
+
+
 def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
     if _active_candidate(settings) is None:
         print("\nLoad a résumé first (option 1).")
@@ -260,28 +264,44 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     default_title = str(saved.get("last_title") or settings.run_title or "Junior AI Developer")
     default_loc = str(saved.get("last_location") or settings.run_location or "CA")
     print("\n--- Run Job Pipeline ---")
-    title = _ask(f"Job title [{default_title}]: ", reader) or default_title
-    location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{default_loc}]: ", reader) or default_loc
+    unfinished = _unfinished_run(settings)
+    resuming = unfinished is not None and _ask(
+        f"Unfinished run {unfinished} found. Resume it? [y/N]: ", reader
+    ).lower() in ("y", "yes")
+    if resuming:
+        title, location = default_title, default_loc
+    else:
+        title = _ask(f"Job title [{default_title}]: ", reader) or default_title
+        location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{default_loc}]: ", reader) or default_loc
     mode = _ask("Open browser form after tailoring? [y/N]: ", reader).lower()
     use_form = mode in ("y", "yes")
     _save_state(settings, {"last_title": title, "last_location": location})
 
-    print(f"\nRunning: '{title}' in '{location}' (form={'on' if use_form else 'off'})...")
-    pipeline = build_pipeline_ports(settings, title=title, location=location)
+    verb = "Resuming" if resuming else "Running"
+    print(f"\n{verb}: '{title}' in '{location}' (form={'on' if use_form else 'off'})...")
+    pipeline = build_pipeline_ports(
+        settings, title=title, location=location, run_id=unfinished if resuming else None
+    )
+    session = None
     if use_form:
         pause = partial(_job_search._terminal_pause, user=settings.mail_user)
-        forms, documents = build_run_form_stage(
-            settings, pause=pause, review=_job_search._terminal_final_review
-        )
+        with _job_search._run_counters(pipeline):
+            forms, documents = build_run_form_stage(
+                settings, pause=pause, review=_job_search._terminal_final_review
+            )
         pipeline = replace(
             pipeline,
             form=_job_search._pipeline_form(settings, pipeline, forms=forms, documents=documents),
         )
+        pipeline, session = _job_search._with_interrupts(settings, pipeline, forms=forms, documents=documents)
     report = asyncio.run(
-        run_pipeline(
+        _job_search._drive(
             pipeline,
+            session,
             max_requests=settings.jobspy_max_requests,
             backoff=settings.jobspy_backoff_seconds,
+            resume=resuming,
+            run_id=unfinished if resuming else None,
         )
     )
     out_dir = settings.app_data_root / "output" / report.run_id

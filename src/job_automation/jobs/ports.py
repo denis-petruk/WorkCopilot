@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
@@ -17,6 +18,7 @@ from job_automation.jobs.domain.models import (
     JobPreferences,
     JobPreferencesPayload,
     JobSourceKey,
+    MatchResult,
     ProviderPosting,
     Route,
     Score,
@@ -24,8 +26,22 @@ from job_automation.jobs.domain.models import (
 from job_automation.shared.errors import DomainError
 
 if TYPE_CHECKING:
-    from job_automation.forms.application.service import ApplyResult
+    from job_automation.forms.application.service import (
+        ApplyResult,
+        FillStep,
+        FormCursor,
+        SubmitStep,
+    )
     from job_automation.forms.ports import PagePort
+    from job_automation.orchestration.run_edges import (
+        InterruptPayload,
+        OutcomeRecord,
+        ParkedItem,
+        ParkedRecord,
+        QuestionItem,
+        ResumeValue,
+        SeenRecord,
+    )
     from job_automation.tailoring.application.service import Decision, Delivery
     from job_automation.tailoring.domain.documents import DocumentPair
 
@@ -237,6 +253,28 @@ class JobModelExtractor(Protocol):
     async def extract(self, chunks: JobChunks) -> JobModel: ...
 
 
+@dataclass(frozen=True)
+class PostingScratch:
+    """What one scored posting keeps in the run's memory: domain objects only, never in graph state."""
+
+    index: int
+    posting: ProviderPosting
+    identity: str
+    jd: str
+    model: JobModel
+    match: MatchResult
+
+
+class RunSession(Protocol):
+    """Driver-held, run-scoped objects that are not serializable and never enter graph state."""
+
+    def page(self, job_key: str) -> PagePort | None: ...
+    def open_page(self, job_key: str, url: str) -> PagePort: ...
+    def scratch(self, job_key: str) -> PostingScratch | None: ...
+    def keep(self, job_key: str, scratch: PostingScratch) -> None: ...
+    def close(self) -> None: ...
+
+
 class DeliveryPort(Protocol):
     """What the form stage needs from tailoring: review and hand off the tailored pair per posting."""
 
@@ -254,3 +292,61 @@ class FormFillPort(Protocol):
     async def apply(
         self, job: Job, pair: DocumentPair, page: PagePort, resume_path: str, letter_path: str | None = None
     ) -> ApplyResult: ...
+
+
+class InterruptHandler(Protocol):
+    """Driver callback for one pending interrupt; KeyboardInterrupt propagates and stops the run as paused."""
+
+    def __call__(self, payload: InterruptPayload) -> ResumeValue: ...
+
+
+class SubmitLedger(Protocol):
+    """Persist a submit reservation before the click; False when already reserved, so never click (D22)."""
+
+    def reserve(self, idem_key: str, run_id: str, key: str) -> bool: ...
+
+
+class RunLease(Protocol):
+    """An acquired run lock; releasing twice is harmless."""
+
+    def release(self) -> None: ...
+
+
+class RunLock(Protocol):
+    """A non-blocking advisory lock: a releasable lease, or None while another run or resume holds it (R8)."""
+
+    def try_acquire(self) -> RunLease | None: ...
+
+
+class OutcomeStore(Protocol):
+    """Append-only posting outcomes; ``record`` is idempotent on (run_id, key, outcome) (D14)."""
+
+    def latest(self) -> Mapping[str, SeenRecord]: ...
+    def record(self, run_id: str, key: str, row: OutcomeRecord) -> None: ...
+    def parked(self) -> Sequence[ParkedRecord]: ...
+
+
+class ResolvePort(Protocol):
+    """Resolve split (D21): list parked, batch questions, close; backed by ResolveService."""
+
+    def pending(self, parked: Sequence[ParkedRecord]) -> Sequence[ParkedItem]: ...
+    def questions(self, selected: Sequence[str]) -> Sequence[QuestionItem]: ...
+    def close(self, key: str) -> None: ...
+
+
+class FormStepPort(Protocol):
+    """Step API of the form service (S5): fill stops at CAPTCHA/review, submit is the single click."""
+
+    async def fill(
+        self,
+        page: PagePort,
+        job: Job,
+        pair: DocumentPair,
+        cursor: FormCursor | None,
+        *,
+        resume_path: str,
+        letter_path: str | None = None,
+        recheck: bool = False,
+    ) -> FillStep: ...
+
+    async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep: ...

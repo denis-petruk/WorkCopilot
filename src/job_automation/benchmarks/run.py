@@ -47,6 +47,7 @@ from job_automation.jobs.application.pipeline import (
 from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.domain.policies import CandidateBackground, Qualification, degree_level
 from job_automation.jobs.ports import PageRead, ReviewCancelled, SearchQuery
+from job_automation.orchestration.run_graph import gated_tailor, owner_revise
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.skills.domain.resolver import total_experience_months
 from job_automation.tailoring.application.files import document_files, tailored_files
@@ -216,6 +217,121 @@ def drive(case: dict[str, Any], root: Path) -> tuple[dict[str, Any], list[str]]:
     return {"outcomes": labels, "calls": {**calls, "total": sum(calls.values())}, "drafting": drafting}, prompts
 
 
+class _ScriptedInterrupts:
+    """Answers each interrupt from the run's script in order; an exhausted script cancels (never submits)."""
+
+    def __init__(self, script: dict[str, list[str]]) -> None:
+        self.script = {kind: list(answers) for kind, answers in script.items()}
+
+    def __call__(self, payload: Any) -> Any:
+        answers = self.script.get(payload["kind"], [])
+        return answers.pop(0) if answers else "cancel"
+
+
+class _GatedSession:
+    """The run's live pages: one synthetic page per apply URL, held for the posting's form steps (D8)."""
+
+    def __init__(self, items: dict[str, dict[str, Any]]) -> None:
+        self.items, self.opened, self.scratches = items, dict[str, HtmlPage](), dict[str, Any]()
+
+    def page(self, job_key: str) -> HtmlPage | None:
+        return self.opened.get(job_key)
+
+    def open_page(self, job_key: str, url: str) -> HtmlPage:
+        item = self.items[url]
+        if job_key not in self.opened:
+            self.opened[job_key] = HtmlPage(item["pages"], progress=item.get("progress", ()))
+        return self.opened[job_key]
+
+    def scratch(self, job_key: str) -> Any:
+        return self.scratches.get(job_key)
+
+    def keep(self, job_key: str, scratch: Any) -> None:
+        self.scratches[job_key] = scratch
+
+    def close(self) -> None:
+        self.opened.clear()
+
+
+async def _unused_callback(*_: object) -> Any:
+    raise AssertionError("the step API never calls the terminal callbacks")
+
+
+async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
+    """The gated case on the graph: TailoringService.gated, the form step API and a scripted interrupt handler."""
+    candidate = build_candidate(_CANDIDATE)
+    options = dict(zip(case["args"][::2], case["args"][1::2], strict=False))
+    query = SearchQuery(
+        query_ordinal=0, title=options["--title"], country_code=options["--location"].upper(), work_mode="remote",
+        providers=("indeed",),
+    )  # fmt: skip
+    postings = [_posting(item) for item in case["postings"]]
+    by_url = {_BOARD + item["id"]: item for item in case["postings"]}  # the job's apply page is its board URL
+    database = SQLiteDatabase(root / "application.db")
+    database.apply_migrations()
+    history, cache = SQLitePipelineRepository(database), SQLiteJobModelCache(database)
+    counting = {role: CountingLLMPort(Recorded(case["responses"][role])) for role in _ROLES}
+    catalog = tuple(s.name for s in candidate.skills)
+    repository = FileDocumentRepository(root / "data")
+    tailoring = TailoringService(
+        port=LLMTailoringWriter(counting["MODEL_WRITER"]), repository=repository, candidate=lambda: candidate
+    )
+    forms_repo = FileFormRepository(root / "data")
+    forms = FormService(
+        port=LLMFormAnswerer(counting["MODEL_FORM"]), candidate=lambda: candidate, repository=forms_repo,
+        gate=SubmissionGate(forms_repo), pause=_unused_callback, review=_unused_callback,
+    )  # fmt: skip
+    labels: list[str] = []
+    drafting: list[int] = []
+    files: dict[tuple[str, str], Any] = {}
+    for number in range(len(case["expected"]["outcomes"])):
+        before = counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls
+
+        async def search(request: SearchQuery) -> list[ProviderPosting]:
+            return postings[request.offset : request.offset + 10]
+
+        tailor = gated_tailor(tailoring, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
+        revise = owner_revise(  # the owner's one targeted change (D26), aimed at the letter
+            tailoring, target=lambda: ("letter", ()), render_resume=render_resume_pdf, render_letter=render_letter_pdf
+        )
+
+        async def no_sleep(_: float) -> None:
+            return None
+
+        ports = PipelinePorts(
+            run_id=f"{case['case_id']}-{number}", query=query, search=search, seen=history.seen, record=history.record,
+            applied=lambda _: False, jd_page=_NoPage(), locate_jd=locate_jd,
+            chunk=lambda text: chunk_jd(text, catalog),
+            extractor=LLMJobModelExtractor(counting["MODEL_EXTRACT"]), evidence=_evidence(candidate),
+            tailor=tailor, revise=revise, write=lambda key, name, data: files.__setitem__((key, name), data),
+            sleep=no_sleep, form_steps=forms, session=_GatedSession(by_url),
+            interrupts=_ScriptedInterrupts(case["interrupts"][number]), cache=cache, prompt_version="bench",
+            background=_background(candidate),
+            profile=lambda: PrescreenProfile(frozenset(n.casefold() for n in catalog), False, False),
+        )  # fmt: skip
+        labels.append(_label(await run_pipeline(ports, max_requests=3, backoff=0.0)))
+        drafting.append(counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls - before)
+    return {"outcomes": labels, "calls": {r: c.dispatched_calls for r, c in counting.items()}, "drafting": drafting}
+
+
+def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
+    """The gated cases (gated-v1.json): one row per case, scored like the cases-v2 rows."""
+    data = json.loads(((cases_dir or CASES_ROOT) / split / "gated-v1.json").read_text(encoding="utf-8"))
+    rows = []
+    for case in data["cases"]:
+        with tempfile.TemporaryDirectory() as folder:
+            started = time.perf_counter()
+            report = asyncio.run(_drive_gated(case, Path(folder).resolve()))
+        calls = report["calls"]
+        rows.append({
+            "case_id": case["case_id"], "route_ok": report["outcomes"] == case["expected"]["outcomes"],
+            "budget_ok": sum(calls.values()) <= case["expected"]["max_calls"], "postings": len(report["outcomes"]),
+            "calls": sum(calls.values()), "ms": (time.perf_counter() - started) * 1000.0,
+            "drafting_free": report["drafting"].count(0),
+        })  # fmt: skip
+    return rows
+
+
 def _overflowing_resume() -> str:
     """Synthetic résumé that is too long for one page at full size (four roles, six bullets each)."""
     lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
@@ -256,6 +372,8 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
             "postings": len(report["outcomes"]), "calls": report["calls"]["total"],
             "ms": (time.perf_counter() - started) * 1000.0, "drafting_free": report["drafting"].count(0),
         })  # fmt: skip
+    if ((cases_dir or CASES_ROOT) / split / "gated-v1.json").exists():  # S9: the gated path through the graph
+        rows += run_gated_benchmark(split, cases_dir)
     fitted, ms = _pdf_auto_fit()  # the pdf_auto_fit case: a row with no postings, no model calls
     rows.append({
         "case_id": "pdf_auto_fit", "route_ok": fitted, "budget_ok": True, "postings": 0, "calls": 0, "ms": ms,

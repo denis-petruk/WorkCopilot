@@ -64,7 +64,7 @@ MINIMUMS: dict[str, dict[str, float]] = {
     "07-run": {"route_accuracy": 1.0, "calls_within_budget": 1.0},
     "11-pipeline": {
         "jd_found": 0.9, "chunk_accuracy": 0.9, "extraction_accuracy": 0.85, "route_accuracy": 1.0,
-        "rank_accuracy": 1.0,
+        "rank_accuracy": 1.0, "resume_accuracy": 1.0,
     },
     "16-extraction": {
         "any_of_accuracy": 0.95, "section_recall": 1.0, "evidence_verbatim": 1.0,
@@ -76,11 +76,12 @@ MINIMUMS: dict[str, dict[str, float]] = {
 # Ceilings a held-out run must stay at or under (S30-08: false hard flags, gate calls per posting).
 MAXIMUMS: dict[str, dict[str, float]] = {
     "03-tailor": {"false_hard_flag_rate": 0.0, "max_calls_per_posting": 2.0},
+    "11-pipeline": {"repeated_calls_after_resume": 0.0},
 }
 
 
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
-_DATASETS = {"07-run": "07-run-v2"}  # a suite whose cases were rewritten gets a new dataset id
+_DATASETS = {"07-run": "07-run-v3", "11-pipeline": "11-pipeline-v2"}  # a rewritten suite gets a new dataset id
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:

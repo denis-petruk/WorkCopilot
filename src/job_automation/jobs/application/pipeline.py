@@ -8,7 +8,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal, TypeGuard, get_args
+from typing import TYPE_CHECKING, Literal, TypeGuard, get_args
 from urllib.parse import urlsplit
 
 from job_automation.jobs.domain.models import (
@@ -35,17 +35,39 @@ from job_automation.jobs.domain.policies import (
     Qualification,
     RankScheme,
     identity_fingerprint,
-    match_job,
     rank_key,
     requirement_groups,
     shortest,
     stating_years,
     supports_name,
 )
-from job_automation.jobs.ports import JDPage, JobChunks, JobModelCache, JobModelExtractor, PageRead, SearchQuery
-from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
+from job_automation.jobs.ports import (
+    FormStepPort,
+    InterruptHandler,
+    JDPage,
+    JobChunks,
+    JobModelCache,
+    JobModelExtractor,
+    OutcomeStore,
+    PageRead,
+    ResolvePort,
+    RunLock,
+    RunSession,
+    SearchQuery,
+    SubmitLedger,
+)
+from job_automation.orchestration.run_edges import (
+    PrecheckResult,
+    SeenRecord,
+    VersionStamp,
+    is_reevaluable,
+    stamp_differs,
+)
 from job_automation.shared.ids import stable_id
 from job_automation.skills.domain.models import normalize_skill_name
+
+if TYPE_CHECKING:
+    from job_automation.tailoring.domain.documents import DocumentPair
 
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
@@ -57,6 +79,9 @@ _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 GateOutcome = Literal["passed", "revised", "parked"]
 
 
+OutcomeStatus = Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked"]
+
+
 class PostingOutcome(DomainModel):
     key: str
     last_step: Step
@@ -66,6 +91,13 @@ class PostingOutcome(DomainModel):
     resume_flags: tuple[str, ...] = ()
     letter_flags: tuple[str, ...] = ()
     gate: GateOutcome | None = None
+    status: OutcomeStatus | None = None  # P3: set when the run has an outcome store
+    original_reason: str | None = None  # P3: the recorded skip reason a ``duplicate`` route carries (D17)
+    matched: int = 0  # P4 (F46): required/preferred groups the candidate covers (a count, never labels)
+    missing: int = 0
+    documents: tuple[str, ...] = ()  # file names written for this posting
+    facts_dropped: int | None = None  # facts the brief could not fit; None = not carried yet (never a fake 0)
+    prescreen: bool = False  # the skip came from the pre-screen, before any model call (F48)
 
 
 @dataclass(frozen=True)
@@ -78,6 +110,8 @@ class TailoredPosting:
     gate: GateOutcome
     hard: tuple[str, ...]
     gate_calls: int
+    pair: DocumentPair | None = None  # P2: the reviewed pair the form step fills from
+    facts_dropped: int | None = None  # facts the writer brief left out; None until the gated writer carries it
 
 
 @dataclass(frozen=True)
@@ -91,7 +125,7 @@ class FormOutcome:
 class RunReport(DomainModel):
     run_id: str
     last_step: Step
-    stopped: Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error"]
+    stopped: Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error", "paused"]
     form_status: FormStatus = "not_run"
     form_reasons: tuple[str, ...] = ()
     error: str = ""
@@ -126,6 +160,11 @@ class Batches:
         self.requests = 0
         self.capped = False
 
+    def resume_at(self, offset: int, requests: int) -> None:
+        """Continue after ``requests`` pages already read, starting at ``offset`` (restart of a stored run)."""
+        self._query = self._query.model_copy(update={"offset": offset})
+        self.requests = requests
+
     async def __aiter__(self) -> AsyncIterator[ProviderPosting]:
         async for page in self.pages():
             for posting in page:
@@ -147,20 +186,51 @@ class Batches:
             offset += PAGE_SIZE
 
 
+def precheck_route(
+    posting: ProviderPosting,
+    batch_seen: set[str],
+    seen: Mapping[str, SeenRecord],
+    applied: Callable[[ProviderPosting], bool],
+    versions: VersionStamp | None,
+) -> PrecheckResult:
+    """Route one posting from its recorded outcome (D16, D17): applied, parked, retry, reevaluate, duplicate."""
+    key = posting_key(posting)
+    record = seen.get(key)
+    if record is not None:
+        if record.outcome == "applied":
+            return PrecheckResult("applied", None)
+        if record.outcome == "parked":
+            return PrecheckResult("parked", None)
+        if record.outcome == "failed":
+            return PrecheckResult("retry", None)
+        if not (
+            record.outcome == "skipped" and is_reevaluable(record.reason) and stamp_differs(record.stamp, versions)
+        ):
+            return PrecheckResult("duplicate", record.reason)
+    if key in batch_seen:
+        return PrecheckResult("duplicate", None)
+    batch_seen.add(key)
+    if applied(posting):
+        return PrecheckResult("applied", None)
+    return PrecheckResult("proceed" if record is None else "reevaluate", None)
+
+
 def precheck(
     posting: ProviderPosting,
     batch_seen: set[str],
     seen: dict[str, str],
     applied: Callable[[ProviderPosting], bool],
+    versions: VersionStamp | None = None,
 ) -> SkipReason | None:
-    """Skip a posting already handled in this batch or recorded, or one already applied to."""
+    """Legacy string view of ``precheck_route`` (R5): None when the posting proceeds."""
+    records = {key: SeenRecord(value, None, None, 0, ()) for key, value in seen.items()}
     key = posting_key(posting)
-    if seen.get(key) == "tailored":
-        return "applied"
-    if key in batch_seen or key in seen:
-        return "duplicate"
-    batch_seen.add(key)
-    return "applied" if applied(posting) else None
+    if seen.get(key) == "tailored":  # read rule (D16): applied when the identity says so, else parked
+        records[key] = SeenRecord("applied" if applied(posting) else "parked", None, None, 0, ())
+    result = precheck_route(posting, batch_seen, records, applied, versions)
+    if result.route in ("proceed", "reevaluate"):
+        return None
+    return "applied" if result.route == "applied" else "duplicate"
 
 
 def truncated(text: str | None) -> bool:
@@ -206,17 +276,36 @@ class PipelinePorts:
     rank_scheme: RankScheme = RANK_SCHEME  # benchmark comparison only (D17); production keeps the default
     cache: JobModelCache | None = None
     prompt_version: str = ""  # cache key part
+    session: RunSession | None = None  # run-scoped scratch objects; None = a private in-memory session
+    run_max_postings: int = 1  # tailored postings per run (P1 = one)
+    checkpointer: object | None = None  # opaque here (None -> InMemorySaver); keeps langgraph out of jobs/
+    interrupts: InterruptHandler | None = None  # P2: answers each pending interrupt; None keeps the legacy form path
+    resolver: ResolvePort | None = None  # P3 (D21): the split resolve methods; None = no resolve after the run
+    submit_ledger: SubmitLedger | None = None  # P2: reserve before the click; None = an in-memory ledger
+    form_steps: FormStepPort | None = None  # P2: the step API; None keeps the legacy `form` callback
+    revise: Callable[[Job, str], Awaitable[TailoredPosting]] | None = None  # P2: one targeted revision (D26)
+    outcomes: OutcomeStore | None = None  # P3: latest outcomes; replaces seen/record in precheck and record
+    versions: Callable[[], VersionStamp] | None = None  # P3: current version stamp (D18)
+    read: Callable[[str, str], bytes | None] | None = None  # P3: (posting key, file name) -> stored bytes; restart (D5)
+    stored_pair: Callable[[str], DocumentPair | None] | None = None  # P3: job id -> the recorded document pair
+    # P4-F5: (posting identity, path relative to its run folder) -> bytes of an EARLIER run's stored file, else None
+    earlier: Callable[[str, str], bytes | None] | None = None
+    # P4b-F7: (earlier posting identity or None for this run, relpath) -> absolute path of that stored file, else None
+    locate: Callable[[str | None, str], str | None] | None = None
+    on_posting: Callable[[Job | None, DocumentPair | None], None] | None = None  # P4-F3: the posting the graph loaded
+    run_lock: RunLock | None = None  # P3 (R8): one run or resume at a time; None = unlocked (tests, benches)
+    dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
 
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
-_Stopped = Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error"]
+Stopped = Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error", "paused"]
 
 
-def _is_skip(value: str) -> TypeGuard[SkipReason]:
+def is_skip(value: str) -> TypeGuard[SkipReason]:
     return value in _SKIPS
 
 
-_NEXT = {
+NEXT_STEPS = {
     "after_tailoring": "Review the résumé and cover letter in output/{run}/{key}/.",
     "after_form:applied": "Submitted. The files that were sent are in output/{run}/{key}/.",
     "after_form:parked": (
@@ -226,6 +315,7 @@ _NEXT = {
         "You cancelled at the review, so nothing was submitted and the posting is not recorded;"
         " the next run offers it again."
     ),
+    "paused": "Paused at a review; continue with: python -m job_automation run --resume {run}.",
     "no_postings": "No new posting passed; run again later or change the title or location.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
@@ -375,8 +465,11 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
     )
 
 
+tailoring_job = _tailoring_job  # the graph's tailor node imports the public name
+
+
 @dataclass(frozen=True)
-class _Scored:
+class Scored:
     """A posting that passed every skip check on its page, with what the tailor step consumes."""
 
     index: int
@@ -388,135 +481,22 @@ class _Scored:
     match: MatchResult
 
 
-def rank(scored: Sequence[_Scored], scheme: RankScheme = RANK_SCHEME) -> list[_Scored]:
+def rank(scored: Sequence[Scored], scheme: RankScheme = RANK_SCHEME) -> list[Scored]:
     """Best rank key first (D10); equal keys keep batch order."""
     return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match, scheme)), item.index)))
 
 
 async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
     """One bounded batch: score each page, then tailor in coverage order until the first stop."""
-    if ports.cache is not None and not ports.prompt_version:
-        raise ValueError("a job model cache needs a prompt_version")
-    batches = Batches(ports.search, ports.query, max_requests=max_requests, backoff=backoff, sleep=ports.sleep)
-    outcomes: list[PostingOutcome] = []
-    documents: list[str] = []
-    batch_seen: set[str] = set()
-    calls, error, key = 0, "", ""
-    form = FormOutcome("not_run")
-    stopped: _Stopped = "no_postings"
-    step: Step = "search"
-    evidence, next_step = None, ""
-    try:
-        if (not_ready := ports.ready()) is not None:
-            next_step = _NEXT["not_ready"]
-            raise CandidateNotReadyError(not_ready)
-        profile = ports.profile() if ports.profile else None
-        background = ports.background() if ports.background else None  # read once per run, like evidence
-        async for page in batches.pages():
-            scored: list[_Scored] = []
-            for index, posting in enumerate(page):
-                identity = posting_key(posting)
-                key = hashlib.sha256(identity.encode()).hexdigest()[:12]
-                step = "precheck"
-                detail = ""
-                reason = precheck(posting, batch_seen, ports.seen([identity]), ports.applied)
-                if reason is None:
-                    step = "jd"
-                    jd = await resolve_jd(posting, ports.jd_page, ports.locate_jd)
-                    reason = jd if _is_skip(jd) else None
-                if reason is None:
-                    facts = posting.facts
-                    ports.write(key, "jd.json", {"title": facts.title, "company": facts.company, "text": jd})
-                    chunks = ports.chunk(jd)
-                    ports.write(key, "chunks.json", chunks.model_dump())
-                    step = "extract"
-                    reason = prescreen(chunks, profile) if profile else None
-                    digest = hashlib.sha256(jd.encode()).hexdigest()
-                    cached = ports.cache.get(digest, ports.prompt_version) if ports.cache and reason is None else None
-                    if reason is None and cached is None:
-                        calls += 1
-                        try:
-                            model = await ports.extractor.extract(chunks)
-                            if ports.cache:
-                                ports.cache.put(digest, ports.prompt_version, model)
-                        except ExtractionInvalid as exc:
-                            reason, detail = "extraction_invalid", exc.code
-                            if exc.raw:
-                                ports.write(key, "extract_raw.txt", exc.raw)
-                    elif cached is not None:
-                        model = cached
-                    if reason is None:
-                        model = with_posting_facts(model, facts)
-                if reason is None:
-                    ports.write(key, "job.json", model.model_dump(mode="json"))
-                    step, evidence = "match", evidence or ports.evidence()
-                    match = match_job(model, evidence, background)
-                    ports.write(key, "match.json", match.model_dump(mode="json"))
-                    reason = match.reason
-                if reason is None:
-                    scored.append(_Scored(index, posting, identity, key, jd, model, match))
-                    continue
-                outcomes.append(PostingOutcome(key=key, last_step=step, reason=reason, detail=detail))
-                ports.record(identity, posting.apply_url, "skipped", reason, ports.run_id)
-            ranked = rank(scored, ports.rank_scheme)
-            if ranked:
-                item = ranked[0]
-                key = item.key
-                job = _tailoring_job(item.posting, item.jd, item.model)
-                step, calls = "tailor", calls + 1
-                tailored = await ports.tailor(job)
-                gated = tailored if isinstance(tailored, TailoredPosting) else None
-                files: Mapping[str, str | bytes] = tailored.files if isinstance(tailored, TailoredPosting) else tailored
-                calls += gated.gate_calls if gated else 0
-                for name, data in files.items():
-                    ports.write(key, name, data)
-                    documents.append(f"{key}/{name}")
-                parked = gated is not None and gated.gate == "parked"
-                step, stopped = "tailored", "after_tailoring"
-                if gated is not None and parked:  # D15: no browser, no record for a parked posting
-                    form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
-                    step, stopped = "form", "after_form"
-                elif ports.form is not None:
-                    step = "form"
-                    form = await ports.form(job, key)
-                    stopped = "after_form"
-                outcomes.append(
-                    PostingOutcome(
-                        key=key,
-                        last_step=step,
-                        coverage=item.match.coverage,
-                        resume_flags=gated.resume_flags if gated else (),
-                        letter_flags=gated.letter_flags if gated else (),
-                        gate=gated.gate if gated else None,
-                    )
-                )
-                if form.status != "cancelled" and not parked:  # a cancelled posting is offered again on the next run
-                    ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
-                outcomes.extend(
-                    PostingOutcome(key=r.key, last_step="match", reason="outranked", coverage=r.match.coverage)
-                    for r in ranked[1:]
-                )
-            if stopped in ("after_tailoring", "after_form"):
-                break
-        else:
-            stopped = "request_cap" if batches.capped else "no_postings"
-    except (DomainError, ValueError, OSError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
-        stopped, error = "error", error_text(exc)
-    finally:
-        ports.close()
-    next_key = f"after_form:{form.status}" if stopped == "after_form" else stopped
-    report = RunReport(
-        run_id=ports.run_id,
-        last_step=step,
-        stopped=stopped,
-        form_status=form.status,
-        form_reasons=form.reasons,
-        error=error,
-        postings=tuple(outcomes),
-        documents=tuple(documents),
-        jobspy_requests=batches.requests,
-        model_calls=calls,
-        next_step=next_step or _NEXT[next_key].format(run=ports.run_id, key=key),
-    )
-    ports.write("", "report.json", report.model_dump(mode="json"))
-    return report
+    from job_automation.orchestration.run_graph import run_graph_pipeline  # lazy: keeps langgraph out of jobs/ (D2)
+
+    return await run_graph_pipeline(ports, max_requests=max_requests, backoff=backoff)
+
+
+async def resume_pipeline(
+    ports: PipelinePorts, *, run_id: str | None, max_requests: int = 3, backoff: float = 0.0
+) -> RunReport:
+    """Continue an unfinished run from its checkpoint (S31-04); ``run_id=None`` takes the latest unfinished one."""
+    from job_automation.orchestration.run_graph import resume_graph_pipeline  # lazy, as in ``run_pipeline`` (D2)
+
+    return await resume_graph_pipeline(ports, run_id=run_id, max_requests=max_requests, backoff=backoff)
