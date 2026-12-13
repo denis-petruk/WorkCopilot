@@ -125,13 +125,20 @@ def test_history_ticket_defaults_to_branch(bench: Path, monkeypatch: pytest.Monk
     assert [r["ticket"] for r in _history(bench)] == ["stage-99-demo"]
 
 
-def test_history_non_stage_branch_exits_early(bench: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S24-04: a non-stage branch and no --ticket exits 2 before any suite runs."""
+def test_history_non_stage_branch_updates_docs_without_history(bench: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off a stage-* branch (e.g. main) without --ticket: README, CSV and charts refresh, no history row."""
+    assert _bench(["all", "--update-docs"]) == 0
+    assert monkeypatch.ran  # type: ignore[attr-defined]
+    assert (bench / "README.md").is_file() and (bench / "metrics_latest.csv").is_file()
+    assert not (bench / "history.csv").exists()
+
+
+def test_history_invalid_explicit_ticket_still_exits_early(bench: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An explicit but unsafe --ticket is still rejected before any suite runs."""
     with pytest.raises(SystemExit) as exc:
-        _bench(["all", "--update-docs"])
+        _bench(["all", "--update-docs", "--ticket", "../x"])
     assert exc.value.code == 2
     assert monkeypatch.ran == []  # type: ignore[attr-defined]
-    assert not (bench / "history.csv").exists()
 
 
 @pytest.mark.parametrize("ticket", ["a,b", "", "Bad Id", "-x"])

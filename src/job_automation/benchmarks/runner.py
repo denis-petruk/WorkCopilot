@@ -470,6 +470,10 @@ class TicketError(ValueError):
     """The ticket id is invalid or cannot be resolved from the branch."""
 
 
+class NotStageBranchError(TicketError):
+    """No --ticket and the current branch is not a ``stage-*`` branch (e.g. ``main``)."""
+
+
 _TICKET_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
@@ -490,7 +494,7 @@ def resolve_ticket(explicit: str | None, *, branch_reader: Callable[[], str] = _
     else:
         ticket = branch_reader()
         if not ticket.startswith("stage-"):
-            raise TicketError(f"branch {ticket!r} is not a stage-* branch; pass --ticket")
+            raise NotStageBranchError(f"branch {ticket!r} is not a stage-* branch; pass --ticket")
     if not _TICKET_RE.fullmatch(ticket):
         raise TicketError(f"invalid ticket id {ticket!r}")
     return ticket
@@ -540,7 +544,9 @@ def _render_charts(args: argparse.Namespace) -> int:
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """Declare the ``bench`` subcommand's arguments on the single app parser."""
     parser.add_argument("stage", nargs="*", choices=("all", "charts", *STAGES), help="suite names, `all` or `charts`")
-    parser.add_argument("--ticket", default=None, help="ticket id for history.csv (default: the stage-* branch)")
+    parser.add_argument(
+        "--ticket", default=None, help="ticket id for history.csv (default: the stage-* branch, else no history row)"
+    )
     parser.add_argument("--runs", nargs="*", type=Path, default=(), help="`charts`: extra --save-dir result files")
     parser.add_argument("--cases", type=Path, default=None)
     parser.add_argument("--save-dir", type=Path, default=None, help="write the result JSON here (outside git)")
@@ -567,6 +573,9 @@ def run_benchmarks(args: argparse.Namespace, *, live_settings: Callable[[], Olla
     if args.update_docs and not args.live:  # validated before any suite runs
         try:
             ticket = resolve_ticket(args.ticket, branch_reader=_current_branch)
+        except NotStageBranchError:
+            # Off a ticket branch (e.g. main): refresh README, CSV and charts, but record no history row.
+            print("benchmark: no stage-* branch or --ticket; history.csv unchanged", file=sys.stderr)
         except TicketError as exc:
             raise _usage_error(str(exc)) from exc
     if names and names != ["all"]:

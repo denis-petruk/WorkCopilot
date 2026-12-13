@@ -44,6 +44,16 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## [Unreleased] — 2026-12-12
+
+### Changed
+- **`bench --update-docs` works off a ticket branch**:
+  - *What*: Without `--ticket` on a branch that is not `stage-*` (for example `main`), `--update-docs` now refreshes `benchmarks/README.md`, `metrics_latest.csv` and the charts and appends no `history.csv` row, instead of exiting with an error. An explicit but invalid `--ticket` is still rejected before any suite runs. The benchmark results test passes an explicit ticket so it no longer depends on the checked-out branch.
+  - *Why*: `main` turned red after the Stage 24 merge because the test ran on `main`, and running the benchmarks with docs on `main` was impossible; history rows still belong to a ticket.
+  - *Verification*: test-first (`test_history_non_stage_branch_updates_docs_without_history` red with exit 2, then green); full suite with the branch simulated as `main`; ruff and mypy over `src tests`.
+
+---
+
 ## Stage 24 — Docs in the repository and benchmark history
 
 ### Added
