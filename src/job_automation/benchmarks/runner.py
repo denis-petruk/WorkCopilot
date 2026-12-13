@@ -66,6 +66,7 @@ MINIMUMS: dict[str, dict[str, float]] = {
     },
     "16-extraction": {
         "any_of_accuracy": 0.95, "section_recall": 1.0, "evidence_verbatim": 1.0,
+        "requirement_line_recall": 0.9, "duty_recall": 0.9, "alternatives_kept": 1.0,
     },
 }  # fmt: skip
 

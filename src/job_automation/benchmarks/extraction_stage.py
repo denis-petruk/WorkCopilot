@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import statistics
 import time
 from collections import Counter
@@ -18,7 +19,7 @@ from job_automation.benchmarks import extraction_corpus as corpus
 from job_automation.benchmarks.runner import meets
 from job_automation.candidate.domain.extraction import match_text, validate_and_normalize_extraction
 from job_automation.candidate.domain.intake import ExtractedResume
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
+from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd, is_generic_name
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.jobs.application.pipeline import model_requirements
 from job_automation.shared.errors import CandidateInvariantError, ExtractionInvalid
@@ -66,10 +67,20 @@ class _Counted:
         return await self.inner.invoke(request, schema)
 
 
+def _norm(text: str) -> str:
+    """Normalised matching: bullet stripped, whitespace collapsed, casefolded."""
+    return " ".join(re.sub(r"^\s*(?:[-*•]+|\d+[.)])\s+", "", text).split()).casefold()
+
+
 async def _job(post: Any) -> dict[str, Any]:
     llm = _Counted(_llm({post.key: list(post.answers)}))
     started = time.perf_counter()
-    row: dict[str, Any] = {"kind": "job", "fail": "", "any_of": [0, len(post.any_of)], "evidence": [0, 0]}
+    alt_total = sum(len(g) for g in post.non_skill_requirements)
+    row: dict[str, Any] = {
+        "kind": "job", "fail": "", "any_of": [0, len(post.any_of)], "evidence": [0, 0],
+        "req_lines": [0, len(post.requirements)], "duty_lines": [0, len(post.duties)],
+        "alternatives": [0, alt_total], "generic": 0,
+    }  # fmt: skip
     try:
         model = await LLMJobModelExtractor(llm).extract(chunk_jd(post.text, corpus.SKILLS))
     except ExtractionInvalid as exc:
@@ -84,6 +95,13 @@ async def _job(post: Any) -> dict[str, Any]:
         quotes += [("years", e.evidence.quote) for e in found.experience]
         ok = sum(q in lines and (n == "years" or n.casefold() in q.casefold()) for n, q in quotes)
         row["evidence"] = [ok, len(quotes)]
+        have = {_norm(t) for t in model.requirements}
+        row["req_lines"][0] = sum(_norm(t) in have for t in post.requirements)
+        row["duty_lines"][0] = sum(_norm(t) in {_norm(d) for d in model.duties} for t in post.duties)
+        stated = {_norm(a) for item in model.non_skill_requirements for a in item.any_of}
+        row["alternatives"][0] = sum(_norm(a) in stated for group in post.non_skill_requirements for a in group)
+        names = [s.name for s in model.required_skills] + list(model.preferred_skills)
+        row["generic"] = sum(is_generic_name(n) for n in names)
     return row | {"calls": llm.calls, "ms": (time.perf_counter() - started) * 1000}
 
 
@@ -124,7 +142,7 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
 
     async def drive() -> list[dict[str, Any]]:
         built = _corpus()
-        rows = [await _job(p) for n, p in enumerate(built.postings) if n % 2 == keep]
+        rows = [await _job(p) for n, p in enumerate(built.postings) if (p.split or SPLITS[n % 2]) == split]
         return rows + [await _resume(r) for n, r in enumerate(built.resumes) if n % 2 == keep]
 
     return asyncio.run(drive())
@@ -141,6 +159,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
     causes = Counter(r["fail"] for r in rows if r["fail"])
     return {
         "any_of_accuracy": _share(r["any_of"] for r in jobs), "evidence_verbatim": _share(r["evidence"] for r in jobs),
+        "requirement_line_recall": _share(r["req_lines"] for r in jobs),
+        "duty_recall": _share(r["duty_lines"] for r in jobs),
+        "alternatives_kept": _share(r["alternatives"] for r in jobs),
+        "generic_names": float(sum(r["generic"] for r in jobs)),
         "section_recall": _share(r["section"] for r in rows if r["kind"] == "resume"),
         "bullet_recall": _share(r["bullets"] for r in rows if r["kind"] == "resume"),
         "calls_per_item": round(sum(r["calls"] for r in jobs) / max(len(jobs), 1), 4),
@@ -151,15 +173,22 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
     }  # fmt: skip
 
 
+_V7_DEFAULTS = {"requirement_line_recall": 1.0, "duty_recall": 1.0, "alternatives_kept": 1.0, "generic_names": 0.0}
+
+
 def passes(h: dict[str, float]) -> bool:
     if h["live"]:
         return h["failure_rate"] < 0.02 and h["bullet_recall"] >= 0.9
     return (
-        meets("16-extraction", h) and h["calls_per_item"] <= 1.02 and h["failure_rate"] == 0.0
+        meets("16-extraction", _V7_DEFAULTS | h)
+        and h["calls_per_item"] <= 1.02
+        and h["failure_rate"] == 0.0
+        and h.get("generic_names", 0) == 0
     )  # fmt: skip
 
 
 _ROWS = tuple((k.replace("_", " "), k) for k in (
-    "any_of_accuracy", "evidence_verbatim", "section_recall", "bullet_recall", "calls_per_item", "failure_rate",
+    "any_of_accuracy", "evidence_verbatim", "requirement_line_recall", "duty_recall", "alternatives_kept",
+    "generic_names", "section_recall", "bullet_recall", "calls_per_item", "failure_rate",
     "fail_schema", "fail_llm", "fail_empty", "p50_ms",
 ))  # fmt: skip

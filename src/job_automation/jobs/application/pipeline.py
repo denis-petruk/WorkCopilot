@@ -264,8 +264,9 @@ def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
 def model_requirements(model: JobModel) -> JobRequirements:
     """The extracted skills as requirement groups; shared by the run and search paths.
 
-    Skill evidence is the shortest requirement line naming the skill; skills of one importance that share a
-    line with an alternatives cue ("A, B or C", "such as A, B") form one ``any_of`` group.
+    Skill evidence is the shortest requirement line naming the skill, else the shortest duty line; skills
+    of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B") form one
+    ``any_of`` group.
     """
     lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
         ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
@@ -274,7 +275,7 @@ def model_requirements(model: JobModel) -> JobRequirements:
     grouped: dict[tuple[str, str], list[ProfessionalTerm]] = {}
     for importance, items in lists:
         for name, years in items:
-            line = shortest(model.requirements, naming(name))
+            line = shortest(model.requirements, naming(name)) or shortest(model.duties, naming(name))
             quote = (line or name)[:500]
             term = ProfessionalTerm(
                 kind="skill", name=name, minimum_years=_years(years), evidence=JobEvidence(quote=quote)

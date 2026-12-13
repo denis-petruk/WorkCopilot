@@ -7,7 +7,7 @@ Offline tests use fixed synthetic responses and fake ports; live model compariso
 | Prompt (version constant) | Source | Suite(s) |
 |---|---|---|
 | `resume-extraction-v11` | `infrastructure/llm/resume_parser.py` | intake tests (no bench suite) |
-| `job-model-extract-v6` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
+| `job-model-extract-v7` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
 | `tailoring-draft-v3` | `infrastructure/llm/tailoring.py` | `03-tailor` |
 | `form-answers-v2` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
 | `recommend-v1` | `infrastructure/llm/recommend.py` | `05-resolve` |

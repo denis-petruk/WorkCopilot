@@ -97,7 +97,7 @@ def test_unlabeled_is_capped_on_a_line_boundary() -> None:  # FEP-03
 
 def test_unmapped_colon_heading_ends_drop_section() -> None:  # FRF-04
     text = (
-        "Why Example Soft\nBenefits & Growth\n- Paid vacation and a learning budget\nRole Summary:\n"
+        "Why Example Soft\nBenefits & Growth\n- Paid vacation and a learning budget\nOur Story:\n"
         "You will build synthetic web apps.\nKey Accountabilities:\n- A minimum of 3 years Angular Development"
     )
     chunks = chunk_jd(text, ())

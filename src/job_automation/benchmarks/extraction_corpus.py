@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from random import Random
+from typing import Any
 
 SKILLS = (
     "Python", "Java", "Go", "Rust", "Kotlin", "Ruby", "PHP", "Scala", "TypeScript", "SQL", "PostgreSQL", "MySQL",
@@ -31,6 +32,10 @@ class Posting:
     text: str
     answers: tuple[object, ...]  # recorded model answers: the first, then the one a retry gets
     any_of: tuple[tuple[str, ...], ...]  # expected alternatives groups
+    requirements: tuple[str, ...] = ()  # gold qualification lines
+    duties: tuple[str, ...] = ()  # gold duty lines
+    non_skill_requirements: tuple[tuple[str, ...], ...] = ()  # gold alternatives of non-skill items
+    split: str | None = None  # None: split by index parity; set: the split the case always lands in
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,61 @@ def _long_headingless(i: int) -> Posting:
     return Posting(f"JOB-{i:04d}", "\n".join(lines), (answer,), (("Python", "Go"),))
 
 
+def _v7_cases(first: int) -> tuple[Posting, ...]:
+    """Seven synthetic held-out cases for the v7 lines, duties, alternatives, preferred, generic and domain rules."""
+
+    def case(n: int, body: list[str], answer: dict[str, object], **gold: tuple[Any, ...]) -> Posting:
+        key = f"JOB-{first + n:04d}"
+        at = max(i for i, t in enumerate(body) if t in ("Qualifications", "Requirements")) + 1
+        body = [*body[:at], alternatives, *body[at:]]  # every posting carries one alternatives group
+        names = [s["name"] for s in answer["required_skills"]]  # type: ignore[attr-defined]
+        extra = [{"name": n} for n in ("Ruby", "Scala", "Rust") if n not in names]
+        answer = answer | {"required_skills": [*answer["required_skills"], *extra]}  # type: ignore[misc]
+        text = "\n".join([f"Role {key}", f"Company Acme {first + n}", *body])
+        return Posting(key, text, (answer,), (("Ruby", "Scala", "Rust"),), split="held-out", **gold)
+
+    alternatives = "- Experience with Ruby, Scala or Rust"
+
+    skill_free = ["- Portfolio of shipped data products", "- Comfortable with Excel/Tableau dashboards"]
+    skill_free.append("- Bachelor's degree or two years of experience")
+    degree = "Degree in CS, or up to two years of experience, or self-taught with a portfolio"
+    domain = "Experience in the Financial Service industry"
+    return (
+        case(0, ["Qualifications", *skill_free, "- 3+ years of SQL"],
+             {"min_years": 3, "required_skills": [{"name": "SQL", "min_years": 3}]},
+             requirements=(*skill_free, "- 3+ years of SQL")),
+        case(1, ["Responsibilities", "- Build dashboards in Looker", "- Review pull requests", "- Mentor juniors",
+                 "Requirements", "- 3+ years of Python"],
+             {"min_years": 3, "required_skills": [{"name": "Python", "min_years": 3}, {"name": "Looker"}]},
+             requirements=("- 3+ years of Python",),
+             duties=("- Build dashboards in Looker", "- Review pull requests", "- Mentor juniors")),
+        case(2, ["Qualifications", degree, "- Strong knowledge of Python"],
+             {"required_skills": [{"name": "Python"}], "non_skill_requirements": [
+                 {"kind": "degree", "line": degree,
+                  "any_of": ["Degree in CS", "up to two years of experience", "self-taught with a portfolio"]}]},
+             requirements=(degree, "- Strong knowledge of Python"),
+             non_skill_requirements=(
+                 ("Degree in CS", "up to two years of experience", "self-taught with a portfolio"),
+             )),
+        case(3, ["Qualifications", "- Strong knowledge of Python", "Bonus points if you have: Azure, AWS"],
+             {"required_skills": [{"name": "Python"}, {"name": "Azure"}, {"name": "AWS"}],
+              "preferred_lines": ["Bonus points if you have: Azure, AWS"]},
+             requirements=("- Strong knowledge of Python", "Bonus points if you have: Azure, AWS")),
+        case(4, ["Qualifications", "- Strong knowledge of Python and SQL"],
+             {"required_skills": [{"name": "Python"}, {"name": "SQL"}, {"name": "Applications Development"}],
+              "preferred_skills": ["Programming languages"]},
+             requirements=("- Strong knowledge of Python and SQL",)),
+        case(5, ["Qualifications", domain, "- Strong knowledge of SQL"],
+             {"required_skills": [{"name": "SQL"}, {"name": "Financial Service industry"}]},
+             requirements=(domain, "- Strong knowledge of SQL")),
+        case(6, ["Company Description", "Acme builds example tools for example clients.", "Job Summary",
+                 "You will join a small team and own the reporting stack.", "Qualifications",
+                 "- Strong knowledge of Python"],
+             {"required_skills": [{"name": "Python"}]},
+             requirements=("- Strong knowledge of Python",)),
+    )  # fmt: skip
+
+
 def _resume(i: int, rng: Random) -> Resume:
     items = [*rng.sample(SKILLS, 5), *rng.sample(sorted(_COMPOUND), 2)]
     names = tuple(n for item in items for n in _COMPOUND.get(item, (item,)))
@@ -128,6 +188,10 @@ def _resume(i: int, rng: Random) -> Resume:
 
 def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corpus:
     return Corpus(
-        (*(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)), _long_headingless(postings)),
+        (
+            *(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)),
+            _long_headingless(postings),
+            *_v7_cases(postings + 1),
+        ),
         tuple(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
     )

@@ -30,3 +30,21 @@ def test_llm_trace_unknown_schema_is_unregistered() -> None:
     assert _identity("unregistered", "unregistered").schema_id == "unregistered"
     with pytest.raises(ValidationError):
         _identity("NoSuchSchema", "unregistered")
+
+
+def test_inference_metrics_count_fields_are_nonnegative_ints() -> None:
+    fields = (
+        "requirements_n",
+        "duties_n",
+        "unverified_dropped",
+        "duties_capped",
+        "qualification_dropped",
+        "non_skill_n",
+        "generic_dropped",
+        "domain_moved",
+        "preferred_moved",
+    )
+    metrics = llm_trace.InferenceMetrics(**dict.fromkeys(fields, 2))
+    assert all(getattr(metrics, name) == 2 for name in fields)
+    with pytest.raises(ValidationError):
+        llm_trace.InferenceMetrics(duties_capped=-1)

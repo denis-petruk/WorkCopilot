@@ -4,6 +4,24 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 27 — Extraction v7: verbatim qualifications, duties, non-skill alternatives, generic-name rejection
+
+### Changed
+- **Job extraction moves to `job-model-extract-v7`** (F1–F6):
+  - *What*: qualification lines of headed chunks and verified unlabeled lines fill `requirements` verbatim. Responsibilities fill `duties` (20 lines and 2000 characters, whole lines). Non-skill items (degree, experience, portfolio, and similar) carry `any_of` alternatives. Generic names are rejected, domain phrases become `domain` requirements, and duty-only or preferred-block skills move to preferred. Company Description goes to `about_company`, and Job Summary is discarded. The validity gate counts model-derived content only, with at most two calls per JD.
+  - *Why*: v6 dropped verbatim qualification lines and responsibilities, let generic phrases and duties reach required skills, and lost degree alternatives. Section chunking also misfiled summary prose.
+  - *Verified*: `tests/infrastructure/llm/test_job_model_prompt_v7.py`, `test_job_model_requirement_lines.py`, `test_job_model_duties.py`, `test_job_model_preferred_moves.py`, `test_job_model_generic_names.py`, `test_job_model_non_skill_alternatives.py`, `test_jd_chunking_company_summary.py`, `test_job_model_call_budget.py`, `tests/unit/jobs/test_pipeline_model_requirements.py`.
+  - `model_requirements` takes a skill's evidence quote from `requirements`, then from `duties` (a duty-only skill quotes its duty line); v6 models are unchanged.
+- **Benchmark `16-extraction` gains v7 metrics**: seven synthetic v7 cases in the corpus; the new `requirement_line_recall`, `duty_recall`, `alternatives_kept`, `generic_names` and `any_of_accuracy` metrics are part of the pass rule.
+  - *Verified*: `bench all` (held-out run, 2026-12-13): 16-extraction PASS (held-out evidence_verbatim 1.0, `any_of` accuracy 1.0, requirement-line recall 1.0, duty recall 1.0, alternatives kept 1.0, generic names 0, calls per item 1.0115, failure rate 0; 7 of 7 v7 cases held-out); 02-match `facts_final` 0.8132 (no regression against the recorded 0.8132); 11-pipeline PASS.
+- **Trace**: the existing `extract_job_requirements` event gains integer counts only (`requirements_n`, `duties_n`, `non_skill_n`, and the refine and drop counts). No text is logged.
+
+### Not changed
+- No consumer changes: `policies.py`, `match_job`, the writer and prescreen are unchanged.
+- Rollback: revert the stage commit. v7 run-folder `job.json` files carry new fields that the v6 reader rejects, so re-extract or discard those run folders.
+
+---
+
 ## Stage 26 — Skill catalog: aliases, implied skills, skill cleaning, project stack lines
 
 ### Changed

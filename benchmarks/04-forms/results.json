@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.32,
+      "latency_ms": 0.31,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.12,
+      "latency_ms": 0.11,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.19,
+      "latency_ms": 0.2,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.2,
+      "latency_ms": 0.19,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.09,
+      "latency_ms": 0.1,
       "reason": ""
     },
     {
@@ -125,7 +125,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.08,
+      "latency_ms": 0.09,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.08,
+      "latency_ms": 0.09,
       "reason": ""
     },
     {
@@ -141,7 +141,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.08,
+      "latency_ms": 0.09,
       "reason": ""
     },
     {
@@ -157,7 +157,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.08,
+      "latency_ms": 0.09,
       "reason": ""
     },
     {
@@ -165,7 +165,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.58,
+      "latency_ms": 0.64,
       "reason": ""
     },
     {
@@ -173,7 +173,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.58,
+      "latency_ms": 0.59,
       "reason": ""
     },
     {
@@ -189,7 +189,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.38,
+      "latency_ms": 0.41,
       "reason": ""
     }
   ],
@@ -201,7 +201,7 @@
     "captcha_precision": 1.0,
     "captcha_recall": 1.0,
     "resume_correct": 1.0,
-    "p50_ms": 0.11
+    "p50_ms": 0.12
   },
   "held_out": {
     "field_accuracy": 1.0,
