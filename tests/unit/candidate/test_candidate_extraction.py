@@ -890,7 +890,8 @@ def test_project_name_split_and_coursework_skill_linking() -> None:
             )
         ],
     )
-    normalized = validate_and_normalize_extraction(payload, source_text="Harbor College\n")
+    source = "Harbor College\nSkills: C#/.NET, T-SQL, SSIS\n"  # D4: course titles kept when named in skills
+    normalized = validate_and_normalize_extraction(payload, source_text=source)
     assert _project(normalized.payload).name == "Portfolio Tracker"
     assert _project(normalized.payload).description == "Local-first job search"
     candidate = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())[0]

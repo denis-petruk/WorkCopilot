@@ -65,8 +65,9 @@ from job_automation.jobs.ports import (
 )
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_trace import TracePublisher
+from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
-from job_automation.skills.domain.resolver import resolve_skill_qualification
+from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification
 from job_automation.tailoring.application.files import tailored_files
 from job_automation.tailoring.application.service import TailoringService
 
@@ -164,6 +165,7 @@ def build_intake_container(
         extractor=build_extraction_pipeline(settings, llm_port=shared_llm, trace_publisher=publisher),
         max_extract_chars=settings.max_extract_chars,
         clock=clock,
+        skill_names=lambda: CatalogSkillNames(skill_service.catalog()),
     )
     skill_service.ensure_seeded()
     service.reconcile_orphan_artifacts()
@@ -348,9 +350,19 @@ def build_forms_container(
     answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     service = FormService(
         port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
-        account=account, answers=repo.answer,
+        account=account, answers=repo.answer, term_expander=_term_expander(database),
     )  # fmt: skip
     return FormsContainer(service, gate, repo)
+
+
+def _term_expander(database: SQLiteDatabase) -> Callable[[Candidate, Sequence[str]], tuple[str, ...]]:
+    """Catalog read per call, like the other bootstrap callbacks; adds owned skills that match a posting term."""
+
+    def expand(candidate: Candidate, terms: Sequence[str]) -> tuple[str, ...]:
+        catalog = SQLiteSkillRepository(database).load_catalog()
+        return expand_terms(catalog, terms, [s.name for s in candidate.skills])
+
+    return expand
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,7 +388,10 @@ def build_tailoring_container(
         return None if found is None else found[0]
 
     writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
-    return TailoringContainer(TailoringService(port=writer, repository=repo, candidate=candidate), repo)
+    service = TailoringService(
+        port=writer, repository=repo, candidate=candidate, term_expander=_term_expander(database)
+    )
+    return TailoringContainer(service, repo)
 
 
 def _pipeline_query(title: str, location: str) -> SearchQuery:

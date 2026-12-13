@@ -77,7 +77,9 @@ def test_seed_catalog_is_valid_and_resolves_aliases() -> None:
 
 def test_catalog_computes_descendants_and_neighbors() -> None:
     catalog = build_seed_catalog()
-    assert catalog.implying_descendants("sk-sql") == frozenset({"sk-sqlite", "sk-pg"})
+    assert catalog.implying_descendants("sk-sql") == frozenset(
+        {"sk-sqlite", "sk-pg", "sk-tsql", "sk-sql-server", "sk-ssms"}
+    )
     assert catalog.related_neighbors("sk-sqlite") == frozenset({"sk-pg"})
     assert catalog.equivalent_component("sk-py") == frozenset({"sk-py"})
     assert catalog.implying_descendants("sk-web-api") == frozenset()

@@ -1786,6 +1786,308 @@
     ],
     "calls": 2
    }
+  },
+  {
+    "case_id": "alias-ms-sql-held",
+    "postings": [
+      {
+        "provider_id": "alias-ms-sql-held"
+      }
+    ],
+    "description": "Backend Developer at Example Corp.\nRequired: MS SQL.",
+    "responses": [
+      {
+        "countries": [],
+        "required_skills": [
+          {
+            "name": "MS SQL",
+            "min_years": null
+          }
+        ],
+        "preferred_skills": [],
+        "min_years": null
+      }
+    ],
+    "supported": [
+      "SQL Server"
+    ],
+    "reference_claims": [
+      {
+        "claim_key": "prof:ms-sql",
+        "source_anchor": "Required: MS SQL.",
+        "subject": "ms sql",
+        "fact_type": "job_professional_group",
+        "expected_value": "ms sql",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      }
+    ],
+    "expected": {
+      "jobs": 1,
+      "routes": [
+        "advance"
+      ],
+      "calls": 1
+    }
+  },
+  {
+    "case_id": "alias-unit-tests-implied",
+    "postings": [
+      {
+        "provider_id": "alias-unit-tests-implied"
+      }
+    ],
+    "description": "Backend Developer at Example Corp.\nRequired: unit tests.",
+    "responses": [
+      {
+        "countries": [],
+        "required_skills": [
+          {
+            "name": "unit tests",
+            "min_years": null
+          }
+        ],
+        "preferred_skills": [],
+        "min_years": null
+      }
+    ],
+    "supported": [
+      "xUnit"
+    ],
+    "reference_claims": [
+      {
+        "claim_key": "prof:unit-tests",
+        "source_anchor": "Required: unit tests.",
+        "subject": "unit tests",
+        "fact_type": "job_professional_group",
+        "expected_value": "unit tests",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      }
+    ],
+    "expected": {
+      "jobs": 1,
+      "routes": [
+        "advance"
+      ],
+      "calls": 1
+    }
+  },
+  {
+    "case_id": "alias-related-only-missing",
+    "postings": [
+      {
+        "provider_id": "alias-related-only-missing"
+      }
+    ],
+    "description": "Backend Developer at Example Corp.\nRequired: SQL Server.\nRequired: Python.",
+    "responses": [
+      {
+        "countries": [],
+        "required_skills": [
+          {
+            "name": "SQL Server",
+            "min_years": null
+          },
+          {
+            "name": "Python",
+            "min_years": null
+          }
+        ],
+        "preferred_skills": [],
+        "min_years": null
+      }
+    ],
+    "supported": [
+      "Azure SQL",
+      "Python"
+    ],
+    "reference_claims": [
+      {
+        "claim_key": "prof:sql-server",
+        "source_anchor": "Required: SQL Server.",
+        "subject": "sql server",
+        "fact_type": "job_professional_group",
+        "expected_value": "sql server",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      },
+      {
+        "claim_key": "prof:python",
+        "source_anchor": "Required: Python.",
+        "subject": "python",
+        "fact_type": "job_professional_group",
+        "expected_value": "python",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      }
+    ],
+    "expected": {
+      "jobs": 1,
+      "routes": [
+        "close"
+      ],
+      "calls": 1
+    }
+  },
+  {
+    "case_id": "alias-rest-duplicate-owned",
+    "postings": [
+      {
+        "provider_id": "alias-rest-duplicate-owned"
+      }
+    ],
+    "description": "Backend Developer at Example Corp.\nRequired: REST.",
+    "responses": [
+      {
+        "countries": [],
+        "required_skills": [
+          {
+            "name": "REST",
+            "min_years": null
+          }
+        ],
+        "preferred_skills": [],
+        "min_years": null
+      }
+    ],
+    "supported": [
+      "REST",
+      "REST APIs"
+    ],
+    "reference_claims": [
+      {
+        "claim_key": "prof:rest",
+        "source_anchor": "Required: REST.",
+        "subject": "rest",
+        "fact_type": "job_professional_group",
+        "expected_value": "rest",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      }
+    ],
+    "expected": {
+      "jobs": 1,
+      "routes": [
+        "advance"
+      ],
+      "calls": 1
+    }
+  },
+  {
+    "case_id": "alias-fix-network-like",
+    "postings": [
+      {
+        "provider_id": "alias-fix-network-like"
+      }
+    ],
+    "description": "Backend Developer at Example Corp.\nRequirements\nRequired: C#.\nRequired: ASP.NET Core.\nRequired: MS SQL.\nRequired: unit tests.\nRequired: Docker.",
+    "responses": [
+      {
+        "countries": [],
+        "required_skills": [
+          {
+            "name": "C#",
+            "min_years": null
+          },
+          {
+            "name": "ASP.NET Core",
+            "min_years": null
+          },
+          {
+            "name": "MS SQL",
+            "min_years": null
+          },
+          {
+            "name": "unit tests",
+            "min_years": null
+          },
+          {
+            "name": "Docker",
+            "min_years": null
+          }
+        ],
+        "preferred_skills": [],
+        "min_years": null
+      }
+    ],
+    "supported": [
+      "C#",
+      "ASP.NET Core",
+      "SQL Server",
+      "xUnit"
+    ],
+    "catalog": [
+      "C#",
+      "ASP.NET Core",
+      "MS SQL",
+      "unit tests",
+      "Docker"
+    ],
+    "reference_claims": [
+      {
+        "claim_key": "prof:csharp",
+        "source_anchor": "Required: C#.",
+        "subject": "c#",
+        "fact_type": "job_professional_group",
+        "expected_value": "c#",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      },
+      {
+        "claim_key": "prof:aspnet",
+        "source_anchor": "Required: ASP.NET Core.",
+        "subject": "asp.net core",
+        "fact_type": "job_professional_group",
+        "expected_value": "asp.net core",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      },
+      {
+        "claim_key": "prof:ms-sql",
+        "source_anchor": "Required: MS SQL.",
+        "subject": "ms sql",
+        "fact_type": "job_professional_group",
+        "expected_value": "ms sql",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      },
+      {
+        "claim_key": "prof:unit-tests",
+        "source_anchor": "Required: unit tests.",
+        "subject": "unit tests",
+        "fact_type": "job_professional_group",
+        "expected_value": "unit tests",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      },
+      {
+        "claim_key": "prof:docker",
+        "source_anchor": "Required: Docker.",
+        "subject": "docker",
+        "fact_type": "job_professional_group",
+        "expected_value": "docker",
+        "category": "professional",
+        "group_operator": "all_of",
+        "importance": "required"
+      }
+    ],
+    "expected": {
+      "jobs": 1,
+      "routes": [
+        "advance"
+      ],
+      "calls": 1
+    }
   }
  ]
 }

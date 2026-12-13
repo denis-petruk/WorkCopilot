@@ -43,6 +43,9 @@ from job_automation.jobs.domain.policies import route
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.skills.domain.models import normalize_skill_name
+from job_automation.skills.domain.resolver import owned_keys
+from job_automation.skills.domain.seed import build_seed_catalog
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "02-match"
 SPLITS = ("tuning", "held-out")
@@ -168,7 +171,7 @@ def _accuracy(reference: BenchmarkCaseRecord | None, output: JobRequirementsLike
 
 async def _run_case(case: dict[str, Any]) -> CaseResult:
     expected = case["expected"]
-    supported = {name.casefold() for name in case.get("supported", ())}
+    supported = owned_keys(build_seed_catalog(), case.get("supported", ()))
     catalog = tuple(case.get("catalog", case.get("supported", ())))
     authorizations = [_Authorization(**item) for item in case.get("authorizations", ())]
     warm = case.get("warm")
@@ -192,7 +195,7 @@ async def _run_case(case: dict[str, Any]) -> CaseResult:
                 chunk=lambda text: chunk_jd(text, catalog),
                 extractor=LLMJobModelExtractor(llm),
                 clock=lambda: _NOW,
-                evidence=lambda: (lambda q: q.name.casefold() in supported, authorizations),
+                evidence=lambda: (lambda q: normalize_skill_name(q.name) in supported, authorizations),
             )
 
         # "warm": a first run (the same postings, or the listed earlier ones) fills the cache and identity store.

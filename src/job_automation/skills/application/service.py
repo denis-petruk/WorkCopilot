@@ -14,7 +14,7 @@ from job_automation.skills.domain.models import (
     SkillRelationType,
 )
 from job_automation.skills.domain.resolver import SkillQualificationResult, resolve_skill_qualifications
-from job_automation.skills.domain.seed import build_seed_catalog
+from job_automation.skills.domain.seed import build_seed_catalog, seed_upgrade_rows
 from job_automation.skills.ports import SkillRelationProposalPort, SkillRepository
 
 
@@ -34,24 +34,18 @@ class SkillCatalogService:
         return self._repository.load_catalog()
 
     def ensure_seeded(self) -> SkillCatalog:
-        """Repair a partial seed so a crash between writes self-heals."""
+        """Upgrade the catalog to the seed in place; validate in memory before any write."""
         catalog = self.catalog()
-        seed = build_seed_catalog()
-        known_skills = {skill.skill_id for skill in catalog.skills}
-        for skill in seed.skills:
-            if skill.skill_id not in known_skills:
-                self._repository.upsert_skill(skill)
-        known_relations = {
-            (relation.source_skill_id, relation.target_skill_id, relation.relation_type)
-            for relation in catalog.relations
-        }
-        missing = [
-            relation
-            for relation in seed.relations
-            if (relation.source_skill_id, relation.target_skill_id, relation.relation_type) not in known_relations
-        ]
-        if missing:
-            self._repository.upsert_relations(missing)
+        skills, relations = seed_upgrade_rows(catalog, build_seed_catalog())
+        if not skills and not relations:
+            return catalog
+        merged = {skill.skill_id: skill for skill in catalog.skills}
+        merged.update((skill.skill_id, skill) for skill in skills)
+        SkillCatalog(skills=tuple(merged.values()), relations=(*catalog.relations, *relations))
+        for skill in skills:
+            self._repository.upsert_skill(skill)
+        if relations:
+            self._repository.upsert_relations(relations)
         return self.catalog()
 
     async def enrich(self, skill_names: Sequence[str]) -> SkillCatalog:

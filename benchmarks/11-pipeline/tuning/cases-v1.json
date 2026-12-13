@@ -671,6 +671,67 @@
    ],
    "calls": 4,
    "tailored_index": 2
+  },
+  {
+    "id": "alias-keywords-not-prescreened",
+    "candidate": {
+      "skills": {
+        "SQL Server": 5,
+        "xUnit": 3,
+        "C#": 4
+      },
+      "authorized": [
+        "CA"
+      ]
+    },
+    "seen": [],
+    "applied": [],
+    "postings": [
+      {
+        "id": "alias",
+        "description": "Senior Backend Developer\nRequirements\n- 3+ years of C#\n- Experience with MS SQL\n- Writes unit tests\nBenefits\n- Dental plan",
+        "page": {
+          "status": 200,
+          "final_url": null,
+          "blocks": [
+            "Cookie banner",
+            "Senior Backend Developer\nRequirements\n- 3+ years of C#\n- Experience with MS SQL\n- Writes unit tests\nBenefits\n- Dental plan",
+            "Footer"
+          ],
+          "challenge": false,
+          "password_field": false
+        },
+        "recorded": {
+          "countries": [
+            "CA"
+          ],
+          "sponsorship": "",
+          "clearance_required": false,
+          "min_years": null,
+          "required_skills": [
+            {
+              "name": "C#",
+              "min_years": 3
+            },
+            {
+              "name": "MS SQL",
+              "min_years": null
+            },
+            {
+              "name": "unit tests",
+              "min_years": null
+            }
+          ],
+          "preferred_skills": []
+        },
+        "chunks": {},
+        "fields": {}
+      }
+    ],
+    "outcomes": [
+      "tailored"
+    ],
+    "prescreen": true
   }
  ]
 }

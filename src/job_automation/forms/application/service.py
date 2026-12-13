@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlparse
@@ -47,7 +47,9 @@ class FormService:
         review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
         account: AccountService | None = None,
         answers: Callable[[str, str], str | None] | None = None,
+        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
     ) -> None:
+        self.term_expander = term_expander
         self.port, self.candidate, self.repository, self.gate = port, candidate, repository, gate
         self.pause, self.review, self.account, self.answers = pause, review, account, answers
 
@@ -76,6 +78,8 @@ class FormService:
         refused: dict[str, str] = {}
         if ask:
             terms = requirement_terms(job.requirements.requirements) if job.requirements else ()
+            if self.term_expander is not None:
+                terms = self.term_expander(candidate, terms)
             request = FormRequest(
                 job_id=job.job_id, title=job.posting.title, company=job.posting.company,
                 fields=tuple(AskField(id=f.id, label=f.label, kind=f.kind, options=f.options) for f in ask),

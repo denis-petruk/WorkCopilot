@@ -4,6 +4,35 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 26 — Skill catalog: aliases, implied skills, skill cleaning, project stack lines
+
+### Changed
+- **Skill names are cleaned and de-duplicated when a CV is loaded and before the master CV is saved**:
+  - *What*: the skills-section category overrides the model's category for every skill that section names. Non-skills (generic nouns, dotted identifiers such as `Task.WhenAll`, interface names, plural acronyms, over-long strings) and course titles are dropped unless the catalog knows them. Equivalent names (for example `REST` and `REST APIs`) are stored once, with the supporting entry ids merged. The clean-up also runs on the merged candidate, so an already stored list is repaired on the next reload.
+  - *Why*: The stored skill list held non-skills and duplicates (F25), and skill categories were applied only to skills the model had missed (F24).
+  - *Verified*: `tests/unit/candidate/test_skill_cleaning.py` (section categories, dropped non-skills, kept frameworks and dotted names, equivalent-name merge, reload collapse, related-only names not merged).
+- **Prescreen, match and evidence selection understand aliases and implied skills**:
+  - *What*: ownership is resolved through the catalog (aliases and implied skills count; `related_to` never does), and `skill_closure` feeds evidence expansion and the benchmarks. The 60% prescreen rule is unchanged; only the owned-skill input changed. Posting keywords are normalised before lookup.
+  - *Why*: Exact case-folded matching skipped postings that the candidate did qualify for (F7).
+  - *Verified*: `tests/integration/test_skill_alias_use.py` (alias and implied skills counted, related-only skill stays missing, alias skills selected as evidence); benchmark cases in `02-match` and `11-pipeline`.
+- **Project tech-stack lines are kept and rendered on the project title line**:
+  - *What*: a plain line under a project heading that lists two or more technologies is stored as `Project.tech_stack` and rendered as `**Name — tagline** · stack`. Bullets, prose, lines with an `@`, URLs or phone-like numbers are ignored. The field is optional; stored v3 candidates load with `tech_stack = None` and render unchanged. Stack items are not added as skills.
+  - *Why*: Project stacks were missing from the résumé (F33).
+  - *Verified*: `tests/unit/tailoring/test_resume_project_stack.py` (stored and rendered, compatibility with old payloads, prose not taken as stack).
+- **The skill catalog seed is upgraded in place on existing databases**:
+  - *What*: `ensure_seeded` validates the merged catalog in memory before any write (an invariant error writes nothing); rows are upserted one by one, and a partial write is repaired by the next `ensure_seeded`. It inserts missing skills, appends missing aliases to existing rows, inserts missing relations, and skips an alias already used by another skill. A rerun is a no-op. No migration is needed.
+  - *Why*: Existing databases held the old 8-skill, 4-relation seed and never received the new aliases (F10).
+  - *Verified*: `tests/unit/skills/test_seed_upgrade.py` (upgrade of the old catalog, idempotent rerun, alias conflict skipped).
+- **Résumé renderer version bumped to `resume-render-v3`** (`tailoring/domain/documents.py`): cached résumés regenerate once.
+  - *Why*: Stage 25 rule for any `render_resume` output change (F45).
+  - *Verified*: `test_renderer_version_digest.py` (value-only pin update to the new renderer version).
+
+### Decisions
+- **F17 (commute, relocation and in-person preferences) is recorded, not built**: the preferences belong to the `JobPreferences` aggregate, are asked through the existing end-of-run question batch and the settings command, and are not inferred from the CV. Implementation moved to the F38 ticket, which needs F16. This stage adds no model call and no schema change.
+- **No new model calls and no new trace events.** The extraction prompt (`resume-extraction-v11`) is unchanged; candidate `schema_version` stays 3; no database migration.
+
+---
+
 ## Stage 25 — Résumé renderer: grouped skills, certification descriptions, Languages section, full locations
 
 ### Changed
