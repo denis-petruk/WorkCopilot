@@ -4,6 +4,22 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 33 — Form DOM ids and dropdowns (`stage-33-form-dom-and-dropdowns`)
+
+### Fixed
+- **Stable form field ids**: `ChromePage` writes `data-ja-id="f<seq>"` from a per-document counter that is never reused, so a widget inserted between snapshots no longer collides with another field. A duplicate id raises a value-free `PageError` (`field_ambiguous`) instead of a strict-mode error (R2-F11, D1/D2).
+- **aria-labelledby labels**: labels given by `aria-labelledby` are read, so fields no longer reach the model unlabelled (R2-F14, D3).
+- **Custom comboboxes (react-select)**: comboboxes are probed for options during snapshot (bounded wait, Escape always sent, per-element cache, budget of 30 probes or 15 s). Options with 1 to 500 entries make the field a `select`; otherwise it is filled by type-and-pick. Selection clicks the option by index and verifies the shown value (R2-F15, D4/D5/D7/D8). New value-free codes: `option_not_found`, `option_not_selected`.
+
+### Changed
+- `FieldKind`, `FormField` and the prompts are unchanged. Widget kind and visibility stay adapter-private. Field ids are per-document and ephemeral; nothing persists them.
+- Benchmarks: 04-forms gains combobox, aria-labelledby and dynamic-widget cases (`dropdown_option_accuracy`, `empty_label_count`, `unique_id_rate`); the 04-forms dataset is bumped and the existing cases are unchanged.
+
+### Verified
+- Red-first per step; the red evidence is in `docs/features/stage-33-form-dom-and-dropdowns/verify.md`. 7/7 offline bench suites pass with `bench all --update-docs`.
+
+---
+
 ## Fix run-2 — safety and hardening (`fix-run2-safety-and-hardening`)
 
 ### Fixed

@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "dataset_id": "04-forms-held-out",
- "dataset_revision": 2,
+ "dataset_revision": 3,
  "candidate": {
   "candidate_id": "cand-bench",
   "schema_version": 3,
@@ -530,6 +530,130 @@
       {
        "id": "oq",
        "value": "I like the team's focus on backend work."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "case_id": "gh-dynamic-intl-tel",
+   "pages": [
+    {
+     "html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"tel\" required></form>",
+     "resnapshot_html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"cs\">Search for a country</label><input id=\"cs\" type=\"search\"><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"tel\" required></form>"
+    }
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "gh-aria-labelledby",
+   "pages": [
+    {
+     "html": "<form><span id=\"l-fn\">Given name</span><input id=\"fn\" type=\"text\" required aria-labelledby=\"l-fn\"><span id=\"l-ln\">Surname</span><input id=\"ln\" type=\"text\" required aria-labelledby=\"l-ln\"><span id=\"l-e1\">E-mail</span><span id=\"l-e2\">address</span><input id=\"em\" type=\"text\" required aria-labelledby=\"l-e1 l-e2\"><input id=\"ph\" type=\"text\" required aria-labelledby=\"gone-1\" aria-label=\"Mobile phone\"></form>",
+     "expect_nonempty_labels": true
+    }
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 0
+   }
+  },
+  {
+   "case_id": "gh-react-select",
+   "pages": [
+    {
+     "html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"text\" required><label for=\"co\">Country/Region</label><input id=\"co\" type=\"text\" role=\"combobox\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div><div role=\"option\">United States Minor Outlying Islands</div></div><label for=\"sp\">Will you need visa sponsorship to work in Canada?</label><input id=\"sp\" type=\"text\" role=\"combobox\" aria-controls=\"sp-lb\" aria-expanded=\"false\" required><div id=\"sp-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"pe\">Have you worked for Harbor Tools before?</label><input id=\"pe\" type=\"text\" role=\"combobox\" aria-controls=\"pe-lb\" aria-expanded=\"false\" required><div id=\"pe-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"st\">Province or state</label><input id=\"st\" type=\"text\" role=\"combobox\" aria-controls=\"st-lb\" aria-expanded=\"false\" required><div id=\"st-lb\" role=\"listbox\"><div role=\"option\">Ontario</div><div role=\"option\">Quebec</div></div><label for=\"hd\">How did you hear about us?</label><input id=\"hd\" type=\"text\" role=\"combobox\" aria-controls=\"hd-lb\" aria-expanded=\"false\" required><div id=\"hd-lb\" role=\"listbox\"><div role=\"option\">Referral</div><div role=\"option\">Job board</div><div role=\"option\">Other</div></div><label for=\"cy\">City (start typing)</label><input id=\"cy\" type=\"text\" role=\"combobox\" aria-controls=\"cy-lb\" aria-expanded=\"false\" required></form>",
+     "expect_options": {
+      "Country/Region": [
+       "Canada",
+       "United States",
+       "United States Minor Outlying Islands"
+      ],
+      "Will you need visa sponsorship to work in Canada?": [
+       "Yes",
+       "No"
+      ],
+      "Have you worked for Harbor Tools before?": [
+       "Yes",
+       "No"
+      ],
+      "Province or state": [
+       "Ontario",
+       "Quebec"
+      ],
+      "How did you hear about us?": [
+       "Referral",
+       "Job board",
+       "Other"
+      ],
+      "City (start typing)": []
+     },
+     "expect_selected": {
+      "Country/Region": "United States",
+      "Will you need visa sponsorship to work in Canada?": "No",
+      "Have you worked for Harbor Tools before?": "No",
+      "Province or state": "Ontario",
+      "How did you hear about us?": "Referral"
+     }
+    }
+   ],
+   "expected": {
+    "route": "continue",
+    "values": {
+     "fn": "Mina",
+     "ln": "Example",
+     "em": "mina@example.test",
+     "ph": "555-0100",
+     "co": "United States",
+     "sp": "No",
+     "pe": "No",
+     "st": "Ontario",
+     "hd": "Referral",
+     "cy": "Toronto"
+    },
+    "calls": 1
+   },
+   "responses": [
+    {
+     "answers": [
+      {
+       "id": "co",
+       "value": "United States"
+      },
+      {
+       "id": "sp",
+       "value": "No"
+      },
+      {
+       "id": "pe",
+       "value": "No"
+      },
+      {
+       "id": "st",
+       "value": "Ontario"
+      },
+      {
+       "id": "hd",
+       "value": "Referral"
+      },
+      {
+       "id": "cy",
+       "value": "Toronto"
       }
      ]
     }
