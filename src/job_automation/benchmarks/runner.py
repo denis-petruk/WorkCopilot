@@ -58,7 +58,7 @@ MINIMUMS: dict[str, dict[str, float]] = {
     "03-tailor": {"brief_recall": 1.0, "bullets_kept": 0.85, "hard_flag_recall": 1.0},
     "04-forms": {
         "route_accuracy": 1.0, "field_accuracy": 1.0, "captcha_recall": 1.0, "captcha_precision": 0.95,
-        "resume_correct": 1.0,
+        "resume_correct": 1.0, "dropdown_option_accuracy": 0.95, "unique_id_rate": 1.0,
     },
     "05-resolve": {"gap_ranking": 1.0, "resume_accuracy": 1.0},
     "07-run": {"route_accuracy": 1.0, "calls_within_budget": 1.0},
@@ -77,12 +77,13 @@ MINIMUMS: dict[str, dict[str, float]] = {
 MAXIMUMS: dict[str, dict[str, float]] = {
     "03-tailor": {"false_hard_flag_rate": 0.0, "max_calls_per_posting": 2.0},
     "11-pipeline": {"repeated_calls_after_resume": 0.0},
+    "04-forms": {"empty_label_count": 0.0},
 }
 
 
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
 # a changed suite gets a new dataset id
-_DATASETS = {"04-forms": "04-forms-v2", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
+_DATASETS = {"04-forms": "04-forms-v3", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:
@@ -166,6 +167,7 @@ def _checks(stage: str, r: dict[str, Any], n: int) -> tuple[str, list[tuple[str,
             ("route" if page else "resume", r["route_ok"] if page else r["resume_ok"]),
             ("fields", r["field_hits"] == r["field_total"]), ("captcha", r["captcha_found"] == r["captcha_expected"]),
             ("secret", r["secret_ok"]), ("hard_pii prompt", r["prompt_ok"]),
+            ("dropdowns", r["combobox_correct"] == r["combobox_total"]),
         ]  # fmt: skip
         return cid, checks, _ratio((r["field_hits"], r["field_total"]))
     if stage == "05-resolve":
