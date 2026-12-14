@@ -58,7 +58,7 @@ _Superseded; the original overlay is kept in the project archive, outside this r
 ```mermaid
 flowchart LR
  U[Local user] --> APP["Terminal app (entrypoints/app.py) and module CLIs (implemented)"]
- APP --> RUN["Run pipeline (jobs/application/pipeline.py; target: LangGraph run graph, ticket 31)"]
+ APP --> RUN["Run pipeline (jobs/application/pipeline.py -> LangGraph orchestration/run_graph.py, implemented)"]
  RUN --> DB[("SQLite application.db, migrations 0001-0006")]
  RUN --> FS["Private filesystem (artifacts, traces, advisory locks)"]
  RUN --> KC["macOS Keychain (KeyringStore, implemented)"]
@@ -128,7 +128,7 @@ In Stages 1–4, the composition root (`build_extraction_pipeline`, `build_intak
 ## 6. Event-Driven Design, Composition & Cross-Cutting Decisions (`Approved Target`)
 
 - **Events (`A18`, possible improvement, not planned):** an `asyncio` typed `EventBus` and SSE notifications are not in the code; if ever built, events describe past facts emitted only *after* SQLite commit, with SQLite authoritative. No Kafka/Redis/RabbitMQ/Event Sourcing.
-- **LangChain-first (A25):** where a LangChain/LangGraph building block fits (prompt templates, structured output/parsers, retries/fallbacks, text splitters, graphs, interrupts, checkpointers) it replaces hand-written code, ticket by ticket. Today: `ChatOllama(...).with_structured_output(json_schema)` for every model call and `ChatPromptTemplate` + `FewShotChatMessagePromptTemplate` only in `job-model-extract-v6`; other prompts are plain strings and move to LangChain templates in the ticket that touches them. LangGraph (run graph, ticket 31) is not yet in the code.
+- **LangChain-first (A25):** where a LangChain/LangGraph building block fits (prompt templates, structured output/parsers, retries/fallbacks, text splitters, graphs, interrupts, checkpointers) it replaces hand-written code, ticket by ticket. Today: `ChatOllama(...).with_structured_output(json_schema)` for every model call, `ChatPromptTemplate` + `FewShotChatMessagePromptTemplate` in `job-model-extract-v7` and `tailoring-draft-v4`, and the LangGraph run graph (`orchestration/run_graph.py`, interrupts + `SqliteSaver`, ticket 31) are implemented; remaining plain-string prompts move to LangChain templates in the ticket that touches them.
 - **Lifecycle (`A19`, `A22`):** `AppSettings` (`J:src/job_automation/entrypoints/config.py:21`, `implemented/exists`) centralizes `llm_num_ctx=16384`, `llm_timeout_s=180.0`, `job_lookup_timeout_s=120.0`, `max_job_description_bytes=131_072`, `max_job_model_chars=12_000`, `job_extraction_max_tokens=1500`, `job_preparation_chunk_size=32`, and model roles (`MODEL_EXTRACT`, `MODEL_WRITER`, `MODEL_FORM`). `SerializedLLMPort` (`J:src/job_automation/infrastructure/locking/local_lock.py:137-151`, `implemented/exists`) serializes app-issued local inference requests across intake, skills, and jobs via the shared `llm/inference.lock` for the same `app_data_root`; prioritized `LLMGateway` (`Application > Tailoring > Analyzer`) remains `approved target` for Stages 7–8.
 
 ---

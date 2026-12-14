@@ -27,6 +27,8 @@ uv sync --locked --extra test --extra browser
 cp .env.example .env
 ```
 
+Set `MODEL_FORM` in `.env` before any form-on run (see [runbook operator checks](docs/runbook.md#operator-checks)).
+
 ### Interactive Terminal App (Recommended)
 
 Launch the single-file terminal app with no arguments:
@@ -147,7 +149,7 @@ job_automation/
 
 - **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
 - **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
-- **Owner operator checks**: live Ollama, browser and Ctrl-C/`run --resume` checks of stages 25–31 are still pending; open findings are in [`docs/known-issues.md`](docs/known-issues.md).
+- **Owner operator checks**: the no-form run is done; the form-on run and the Greenhouse form check hit form errors (open, see [`docs/known-issues.md`](docs/known-issues.md)). Still pending: a form-on run that succeeds, and automatic site login. `MODEL_FORM` must be configured before a form-on run.
 - **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
 
 Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).
