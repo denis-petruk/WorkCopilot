@@ -846,3 +846,10 @@ def test_deleting_entity_prunes_preserved_entity_scoped_gaps_only() -> None:
     assert legacy_gap.gap_id not in emp_gap_ids
     assert resume_gap.gap_id in emp_gap_ids
     validate_review_state(patched_emp, updated_emp)
+
+
+def test_legacy_candidate_json_loads_without_pronouns() -> None:
+    """S34-04: a stored profile without a pronouns key loads with pronouns None."""
+    candidate = Candidate.model_validate({"candidate_id": "cand-1", "application_profile": {"notice_period_days": 7}})
+    assert candidate.application_profile.pronouns is None
+    assert ApplicationProfile(pronouns="she/her").pronouns == "she/her"

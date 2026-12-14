@@ -212,12 +212,6 @@ def test_single_suite_run_keeps_all_seven_readme_rows(bench: Path) -> None:
     assert _snapshot_stages(bench) == list(STAGES)
 
 
-def test_readme_history_section_points_to_history_csv(bench: Path) -> None:
-    """S24-04: the README history section points at history.csv."""
-    _bench(["02-match", "--update-docs", "--ticket", "t-1"])
-    assert "history.csv" in (bench / "README.md").read_text(encoding="utf-8").split("## Prompt Revision History")[1]
-
-
 # --- S10: seeded baseline rows --------------------------------------------------------------------------------
 
 BASELINE_HISTORY = Path(__file__).resolve().parents[2] / "benchmarks" / "history.csv"

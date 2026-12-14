@@ -69,8 +69,8 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | R2-F13 | P2 | Local model errors drop the model's message; only the status code is shown | open | 35 |
 | R2-F14 | P2 | Labels given by aria-labelledby are not read; fields reach the model without a label | fixed | 33 (resolved, stage 33: aria-labelledby labels, D3) |
 | R2-F15 | P1 | Custom dropdowns (react-select on Greenhouse) are treated as text fields with no options; nothing can be selected | fixed | 33 (resolved, stage 33: combobox probe and select, D4/D5/D7/D8) |
-| R2-F16 | P1 | The form model gets too little context and fills or selects nothing | open | 33 |
-| R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | open | 33 |
+| R2-F16 | P1 | The form model gets too little context and fills or selects nothing | fixed | 33 (resolved, stage 34: whole-page call with `form-answers-v3`, D1/D13) |
+| R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | fixed | 33 (resolved, stage 34: profile resolver, D6–D12) |
 | R2-F18 | P1 | Search covers only Indeed, and `run` does not show each posting's form site; no posting has reached a form automatically yet | open | 33 (site shown) / 34 (reaches form) |
 | CR1-1 | P1 | `PageError` is not a `DomainError`; the graph (`run_graph.py:1372,1450`), the CLI and the terminal menu (`app.py:427`) catch only `DomainError`/`ValueError`/`OSError`, so a browser failure in a form step ends the run without `run.fail` or `report.json` | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
 | CR1-2 | P2 | `FormService` accepts a trace, but `build_forms_container` (`bootstrap.py:436`) does not pass it, so `form_field_bypass` events for hard PII are never written in a real run | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |

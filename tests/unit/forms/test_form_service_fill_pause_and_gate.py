@@ -128,14 +128,13 @@ async def test_legal_answers_use_confirmed_scoped_facts_and_private_data_never_r
     route = await rig.service.fill_page(rig.job, page)
     values = await _values(page)
     assert values["ca"] == "Yes" and values["dob"] == "1990-02-03"
-    assert values["us"] in ("", "Yes") and route.reasons == (
-        "MISSING:Social security number",
-        "MISSING:Are you legally authorized to work in the United States?",
-    )  # noqa: E501
+    assert values["us"] == "No" and route.reasons == ("MISSING:Social security number",)  # stage-34 D7
     sent = rig.prompts()
     assert rig.llm.dispatched_calls == 1
-    for private in ("mina@example.test", "555-0100", "1990-02-03", "Social security", "authorized to work"):
+    for private in ("mina@example.test", "555-0100", "1990-02-03", "Social security"):
         assert private not in sent
+    # stage-34 D17: legal labels are context only (resolved, no options, never answerable by the model)
+    assert "Canada? | resolved required\n" in sent and "United States? | resolved required\n" in sent
 
 
 @pytest.mark.parametrize(

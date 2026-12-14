@@ -9,10 +9,12 @@ Offline tests use fixed synthetic responses and fake ports; live model compariso
 | `resume-extraction-v11` | `infrastructure/llm/resume_parser.py` | intake tests (no bench suite) |
 | `job-model-extract-v7` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
 | `tailoring-draft-v4` | `infrastructure/llm/tailoring.py` | `03-tailor` (floors: `brief_recall` 1.0, `bullets_kept` 0.85) |
-| `form-answers-v2` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
+| `form-answers-v3` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
 | `recommend-v1` | `infrastructure/llm/recommend.py` | `05-resolve` |
 | `skills-propose-relations-v1` | `infrastructure/llm/skill_relation_proposer.py` | skill catalog tests |
 | `factual-scorer-v1` (scorer, not a prompt) | `benchmarks/facts.py` | `02-match` (imported by `benchmarks/match.py`) |
+
+Stage 34 (`04-forms-v4`, `form-answers-v3`): the `04-forms` suite adds whole-page form answer metrics. `calls_per_page` ≤ 1.0 (one whole-page call per page), `option_validity` 1.0 (no value outside the field's options reaches the fill), `false_sponsorship_no` 0 (no negative sponsorship answer without a confirmed fact), `hard_pii_llm_exposure` 0, `false_missing_profile` 0 (profile-derivable fields are never left missing), and `pronoun_asks` at most 1 per form. The `04-forms` gate in `benchmarks/runner.py` requires all of these together with the stage-34 thresholds. The dataset cases are in `benchmarks/04-forms/tuning/cases-v1.json` and `benchmarks/04-forms/held-out/cases-v1.json`; the file name is unchanged.
 
 Stage 31 phase 3: the `11-pipeline` suite (dataset `resume-v1`, scorer v2) adds resume metrics: `resume_accuracy` 1.0 (outcomes after a restart equal an uninterrupted run) and `repeated_calls_after_resume` 0 (no search, extraction or writer call is repeated). `05-resolve` and `04-forms` stay PASS.
 

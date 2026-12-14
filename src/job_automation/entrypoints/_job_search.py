@@ -260,6 +260,18 @@ async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["
             return "submit" if choice == "y" else "changes"
 
 
+def _terminal_pronouns(options: tuple[str, ...]) -> str | None:
+    """A numbered choice from the form's options or free text; blank input leaves the question unanswered."""
+    for number, option in enumerate(options, 1):
+        print(f"  {number}. {option}")
+    raw = _ask("Pronouns (number, text, or blank to skip): ").strip()
+    if not raw:
+        return None
+    if raw.isdigit() and 1 <= int(raw) <= len(options):
+        return options[int(raw) - 1]
+    return raw
+
+
 def _resume_file(root: Path, job_id: str, text: str) -> str:
     """The approved résumé text as a .docx the browser can upload."""
     path = root / "documents" / job_id / "resume.docx"
@@ -572,7 +584,9 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
             if not args.no_form:
                 pause = partial(_terminal_pause, user=settings.mail_user)
                 with _run_counters(pipeline):  # the form stage's model ports count toward this run only
-                    forms, documents = build_run_form_stage(settings, pause=pause, review=_terminal_final_review)
+                    forms, documents = build_run_form_stage(
+                        settings, pause=pause, review=_terminal_final_review, pronouns=_terminal_pronouns
+                    )
                 pipeline = replace(pipeline, form=_pipeline_form(settings, pipeline, forms=forms, documents=documents))
                 pipeline, session = _with_interrupts(settings, pipeline, forms=forms, documents=documents)
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
@@ -647,7 +661,9 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
             return 0
         if args.action == "final-review":
             pause = partial(_terminal_pause, user=settings.mail_user)
-            forms = build_forms_container(settings, container.db, pause=pause, review=_terminal_final_review)
+            forms = build_forms_container(
+                settings, container.db, pause=pause, review=_terminal_final_review
+            )
             gate = forms.gate
             if args.set is not None:
                 print(gate.set_review(args.set == "on"))

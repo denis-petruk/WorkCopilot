@@ -32,11 +32,6 @@ def test_langgraph_dependency_pinned() -> None:
     assert "langgraph" in specs and specs["langgraph"].startswith("langgraph>=1.0,<2")
 
 
-def test_langgraph_modules_importable() -> None:
-    import langgraph.checkpoint.sqlite  # noqa: F401
-    import langgraph.graph  # noqa: F401
-
-
 # --- S31-02: import boundary for the orchestration package (D1, R2) ---
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"

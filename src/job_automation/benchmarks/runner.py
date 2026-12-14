@@ -83,7 +83,7 @@ MAXIMUMS: dict[str, dict[str, float]] = {
 
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
 # a changed suite gets a new dataset id
-_DATASETS = {"04-forms": "04-forms-v3", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
+_DATASETS = {"04-forms": "04-forms-v4", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:
@@ -111,7 +111,9 @@ STAGES: dict[str, _Stage] = {
     "04-forms": (
         "benchmarks.forms", "infrastructure.llm.form_answers:FORM_VERSION", "field_accuracy", "calls_per_page",
         "deterministic_share",
-        lambda h: meets("04-forms", h),
+        lambda h: meets("04-forms", h) and h["option_validity"] == 1.0 and h["calls_per_page"] <= 1.0
+        and h["false_sponsorship_no"] == 0 and h["hard_pii_llm_exposure"] == 0
+        and h["false_missing_profile"] == 0 and h["pronoun_asks"] <= 1,
         ("Recorded", "MODEL_FORM"),
     ),
     "05-resolve": (

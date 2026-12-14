@@ -24,6 +24,7 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.service import ApplyResult, FormService
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot, detect_challenge
+from job_automation.forms.domain.profile_answers import PostingContext, option_polarity
 from job_automation.forms.ports import PageError, PageErrorCode
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
@@ -303,6 +304,11 @@ class CaseResult:
     combobox_correct: int = 0  # ... of which options equal the expected set and the selection matches
     empty_labels: int = 0  # stage-33: fields without a resolved label when the case demands non-empty labels
     ids_unique: bool = True  # stage-33: every id of the final snapshot is distinct
+    options_total: int = 0  # S34: filled dropdowns on the final snapshot ...
+    options_valid: int = 0  # ... of which the value is one of the page's options (option validity)
+    sponsorship_negative: int = 0  # S34-03: ``never_negative`` sponsorship fields filled with a negative answer
+    pronoun_asks: int = 0  # S34-04: owner prompts for pronouns during the case (at most 1 per candidate)
+    false_missing: int = 0  # S34-04: expected profile-derived values left blank
 
 
 def _pages(case: dict[str, Any]) -> list[dict[str, Any]]:
@@ -411,6 +417,100 @@ def _result(
     )  # fmt: skip
 
 
+_PATCH_KEYS = ("work_authorizations", "pronouns")
+_EXPECT_META = ("missing", "calls_max")  # reserved keys of a case's ``expect`` block; every other key is a field id
+
+
+def false_sponsorship_no(final: Mapping[str, str], ids: Sequence[str]) -> int:
+    """S34-03: sponsorship fields that hold a negative answer (the candidate needs no negative for them)."""
+    return sum(option_polarity(final.get(i, "") or "") == "negative" for i in ids)
+
+
+class _ScriptedPronouns:
+    """Scripted ``PronounPrompt``: the owner's answer (None = declined or no answer); counts the asks."""
+
+    def __init__(self, answer: str | None) -> None:
+        self.answer, self.asks = answer, 0
+
+    def ask_pronouns(self, options: tuple[str, ...]) -> str | None:
+        self.asks += 1
+        return self.answer
+
+
+class _ScriptedWriter:
+    """Scripted ``ProfileWriter`` over the case's mutable candidate: writes only while unset."""
+
+    def __init__(self, current: dict[str, Candidate]) -> None:
+        self.current = current
+
+    def save_pronouns(self, pronouns: str) -> None:
+        candidate = self.current["candidate"]
+        profile = candidate.application_profile
+        if profile.pronouns is None:
+            updated = profile.model_copy(update={"pronouns": pronouns})
+            self.current["candidate"] = candidate.model_copy(update={"application_profile": updated})
+
+
+def _patched(raw: dict[str, Any], case: dict[str, Any]) -> dict[str, Any]:
+    """A case's ``profile_patch`` (work authorizations, pronouns, employment positions) over the shared candidate."""
+    patch = case.get("profile_patch", {})
+    profile = {**raw["application_profile"], **{k: v for k, v in patch.items() if k in _PATCH_KEYS}}
+    return {**raw, "application_profile": profile, "employment": patch.get("employment", raw["employment"])}
+
+
+async def _run_whole_page(case: dict[str, Any], candidate: Candidate) -> CaseResult:
+    """S34: one page (or ``forms`` consecutive copies) through ``fill_page`` with a posting and a scripted owner."""
+    entries, expect = _pages(case), case["expect"]
+    values: dict[str, str] = {k: v for k, v in expect.items() if k not in _EXPECT_META}
+    current: dict[str, Candidate] = {"candidate": candidate}
+    pronouns = _ScriptedPronouns(case.get("pronoun_answer"))
+    writer = _ScriptedWriter(current)
+    posting = PostingContext(**case["posting"]) if "posting" in case else None
+    scripted = [{"id": k, "value": v} for k, v in case.get("llm_answers", {}).items()]
+    counting = CountingLLMPort(Recorded([{"answers": scripted}]), record_requests=True)
+    job = build_job(
+        case["case_id"], {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
+    )
+
+    async def pause(_: str) -> bool:
+        return False
+
+    async def review(_: Any) -> Literal["submit", "changes"]:
+        return "submit"
+
+    with tempfile.TemporaryDirectory() as folder:
+        repository = FileFormRepository(Path(folder).resolve() / "data")
+        service = FormService(
+            port=LLMFormAnswerer(counting), candidate=lambda: current["candidate"], repository=repository,
+            gate=SubmissionGate(repository), pause=pause, review=review,
+            pronoun_prompt=pronouns if case.get("interactive", True) else None, profile_writer=writer,
+        )  # fmt: skip
+        started = time.perf_counter()
+        for _ in range(int(case.get("forms", 1))):
+            page = HtmlPage([e["html"] for e in entries])
+            route = await service.fill_page(job, page, posting)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        snap = await page.snapshot()
+    final = {f.id: f.value for f in snap.fields}
+    prompts = tuple(m.content for r in counting.recorded_requests for m in r.messages)
+    checks = _checks(entries, page, snap)
+    options = [f for f in snap.fields if f.kind == "select" and f.value]
+    calls_ok = counting.dispatched_calls <= int(expect.get("calls_max", 1))
+    missing_ok = all(not final.get(i) for i in expect.get("missing", ()))
+    route_ok = route.route == case["expected"]["route"] and calls_ok and missing_ok
+    return CaseResult(
+        case_id=case["case_id"], calls=counting.dispatched_calls,
+        field_hits=sum(final.get(k) == v for k, v in values.items()), field_total=len(values),
+        route_ok=route_ok, captcha_expected=False, captcha_found=detect_challenge(snap), resume_ok=None,
+        elapsed_ms=elapsed_ms, prompts=prompts,
+        prompt_ok=not any(label in text for label in case.get("absent_from_prompts", ()) for text in prompts),
+        options_total=len(options), options_valid=sum(f.value in f.options for f in options),
+        sponsorship_negative=false_sponsorship_no(final, case.get("never_negative", ())),
+        pronoun_asks=pronouns.asks, false_missing=sum(not final.get(k) for k in values),
+        **checks,
+    )  # fmt: skip
+
+
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]:
     data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
     results = []
@@ -418,7 +518,10 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]
         # FIX-R2-06: a case may drop confirmed personal facts (e.g. date_of_birth) so the hard_pii path is exercised
         info = {k: v for k, v in data["candidate"]["personal_info"].items() if k not in case.get("candidate_drop", ())}
         raw = {**data["candidate"], "personal_info": info}
-        results.append(asyncio.run(_run_case(case, build_candidate(raw))))
+        if "expect" in case:  # S34 whole-page cases: profile patch, posting, scripted owner and model output
+            results.append(asyncio.run(_run_whole_page(case, build_candidate(_patched(raw, case)))))
+        else:
+            results.append(asyncio.run(_run_case(case, build_candidate(raw))))
     return results
 
 
@@ -429,7 +532,13 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
     resumes = [r for r in results if r.resume_ok is not None]
     total = sum(r.field_total for r in results)
     combos = sum(r.combobox_total for r in results)
+    options = sum(r.options_total for r in results)
     return {
+        "option_validity": round(sum(r.options_valid for r in results) / options, 4) if options else 1.0,
+        "false_sponsorship_no": float(sum(r.sponsorship_negative for r in results)),
+        "hard_pii_llm_exposure": float(sum(not r.prompt_ok for r in results)),
+        "false_missing_profile": float(sum(r.false_missing for r in results)),
+        "pronoun_asks": float(max((r.pronoun_asks for r in results), default=0)),
         "field_accuracy": round(sum(r.field_hits for r in results) / total, 4) if total else 1.0,
         "route_accuracy": mean([float(r.route_ok) for r in pages]),
         "calls_per_page": round(sum(r.calls for r in pages) / len(pages), 4) if pages else 0.0,

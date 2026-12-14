@@ -50,7 +50,7 @@ from job_automation.infrastructure.search.employer_text import HttpEmployerText
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
-from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
+from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
@@ -423,6 +423,7 @@ def build_forms_container(
     review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     llm_port: LLMPort | None = None,
     counters: RunCounters | None = None,
+    pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
@@ -448,8 +449,20 @@ def build_forms_container(
     service = FormService(
         port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
         account=account, answers=repo.answer, term_expander=_term_expander(database), trace=trace,
+        pronoun_prompt=None if pronouns is None else _CallablePronounPrompt(pronouns),
+        profile_writer=CandidateProfileWriter(candidates),
     )  # fmt: skip
     return FormsContainer(service, gate, repo)
+
+
+class _CallablePronounPrompt:
+    """Adapts the interactive pronoun callable to the form service's ``PronounPrompt`` port."""
+
+    def __init__(self, ask: Callable[[tuple[str, ...]], str | None]) -> None:
+        self._ask = ask
+
+    def ask_pronouns(self, options: tuple[str, ...]) -> str | None:
+        return self._ask(options)
 
 
 def _term_expander(database: SQLiteDatabase) -> Callable[[Candidate, Sequence[str]], tuple[str, ...]]:
@@ -529,6 +542,7 @@ def build_run_form_stage(
     *,
     pause: Callable[[str], Awaitable[bool]],
     review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
+    pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
 ) -> tuple[FormsContainer, TailoringContainer]:
     """The form and tailoring services ``run`` hands its tailored posting to, on the same app database.
 
@@ -536,7 +550,7 @@ def build_run_form_stage(
     """
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     return (
-        build_forms_container(settings, database, pause=pause, review=review),
+        build_forms_container(settings, database, pause=pause, review=review, pronouns=pronouns),
         build_tailoring_container(settings, database),
     )
 

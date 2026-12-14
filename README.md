@@ -40,7 +40,7 @@ Launch the single-file terminal app with no arguments:
 From one screen you can:
 1. **Load / replace résumé** (PDF, DOCX, TXT, MD — drag-and-drop paths supported; immediately ready to run).
 2. **View / quick-edit profile** (human-readable summary, contact details, and country work authorizations).
-3. **Run job search & tailoring** (remembers your last title and location; stop after PDF generation or continue into the browser form stage).
+3. **Run job search & tailoring** (remembers your last title and location; stop after PDF generation or continue into the browser form stage). During an interactive run, a form that asks for pronouns prompts once; the answer is saved to your profile and is not asked again.
 4. **Run benchmarks** (all stages or one stage, offline or `--live` with Ollama; updates [`benchmarks/README.md`](benchmarks/README.md), CSV metrics, and SVG charts).
 5. **Inspect LLM traces** (recent calls, models, prompt versions, token counts, latency, and errors).
 6. **Settings & DB reset** (toggle document review / final submission review, or archive `application.db` for a clean start).

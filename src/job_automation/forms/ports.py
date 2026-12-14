@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal, Protocol
 
 from job_automation.forms.domain.page import FieldKind, PageSnapshot
+from job_automation.forms.domain.profile_answers import PostingContext
 from job_automation.jobs.domain.models import DomainModel
 
 PageErrorCode = Literal[
@@ -47,7 +48,9 @@ class AskField(DomainModel):
     id: str
     label: str
     kind: FieldKind
-    options: tuple[str, ...]
+    options: tuple[str, ...] = ()
+    required: bool = False
+    resolved: bool = False  # Python-owned: context only, no answer expected
 
 
 class FormRequest(DomainModel):
@@ -58,10 +61,27 @@ class FormRequest(DomainModel):
     company: str
     fields: tuple[AskField, ...]
     evidence: str
+    page_fields: tuple[AskField, ...] = ()
+    resume_text: str = ""
+    posting: PostingContext | None = None
 
 
 class FormAnswerPort(Protocol):
     async def answer(self, request: FormRequest) -> dict[str, str]: ...
+
+
+class ProfileWriteError(Exception):
+    """The only error ``ProfileWriter.save_pronouns`` may raise."""
+
+
+class PronounPrompt(Protocol):
+    def ask_pronouns(self, options: tuple[str, ...]) -> str | None: ...
+
+
+class ProfileWriter(Protocol):
+    def save_pronouns(self, pronouns: str) -> None:
+        """Idempotent: writes only when unset. Raises: ProfileWriteError"""
+        ...
 
 
 class ParkStore(Protocol):

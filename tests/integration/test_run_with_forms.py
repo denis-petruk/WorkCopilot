@@ -178,7 +178,7 @@ def test_run_builds_the_form_stage_by_default(tmp_path: Path, monkeypatch: pytes
     seen: dict[str, Any] = {}
     monkeypatch.setattr(_job_search, "build_pipeline_ports", lambda s, *, title, location: _Fakes([]).ports())
     stage = (SimpleNamespace(service=None), SimpleNamespace(service=None))
-    monkeypatch.setattr(_job_search, "build_run_form_stage", lambda settings, *, pause, review: stage)
+    monkeypatch.setattr(_job_search, "build_run_form_stage", lambda settings, *, pause, review, pronouns=None: stage)
 
     async def run(ports: PipelinePorts, **limits: float) -> RunReport:
         seen["form"] = ports.form

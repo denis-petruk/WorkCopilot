@@ -17,7 +17,8 @@ _HARD = re.compile(
     r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance|sin|ssn|social insurance number|"
     r"government[- ]?(issued )?id|gov\.? ?id|security clearance)\b"
 )
-_EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|pronouns?|sexual orientation)\b")
+_EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation)\b")
+_PRONOUN = re.compile(r"\bpronouns?\b")  # sensitive like EEO, but the resolver owns the answer (D6)
 _AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
 _SPONSOR = re.compile(r"sponsor|visa")
 _CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
@@ -45,7 +46,7 @@ def hard_pii_category(label: str) -> HardPiiCategory | None:
 def _sensitive(label: str) -> bool:
     """Hard identifiers, legal questions, EEO and consent: decided from confirmed facts only, never by a model."""
     text = normalize_label(label)
-    return any(p.search(text) for p in (_HARD, _EEO, _AUTH, _SPONSOR, _CONSENT))
+    return any(p.search(text) for p in (_HARD, _EEO, _PRONOUN, _AUTH, _SPONSOR, _CONSENT))
 
 
 _ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words

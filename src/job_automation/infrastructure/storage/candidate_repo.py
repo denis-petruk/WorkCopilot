@@ -14,10 +14,12 @@ from job_automation.candidate.domain.merge import build_review_readiness_snapsho
 from job_automation.candidate.domain.migration import upgrade_persisted_candidate
 from job_automation.candidate.domain.models import Candidate, IntakeGap, MergeAmbiguity, MergeConflict
 from job_automation.candidate.ports import ArtifactStorePort
+from job_automation.forms.ports import ProfileWriteError
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     CandidateInvariantError,
     CandidateNotReadyError,
+    DomainError,
     PersistenceError,
     SchemaVersionMismatchError,
     SingleActiveCandidateError,
@@ -310,3 +312,28 @@ class SQLiteCandidateRepository:
                     now=now,
                 )
             return removed
+
+
+class CandidateProfileWriter:
+    """ProfileWriter over the candidate repository: pronouns are written only while unset, through the save path."""
+
+    def __init__(self, repo: SQLiteCandidateRepository) -> None:
+        self._repo = repo
+
+    def save_pronouns(self, pronouns: str) -> None:
+        try:
+            state = self._repo.get_active_candidate()
+            if state is None:
+                raise ProfileWriteError("profile:no_active_candidate")
+            candidate, review = state
+            if review is None:
+                raise ProfileWriteError("profile:no_review_state")
+            profile = candidate.application_profile
+            if profile.pronouns is not None:
+                return
+            updated = candidate.model_copy(
+                update={"application_profile": profile.model_copy(update={"pronouns": pronouns})}
+            )
+            self._repo.save_review_update(candidate=updated, review=review, expected_revision=candidate.revision)
+        except DomainError as error:
+            raise ProfileWriteError("profile:save_failed") from error
