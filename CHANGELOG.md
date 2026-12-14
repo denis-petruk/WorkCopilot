@@ -4,6 +4,23 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 32b — Run-2 audit and docs (docs only)
+
+### Changed
+- **Docs**: `docs/workflow.md` and `docs/product.md` no longer state as settled what the first form-on operator checks disproved. Dropdowns, automatic login, automatic reach of the form and parking after a browser error before submit are qualified and link `docs/known-issues.md` (R2-F7 to R2-F18). Operator-check outcomes are quoted only as the checks were run.
+- **Known issues**: run-2 findings `R2-F1` to `R2-F18` added as open rows with target tickets 33–36 or the later report and PDF fixes; run-1 rows F41 and F43 reopened as `R2-F8` / `R2-F10`.
+- **Run-2 audit**: `docs/runs/run-2-audit/audit.md` records what changed since run 1, the run-1 finding status and the direction (33 form-dropdowns, 34 run-reaches-form, 35 form-failure-safety, 36 site-login, then PDF and report fixes).
+- **Queue**: tickets 33–36 added as `planned` rows in the delivery queue; row 32b kept.
+
+### Why
+- Run 2 showed that no form run has succeeded yet. Docs that presented the form stage as working would mislead the next operator check, so the claims are qualified and each one points to the open finding.
+
+### Verified
+- Docs only: no path under `src/` or `tests/` changed. Shell checks for the qualified claims, the changelog entry and the queue rows were run red before the edits.
+- Full G1–G3 and `bench all` run at the phase boundary; benchmark refresh files are unchanged by this entry.
+
+---
+
 ## Stage 31 — LangGraph run graph, phase 4 (run-state hygiene, report and trace fixes)
 
 ### Fixed

@@ -6,6 +6,17 @@
 
 Procedures below describe what the owner does by hand. The automated handling of some of these cases is planned and is not implemented yet (see the blocker policy in the known-issues list).
 
+## Operator checks
+
+Current state of the operator checks run through `run`:
+
+- No-form run: done.
+- Form-on run: hit the form errors listed in [known-issues.md](known-issues.md) (R2-F7 to R2-F9).
+- Greenhouse form check: hit the form errors listed in [known-issues.md](known-issues.md) (R2-F11 to R2-F17).
+- Still pending: a form-on run that succeeds, and automatic site login.
+
+Precondition: `MODEL_FORM` must be configured before any form-on run.
+
 ## 1. CAPTCHA pause
 
 1. The run stops before any form input when a CAPTCHA is shown. Nothing is submitted.
@@ -17,12 +28,14 @@ Procedures below describe what the owner does by hand. The automated handling of
 1. Read the error shown by the form or by the run output. Record the posting identifier, not the candidate's personal data.
 2. Do not retry a submit that may already have been accepted. Check the posting status first.
 3. If the form cannot be completed safely, park the application (section 3).
+4. A browser error before submit is not recorded as a parked application (R2-F8). See [known-issues.md](known-issues.md).
 
 ## 3. Parked application
 
 1. Mark the application as parked with a short reason, such as "CAPTCHA not solved" or "form error".
 2. A parked application is never submitted automatically. It stays parked until the owner decides on it.
 3. Review parked applications before starting a new run for the same posting.
+4. Parking applies to the documents gate and resolve steps. A browser error before submit is not recorded (R2-F8); see [known-issues.md](known-issues.md).
 
 ## 3a. Resuming an interrupted run
 

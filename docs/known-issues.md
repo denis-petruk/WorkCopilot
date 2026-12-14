@@ -44,9 +44,9 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F38 | P1 | Timing and location statements are wrong or missing | open | later (needs F16 and F17 first) |
 | F39 | P2 | The letter opening is generic | open | later (follows the writer brief work) |
 | F40 | P1 | Postings skipped by a bad match are lost permanently | closed (stage 31): skips carry version stamps and are re-evaluated when extractor, matcher, catalog or profile changes | 31 |
-| F41 | P1 | Parked applications are reported as applied | closed (stage 31): `posting_outcomes` records `parked`; a parked posting is offered by `resolve`, never reported as applied | 31 |
+| F41 | P1 | Parked applications are reported as applied | reopened: see R2-F8/R2-F10 | 31 |
 | F42 | P1 | The form filler reports a stored email as missing | closed (stage 31 phase 4): the label with a non-breaking space is matched; pinned by `test_email_label_nbsp_fills_the_stored_email` | 31 |
-| F43 | P1 | Form steps are fragile and an error discards the run's results | closed (stage 31): an error keeps skips and outcomes, records the posting `failed`, and `run --resume` re-runs it (cap 3, then parked `RETRY_LIMIT`) | 31 |
+| F43 | P1 | Form steps are fragile and an error discards the run's results | reopened: see R2-F8/R2-F10 | 31 |
 | F44 | P2 | Each run processes only one posting | closed (stage 31): the run tailors up to `run_max_postings` (default 3) ranked postings | 31 |
 | F45 | P2 | Cached documents hide fixes | open | 25 (renderer version in the cache key; awaiting the operator check) |
 | F46 | P3 | The run report is incomplete and partly misleading | closed (stage 31 phase 4): report carries dispatched `model_calls`, matched/missing counts, flags, per-posting detail | 31 |
@@ -54,6 +54,24 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F48 | P3 | Trace records are inconsistent | closed (stage 31 phase 4): tailoring rows carry `trace_id`, `prompt_version`, UTC `Z` timestamp, node and run id; cache hits have a row | 31 |
 | OQ2 | P3 | The 07-run bench stays on the ungated `tailored_files` path, so it does not exercise the document gate | closed (stage 31): 07-run runs the gated `TailoringService` path through the graph; gated cases in `07-run-v3` (gate passed, gate parked, owner revise, final review changes) | 31 |
 | OQ3 | P3 | An uncached posting with a gate revision reports 3 calls in `model_calls` (extract, draft, revision) | closed (stage 31 phase 4): `model_calls` = dispatched calls (`CountingLLMPort.dispatched_calls`); a cache hit adds 0 | 31 |
+| R2-F1 | P2 | Postings parked before the form show no reason and an empty detail in the run report; the original park reason is lost | open | PDF/report fixes |
+| R2-F2 | P2 | The run report lists the same posting twice; postings are not de-duplicated by key | open | PDF/report fixes |
+| R2-F3 | P1 | Only 1 of the 3 allowed postings was tailored; unclear whether the others were ineligible or the loop stops after a gate park | open | 34 |
+| R2-F4 | P1 | Years-of-experience requirements cause most skips (19 of 30 in the first run); the years extraction and threshold need checking | open | 34 |
+| R2-F5 | P1 | The résumé document gate raises a hard status-mismatch flag: either a true positive on the synthetic CV or a gate false positive | open | 34 |
+| R2-F6 | P2 | Résumé PDF: sections after Projects are styled poorly (certifications run together, education degree line is plain with an inline date, languages acceptable) | open | PDF/report fixes |
+| R2-F7 | P0 | Browser form fill logs the value of each field; a generated site password appeared in an error trace | open | 35 |
+| R2-F8 | P1 | A browser error before submit escapes as an unhandled error; the posting is not recorded parked or failed and the queue stops | open | 35 |
+| R2-F9 | P1 | Automatic account access chose registration on a sign-in page and used a hidden password field; the browser closed before login | open | 36 |
+| R2-F10 | P2 | Resuming after such a crash is unverified and may repeat the registration attempt | open | 35 |
+| R2-F11 | P1 | Form field ids are positional; a widget inserted between snapshots shares an id with another field and breaks the fill | open | 33 |
+| R2-F12 | P2 | `run` does not check the form model setting before starting; a full run would tailor and then fail at the form | open | 35 |
+| R2-F13 | P2 | Local model errors drop the model's message; only the status code is shown | open | 35 |
+| R2-F14 | P2 | Labels given by aria-labelledby are not read; fields reach the model without a label | open | 33 |
+| R2-F15 | P1 | Custom dropdowns (react-select on Greenhouse) are treated as text fields with no options; nothing can be selected | open | 33 |
+| R2-F16 | P1 | The form model gets too little context and fills or selects nothing | open | 33 |
+| R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | open | 33 |
+| R2-F18 | P1 | Search covers only Indeed, and `run` does not show each posting's form site; no posting has reached a form automatically yet | open | 33 (site shown) / 34 (reaches form) |
 
 ## Blocker policy
 
