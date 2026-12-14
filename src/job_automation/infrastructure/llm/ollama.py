@@ -197,6 +197,17 @@ class OllamaLLMAdapter(LLMPort):
         return runnable
 
 
+_DETAIL_MAX_CHARS = 160
+
+
+def _ollama_detail(exc: ollama.ResponseError) -> str:
+    """One line, control characters stripped, at most 160 characters; empty when none."""
+    raw = str(exc)
+    cleaned = "".join(" " if ch in "\r\n\t" else ch for ch in raw if ch in "\r\n\t" or ch.isprintable())
+    collapsed = " ".join(cleaned.split())
+    return collapsed[:_DETAIL_MAX_CHARS].rstrip()
+
+
 def _classify_ollama_response_error(exc: ollama.ResponseError, role: ModelRole) -> LLMError:
     message = str(exc).casefold()
     if exc.status_code == 404 or "not found" in message:
@@ -205,7 +216,10 @@ def _classify_ollama_response_error(exc: ollama.ResponseError, role: ModelRole) 
         token in message for token in ("length", "overflow", "exceed", "too long")
     ):
         return LLMContextOverflow("local Ollama request exceeded context window")
-    return LLMError(f"local Ollama returned error status {exc.status_code}")
+    detail = _ollama_detail(exc)
+    if not detail:
+        return LLMError(f"local Ollama returned error status {exc.status_code}")
+    return LLMError(f"local Ollama returned error status {exc.status_code}: {detail}")
 
 
 def _parse_structured(result: Any, schema: type[BaseModel]) -> tuple[BaseModel, Any]:

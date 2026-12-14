@@ -7,7 +7,6 @@ import asyncio
 import getpass
 import json
 import os
-import re
 import stat
 import sys
 import warnings
@@ -17,7 +16,6 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, TypeVar
-from urllib.parse import urlsplit
 
 import docx
 from pydantic import BaseModel, ValidationError
@@ -289,15 +287,6 @@ async def _browser(
         await runtime.stop()
 
 
-def _safe_url(url: str) -> str:
-    """Drop query, fragment and userinfo; drop the URL itself when it cannot be parsed."""
-    try:
-        parts = urlsplit(url)
-        return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
-    except ValueError:
-        return ""
-
-
 def _run_counters(ports: PipelinePorts) -> AbstractContextManager[None]:
     """Collect model ports built inside the block into the built run's own counters (no-op for other ports)."""
     counters = ports.dispatched_calls
@@ -319,14 +308,14 @@ def _pipeline_form(
         for name, data in made.items():  # a revised pair replaces the first draft on disk
             ports.write(key, name, data)
         folder = settings.app_data_root / "output" / ports.run_id / key
+        code: str | None = None
         try:
             async with open_page(settings, job, pair.resume.text, resume_pdf=folder / "resume.pdf") as (page, path):
                 yield page, path, str(folder / "letter.pdf")
         except BrowserError as exc:
-            first = next((line.strip() for line in str(exc).splitlines() if line.strip()), "")
-            clean = re.sub(r"https?://\S+", lambda m: _safe_url(m.group(0)), first)
-            suffix = f": {clean[:160]}" if clean else ""
-            raise FormError(f"form:browser:{type(exc).__name__}{suffix}") from exc
+            code = type(exc).__name__
+        if code is not None:  # raised outside the handler: no vendor text, no __cause__, no __context__
+            raise FormError(f"form:browser:{code}")
 
     return form_stage(
         tailoring=documents.service, forms=forms.service, review=_terminal_review,
@@ -362,13 +351,14 @@ def _with_interrupts(
             raise FormError("form:browser:no_job")
         folder = settings.app_data_root / "output" / ports.run_id / key
         text = box.pair.resume.text if box.pair is not None else ""
+        code: str | None = None
         try:
             async with _browser(settings, box.job, text, resume_pdf=folder / "resume.pdf") as (page, _path):
                 yield page
         except BrowserError as exc:
-            first = next((line.strip() for line in str(exc).splitlines() if line.strip()), "")
-            clean = re.sub(r"https?://\S+", lambda m: _safe_url(m.group(0)), first)
-            raise FormError(f"form:browser:{type(exc).__name__}" + (f": {clean[:160]}" if clean else "")) from exc
+            code = type(exc).__name__
+        if code is not None:  # raised outside the handler: no vendor text, no __cause__, no __context__
+            raise FormError(f"form:browser:{code}")
 
     session = BrowserRunSession(launch)
     handler = TerminalInterruptHandler(

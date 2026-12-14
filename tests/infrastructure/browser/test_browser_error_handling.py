@@ -59,7 +59,7 @@ def test_settle_never_uses_networkidle() -> None:
                 raise AssertionError("networkidle")
             raise BrowserTimeout("slow dom")
 
-    asyncio.run(_settle(_Page()))  # type: ignore[arg-type]
+    asyncio.run(_settle(_Page(), "click"))  # type: ignore[arg-type]
     assert waits == [("domcontentloaded", 5_000)]
 
 

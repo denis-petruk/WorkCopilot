@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +15,14 @@ from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_NUM_CTX,
 
 class ConfigurationError(ValueError):
     """Typed startup failure for invalid configuration."""
+
+
+class PreflightError(Exception):
+    """Startup check failed before any search, graph or model work (D5)."""
+
+    def __init__(self, code: Literal["config:model_form_unset"]) -> None:
+        super().__init__(code)
+        self.code: Literal["config:model_form_unset"] = code
 
 
 class AppSettings(BaseSettings):
@@ -139,6 +147,12 @@ class AppSettings(BaseSettings):
                 )
                 raise ConfigurationError(f"invalid JOB_AGENT configuration: {errors}") from None
             raise ConfigurationError("invalid JOB_AGENT settings source") from None
+
+
+def require_form_model(settings: AppSettings, *, forms_enabled: bool) -> None:
+    """Pure config check: a forms-on run needs ``MODEL_FORM``; no network probe (D5)."""
+    if forms_enabled and not settings.model_form.strip():
+        raise PreflightError("config:model_form_unset")
 
 
 def load_env_files() -> None:

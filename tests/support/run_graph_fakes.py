@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 from job_automation.benchmarks.forms import make_pair
+from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
-from job_automation.jobs.application.pipeline import PipelinePorts, TailoredPosting
+from job_automation.forms.ports import PageError, PagePort
+from job_automation.jobs.application.pipeline import FormOutcome, PipelinePorts, TailoredPosting
 from job_automation.jobs.domain.models import Job, JobModel
 from job_automation.jobs.ports import JobChunks, PostingScratch
 from job_automation.orchestration.run_edges import OutcomeRecord, ParkedRecord, SeenRecord, VersionStamp
@@ -24,6 +26,7 @@ __all__ = [
     "FakeSession",
     "FakeSubmitLedger",
     "OSErrorExtractor",
+    "PageErrorForm",
     "ScriptedHandler",
     "ScriptedSteps",
     "failing_ports",
@@ -206,6 +209,59 @@ class ScriptedSteps:
         self.clicks += 1
         self.submits.append(cursor.job_key)
         return SubmitStep(self.submit_status)  # type: ignore[arg-type]
+
+
+class _MemAccounts:
+    def __init__(self) -> None:
+        self.saved: dict[str, tuple[str, str]] = {}
+
+    def account(self, site: str) -> tuple[str, str] | None:
+        return self.saved.get(site)
+
+    def save_account(self, site: str, email: str, keychain_ref: str) -> None:
+        self.saved[site] = (email, keychain_ref)
+
+
+class _MemKeys(dict[str, str]):
+    def set(self, ref: str, secret: str) -> None:
+        self[ref] = secret
+
+
+class _NoMail:
+    async def message(self, site: str, purpose: str) -> str | None:
+        return None
+
+
+async def _no_pause(_: str) -> bool:
+    return False
+
+
+class PageErrorForm:
+    """A form port whose site needs an account, driven by the real `AccountService` (D4).
+
+    The first `ok_first` calls apply; later ones raise `PageError` at the register or login click while
+    `fails` lasts, then apply. Registration happens once only if the service saves the credential before the raise.
+    """
+
+    def __init__(self, *, fails: int, ok_first: int = 0) -> None:
+        self.fails, self.ok_first = fails, ok_first
+        self.registrations = self.logins = self.calls = 0
+        self.service = AccountService(accounts=_MemAccounts(), keys=_MemKeys(), mail=_NoMail(), pause=_no_pause)
+
+    async def auth(self, action: str, *args: str) -> str:
+        if action == "register":
+            self.registrations += 1
+        elif action == "login":
+            self.logins += 1
+        if self.calls > self.ok_first and self.fails > 0:
+            self.fails -= 1
+            raise PageError("browser_error", "click" if action == "register" else "fill", None)
+        return "ok"
+
+    async def __call__(self, job: Job, key: str) -> FormOutcome:
+        self.calls += 1
+        await self.service.access("jobs.example.test", "mina@example.test", cast(PagePort, self))
+        return FormOutcome("applied")
 
 
 def interactive_ports(

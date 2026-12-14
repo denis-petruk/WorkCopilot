@@ -10,11 +10,12 @@ import json
 import statistics
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from job_automation.benchmarks.match import Recorded as Recorded
 from job_automation.benchmarks.match import mean
@@ -23,6 +24,7 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.service import ApplyResult, FormService
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot, detect_challenge
+from job_automation.forms.ports import PageError, PageErrorCode
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.shared.llm_counting import CountingLLMPort
@@ -98,6 +100,7 @@ class HtmlPage:
     filled: list[str] = field(default_factory=list)
     auth_calls: list[tuple[str, str, str, str]] = field(default_factory=list)
     codes: list[str] = field(default_factory=list)
+    fill_error: str = ""  # FIX-R2-01/02: a PageError code raised by fill, carrying no value or vendor text
 
     def _dom(self) -> _Dom:
         return _Dom(self.pages[min(self.index, len(self.pages) - 1)])
@@ -120,6 +123,8 @@ class HtmlPage:
         )
 
     async def fill(self, field_id: str, value: str) -> None:
+        if self.fill_error:
+            raise PageError(cast(PageErrorCode, self.fill_error), "fill", field_id)
         self.values[field_id] = value
         self.filled.append(field_id)
 
@@ -185,6 +190,8 @@ class CaseResult:
     resume_ok: bool | None
     elapsed_ms: float
     prompts: tuple[str, ...]
+    secret_ok: bool = True  # FIX-R2-01: the secret is absent from the PageError text and its traceback
+    prompt_ok: bool = True  # FIX-R2-06: labels the case forbids (hard_pii) never reach the model prompt
 
 
 async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
@@ -192,7 +199,10 @@ async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
     job = build_job(
         case["case_id"], {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
     )
-    page = HtmlPage(case["pages"], autofill=case.get("autofill", {}), progress=case.get("progress", ()))
+    page = HtmlPage(
+        case["pages"], autofill=case.get("autofill", {}), progress=case.get("progress", ()),
+        fill_error=case.get("fill_error", ""),
+    )  # fmt: skip
     pauses = list(case.get("pauses", ()))
 
     async def pause(_: str) -> bool:
@@ -216,27 +226,53 @@ async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
             outcome: ApplyResult = await service.apply(job, make_pair(job.job_id), page, "resume.docx")
             resume_ok = (outcome.reasons == ("CAPTCHA_TIMEOUT",)) == (expected["resume"] == "parked")
         else:
-            route = await service.fill_page(job, page)
+            try:
+                route = await service.fill_page(job, page)
+            except PageError as exc:
+                # Fail-closed (FIX-R2-01): the posting is "failed" with no submit; the error carries no value
+                leaked = [str(exc), *traceback.format_exception(exc)]
+                secret = expected.get("secret", "")
+                secret_ok = exc.__context__ is None and exc.__cause__ is None and not any(
+                    secret and secret in text for text in leaked
+                )
+                route_ok = expected["route"] == "failed"
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                final = {f.id: f.value for f in (await page.snapshot()).fields}
+                return _result(case, counting, final, route_ok, found, resume_ok, elapsed_ms, secret_ok=secret_ok)
             route_ok = route.route == expected["route"] and set(expected.get("reasons", route.reasons)) == set(
                 route.reasons
             )
             route_ok &= list(expected.get("details", route.details)) == list(route.details)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         final = {f.id: f.value for f in (await page.snapshot()).fields}
+    return _result(case, counting, final, route_ok, found, resume_ok, elapsed_ms)
+
+
+def _result(
+    case: dict[str, Any], counting: CountingLLMPort, final: dict[str, str], route_ok: bool, found: bool,
+    resume_ok: bool | None, elapsed_ms: float, *, secret_ok: bool = True,
+) -> CaseResult:  # fmt: skip
+    expected = case["expected"]
     wanted: dict[str, str] = expected.get("values", {})
+    prompts = tuple(m.content for r in counting.recorded_requests for m in r.messages)
+    prompt_ok = not any(label in text for label in expected.get("absent_from_prompts", ()) for text in prompts)
     return CaseResult(
         case_id=case["case_id"], calls=counting.dispatched_calls,
         field_hits=sum(final.get(k) == v for k, v in wanted.items()), field_total=len(wanted),
         route_ok=route_ok, captcha_expected=bool(expected.get("captcha")), captcha_found=found,
-        resume_ok=resume_ok, elapsed_ms=elapsed_ms,
-        prompts=tuple(m.content for r in counting.recorded_requests for m in r.messages),
+        resume_ok=resume_ok, elapsed_ms=elapsed_ms, prompts=prompts, secret_ok=secret_ok, prompt_ok=prompt_ok,
     )  # fmt: skip
 
 
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]:
     data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
-    candidate = build_candidate(data["candidate"])
-    return [asyncio.run(_run_case(case, candidate)) for case in data["cases"]]
+    results = []
+    for case in data["cases"]:
+        # FIX-R2-06: a case may drop confirmed personal facts (e.g. date_of_birth) so the hard_pii path is exercised
+        info = {k: v for k, v in data["candidate"]["personal_info"].items() if k not in case.get("candidate_drop", ())}
+        raw = {**data["candidate"], "personal_info": info}
+        results.append(asyncio.run(_run_case(case, build_candidate(raw))))
+    return results
 
 
 def summarize(results: Sequence[CaseResult]) -> dict[str, float]:

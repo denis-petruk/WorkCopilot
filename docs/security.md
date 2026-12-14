@@ -38,7 +38,7 @@
 ## 3. Synthetic End-to-End Scenarios
 
 ### Happy Path (Synthetic): Hard PII Bypass Before LLM (`0` LLM Calls)
-_Target: the `hard_pii` form scenario (`f_dob`, 0 LLM calls) is not implemented in `forms/`._
+_Implemented in `forms/` (fix-run2-safety-and-hardening, D9/D10): `hard_pii` fields are excluded from the model request, their evidence is redacted, and `HardPiiBlocked` refuses any answer request that still names one. Unconfirmed fields are parked privately._
 1. A synthetic application form contains `[email, phone, date_of_birth, open_motivation_question]`.
 2. Deterministic field resolver fills confirmed `email`, `phone` and any applicable confirmed `date_of_birth` privately. A missing required date of birth is collected privately; no `LLMRequest` receives it.
 3. Only `open_motivation_question` is dispatched to `LLMPort`; diagnostic logs record `{"field_id": "f_dob", "category": "hard_pii"}` with **zero PII values**.

@@ -1,6 +1,6 @@
 # Known issues
 
-Backlog taken from the first end-to-end audit of the local pipeline. Each row is a one-line paraphrase. Status values: `open`, `partly fixed`, `fixed`; a row is `fixed` only with audit or later-ticket evidence, otherwise it stays `open`. Target is the planned ticket number (24-31) or `later` with a reason.
+Backlog taken from the first end-to-end audit of the local pipeline. Each row is a one-line paraphrase. Status values: `open`, `partly fixed`, `fixed`; a row is `fixed` only with audit or later-ticket evidence, otherwise it stays `open`. Target is the planned ticket number (24-31) or `later` with a reason. `R2-*` rows come from the second run audit; `CR1-*` rows come from a code review of the form, run and trace code (2026-12-14), each checked against the source.
 
 | id | severity | finding | status | target |
 |---|---|---|---|---|
@@ -72,6 +72,18 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | R2-F16 | P1 | The form model gets too little context and fills or selects nothing | open | 33 |
 | R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | open | 33 |
 | R2-F18 | P1 | Search covers only Indeed, and `run` does not show each posting's form site; no posting has reached a form automatically yet | open | 33 (site shown) / 34 (reaches form) |
+| CR1-1 | P1 | `PageError` is not a `DomainError`; the graph (`run_graph.py:1372,1450`), the CLI and the terminal menu (`app.py:427`) catch only `DomainError`/`ValueError`/`OSError`, so a browser failure in a form step ends the run without `run.fail` or `report.json` | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
+| CR1-2 | P2 | `FormService` accepts a trace, but `build_forms_container` (`bootstrap.py:436`) does not pass it, so `form_field_bypass` events for hard PII are never written in a real run | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
+| CR1-3 | P1 | `ChromePage` lets raw vendor errors escape: `launch` (`goto`), `submitted` (closed page), `auth` and `enter_code` (`inner_text`, `count`), and `_settle` plus the `snapshot` retry wait, which catch only timeouts | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
+| CR1-4 | P1 | `FormError` built from a browser error carries up to 160 characters of vendor text (two copies in `_job_search.py:325,368`); messages must carry codes only | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
+| CR1-5 | P2 | `TracePublisher._emit` (`llm_trace.py:547,555`) swallows `asyncio.CancelledError`, breaking task cancellation | open | later |
+| CR1-6 | P3 | `SubmissionGate`: a per-posting grant survives a final-review off/on toggle; automatic authorization itself is revoked at once because `dispatch` re-reads the setting | open | later |
+| CR1-7 | P3 | The hard-PII pattern `_HARD` (`fill.py:15`) has duplicate and covered alternatives (`ssn` twice, `sin number`, `social insurance number`, `security clearance`) | open | later |
+| CR1-8 | P3 | The run setup in `_job_search.py` and `app.py` sets `form=_pipeline_form(...)` and then `_with_interrupts(...)`; the interactive path never calls `ports.form`, so the first binding is dead and the block is duplicated | open | later |
+| CR1-9 | P3 | Seven `# type: ignore` in `run_graph.py` (lines 350, 351, 391, 489, 1378, 1396, 1397) have no stated reason; the annotations should be narrowed instead | open | later |
+| CR1-10 | P3 | `app_state.json` is written in place (`O_TRUNC`), not by temp file and `os.replace`; an interrupted write loses only the last title and location defaults | open | later |
+| CR1-11 | P3 | Four `except Exception: pass` in `llm_trace.py` (486, 523, 614, 652) drop trace events with no count of what was dropped | open | later (add a dropped-event counter; tracing must not fail the run) |
+| CR1-12 | — | Suspected PII echo in the terminal menu on an invalid profile edit | not an issue: candidate models set `hide_input_in_errors=True` and validators raise code-only messages | — |
 
 ## Blocker policy
 

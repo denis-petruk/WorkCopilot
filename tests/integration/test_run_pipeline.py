@@ -42,8 +42,7 @@ def test_run_stops_at_the_first_stop_in_ranked_order() -> None:  # S11-09, S11-0
         ("jd", "jd_unreachable"),
         ("jd", "jd_not_found"),
         ("extract", "extraction_invalid"),
-        ("match", "hard_country"),
-        ("precheck", "duplicate"),
+        ("match", "hard_country"),  # F9 / amended D7: a later duplicate never replaces the real reason
         ("tailored", None),
         ("match", "outranked"),  # same coverage as "good", later in the batch
     ]

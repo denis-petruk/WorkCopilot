@@ -38,7 +38,7 @@ from job_automation.entrypoints.bootstrap import (
     build_run_form_stage,
     build_tailoring_container,
 )
-from job_automation.entrypoints.config import AppSettings
+from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
@@ -275,6 +275,11 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{default_loc}]: ", reader) or default_loc
     mode = _ask("Open browser form after tailoring? [y/N]: ", reader).lower()
     use_form = mode in ("y", "yes")
+    try:
+        require_form_model(settings, forms_enabled=use_form)  # D5: fail before search and tailoring
+    except PreflightError as exc:
+        print(exc.code)
+        return
     _save_state(settings, {"last_title": title, "last_location": location})
 
     verb = "Resuming" if resuming else "Running"
@@ -508,4 +513,10 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         return bench.run_benchmarks(args, live_settings=AppSettings)
     if action in _INTAKE_ACTIONS:
         return _intake.run(args)
+    if action == "run" and ports is None:  # run and `run --resume`: fail before search/graph/model (D5)
+        try:
+            require_form_model(AppSettings(), forms_enabled=not args.no_form)
+        except PreflightError as exc:
+            print(exc.code, file=sys.stderr)
+            return 2
     return _job_search.run(args, ports=ports)

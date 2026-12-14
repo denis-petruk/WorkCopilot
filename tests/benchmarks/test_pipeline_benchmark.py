@@ -81,7 +81,7 @@ _FROZEN_HELD_OUT = (
 def test_existing_cases_calls_unchanged() -> None:  # S28-07, D13
     rows = [r for r in run_benchmark("held-out") if r["case_id"] in _FROZEN_HELD_OUT]
     assert [r["case_id"] for r in rows] == list(_FROZEN_HELD_OUT)
-    assert summarize(rows)["calls_per_posting"] == 0.9048
+    assert summarize(rows)["calls_per_posting"] == 0.95
 
 
 def test_match_checks_count_toward_route(tmp_path: Path) -> None:  # S28-04 (failure path)

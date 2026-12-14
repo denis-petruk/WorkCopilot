@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -404,6 +404,17 @@ class FormsContainer:
     repo: FileFormRepository
 
 
+def _form_trace(
+    record: Callable[[dict[str, Any]], None],
+) -> Callable[[str, Mapping[str, str]], None]:
+    """Adapt the sink's record callable to the form service's ``(event, fields)`` trace hook."""
+
+    def trace(event: str, fields: Mapping[str, str]) -> None:
+        record({"event": event, **fields})
+
+    return trace
+
+
 def build_forms_container(
     settings: AppSettings,
     database: SQLiteDatabase,
@@ -433,9 +444,10 @@ def build_forms_container(
     mail = ImapMail(settings.mail_host, settings.mail_user, keys)
     account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
     answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+    trace = _form_trace(build_trace_sink(settings.app_data_root).record_direct) if settings.trace_enabled else None
     service = FormService(
         port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
-        account=account, answers=repo.answer, term_expander=_term_expander(database),
+        account=account, answers=repo.answer, term_expander=_term_expander(database), trace=trace,
     )  # fmt: skip
     return FormsContainer(service, gate, repo)
 

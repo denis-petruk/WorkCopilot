@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from patchright.async_api import Error as BrowserError
 from patchright.async_api import Page
@@ -12,6 +13,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 
 _SNAPSHOT = """() => {
   const out = [];
@@ -50,12 +52,40 @@ _AUTH_BUTTON = re.compile(r"sign|log|create|register|reset|continue|submit", re.
 _DONE = re.compile(r"thank you|application (was )?(received|submitted|sent)", re.IGNORECASE)
 
 
-async def _settle(page: Page) -> None:
-    """Wait for the DOM with a bounded timeout, never for network silence or an artificial sleep."""
+T = TypeVar("T")
+
+
+def _page_error(exc: BaseException, step: PageStep, field_id: str | None = None) -> PageError:
+    """Map a vendor error to a typed one; the vendor text (which may echo a typed value) is dropped."""
+    code: PageErrorCode = "browser_error"
+    if isinstance(exc, BrowserTimeoutError):
+        code = "browser_timeout"
+    elif "closed" in str(exc).casefold():
+        code = "target_closed"
+    return PageError(code, step, field_id)
+
+
+async def _guard(call: Awaitable[T], step: PageStep, field_id: str | None = None) -> T:
+    """Await a Patchright call; the PageError is raised after the handler so it keeps no context or cause."""
+    failure: PageError | None = None
     try:
-        await page.wait_for_load_state("domcontentloaded", timeout=5_000)
+        return await call
+    except BrowserError as exc:
+        failure = _page_error(exc, step, field_id)
+    raise failure
+
+
+async def _settle(page: Page, step: PageStep, state: Literal["domcontentloaded", "load"] = "domcontentloaded") -> None:
+    """Wait for the DOM with a bounded timeout (a timeout is fine); any other browser error is a PageError."""
+    failure: PageError | None = None
+    try:
+        await page.wait_for_load_state(state, timeout=5_000)
+        return
     except BrowserTimeoutError:
-        pass
+        return
+    except BrowserError as exc:
+        failure = _page_error(exc, step)
+    raise failure
 
 
 class ChromePage:
@@ -72,7 +102,7 @@ class ChromePage:
                 str(profile), channel="chrome", headless=False, no_viewport=True
             )
             page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            await _guard(page.goto(url, wait_until="domcontentloaded", timeout=30_000), "navigate")
         except BaseException:
             if context is not None:
                 await context.close()
@@ -81,17 +111,23 @@ class ChromePage:
         return cls(page), runtime
 
     async def snapshot(self) -> PageSnapshot:
+        failure: PageError | None = None
         for attempt in range(4):
+            destroyed = False
             try:
                 raw = await self.page.evaluate(_SNAPSHOT)
             except BrowserError as exc:
                 if "Execution context was destroyed" not in str(exc):
-                    raise
+                    failure = _page_error(exc, "snapshot")
+                    break
+                destroyed = True
+            if destroyed:  # waited outside the handler so a PageError keeps no context
                 if attempt < 3:
                     try:
-                        await self.page.wait_for_load_state("load", timeout=5_000)
-                    except BrowserTimeoutError:
-                        pass
+                        await _settle(self.page, "snapshot", "load")
+                    except PageError as err:
+                        failure = err
+                        break
                 continue
             buttons: list[str] = raw["buttons"]
             final = any(_FINAL.search(b) for b in buttons) and not any(_NEXT.search(b) for b in buttons)
@@ -99,37 +135,45 @@ class ChromePage:
                 fields=tuple(FormField(**{**f, "options": tuple(f["options"])}) for f in raw["fields"]),
                 frames=tuple(raw["frames"]), markers=tuple(raw["markers"]), final=final, auth=bool(raw["auth"]),
             )  # fmt: skip
-        raise BrowserError("snapshot:unreachable")
+        raise failure or PageError("browser_error", "snapshot")
 
     async def fill(self, field_id: str, value: str) -> None:
         target = self.page.locator(f'[data-ja-id="{field_id}"]')
-        kind = await target.evaluate("e => /^(checkbox|radio)$/.test(e.type) ? 'checkbox' : e.tagName.toLowerCase()")
+        kind = await _guard(
+            target.evaluate("e => /^(checkbox|radio)$/.test(e.type) ? 'checkbox' : e.tagName.toLowerCase()"),
+            "fill", field_id,
+        )  # fmt: skip
         if kind == "checkbox":
-            await target.set_checked(value == "true")
+            await _guard(target.set_checked(value == "true"), "fill", field_id)
         elif kind == "select":
-            await target.select_option(label=value)
+            await _guard(target.select_option(label=value), "fill", field_id)
         else:
-            await target.fill(value)
+            await _guard(target.fill(value), "fill", field_id)
 
     async def upload(self, field_id: str, path: str) -> None:
-        await self.page.locator(f'[data-ja-id="{field_id}"]').set_input_files(path)
-        await _settle(self.page)
+        await _guard(self.page.locator(f'[data-ja-id="{field_id}"]').set_input_files(path), "upload", field_id)
+        await _settle(self.page, "upload")
 
     async def _click(self, pattern: re.Pattern[str]) -> None:
-        await self.page.get_by_role("button", name=pattern).first.click()
+        await _guard(self.page.get_by_role("button", name=pattern).first.click(), "click")
 
     async def advance(self) -> None:
         await self._click(_NEXT)
-        await _settle(self.page)
+        await _settle(self.page, "click")
 
     async def submit(self) -> None:
         await self._click(_FINAL)
 
     async def submitted(self) -> bool:
+        failure: PageError | None = None
         try:
             await self.page.get_by_text(_DONE).first.wait_for(timeout=15_000)
         except BrowserTimeoutError:  # no confirmation seen is an answer; a closed page is an error
             return False
+        except BrowserError as exc:
+            failure = _page_error(exc, "snapshot")
+        if failure is not None:
+            raise failure
         return True
 
     async def captcha_status(self) -> Literal["success", "unclear"]:
@@ -141,14 +185,15 @@ class ChromePage:
     ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]:
         page = self.page
         if email and step != "reset":
-            await page.locator("input[type=email],input[name*=mail i],input[id*=mail i]").first.fill(email)
-        for box in await page.locator("input[type=password]").all():
-            await box.fill(secret)
+            mail = page.locator("input[type=email],input[name*=mail i],input[id*=mail i]").first
+            await _guard(mail.fill(email), "login")
+        for box in await _guard(page.locator("input[type=password]").all(), "login"):
+            await _guard(box.fill(secret), "login")
         if code:
-            await page.locator("input[name*=code i],input[name*=token i]").first.fill(code)
-        await page.get_by_role("button", name=_AUTH_BUTTON).first.click()
-        await _settle(page)
-        text = (await page.inner_text("body")).casefold()
+            await _guard(page.locator("input[name*=code i],input[name*=token i]").first.fill(code), "code_entry")
+        await _guard(page.get_by_role("button", name=_AUTH_BUTTON).first.click(), "login")
+        await _settle(page, "login")
+        text = (await _guard(page.inner_text("body"), "login")).casefold()
         if re.search(r"two-factor|authenticator app|2-step|multi-factor", text):
             return "mfa"
         if re.search(r"verification code|verify your email|check your (email|inbox)", text):
@@ -157,13 +202,17 @@ class ChromePage:
             return "transient"
         if step == "reset_request":
             return "ok" if re.search(r"sent|check your", text) else "rejected"
-        still_asking = await page.locator("input[type=password]").count() and step in ("login", "register")
+        pw_count = await _guard(page.locator("input[type=password]").count(), "login")
+        still_asking = pw_count and step in ("login", "register")
         return "rejected" if still_asking else "ok"
 
     async def enter_code(self, code: str) -> bool:
-        await self.page.locator("input[name*=code i],input[name*=token i],input[type=text]").first.fill(code)
-        await self.page.get_by_role("button", name=re.compile(r"verify|confirm|continue|submit", re.I)).first.click()
-        await _settle(self.page)
-        if re.search(r"invalid|incorrect|expired|wrong code", (await self.page.inner_text("body")).casefold()):
+        box = self.page.locator("input[name*=code i],input[name*=token i],input[type=text]").first
+        await _guard(box.fill(code), "code_entry")
+        verify = self.page.get_by_role("button", name=re.compile(r"verify|confirm|continue|submit", re.I)).first
+        await _guard(verify.click(), "code_entry")
+        await _settle(self.page, "code_entry")
+        body = await _guard(self.page.inner_text("body"), "code_entry")
+        if re.search(r"invalid|incorrect|expired|wrong code", body.casefold()):
             return False
-        return not await self.page.locator("input[name*=code i],input[name*=token i]").count()
+        return not await _guard(self.page.locator("input[name*=code i],input[name*=token i]").count(), "code_entry")

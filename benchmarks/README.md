@@ -63,13 +63,13 @@ Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benc
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 21.25 | PASS |
-| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 29.25 | PASS |
-| `04-forms` | `form-answers-v2` | 1 | 0.1053 | 0.8947 | 0.26 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 3.92 | PASS |
-| `07-run` | `form-answers-v2` | 1 | 2.571 | 0.1429 | 132.3 | PASS |
-| `11-pipeline` | `job-model-extract-v7` | 1 | 1.147 | 0.2353 | 29.04 | PASS |
-| `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 1.21 | PASS |
+| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 12.7 | PASS |
+| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 27.05 | PASS |
+| `04-forms` | `form-answers-v2` | 1 | 0.1429 | 0.8571 | 0.23 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 2.7 | PASS |
+| `07-run` | `form-answers-v2` | 1 | 2.5 | 0.125 | 102.7 | PASS |
+| `11-pipeline` | `job-model-extract-v7` | 1 | 1.147 | 0.2353 | 21.05 | PASS |
+| `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 1.02 | PASS |
 
 ## Prompt Revision History
 

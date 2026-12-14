@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "dataset_id": "04-forms-held-out",
- "dataset_revision": 1,
+ "dataset_revision": 2,
  "candidate": {
   "candidate_id": "cand-bench",
   "schema_version": 3,
@@ -491,6 +491,49 @@
     "values": {},
     "calls": 0
    }
+  },
+  {
+   "case_id": "h-browser-error-fill-secret",
+   "pages": [
+    "<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required></form>"
+   ],
+   "fill_error": "browser_error",
+   "expected": {
+    "route": "failed",
+    "values": {},
+    "calls": 0,
+    "secret": "Syn-Secret-7Q!"
+   }
+  },
+  {
+   "case_id": "h-hard-pii-dob-bypass",
+   "candidate_drop": [
+    "date_of_birth"
+   ],
+   "pages": [
+    "<form><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><label for=\"dob\">Date of birth</label><input id=\"dob\" type=\"text\" required><label for=\"oq\">Why us?</label><textarea id=\"oq\" required></textarea></form>"
+   ],
+   "expected": {
+    "route": "park",
+    "values": {
+     "em": "mina@example.test",
+     "ph": "555-0100"
+    },
+    "calls": 1,
+    "absent_from_prompts": [
+     "Date of birth"
+    ]
+   },
+   "responses": [
+    {
+     "answers": [
+      {
+       "id": "oq",
+       "value": "I like the team's focus on backend work."
+      }
+     ]
+    }
+   ]
   }
  ]
 }

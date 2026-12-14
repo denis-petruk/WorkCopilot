@@ -32,6 +32,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from job_automation.forms.application.service import FormCursor
+from job_automation.forms.ports import PageError
 from job_automation.jobs.application.pipeline import (
     NEXT_STEPS,
     Batches,
@@ -44,6 +45,7 @@ from job_automation.jobs.application.pipeline import (
     Step,
     Stopped,
     TailoredPosting,
+    dedupe_postings,
     is_skip,
     posting_key,
     precheck,
@@ -347,7 +349,8 @@ class _Run:
         else:
             status, reasons = "failed", (code,)
         self.persist(item, status, reasons)  # type: ignore[arg-type]
-        self.settle(status, detail=code)  # type: ignore[arg-type]
+        detail = exc.step if isinstance(exc, PageError) else code  # S31-D15: reason = code, detail = step
+        self.settle(status, detail=detail)  # type: ignore[arg-type]
         self.active = None
 
     def already_applied(self) -> bool:
@@ -472,7 +475,7 @@ class _Run:
             form_status=self.form.status,
             form_reasons=self.form.reasons,
             error=self.error,
-            postings=(*self.outcomes, *self.outranked()),
+            postings=dedupe_postings((*self.outcomes, *self.outranked())),
             documents=tuple(self.documents),
             jobspy_requests=requests,
             model_calls=self.ports.dispatched_calls() - self.base_calls if self.ports.dispatched_calls else self.calls,
@@ -1368,7 +1371,7 @@ async def _execute(
     except GraphRecursionError as exc:  # the graph ran past its step budget (typed error, F7)
         run.stopped, run.error = "error", "run:graph_limit"
         run.fail(exc)
-    except (DomainError, ValueError, OSError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
+    except (DomainError, ValueError, OSError, PageError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
         run.stopped, run.error = "error", error_text(exc)
         run.fail(exc)  # D13: the tailored posting in progress is recorded failed; the report keeps every outcome
     finally:

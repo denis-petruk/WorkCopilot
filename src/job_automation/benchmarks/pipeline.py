@@ -196,6 +196,9 @@ async def _drive(
         else None,
         cache=cache,
         prompt_version="bench",
+        outcomes=_ResumeStore({key: SeenRecord("skipped", case["seen_reason"], None, 0, ()) for key in seen})
+        if "seen_reason" in case
+        else None,  # FIX-R2-05: the stored reason a duplicate row keeps
     )
     return await run_pipeline(ports, max_requests=3, backoff=0.0), files
 
@@ -203,7 +206,8 @@ async def _drive(
 def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str], Any], ms: float) -> dict[str, Any]:
     got = [o.reason or ("parked" if o.gate == "parked" else "tailored") for o in report.postings]
     jd, chunks, fields = [0, 0], [0, 0], [0, 0]
-    for item, outcome in zip(case["postings"], report.postings, strict=False):
+    by_key = {_key(_posting(item)): item for item in case["postings"]}  # one report row per key (FIX-R2-05)
+    for item, outcome in ((by_key[o.key], o) for o in report.postings if o.key in by_key):
         if item["page"] is not None or item["description"]:
             expected = next(e for e, o in zip(case["outcomes"], report.postings, strict=False) if o is outcome)
             if expected not in ("duplicate", "applied"):
@@ -230,9 +234,11 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
             for part in path.split("."):
                 got_value = got_value.get(part) if isinstance(got_value, dict) else None
             matched = matched and got_value == want
+    kept = [o.original_reason for o in report.postings if o.reason == "duplicate"]  # FIX-R2-05: reason is kept
+    reasons_ok = kept == case.get("original_reasons", kept)
     return {
         "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls)
-        and rank is not False and matched,
+        and rank is not False and matched and reasons_ok,
         "rank": rank, "case_id": case["id"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),

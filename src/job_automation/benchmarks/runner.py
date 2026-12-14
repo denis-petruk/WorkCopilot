@@ -81,7 +81,8 @@ MAXIMUMS: dict[str, dict[str, float]] = {
 
 
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
-_DATASETS = {"07-run": "07-run-v3", "11-pipeline": "11-pipeline-v2"}  # a rewritten suite gets a new dataset id
+# a changed suite gets a new dataset id
+_DATASETS = {"04-forms": "04-forms-v2", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:
@@ -164,6 +165,7 @@ def _checks(stage: str, r: dict[str, Any], n: int) -> tuple[str, list[tuple[str,
         checks = [
             ("route" if page else "resume", r["route_ok"] if page else r["resume_ok"]),
             ("fields", r["field_hits"] == r["field_total"]), ("captcha", r["captcha_found"] == r["captcha_expected"]),
+            ("secret", r["secret_ok"]), ("hard_pii prompt", r["prompt_ok"]),
         ]  # fmt: skip
         return cid, checks, _ratio((r["field_hits"], r["field_total"]))
     if stage == "05-resolve":
@@ -173,7 +175,7 @@ def _checks(stage: str, r: dict[str, Any], n: int) -> tuple[str, list[tuple[str,
         ]
         return cid, checks, None
     if stage == "07-run":
-        return cid, [("route", r["route_ok"]), ("budget", r["budget_ok"])], None
+        return cid, [("route", r["route_ok"]), ("budget", r["budget_ok"]), ("submits", r.get("submits_ok", True))], None
     if stage == "11-pipeline":
         return cid, [("route", r["route"])], None
     key = "any_of" if r["kind"] == "job" else "section"  # 16-extraction
