@@ -7,10 +7,28 @@ from typing import Literal, Protocol
 from job_automation.forms.domain.page import FieldKind, PageSnapshot
 from job_automation.jobs.domain.models import DomainModel
 
+PageErrorCode = Literal["browser_error", "browser_timeout", "target_closed"]
+PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry", "navigate"]
+
+
+class PageError(Exception):
+    """A typed browser failure. Carries no value and no vendor text."""
+
+    def __init__(self, code: PageErrorCode, step: PageStep, field_id: str | None = None) -> None:
+        super().__init__(code, step, field_id)
+        self.code = code
+        self.step = step
+        self.field_id = field_id
+
+    def __str__(self) -> str:
+        return f"{self.code}:{self.step}"
+
 
 class PagePort(Protocol):
     async def snapshot(self) -> PageSnapshot: ...
-    async def fill(self, field_id: str, value: str) -> None: ...
+    async def fill(self, field_id: str, value: str) -> None:
+        """Raises: PageError"""
+        ...
     async def upload(self, field_id: str, path: str) -> None: ...
     async def advance(self) -> None: ...
     async def submit(self) -> None: ...

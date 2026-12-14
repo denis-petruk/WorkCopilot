@@ -139,10 +139,12 @@ def _label(report: RunReport) -> str:
     """The posting's outcome: form status with its first reason, else the skip reason, else why the run stopped."""
     if report.stopped == "after_form":
         return f"{report.form_status}:{report.form_reasons[0]}" if report.form_reasons else report.form_status
+    if report.stopped == "error" and report.error.startswith("PageError: "):  # D3: the posting is recorded failed
+        return "failed:" + report.error.removeprefix("PageError: ").split(":")[0]
     return next((o.reason for o in report.postings if o.reason), report.stopped)
 
 
-async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str, int], list[str], list[int]]:
+async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str, int], list[str], list[int], int]:
     """Run the case's `run` as many times as it expects outcomes. Returns labels, calls by role, prompts, drafting."""
     candidate = build_candidate(_CANDIDATE)
     options = dict(zip(case["args"][::2], case["args"][1::2], strict=False))
@@ -169,6 +171,7 @@ async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str,
     labels: list[str] = []
     drafting: list[int] = []
     files: dict[tuple[str, str], Any] = {}
+    pages: list[HtmlPage] = []  # FIX-R2-02: every live page, so submit clicks can be counted
     for number in range(len(case["expected"]["outcomes"])):
         before = counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls
 
@@ -188,7 +191,9 @@ async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str,
             for name, data in made.items():  # a revised pair replaces the draft
                 files[(key, name)] = data
             item = items[job.canonical_source.provider_job_id]
-            yield HtmlPage(item["pages"], progress=item.get("progress", ())), "resume.pdf", "letter.pdf"
+            page = HtmlPage(item["pages"], progress=item.get("progress", ()), fill_error=item.get("fill_error", ""))
+            pages.append(page)
+            yield page, "resume.pdf", "letter.pdf"
 
         form = form_stage(
             tailoring=tailoring, forms=forms, review=terminal.review, handoff=lambda _: None, open_page=open_page
@@ -208,13 +213,16 @@ async def _drive(case: dict[str, Any], root: Path) -> tuple[list[str], dict[str,
         )  # fmt: skip
         labels.append(_label(await run_pipeline(ports, max_requests=3, backoff=0.0)))
         drafting.append(counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls - before)
-    return labels, {r: c.dispatched_calls for r, c in counting.items()}, terminal.prompts, drafting
+    submits = sum(page.clicks for page in pages)
+    return labels, {r: c.dispatched_calls for r, c in counting.items()}, terminal.prompts, drafting, submits
 
 
 def drive(case: dict[str, Any], root: Path) -> tuple[dict[str, Any], list[str]]:
     """The case's runs with fake boards, pages and models; scripted terminal answers. Returns the report and prompts."""
-    labels, calls, prompts, drafting = asyncio.run(_drive(case, root))
-    return {"outcomes": labels, "calls": {**calls, "total": sum(calls.values())}, "drafting": drafting}, prompts
+    labels, calls, prompts, drafting, submits = asyncio.run(_drive(case, root))
+    report = {"outcomes": labels, "calls": {**calls, "total": sum(calls.values())}, "drafting": drafting,
+              "submits": submits}  # fmt: skip
+    return report, prompts
 
 
 class _ScriptedInterrupts:
@@ -369,6 +377,7 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
         rows.append({
             "case_id": case["case_id"], "route_ok": report["outcomes"] == case["expected"]["outcomes"],
             "budget_ok": report["calls"]["total"] <= case["expected"]["max_calls"],
+            "submits_ok": report["submits"] == case["expected"].get("submits", report["submits"]),
             "postings": len(report["outcomes"]), "calls": report["calls"]["total"],
             "ms": (time.perf_counter() - started) * 1000.0, "drafting_free": report["drafting"].count(0),
         })  # fmt: skip

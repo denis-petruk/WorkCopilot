@@ -144,6 +144,19 @@ def posting_key(posting: ProviderPosting) -> str:
     return f"{posting.alias.source.provider}:{posting.alias.source.provider_job_id}"
 
 
+def dedupe_postings(postings: Sequence[PostingOutcome]) -> tuple[PostingOutcome, ...]:
+    """One outcome per job key (D7): the last real outcome wins, at the first occurrence's position.
+
+    A later precheck ``duplicate`` (the key was only seen again) never replaces an earlier row.
+    """
+    latest: dict[str, PostingOutcome] = {}
+    for outcome in postings:
+        if outcome.key in latest and outcome.last_step == "precheck" and outcome.reason == "duplicate":
+            continue
+        latest[outcome.key] = outcome  # re-assigning keeps the first insertion position
+    return tuple(latest.values())
+
+
 class Batches:
     """Postings from at most ``max_requests`` pages; the next page only after the last one is used up."""
 
@@ -200,7 +213,7 @@ def precheck_route(
         if record.outcome == "applied":
             return PrecheckResult("applied", None)
         if record.outcome == "parked":
-            return PrecheckResult("parked", None)
+            return PrecheckResult("parked", record.reason)  # D8: the original park reason stays visible
         if record.outcome == "failed":
             return PrecheckResult("retry", None)
         if not (

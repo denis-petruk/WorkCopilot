@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser import chrome_page
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 
@@ -72,7 +73,7 @@ def test_submitted_false_only_on_timeout() -> None:
 
     assert asyncio.run(_page(_FakePage(error=TimeoutError("no text"))).submitted()) is False
     assert asyncio.run(_page(_FakePage()).submitted()) is True
-    with pytest.raises(Error):
+    with pytest.raises(PageError):  # CR1-3: a closed page is a typed PageError
         asyncio.run(_page(_FakePage(error=Error("Target page, context or browser has been closed"))).submitted())
 
 

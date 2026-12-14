@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 from urllib.parse import urlparse
 
 from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.submit import SubmissionGate
-from job_automation.forms.domain.fill import PageRoute, askable, expected, route_page, stored_value, valid_answer
+from job_automation.forms.domain.fill import (
+    PageRoute,
+    askable,
+    expected,
+    hard_pii_category,
+    route_page,
+    stored_value,
+    valid_answer,
+)
 from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import AskField, FormAnswerPort, FormRequest, PagePort, ParkStore
 from job_automation.jobs.domain.models import Job
@@ -76,8 +85,9 @@ class FormService:
         account: AccountService | None = None,
         answers: Callable[[str, str], str | None] | None = None,
         term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
+        trace: Callable[[str, Mapping[str, str]], None] | None = None,
     ) -> None:
-        self.term_expander = term_expander
+        self.term_expander, self.trace = term_expander, trace
         self.port, self.candidate, self.repository, self.gate = port, candidate, repository, gate
         self.pause, self.review, self.account, self.answers = pause, review, account, answers
 
@@ -102,7 +112,10 @@ class FormService:
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
                 await page.fill(field.id, str(wanted[field.id]))
-        ask = [f for f in snapshot.fields if wanted.get(f.id) is None and askable(f)]
+        for field in snapshot.fields:
+            if hard_pii_category(field.label) is not None and self.trace is not None:
+                self.trace("form_field_bypass", {"field_id": field.id, "category": "hard_pii"})
+        ask = [f for f in snapshot.fields if wanted.get(f.id) is None and askable(f)]  # askable excludes hard_pii
         refused: dict[str, str] = {}
         if ask:
             terms = requirement_terms(job.requirements.requirements) if job.requirements else ()
@@ -111,7 +124,7 @@ class FormService:
             request = FormRequest(
                 job_id=job.job_id, title=job.posting.title, company=job.posting.company,
                 fields=tuple(AskField(id=f.id, label=f.label, kind=f.kind, options=f.options) for f in ask),
-                evidence=select_evidence(candidate, terms).model_text(),
+                evidence=redact_hard_pii(select_evidence(candidate, terms).model_text())[0],
             )  # fmt: skip
             answers = await self.port.answer(request)
             for field in ask:

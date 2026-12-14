@@ -97,7 +97,7 @@ def _runs(split: str, case_id: str) -> list[dict[str, object]]:
 def test_resume_metrics_registered_for_the_pass_rule() -> None:  # S31-04, D10 (done-when: bench 11-pipeline)
     assert runner.MINIMUMS["11-pipeline"]["resume_accuracy"] == 1.0
     assert runner.MAXIMUMS["11-pipeline"]["repeated_calls_after_resume"] == 0.0
-    assert runner._DATASETS["11-pipeline"] == "11-pipeline-v2"
+    assert runner._DATASETS["11-pipeline"] == "11-pipeline-v3"
     assert passes(summarize(run_benchmark("held-out")))
 
 

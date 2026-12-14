@@ -27,7 +27,7 @@ uv sync --locked --extra test --extra browser
 cp .env.example .env
 ```
 
-Set `MODEL_FORM` in `.env` before any form-on run (see [runbook operator checks](docs/runbook.md#operator-checks)).
+Set `MODEL_FORM` in `.env` before any form-on run (see [runbook operator checks](docs/runbook.md#operator-checks)). A `run` with forms on exits 2 with `config:model_form_unset` before any search when `MODEL_FORM` is empty; `--no-form` does not need it.
 
 ### Interactive Terminal App (Recommended)
 

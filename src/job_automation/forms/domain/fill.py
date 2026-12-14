@@ -14,7 +14,8 @@ from job_automation.jobs.domain.policies import normalize_label
 
 _HARD = re.compile(
     r"\b(ssn|social security|social insurance|sin number|date of birth|birth ?date|dob|passport|national id|"
-    r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance)\b"
+    r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance|sin|ssn|social insurance number|"
+    r"government[- ]?(issued )?id|gov\.? ?id|security clearance)\b"
 )
 _EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|pronouns?|sexual orientation)\b")
 _AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
@@ -31,6 +32,14 @@ class PageRoute:
     route: Route
     reasons: tuple[str, ...] = ()
     details: tuple[str, ...] = ()  # "<label>: <why>" per ERROR; page text, never sent to a model
+
+
+HardPiiCategory = Literal["hard_pii"]
+
+
+def hard_pii_category(label: str) -> HardPiiCategory | None:
+    """hard_pii when the label names a hard identifier; never askable, never sent to a model."""
+    return "hard_pii" if _HARD.search(normalize_label(label)) else None
 
 
 def _sensitive(label: str) -> bool:

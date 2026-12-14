@@ -16,8 +16,9 @@ from patchright.async_api import Error as BrowserError
 from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.entrypoints import _job_search, app
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.application.service import ApplyResult
+from job_automation.forms.application.service import ApplyResult, FormError
 from job_automation.forms.domain.page import FormField, PageSnapshot
+from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 from job_automation.jobs.application.pipeline import PipelinePorts, RunReport, run_pipeline
 from job_automation.tailoring.application.service import Delivery
@@ -127,10 +128,11 @@ def test_form_browser_error_stops_unrecorded_and_closes() -> None:  # E2E-02
     forms = SimpleNamespace(service=SimpleNamespace(apply=apply))
     report = _run(fakes, forms, _Opened(object(), log))
     assert (report.stopped, report.last_step, fakes.recorded) == ("error", "form", [])
-    assert "FormError: form:browser:Error: Target closed" in report.error and log[-1] == {"closed": True}
+    assert "FormError: form:browser:Error" in report.error and "Target closed" not in report.error
+    assert log[-1] == {"closed": True}
     failing = _Opened(object(), [], fail=BrowserError("launch"))
     again = _run(_Fakes([posting("good")]), forms, failing)
-    assert again.stopped == "error" and "form:browser:Error: launch" in again.error
+    assert again.stopped == "error" and "form:browser:Error" in again.error and "launch" not in again.error
 
 
 @_sync
@@ -186,6 +188,7 @@ def test_run_builds_the_form_stage_by_default(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(_job_search, "run_pipeline", run)
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "app"))
+    monkeypatch.setenv("JOB_AGENT_MODEL_FORM", "synthetic-form")  # scope 3: preflight needs a form model
     assert app.main(["run", "--title", "Dev", "--location", "CA"]) == 0  # after_form is a normal end
     assert callable(seen["form"])
 
@@ -263,22 +266,17 @@ def _browser_error_text(message: str) -> str:
     return report.error
 
 
-def test_form_browser_error_appends_sanitized_first_line() -> None:  # PR-02
-    text = _browser_error_text("goto https://x.test/a?id=1#top failed\nCall log:\n  - https://x.test/b?q=2")
-    assert "form:browser:Error: goto" in text and " failed" in text
-    assert "id=1" not in text and "#top" not in text and "Call log" not in text and "q=2" not in text
+def test_form_browser_error_appends_sanitized_first_line() -> None:  # CR1-4: value change, now code only
+    text = _browser_error_text("goto https://x.test/a?id=1#top failed\nCall log:")
+    assert "FormError: form:browser:Error" in text
+    assert "goto" not in text and "Call log" not in text and "id=1" not in text
 
 
-def test_form_browser_error_suffix_capped_at_160() -> None:  # PR-02
+def test_form_browser_error_suffix_capped_at_160() -> None:  # CR1-4: value change, no vendor suffix at all
     text = _browser_error_text("x" * 500)
-    assert "form:browser:Error: " + "x" * 160 in text and "x" * 161 not in text
-
-
-def test_form_browser_error_malformed_url_and_userinfo() -> None:  # PR-02
-    assert _job_search._safe_url("http://[bad") == ""
-    assert "[bad" not in _browser_error_text("bad http://[bad here")
-    assert _job_search._safe_url("https://user:token@x.test/p?k=1#f") == "https://x.test/p"
-    assert "token" not in _browser_error_text("open https://user:token@x.test/p?k=1 now")
+    assert "FormError: form:browser:Error" in text
+    assert "xxx" not in text and len(text) < 160
+    assert "token" not in _browser_error_text("open https://u:token@x.test/p now")
 
 
 def test_patchright_snapshot_unreachable_after_retries_exhausted() -> None:  # PR-05
@@ -292,7 +290,7 @@ def test_patchright_snapshot_unreachable_after_retries_exhausted() -> None:  # P
         async def wait_for_load_state(self, state: str, *, timeout: int = 5_000) -> None:
             calls.append("wait")
 
-    with pytest.raises(BrowserError, match="snapshot:unreachable"):
+    with pytest.raises(PageError, match="browser_error:snapshot"):  # scope 1: PageError, no vendor text
         asyncio.run(ChromePage(_Page()).snapshot())  # type: ignore[arg-type]
     assert calls.count("evaluate") == 4 and calls.count("wait") == 3
 
@@ -305,7 +303,7 @@ def test_patchright_snapshot_non_transient_error_not_retried() -> None:
             calls.append("evaluate")
             raise BrowserError("Target closed")
 
-    with pytest.raises(BrowserError, match="Target closed"):
+    with pytest.raises(PageError, match="target_closed:snapshot"):  # scope 1: PageError, no vendor text
         asyncio.run(ChromePage(_Page()).snapshot())  # type: ignore[arg-type]
     assert calls == ["evaluate"]
 
@@ -331,3 +329,33 @@ async def test_form_skips_refill_when_value_already_matches(tmp_path: Path) -> N
     page = _Page()
     await rig.service.fill_page(rig.job, page)  # type: ignore[arg-type]
     assert page.snaps == 2 and filled == []
+
+
+def test_form_browser_error_has_no_cause_or_context(monkeypatch: pytest.MonkeyPatch) -> None:  # CR1-4
+    import traceback
+
+    seen: dict[str, Any] = {}
+
+    def fake_stage(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(_job_search, "form_stage", fake_stage)
+    forms = SimpleNamespace(service=SimpleNamespace())
+    base = _Fakes([posting("good")]).ports()
+    _job_search._pipeline_form(
+        SETTINGS, base, forms=forms, documents=_documents(),  # type: ignore[arg-type]
+        open_page=_Opened(object(), [], fail=BrowserError("secret-vendor-text")),
+    )
+    job = SimpleNamespace(job_id="j")
+    pair = SimpleNamespace(resume=SimpleNamespace(text="t"))
+    monkeypatch.setattr(_job_search, "document_files", lambda *a, **k: {})
+
+    async def go() -> None:
+        async with seen["open_page"](job, "k", pair):
+            pass
+
+    with pytest.raises(FormError) as info:
+        asyncio.run(go())
+    rendered = str(info.value) + "".join(traceback.format_exception(info.value))
+    assert "secret-vendor-text" not in rendered
+    assert info.value.__cause__ is None and info.value.__context__ is None

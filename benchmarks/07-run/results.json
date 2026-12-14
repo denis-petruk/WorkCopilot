@@ -1,6 +1,6 @@
 {
   "suite": "07-run",
-  "dataset": "07-run-v3",
+  "dataset": "07-run-v4",
   "scorer_version": "07-run-v2",
   "model": "recorded-fake",
   "prompt_version": "form-answers-v2",
@@ -10,9 +10,9 @@
     "accuracy": 1.0,
     "accuracy_metric": "route_accuracy",
     "accuracy_threshold": 1.0,
-    "determinism_share": 0.1429,
-    "calls_per_item": 2.5714,
-    "p50_ms": 132.26,
+    "determinism_share": 0.125,
+    "calls_per_item": 2.5,
+    "p50_ms": 102.71,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 73.73,
+      "latency_ms": 53.0,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 39.43,
+      "latency_ms": 28.66,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 87.23,
+      "latency_ms": 49.93,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 189.75,
+      "latency_ms": 102.71,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 158.02,
+      "latency_ms": 110.04,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 39.45,
+      "latency_ms": 29.02,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 80.96,
+      "latency_ms": 54.1,
       "reason": ""
     },
     {
@@ -77,7 +77,15 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 156.57,
+      "latency_ms": 110.9,
+      "reason": ""
+    },
+    {
+      "case_id": "h-form-browser-error-keeps-outcomes",
+      "passed": true,
+      "score": 1.0,
+      "calls": 4,
+      "latency_ms": 103.72,
       "reason": ""
     },
     {
@@ -85,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 131.6,
+      "latency_ms": 139.82,
       "reason": ""
     },
     {
@@ -93,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 221.04,
+      "latency_ms": 223.04,
       "reason": ""
     },
     {
@@ -101,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 143.6,
+      "latency_ms": 107.98,
       "reason": ""
     },
     {
@@ -109,22 +117,22 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 132.92,
+      "latency_ms": 102.68,
       "reason": ""
     }
   ],
   "tuning": {
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 3.0,
-    "deterministic_share": 0.1111,
-    "p50_ms": 134.42
+    "calls_per_posting": 2.8182,
+    "deterministic_share": 0.0909,
+    "p50_ms": 104.63
   },
   "held_out": {
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 2.5714,
-    "deterministic_share": 0.1429,
-    "p50_ms": 132.26
+    "calls_per_posting": 2.5,
+    "deterministic_share": 0.125,
+    "p50_ms": 102.71
   }
 }

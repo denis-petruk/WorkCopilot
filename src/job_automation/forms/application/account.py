@@ -69,7 +69,12 @@ class AccountService:
         if known is not None:
             return await self._login(site, known[0], known[1], page)
         ref, secret = f"job-automation:{site}", secrets.token_urlsafe(18)
-        result = await page.auth("register", email, secret)
+        try:
+            result = await page.auth("register", email, secret)
+        except BaseException:  # the click may have created the account: keep the credential, so resume logs in (D4)
+            self.keys.set(ref, secret)
+            self.accounts.save_account(site, email, ref)
+            raise
         if result in ("ok", "verify"):  # saved only once the site accepted the account
             self.keys.set(ref, secret)
             self.accounts.save_account(site, email, ref)

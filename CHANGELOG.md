@@ -4,6 +4,29 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Fix run-2 — safety and hardening (`fix-run2-safety-and-hardening`)
+
+### Fixed
+- **Browser errors no longer leak values**: `ChromePage` maps every Patchright call to a value-free `PageError` (`browser_error`, `browser_timeout`, `target_closed`) with no `__context__` or `__cause__`, so a typed password never reaches a traceback, log or trace (R2-F7, D1/D2).
+- **Browser errors in `form_fill` end as `failed`**: the run facade records `PageError` as `failed` and keeps prior outcomes in `report.json`. `run --resume` re-runs the node; account registration saves the generated credential before the register click, so a resume does not register twice (R2-F8, R2-F10, D3/D4).
+- **MODEL_FORM preflight**: a forms-enabled `run` or `run --resume` with `MODEL_FORM` unset exits 2 with `config:model_form_unset` before any JobSpy search or LLM call (R2-F12, D5).
+- **Ollama error detail**: a non-404, non-overflow status keeps its prefix and appends one line of Ollama's detail (control characters stripped, at most 160 characters). `invalid model name` now reaches the operator (R2-F13, D6).
+- **Report rows**: a precheck-parked row keeps its stored `reason` and `detail`; `report.json` holds one entry per `job_key`. A later duplicate never replaces an earlier row (R2-F1, R2-F2, D7/D8).
+- **hard_pii in forms**: `date_of_birth`, SSN/SIN, passport, government ID and clearance fields are never sent to `LLMPort` (0 model calls). The classifier widens `_HARD` (word-bounded `sin`, `ssn`, `gov id`, and so on) and `LLMFormAnswerer` raises `HardPiiBlocked` before building a request (`security.md` §3, D9, D14).
+
+### Changed
+- `PageError` is a plain exception in `forms/ports.py`; the run facade's typed-error set includes it. Prompt versions are unchanged (`FORM_VERSION` unchanged, no prompt text change).
+- Benchmarks: new synthetic cases for browser-error capture and hard_pii bypass in 04-forms and 07-run; the 11-pipeline duplicate-precheck pins follow the duplicate rule (D7 amendment). Dataset ids follow the versioning convention (D13).
+
+### Why
+- A vendor error printed the typed value, a missing `MODEL_FORM` failed only after a full search, and a DOB field could reach the model. Each is a safety or correctness bug found in run 2 (`docs/runs/run-2-audit/findings.md`).
+
+### Verified
+- Red-first tests per step, with the red result recorded per step (see `docs/features/fix-run2-safety-and-hardening/verify.md`). Value-only test edits cite the decision they follow.
+- Last recorded gate results in `verify.md`: targeted and full pytest, ruff and mypy green; `bench all` 7/7 PASS. The stage-end gate rerun is recorded in `verify.md` at Stage 5.
+
+---
+
 ## Stage 32b — Run-2 audit and docs (docs only)
 
 ### Changed

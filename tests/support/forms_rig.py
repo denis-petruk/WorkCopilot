@@ -82,11 +82,13 @@ class _Rig:
         self.pauses: list[str] = []
         self.answers: list[bool] = [True]
         self.reviews: list[str] = [review]
+        self.trace: list[tuple[str, dict[str, str]]] = []
         self.keys, self.mail = _Keys(), _Mail()
         self.account = AccountService(accounts=self.repo, keys=self.keys, mail=self.mail, pause=self._pause)
         self.service = FormService(
             port=LLMFormAnswerer(self.llm), candidate=lambda: self.candidate, repository=self.repo,
             gate=self.gate, pause=self._pause, review=self._review, account=self.account,
+            trace=lambda name, data: self.trace.append((name, dict(data))),
         )  # fmt: skip
 
     async def _pause(self, reason: str) -> bool:
