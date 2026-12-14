@@ -7,10 +7,7 @@ from typing import Literal, Protocol
 from job_automation.forms.domain.page import FieldKind, PageSnapshot
 from job_automation.jobs.domain.models import DomainModel
 
-PageErrorCode = Literal[
-    "browser_error", "browser_timeout", "target_closed",
-    "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
-]  # fmt: skip
+PageErrorCode = Literal["browser_error", "browser_timeout", "target_closed"]
 PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry", "navigate"]
 
 
