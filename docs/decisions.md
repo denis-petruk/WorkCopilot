@@ -5,7 +5,7 @@
 > **Claim Status:** `A` = approved; `P` = proposed; `D` = deferred; `S` = superseded (kept for history, see the replacing row). Implementation evidence is recorded separately from approval.
 > **Owner:** `owner` (decision authority and register maintenance)
 > **Applicable Decision & Acceptance IDs:** `A01`–`A25`, `D16`–`D26`, `EF-AC01`–`EF-AC13`, `RI-D01`–`RI-D15`, `AC07`, `A05`, `AC06`, `AC08`, `AC11`, `P01`–`P09`, `LEGACY-D01`, `LEGACY-D02`, `R3-D1`–`R3-D6`
-> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [acceptance-matrix.md](./acceptance-matrix.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [testing-benchmarks.md](./testing-benchmarks.md)
+> **Current Links:** [README.md](../README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [acceptance-matrix.md](./acceptance-matrix.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [testing-benchmarks.md](./testing-benchmarks.md)
 
 ---
 

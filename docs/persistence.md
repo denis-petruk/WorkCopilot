@@ -5,7 +5,7 @@
 > **Claim Status:** `implemented/exists` for SQLite migrations `0001`–`0006`, `run-state.db`, Candidate/Skill/Job/Tailoring/Form repositories, private original storage, and private advisory locks (`llm/inference.lock`, `jobs/search.lock`); `approved target` for subsequent normalized tables; `P03` and `P07` remain proposed.
 > **Owner:** `persistence maintainer`
 > **Applicable Decision & Acceptance IDs:** `A04`, `A05`, `A06`, `A20`, `A21`, `OD-25`–`OD-29`, `OD-40`, `AC04`–`AC08`, `AC10`, `AC15`, `AC38`, `AC44`–`AC46`, `P03`, `P07`, `RI-D01`, `RI-D14`
-> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [decisions.md](./decisions.md) · [security.md](./security.md) · [workflow.md](./workflow.md) · [source-notes.md](./source-notes.md)
+> **Current Links:** [README.md](../README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [decisions.md](./decisions.md) · [security.md](./security.md) · [workflow.md](./workflow.md) · [source-notes.md](./source-notes.md)
 
 ---
 

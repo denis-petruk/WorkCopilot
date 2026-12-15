@@ -4,7 +4,7 @@ Local-first job application automation built with a **hexagonal, domain-first mo
 
 > **1,564 offline tests passing · 7/7 benchmark stages PASS · Python 3.13 · Strict `mypy` & `ruff` clean · Zero cloud data leaks**
 
-**New to the repo? Start at [`docs/project-status.md`](docs/project-status.md)** for the live Run-3 status, end-to-end failure cascade diagram, root causes (`R3-F1`–`R3-F23`), and recovery roadmap. Other core docs: [`docs/architecture.md`](docs/architecture.md) · [`docs/workflow.md`](docs/workflow.md) · [`docs/security.md`](docs/security.md) · [`docs/decisions.md`](docs/decisions.md) · [`docs/known-issues.md`](docs/known-issues.md) · [`docs/runbook.md`](docs/runbook.md) · [`docs/testing-benchmarks.md`](docs/testing-benchmarks.md).
+**Start at [`docs/project-status.md`](docs/project-status.md)** for the live Run-3 status, end-to-end failure cascade diagram, root causes (`R3-F1`–`R3-F23`), and recovery roadmap, or jump to the [Documentation Index & Reading Paths](#documentation-index--5-minute-reading-paths) below.
 
 Everything runs locally on your machine: résumé files, SQLite database, tailored PDFs, browser profile, and LLM traces stay inside your private data directory (`0o700` / `0o600`).
 
@@ -159,7 +159,61 @@ job_automation/
 - **Stage 23 live sweeps & Run-4 gate:** Re-run `--live` sweeps and end-to-end Greenhouse/external form checks once Stages 37–41 land.
 - **Stage 42 & `BlockerPolicy`:** Benchmark history hygiene and video/payment/ID blocker rules (`docs/security.md`).
 
-Full product documentation index (status, architecture, decisions, security, testing, known issues, runbook, prompts) starts at [`docs/README.md`](docs/README.md) and [`docs/project-status.md`](docs/project-status.md).
+## Documentation Index & 5-Minute Reading Paths
+
+### Reading Paths by Role
+
+- **New Contributor / Fixing Run-3 Bugs:**
+  1. [docs/project-status.md](docs/project-status.md) — live Run-3 status, Mermaid failure-cascade diagram, impact matrix, and 5 solutions per open defect (`R3-F1`–`R3-F23`).
+  2. [docs/architecture.md](docs/architecture.md) — hexagonal package boundaries, C4 diagram, and LangGraph import rules.
+  3. [docs/decisions.md (§0)](docs/decisions.md#0-current-active-decisions-summary-2026-12-15) — concise summary of active rules and Run-3 recovery decisions.
+  4. [docs/demo-command-map.md](docs/demo-command-map.md) — exact offline verification (`compileall`, `pytest`, `ruff`, `mypy`, `bench all`).
+
+- **Operator / Running Locally:**
+  1. [Quick Start](#quick-start) above — installation, `.env` setup, and interactive/CLI usage.
+  2. [docs/runbook.md](docs/runbook.md) — CAPTCHA pauses, form errors, parked postings, `run --resume`, and safe read-only DB inspection.
+  3. [docs/workflow.md](docs/workflow.md) — terminal commands, compiled LangGraph `run_graph` transitions, and matching/tailoring rules.
+  4. [docs/known-issues.md](docs/known-issues.md) — master defect backlog (`F*`, `R2-*`, `CR1-*`, `R3-*`).
+
+- **Reviewer / Security & Quality Audit:**
+  1. [docs/security.md](docs/security.md) — hard-PII exclusion, `SubmissionGate`, opaque `SecretVault` Keychain/MCP boundaries, 3-level field matrix.
+  2. [docs/testing-benchmarks.md](docs/testing-benchmarks.md) — TDD discipline, G1–G5 gates, and benchmark metrics.
+  3. [docs/development-process.md](docs/development-process.md) — ticket → research → design → plan → TDD → review → docs-sync flow.
+
+### Complete Document Index (`docs/`)
+
+#### Overview & Current State
+| File | What it covers | Audience |
+|---|---|---|
+| [docs/project-status.md](docs/project-status.md) | **Single-stop current status**: verified vs. broken matrix, Mermaid failure & JD cascade diagrams, impact matrix, 5 solutions per Run-3 finding, Run-4 exit criteria | Everyone |
+| [docs/product.md](docs/product.md) | Normative capabilities, active state vs. approved target, candidate lifecycle (`RI-D01`–`RI-D15`), Responsible AI frame | Everyone |
+| [docs/architecture.md](docs/architecture.md) | Bounded contexts, C4 container diagram, package layout, JD chunking context shaping, hexagonal rules | Developers, Reviewers |
+| [docs/workflow.md](docs/workflow.md) | Interactive terminal app, CLI flags, compiled `run_graph` + Auth/Form diagrams, matching & tailoring policy | Developers, Operators |
+
+#### Operation, Testing & Prompts
+| File | What it covers | Audience |
+|---|---|---|
+| [docs/runbook.md](docs/runbook.md) | Operator checks status, CAPTCHA pause, parked jobs, `run --resume`, safe read-only SQLite dump | Operators |
+| [docs/demo-command-map.md](docs/demo-command-map.md) | Exact G1–G3 offline commands, `pytest exit 5` rule, and CLI help surfaces | Everyone |
+| [docs/testing-benchmarks.md](docs/testing-benchmarks.md) | G1–G5 quality gates, strict TDD rules, prompt/suite table, and benchmark thresholds | Developers, Reviewers |
+| [docs/prompts.md](docs/prompts.md) | Registry of all `*_VERSION` prompt constants (AST-checked by `test_prompt_registry.py`) | Developers |
+
+#### Contracts, Security & Data
+| File | What it covers | Audience |
+|---|---|---|
+| [docs/decisions.md](docs/decisions.md) | **Active decisions summary (§0)** + full decision register (`A01`–`A25`, §6–§17) | Everyone |
+| [docs/security.md](docs/security.md) | Policy matrix, hard-PII & `SubmissionGate` invariants, Keychain/MCP opaque handles, 3-level field matrix | Security, Developers |
+| [docs/persistence.md](docs/persistence.md) | Storage tiers (`application.db`, `run-state.db`, private files, macOS Keychain), CAS, migrations `0001`–`0006` | Developers |
+| [docs/acceptance-matrix.md](docs/acceptance-matrix.md) | Normative verification obligations (`AC01`–`AC49`) mapping decisions to test expectations | Reviewers |
+| [docs/api-events.md](docs/api-events.md) | Status of optional REST/SSE API and desktop shell (not planned; terminal app only) | Developers |
+
+#### Backlog & History
+| File | What it covers | Audience |
+|---|---|---|
+| [docs/known-issues.md](docs/known-issues.md) | Master defect table (`F1`–`F48`, `R2-F1`–`R2-F18`, `CR1-1`–`CR1-12`, `R3-F1`–`R3-F23`) and deferred `BlockerPolicy` | Everyone |
+| [docs/history.md](docs/history.md) | Summary of Stages 01–36 and Run 1–3 audits | Developers |
+| [docs/development-process.md](docs/development-process.md) | Owner / Author / Reviewer roles and step-by-step delivery workflow | Contributors |
+| [docs/source-notes.md](docs/source-notes.md) | Verification boundaries and offline vs. live evidence limits | Reviewers |
 
 ---
 

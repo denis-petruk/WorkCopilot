@@ -5,7 +5,7 @@
 > **Claim Status:** `absent`: nothing in this document exists in `job_automation/`. There is no `presentation/` package, no FastAPI route, no `EventBus`, no `RunManager`, no `frontend/`, and `fastapi`/`uvicorn` are not in `pyproject.toml`.
 > **Owner:** `API maintainer`
 > **Applicable Decision & Acceptance IDs:** `A03`, `A15`, `A18`, `AC36`, `AC41`, `AC42`, `P06` (all superseded for planning by the 2026-12-12 decision)
-> **Current Links:** [README.md](./README.md) · [architecture.md](./architecture.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [source-notes.md](./source-notes.md)
+> **Current Links:** [README.md](../README.md) · [architecture.md](./architecture.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [source-notes.md](./source-notes.md)
 
 ---
 

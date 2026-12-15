@@ -5,7 +5,7 @@
 > **Claim Status:** Offline verification covers all delivered stages (`1,564` tests, `7/7` benchmarks PASS; see [testing-benchmarks.md](./testing-benchmarks.md) and [history.md](./history.md)). Live Run-3 operator checks and open gaps are tracked in [project-status.md](./project-status.md) and [known-issues.md](./known-issues.md).
 > **Owner:** `acceptance maintainer`
 > **Applicable Decision & Acceptance IDs:** `EF-AC01`–`EF-AC13`, `D16`–`D26`, `AC01`–`AC49`, `A01`–`A25`, `RI-D01`–`RI-D15`, `AC07`, `A05`, `AC06`, `AC08`, `AC11`, `JS-01`, `LEGACY-D01`, `LEGACY-D02`
-> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [decisions.md](./decisions.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [workflow.md](./workflow.md) · [testing-benchmarks.md](./testing-benchmarks.md)
+> **Current Links:** [README.md](../README.md) · [project-status.md](./project-status.md) · [decisions.md](./decisions.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [workflow.md](./workflow.md) · [testing-benchmarks.md](./testing-benchmarks.md)
 
 ---
 

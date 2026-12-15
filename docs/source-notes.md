@@ -5,7 +5,7 @@
 > **Claim Status:** `implemented/exists` and offline-verified (`1,564` tests, `7/7` benchmark suites PASS) using typed fake ports and synthetic data. Live Ollama calls, live JobSpy HTTP scraping, and live ATS browser runs are outside offline CI and tracked in owner Run-3 records ([project-status.md](./project-status.md), [known-issues.md](./known-issues.md)).
 > **Owner:** `evidence maintainer`
 > **Applicable Decision & Acceptance IDs:** `RI-D01`–`RI-D15`, `AC02`, `AC04`, `AC06`–`AC15`, `OD-09`–`OD-13`, `OD-25`, `OD-34`, `OD-40`, `EX-01`–`EX-10`, `JS-01`, `D21`, `D22`, `EF-AC06`, `EF-AC08`, `EF-AC11`, `AC03`, `AC30`, `AC43`, `AC47`–`AC48`, `R3-D1`–`R3-D6`
-> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [workflow.md](./workflow.md)
+> **Current Links:** [README.md](../README.md) · [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [workflow.md](./workflow.md)
 
 ## 1. Baseline and Inspection Boundaries
 
