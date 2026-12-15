@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Literal, cast
@@ -37,15 +37,17 @@ from job_automation.candidate.domain.models import (
     plausible_person_name,
 )
 from job_automation.candidate.domain.privacy import (
+    HEADING_KEYS,
     LocalPIIExtraction,
     has_identifier_value,
     recognize_country_name,
     redact_hard_pii,
+    resume_heading,
     sanitize_redacted_values,
     trim_url_punctuation,
     url_spans,
 )
-from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames
+from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, strip_control_glyphs
 from job_automation.candidate.domain.skill_names import match_text as match_text
 from job_automation.shared.errors import CandidateInvariantError
 from job_automation.shared.ids import stable_id
@@ -64,6 +66,42 @@ _NON_SKILL_PATTERNS = (
 )
 _MAX_SKILL_NAME = 80
 _ENTRY_FIELDS = ("experience", "projects", "education", "credentials")
+
+_PLANNED_HEADING_RE = re.compile(
+    r"\b(?:not yet verified|unverified|"
+    r"planned\s+(?:portfolio|projects?|work|skills?|development|learning|study|roadmap)|"
+    r"(?:learning|study)\s+(?:plan|roadmap)|"
+    r"future\s+(?:projects?|skills?|learning|study)|"
+    r"upcoming\s+(?:projects?|skills?))\b",
+    re.IGNORECASE,
+)
+_PLANNED_LINE_RE = re.compile(
+    r"(?:^\s*(?:current(?:ly)?|active|ongoing|in[- ]progress|planned|future|self)[- ]*"
+    r"(?:study|studying|learning|exploring|preparing)\s*[:\-–—]|"
+    r"\b(?:not yet verified|unverified|currently studying|currently learning|studying for|preparing for)\b|"
+    r"\bno (?:completed )?hands-on implementation\b|"
+    r"^\s*planned\s*:|"
+    r"^\s*status\s*:\s*planned\b|"
+    r"\((?:planned|unverified|not yet verified|in progress|studying|current study)\))",
+    re.IGNORECASE,
+)
+_CPD_STUDY_LINE_RE = re.compile(
+    r"\b(?:study|studying|self-study|learning|in progress|exam prep|planned)\b",
+    re.IGNORECASE,
+)
+_PROTOTYPE_STATUS_RE = re.compile(r"^\s*status\s*:\s*.*\bprototype\b", re.IGNORECASE)
+_CPD_HEADING_NAMES = frozenset({
+    "cpd",
+    "continuing education",
+    "continuing professional development",
+    "continuing professional development (cpd)",
+    "professional development",
+})
+_NON_SKILL_SECTION_LABELS = frozenset({
+    "address", "city", "country", "email", "e-mail", "github", "link", "linkedin",
+    "links", "location", "mobile", "phone", "phone number", "postal code",
+    "province", "state", "status", "technologies", "tech stack", "telephone", "website",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,37 +349,218 @@ _PLAIN_NAMES = PlainSkillNames()
 _NO_STACKS: Mapping[str, str] = {}
 _STACK_SPLIT = re.compile(r"[,|·/]")
 _NON_HEADING_START = "-•*–—·"
+_URL_OR_DOMAIN_RE = re.compile(r"://|www\.|[a-z0-9-]+\.[a-z]{2,}/", re.IGNORECASE)
+_DATE_META_RE = re.compile(
+    r"\b(?:19|20)\d{2}\b|"
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(?:19|20)\d{2}\b",
+    re.IGNORECASE,
+)
+_TECH_PREFIX_RE = re.compile(r"^(?:technologies|tech\s*stack|stack|tools)\s*:\s*(.+)$", re.IGNORECASE)
+_STATUS_PREFIX_RE = re.compile(r"^status\s*:\s*(.+)$", re.IGNORECASE)
 
 
-def _stack_line(line: str) -> str | None:
-    """A plain, short, comma-style line of at least two items with no contact or URL content (D8)."""
-    raw = line.strip()
+def _stack_line(line: str, *, allow_single: bool = False) -> str | None:
+    """A plain, short, comma-style line of tech items with no contact, URL, or date content (D8)."""
+    raw = strip_control_glyphs(line).strip()
     if not raw or raw[0] in _NON_HEADING_START or raw.endswith(".") or len(raw) > 160:
         return None
-    lowered = raw.casefold()
     digits = sum(ch.isdigit() for ch in raw)
-    if "@" in raw or "://" in raw or "www." in lowered or digits >= 7:
+    if "@" in raw or _URL_OR_DOMAIN_RE.search(raw) or _DATE_META_RE.search(raw) or digits >= 7:
         return None
     if has_identifier_value(raw) or redact_hard_pii(raw)[1]:
         return None
-    if len([item for item in _STACK_SPLIT.split(raw) if item.strip()]) < 2:
+    min_items = 1 if allow_single else 2
+    if len([item for item in _STACK_SPLIT.split(raw) if item.strip()]) < min_items:
         return None
     return raw
 
 
-def project_tech_stacks(source_text: str) -> Mapping[str, str]:
-    """match_text(project name) -> the first qualifying line directly below its heading (D8).
+def _is_projects_heading(line: str) -> str | None:
+    hm = resume_heading(line)
+    if hm is None:
+        return None
+    return HEADING_KEYS.get(hm["label"].lower())
 
-    The name is split the same way intake splits it (``Name — subtitle``), so the key matches the stored project."""
-    stacks: dict[str, str] = {}
-    heading: str | None = None
-    for line in source_text.splitlines():
-        if not line.strip():
+
+def _iter_resume_section_lines(source_text: str) -> Iterator[tuple[str, bool, bool]]:
+    """Yield (clean_line, in_projects, is_section_heading) for each non-empty résumé line."""
+    in_projects = False
+    for raw in source_text.splitlines():
+        stripped = strip_control_glyphs(raw).strip()
+        if not stripped:
             continue
-        if heading is not None and (stack := _stack_line(line)) is not None:
-            stacks.setdefault(match_text(split_project_name(heading, None)[0]), stack)
-        heading = line.strip().replace("**", "").lstrip("#").strip()
+        clean = stripped.replace("**", "").lstrip("#").strip()
+        if not clean:
+            continue
+        if (section_key := _is_projects_heading(clean)) is not None or resume_heading(clean) is not None:
+            in_projects = section_key == "projects"
+            yield clean, in_projects, True
+            continue
+        yield clean, in_projects, False
+
+
+@dataclass(frozen=True)
+class _ProjectLine:
+    """One résumé line classified against the project block it belongs to (``project`` is None outside blocks)."""
+
+    project: str | None
+    kind: str  # heading | outside | tech | status | note | stack | meta | name
+    clean: str
+    body: str
+
+
+def _is_project_meta_line(clean: str) -> bool:
+    """URL/date/sentence/long-line guard: such lines describe a project but never name one."""
+    return bool(
+        _URL_OR_DOMAIN_RE.search(clean)
+        or _DATE_META_RE.search(clean)
+        or clean.endswith(".")
+        or len(clean) > 100
+    )
+
+
+def _iter_project_block_lines(source_text: str) -> Iterator[_ProjectLine]:
+    """Single source of project-block state: names projects and classifies other lines for stacks and caveats."""
+    current: str | None = None
+    lines_since_project = 0
+    for clean, in_projects, is_heading in _iter_resume_section_lines(source_text):
+        if is_heading:
+            current = None
+            lines_since_project = 0
+            yield _ProjectLine(None, "heading", clean, "")
+            continue
+        body = clean.lstrip("-•*").strip()
+        if not in_projects:
+            yield _ProjectLine(None, "outside", clean, body)
+            continue
+        if _TECH_PREFIX_RE.match(body):
+            kind = "tech"
+        elif _STATUS_PREFIX_RE.match(body):
+            kind = "status"
+        elif clean[0] in _NON_HEADING_START:
+            kind = "note"
+        elif current is not None and lines_since_project == 0 and _stack_line(clean) is not None:
+            kind = "stack"
+        elif current is not None and _is_project_meta_line(clean):
+            kind = "meta"
+        else:
+            current = match_text(split_project_name(clean, None)[0])
+            lines_since_project = 0
+            yield _ProjectLine(current, "name", clean, body)
+            continue
+        lines_since_project += 1
+        yield _ProjectLine(current, kind, clean, body)
+
+
+def project_tech_stacks(source_text: str) -> dict[str, str]:
+    """match_text(project name) -> stack string from Technologies: or the line below the project heading."""
+    stacks: dict[str, str] = {}
+    prev_heading: str | None = None
+    for line in _iter_project_block_lines(source_text):
+        if line.kind == "heading":
+            prev_heading = None
+        elif line.kind == "outside":
+            if (tech_m := _TECH_PREFIX_RE.match(line.body)) is not None and prev_heading is not None:
+                if (stack := _stack_line(tech_m[1], allow_single=True)) is not None:
+                    stacks.setdefault(match_text(split_project_name(prev_heading, None)[0]), stack)
+            elif prev_heading is not None and (stack := _stack_line(line.clean)) is not None:
+                stacks.setdefault(match_text(split_project_name(prev_heading, None)[0]), stack)
+            prev_heading = line.clean
+        elif line.project is not None:
+            if line.kind == "tech" and (tech_m := _TECH_PREFIX_RE.match(line.body)) is not None:
+                if (stack := _stack_line(tech_m[1], allow_single=True)) is not None:
+                    stacks.setdefault(line.project, stack)
+            elif line.kind == "stack" and (stack := _stack_line(line.clean)) is not None:
+                stacks.setdefault(line.project, stack)
     return stacks
+
+
+def _extract_status_caveats(source_text: str) -> dict[str, str]:
+    """Extract 'Status: ...' caveat lines per project block so prototype statuses stay in highlights."""
+    caveats: dict[str, str] = {}
+    for line in _iter_project_block_lines(source_text):
+        if line.kind != "status" or line.project is None:
+            continue
+        if (status_m := _STATUS_PREFIX_RE.match(line.body)) is not None and status_m[1].strip():
+            caveats.setdefault(line.project, f"Status: {status_m[1].strip()}")
+    return caveats
+
+
+def partition_planned_lines(source_text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Partition résumé lines into (verified_lines, unverified_lines) deterministically."""
+    verified: list[str] = []
+    unverified: list[str] = []
+    in_planned_block = False
+    in_cpd_block = False
+    for raw in source_text.splitlines():
+        cleaned = strip_control_glyphs(raw).strip()
+        if not cleaned:
+            continue
+        bare = re.sub(r"\*+|`", "", cleaned.lstrip("-•*#").strip()).strip()
+        if _PROTOTYPE_STATUS_RE.match(bare):
+            verified.append(cleaned)
+        elif not cleaned.lstrip().startswith(("-", "•", "*")) and _PLANNED_HEADING_RE.search(bare):
+            in_planned_block = True
+            in_cpd_block = False
+            unverified.append(cleaned)
+        elif (hm := resume_heading(bare)) is not None:
+            label_low = hm["label"].lower()
+            in_planned_block = False
+            in_cpd_block = HEADING_KEYS.get(label_low) == "cpd" or label_low in _CPD_HEADING_NAMES
+            if hm["inline"].strip() and _PLANNED_LINE_RE.search(hm["inline"]):
+                unverified.append(cleaned)
+            else:
+                verified.append(cleaned)
+        elif in_planned_block or _PLANNED_LINE_RE.search(bare) or (in_cpd_block and _CPD_STUDY_LINE_RE.search(bare)):
+            unverified.append(cleaned)
+        else:
+            verified.append(cleaned)
+    return tuple(verified), tuple(unverified)
+
+
+def _normalize_blob(lines: Sequence[str]) -> str:
+    return " ".join(" ".join(strip_control_glyphs(line).casefold() for line in lines).split())
+
+
+def _text_mentions_skill(blob: str, name: str) -> bool:
+    key = match_text(name)
+    if not key or not blob:
+        return False
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])", blob, re.IGNORECASE))
+
+
+def is_planned_skill(
+    name: str,
+    source_category: str | None,
+    *,
+    verified_lines: tuple[str, ...],
+    unverified_lines: tuple[str, ...],
+    from_planned_entry: bool = False,
+) -> bool:
+    """True when a skill comes only from planned/unverified/current-study text and is unverified elsewhere."""
+    verified_blob = _normalize_blob(verified_lines)
+    if _text_mentions_skill(verified_blob, name):
+        return False
+    if from_planned_entry:
+        return True
+    if source_category is not None:
+        cat_key = match_text(source_category)
+        if (
+            _PLANNED_HEADING_RE.search(source_category)
+            or _PLANNED_LINE_RE.search(source_category)
+            or cat_key in {"planned", "current study", "study"}
+        ):
+            return True
+    unverified_blob = _normalize_blob(unverified_lines)
+    return _text_mentions_skill(unverified_blob, name)
+
+
+def _is_planned_entry_dict(entry: Mapping[str, object]) -> bool:
+    for field in ("name", "title", "program", "description"):
+        val = entry.get(field)
+        if isinstance(val, str) and (_PLANNED_HEADING_RE.search(val) or _PLANNED_LINE_RE.search(val)):
+            return True
+    return False
 
 
 def is_skill_name(name: str, *, names: SkillNames) -> bool:
@@ -356,20 +575,29 @@ def is_skill_name(name: str, *, names: SkillNames) -> bool:
     return not any(pattern.fullmatch(text) for pattern in _NON_SKILL_PATTERNS)
 
 
-def clean_skills(skills: Sequence[ExtractedSkill], *, names: SkillNames) -> list[ExtractedSkill]:
-    """Filter non-skills, then dedup by ``names.key`` (D5).
-
-    Section spelling and category are applied upstream (validate_and_normalize_extraction), so the kept
-    name is the first seen and the kept category is the first non-empty one in the group.
-    """
+def clean_skills(
+    skills: Sequence[ExtractedSkill], *, names: SkillNames, source_text: str | None = None,
+) -> list[ExtractedSkill]:
+    """Filter non-skills and unverified planned skills, then dedup by ``names.key`` (D5)."""
+    verified_lines, unverified_lines = (
+        partition_planned_lines(source_text) if source_text is not None else ((), ())
+    )
     groups: dict[str, list[ExtractedSkill]] = {}
     for skill in skills:
-        if is_skill_name(skill.name, names=names):
-            groups.setdefault(names.key(skill.name), []).append(skill)
+        if not is_skill_name(skill.name, names=names):
+            continue
+        if source_text is not None and is_planned_skill(
+            skill.name,
+            skill.source_category,
+            verified_lines=verified_lines,
+            unverified_lines=unverified_lines,
+        ):
+            continue
+        groups.setdefault(names.key(skill.name), []).append(skill)
     kept: list[ExtractedSkill] = []
     for group in groups.values():
         category = next((s.source_category for s in group if s.source_category), None)
-        kept.append(ExtractedSkill(name=group[0].name, source_category=category))
+        kept.append(ExtractedSkill(name=strip_control_glyphs(group[0].name).strip(), source_category=category))
     return kept
 
 
@@ -379,24 +607,34 @@ def clean_candidate_skills(
     names: SkillNames,
     confirmed: frozenset[str] = frozenset(),
     section: Mapping[str, tuple[str, str]] | None = None,
+    source_text: str | None = None,
 ) -> list[CandidateSkill]:
-    """Filter non-skills (human-confirmed skills exempt), then dedup by ``names.key``, unioning supporting ids (D5, D6).
-
-    ``section`` maps match_text(name) -> (section spelling, section category). A group that the skills section
-    names keeps that spelling and category (D1, D5), whatever the stored order; otherwise the first stored
-    name and first non-empty category are kept.
-    """
+    """Filter non-skills & planned skills (human-confirmed exempt), dedup by ``names.key``, union refs (D5, D6)."""
     sect = section or {}
+    verified_lines, unverified_lines = (
+        partition_planned_lines(source_text) if source_text is not None else ((), ())
+    )
     groups: dict[str, list[CandidateSkill]] = {}
     for skill in skills:
         is_confirmed = any(path.startswith(f"skill:{skill.candidate_skill_id}.") for path in confirmed)
         if not is_confirmed and not is_skill_name(skill.name, names=names):
             continue
+        if (
+            not is_confirmed
+            and source_text is not None
+            and is_planned_skill(
+                skill.name,
+                skill.source_category,
+                verified_lines=verified_lines,
+                unverified_lines=unverified_lines,
+            )
+        ):
+            continue
         groups.setdefault(names.key(skill.name), []).append(skill)
     cleaned: list[CandidateSkill] = []
     for group in groups.values():
         head = next((s for s in group if match_text(s.name) in sect), group[0])
-        name, category = sect.get(match_text(head.name), (head.name, None))
+        name, category = sect.get(match_text(head.name), (strip_control_glyphs(head.name).strip(), None))
         category = category or next((s.source_category for s in group if s.source_category), None)
         union = {
             field: list(dict.fromkeys(ref for member in group for ref in getattr(member, field)))
@@ -468,7 +706,7 @@ def _keep_detail(detail: str, names: SkillNames) -> bool:
 
 
 def _section_items(body: str, names: SkillNames) -> list[str]:
-    """Split one skills line into names: ``,`` ``;`` `` and `` split, ``A/B`` splits when each part has 3+ chars,
+    """Split one skills line into names: ``,`` ``;`` `` and `` split, ``A/B`` splits on whitespace-free single tokens,
     parenthesised detail becomes its own skill (digits mean a duration or version, so that detail is dropped)."""
     found: list[str] = []
     for part in _TOP_LEVEL_COMMA.split(body):
@@ -478,32 +716,329 @@ def _section_items(body: str, names: SkillNames) -> list[str]:
             pieces = [detail[1], *extra] if detail else [item]
             for piece in pieces:
                 halves = [h.strip() for h in piece.split("/")]
-                found.extend(halves if len(halves) > 1 and all(len(h) >= 3 for h in halves) else [piece.strip()])
+                if len(halves) > 1 and all(len(h) >= 3 and not any(ch.isspace() for ch in h) for h in halves):
+                    found.extend(halves)
+                else:
+                    found.append(piece.strip())
     return [name for name in found if 0 < len(name) <= 40]
 
 
 def section_skills(source_text: str, names: SkillNames | None = None) -> tuple[tuple[str, str], ...]:
     """Every skill listed in a skills section of the source, as (name, category): the line label, else the heading."""
     names = names or PlainSkillNames()
+    _, unverified_lines = partition_planned_lines(source_text)
+    unverified_set = set(unverified_lines)
     found: dict[str, tuple[str, str]] = {}
     heading = ""
+    active_category = ""
+    buffer = ""
+
+    def flush() -> None:
+        nonlocal buffer
+        if buffer and active_category:
+            for name in _section_items(buffer, names):
+                found.setdefault(match_text(name), (name, active_category))
+        buffer = ""
+
     for raw in source_text.splitlines():
+        clean_raw = strip_control_glyphs(raw)
+        raw_stripped = clean_raw.strip()
+        if raw_stripped in unverified_set:
+            if not clean_raw.lstrip().startswith(("-", "•", "*")) and _PLANNED_HEADING_RE.search(raw_stripped):
+                flush()
+                heading = ""
+                active_category = ""
+            continue
         # Strip markdown bullets, bold, and heading markers.
-        line = re.sub(r"\*+|`", "", raw.strip().lstrip("-•*#").strip()).strip()
+        line = re.sub(r"\*+|`", "", raw_stripped.lstrip("-•*#").strip()).strip()
         if not line:
+            flush()
             continue  # a blank line does not end the section
         label, colon, rest = line.partition(":")
-        if _SKILLS_HEADING.fullmatch(label.strip()):
-            category, body = label.strip(), rest
-            heading = "" if rest.strip() else category  # "Skills: a, b" is one line; a bare heading opens a section
-        elif heading and line and (colon or re.search(r"[,;]", line) or raw.lstrip()[:1] in "-•*"):
-            category, body = (label.strip(), rest) if colon else (heading, line)
-        else:
-            heading = ""
+        lbl = label.strip()
+        if _SKILLS_HEADING.fullmatch(lbl):
+            flush()
+            if rest.strip():
+                active_category = lbl
+                buffer = rest.strip()
+                flush()
+                heading = ""
+                active_category = ""
+            else:
+                heading = lbl
+                active_category = lbl
             continue
-        for name in _section_items(body, names):
-            found.setdefault(match_text(name), (name, category))
+        if resume_heading(line) is not None and not (
+            heading and colon and rest.strip() and lbl.casefold() in {"languages", "programming languages"}
+        ):
+            flush()
+            heading = ""
+            active_category = ""
+            continue
+        if not heading:
+            continue
+        if colon:
+            lbl_low = lbl.casefold()
+            if lbl_low not in {"languages", "programming languages"} and (
+                lbl_low in _NON_SKILL_SECTION_LABELS
+                or (lbl_low in HEADING_KEYS and HEADING_KEYS[lbl_low] != "skills")
+            ):
+                flush()
+                heading = ""
+                active_category = ""
+                continue
+            flush()
+            active_category = lbl
+            buffer = rest.strip()
+        elif clean_raw.lstrip()[:1] in "-•*":
+            flush()
+            buffer = line
+        elif buffer:
+            if buffer.rstrip().endswith(".") or len(line) > 80 or any(sep in line for sep in ("—", "–", "://")):
+                flush()
+                heading = ""
+                active_category = ""
+                continue
+            buffer = f"{buffer} {line}"
+        elif re.search(r"[,;]", line):
+            buffer = line
+        else:
+            flush()
+            heading = ""
+            active_category = ""
+    flush()
     return tuple(found.values())
+
+
+_DEGREE_PATTERN = (
+    r"(?:Ph\.?D\.?|D\.Phil\.?|M\.D\.|J\.D\.|Ed\.D\.|M\.Sc\.?|M\.S\.|M\.A\.|M\.Eng\.?|"
+    r"MBA|M\.B\.A\.|M\.F\.A\.|M\.P\.H\.|LL\.M\.|B\.Sc\.?|B\.S\.|B\.A\.|B\.Eng\.?|B\.E\.|"
+    r"B\.Tech\.?|BBA|B\.B\.A\.|B\.F\.A\.|LL\.B\.|"
+    r"Doctor(?:ate)? of Philosophy|Master(?:'s)?(?: of (?!in\b)[A-Za-z]+(?: (?!in\b)[A-Za-z]+)*)?|"
+    r"Bachelor(?:'s)?(?: of (?!in\b)[A-Za-z]+(?: (?!in\b)[A-Za-z]+)*)?|Associate(?:'s)?(?: Degree)?|"
+    r"Advanced Diploma|Graduate Certificate|Postgraduate Certificate|Diploma|Certificate)"
+)
+_CRED_PROG_RE = re.compile(
+    rf"^(?P<cred>{_DEGREE_PATTERN})(?:\s+(?:in|of)\s+|\s*[,–—-]\s*|\s+)(?P<prog>.+?)$",
+    re.IGNORECASE,
+)
+_CRED_ONLY_RE = re.compile(rf"^(?P<cred>{_DEGREE_PATTERN})$", re.IGNORECASE)
+_CRED_INLINE_RE = re.compile(
+    rf"(?P<cred>{_DEGREE_PATTERN})\s+(?:in|of)\s+(?P<prog>[A-Za-z][^\n(;,]+)",
+    re.IGNORECASE,
+)
+
+
+def _split_education_credential(entry: dict[str, object], source_text: str | None = None) -> None:
+    cred = _text(entry.get("credential"))
+    prog = _text(entry.get("program"))
+    if cred is None and prog is not None:
+        if _CRED_ONLY_RE.fullmatch(prog):
+            entry["credential"] = prog
+            entry["program"] = None
+            return
+        if m := _CRED_PROG_RE.fullmatch(prog):
+            entry["credential"] = m["cred"].strip()
+            entry["program"] = m["prog"].strip()
+            return
+    elif cred is not None and prog is None:
+        if m := _CRED_PROG_RE.fullmatch(cred):
+            entry["credential"] = m["cred"].strip()
+            entry["program"] = m["prog"].strip()
+            return
+    if _text(entry.get("credential")) is None and source_text:
+        inst = _text(entry.get("institution"))
+        for raw in source_text.splitlines():
+            clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+            if not clean:
+                continue
+            matches_entry = (prog and prog.casefold() in clean.casefold()) or (
+                inst and inst.casefold() in clean.casefold()
+            )
+            if matches_entry and (m := _CRED_INLINE_RE.search(clean)):
+                entry["credential"] = m["cred"].strip()
+                if prog is None:
+                    entry["program"] = m["prog"].strip()
+                return
+
+
+def _backfill_position_location(entry: dict[str, object], source_text: str) -> None:
+    if _text(entry.get("location")) is not None:
+        return
+    company = _text(entry.get("company"))
+    title = _text(entry.get("title"))
+    if not company and not title:
+        return
+    skip_keys = {k for k in (match_text(company or ""), match_text(title or "")) if k}
+    lines = source_text.splitlines()
+    for idx, raw in enumerate(lines):
+        clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+        if not clean:
+            continue
+        clean_key = match_text(clean)
+        if not any(key in clean_key for key in skip_keys):
+            continue
+        window = [clean]
+        for nxt in lines[idx + 1 : idx + 3]:
+            nxt_stripped = strip_control_glyphs(nxt).strip()
+            if not nxt_stripped or nxt_stripped[0] in "-•*" or resume_heading(nxt_stripped) is not None:
+                break
+            window.append(nxt_stripped.replace("**", "").strip())
+        for candidate_line in window:
+            for seg in re.split(r"\s*[|·•;—–]\s*", candidate_line):
+                seg_clean = seg.strip()
+                if not seg_clean or match_text(seg_clean) in skip_keys:
+                    continue
+                loc, unparsed = normalize_position_location(seg_clean)
+                if not unparsed and (loc == "remote" or (isinstance(loc, Location) and loc.city is not None)):
+                    entry["location"] = seg_clean
+                    return
+
+
+def _plausible_issuer(val: str) -> bool:
+    cleaned = val.strip()
+    if not cleaned or len(cleaned) > 80:
+        return False
+    if cleaned.casefold() in {"in progress", "completed", "planned", "current", "present"}:
+        return False
+    if _DATE_META_RE.fullmatch(cleaned) or re.fullmatch(r"\d{4}(?:\s*[-–—]\s*(?:\d{4}|present))?", cleaned, re.I):
+        return False
+    return any(ch.isalpha() for ch in cleaned)
+
+
+def _backfill_credential_issuer(entry: dict[str, object], source_text: str) -> None:
+    if _text(entry.get("issuer")) is not None:
+        return
+    name = _text(entry.get("name"))
+    if not name:
+        return
+    for sep in (" — ", " – ", " | ", " - "):
+        if sep in name:
+            left, right = name.split(sep, 1)
+            if left.strip() and _plausible_issuer(right):
+                entry["name"] = left.strip()
+                entry["issuer"] = right.strip()
+                return
+    name_key = match_text(name)
+    for raw in source_text.splitlines():
+        clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+        if not clean or name_key not in match_text(clean):
+            continue
+        m = re.search(rf"{re.escape(name)}\s*(?:[—–|·]| - )\s*(?P<rest>.+)$", clean, re.IGNORECASE)
+        if m is None:
+            continue
+        rest = re.split(r"\s*(?:\||·|\(\d{4}\))", m["rest"], maxsplit=1)[0].strip()
+        if _plausible_issuer(rest):
+            entry["issuer"] = rest
+            return
+
+
+_LEADERSHIP_DATE_TAIL = re.compile(
+    r"(?:\s*\((?P<pdate>[^()]*\d{4}[^()]*)\)|\s*[|·•]\s*(?P<sdate>[^|·•]*\d{4}[^|·•]*))$",
+)
+
+
+def _parse_leadership_header(line: str) -> dict[str, object]:
+    work = line.strip()
+    start_date: str | None = None
+    end_date: str | None = None
+    if dm := _LEADERSHIP_DATE_TAIL.search(work):
+        date_text = (dm["pdate"] or dm["sdate"] or "").strip()
+        work = work[: dm.start()].strip()
+        parts = re.split(r"\s*[-–—]\s*", date_text, maxsplit=1)
+        if parts:
+            start_date = parts[0].strip() or None
+            if len(parts) == 2:
+                end_date = parts[1].strip() or None
+    title = work
+    company = "Community Involvement"
+    for sep in (" — ", " – ", " | ", " at ", ", "):
+        if sep in work:
+            left, right = work.split(sep, 1)
+            if left.strip() and right.strip():
+                title, company = left.strip(), right.strip()
+                break
+    return {
+        "company": company,
+        "title": title,
+        "start_date": start_date,
+        "end_date": end_date,
+        "highlights": [],
+    }
+
+
+def _recover_leadership_entries(data: dict[str, object], source_text: str) -> None:
+    in_leadership = False
+    recovered: list[dict[str, object]] = []
+    current: dict[str, object] | None = None
+    for raw in source_text.splitlines():
+        clean = strip_control_glyphs(raw).strip().replace("**", "").strip()
+        if not clean:
+            continue
+        bare = clean.lstrip("-•*#").strip()
+        if (hm := resume_heading(bare)) is not None:
+            in_leadership = HEADING_KEYS.get(hm["label"].lower()) == "leadership"
+            current = None
+            continue
+        if _PLANNED_HEADING_RE.search(bare) or _PLANNED_LINE_RE.search(bare):
+            in_leadership = False
+            current = None
+            continue
+        if not in_leadership:
+            continue
+        is_bullet = clean[0] in "-•*"
+        if is_bullet:
+            if current is not None and not any(sep in bare for sep in (" — ", " – ", " | ")):
+                cast(list[str], current["highlights"]).append(bare)
+                continue
+            current = _parse_leadership_header(bare)
+            recovered.append(current)
+        elif current is not None and (bare.endswith(".") or len(bare) > 90) and not _LEADERSHIP_DATE_TAIL.search(bare):
+            cast(list[str], current["highlights"]).append(bare)
+        else:
+            current = _parse_leadership_header(bare)
+            recovered.append(current)
+    if not recovered:
+        return
+    existing = _rows(data.get("experience"))
+    existing_keys = {
+        (match_text(str(row.get("title", ""))), match_text(str(row.get("company", ""))))
+        for row in existing
+    }
+    added = False
+    for entry in recovered:
+        key = (match_text(str(entry["title"])), match_text(str(entry["company"])))
+        if key in existing_keys:
+            continue
+        existing.append(entry)
+        existing_keys.add(key)
+        added = True
+    if added or "experience" not in data:
+        data["experience"] = existing
+
+
+def _filter_entry_skills(
+    entry: dict[str, object],
+    *,
+    verified_lines: tuple[str, ...],
+    unverified_lines: tuple[str, ...],
+) -> None:
+    raw_skills = entry.get("skills")
+    if not isinstance(raw_skills, list):
+        return
+    planned_entry = _is_planned_entry_dict(entry)
+    entry["skills"] = [
+        item
+        for item in cast(list[object], raw_skills)
+        if isinstance(item, str)
+        and not is_planned_skill(
+            item,
+            None,
+            verified_lines=verified_lines,
+            unverified_lines=unverified_lines,
+            from_planned_entry=planned_entry,
+        )
+    ]
 
 
 def validate_and_normalize_extraction(
@@ -512,20 +1047,50 @@ def validate_and_normalize_extraction(
     """Apply deterministic corrections the model cannot be trusted to make."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
     notices: list[ExtractionNotice] = []
+    verified_lines, unverified_lines = partition_planned_lines(source_text)
+    _recover_leadership_entries(data, source_text)
     for index, entry in enumerate(_rows(data.get("experience"))):
         _recover_employment_type(entry, index, notices)
         _normalize_entry_dates(entry, "position", index, notices)
+        _backfill_position_location(entry, source_text)
+        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
+    status_caveats = _extract_status_caveats(source_text)
     for index, entry in enumerate(_rows(data.get("projects"))):
         raw_name = entry.get("name")
         raw_desc = entry.get("description")
         if isinstance(raw_name, str) and (raw_desc is None or isinstance(raw_desc, str)):
             entry["name"], entry["description"] = split_project_name(raw_name, raw_desc)
         _filter_links(entry, "project", index, notices, source_text)
+        proj_key = match_text(str(entry.get("name", "")))
+        caveat = status_caveats.get(proj_key) or (
+            status_caveats.get(match_text(split_project_name(raw_name, None)[0]))
+            if isinstance(raw_name, str)
+            else None
+        )
+        if caveat is not None:
+            highlights = _strings(entry.get("highlights"))
+            if not any(caveat.casefold() in h.casefold() for h in highlights):
+                entry["highlights"] = [*highlights, caveat]
+        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
+        _split_education_credential(entry, source_text)
+        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
+    for entry in _rows(data.get("credentials")):
+        _backfill_credential_issuer(entry, source_text)
+        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
     _filter_links(data, "resume", 0, notices, source_text)
     section = {match_text(name): (name, category) for name, category in section_skills(source_text, names)}
-    rows = _rows(data.get("skills"))
+    rows = [
+        row
+        for row in _rows(data.get("skills"))
+        if not is_planned_skill(
+            str(row.get("name", "")),
+            _text(row.get("source_category")),
+            verified_lines=verified_lines,
+            unverified_lines=unverified_lines,
+        )
+    ]
     for row in rows:
         hit = section.get(match_text(str(row.get("name", ""))))
         if hit is not None:
@@ -536,7 +1101,7 @@ def validate_and_normalize_extraction(
     missing = [
         {"name": name, "source_category": category} for key, (name, category) in section.items() if key not in listed
     ]
-    if missing or rows:
+    if missing or rows or "skills" in data:
         data["skills"] = [*rows, *missing]
     normalized = salvage(ExtractedResume, data)  # one bad item or field is dropped, not the whole résumé
     if normalized is None or (
@@ -585,6 +1150,11 @@ def _map_links(links: Sequence[object] | None, make_id: Callable[[str], str]) ->
 _REMOTE_EXACT = frozenset({"remote", "fully remote", "100% remote", "remote work", "work from home", "wfh"})
 _REMOTE_PREFIXES = ("remote ", "remote(", "remote/", "remote-", "remote,")
 _REMOTE_SUFFIXES = (" remote", "(remote)", "/remote", "-remote")
+_HYBRID_TAG_RE = re.compile(
+    r"(?:\(\s*(?:hybrid|on-?site|onsite|in[- ]person|in[- ]office)\s*\)|"
+    r"(?:^|\s*[|,·/—–-]\s*)(?:hybrid|on-?site|onsite)(?:\s*[|,·/—–-]\s*|$))",
+    re.IGNORECASE,
+)
 
 
 def normalize_position_location(raw: str | None) -> tuple[PositionLocation | None, bool]:
@@ -599,6 +1169,9 @@ def normalize_position_location(raw: str | None) -> tuple[PositionLocation | Non
         or lowered.endswith(_REMOTE_SUFFIXES)
     ):
         return "remote", False
+    cleaned = " ".join(_HYBRID_TAG_RE.sub(" ", cleaned).split()).strip(" ,|-–—·/")
+    if not cleaned:
+        return None, True
     if (country := recognize_country_name(cleaned)) is not None:
         return Location(country=country), False
     parts = [part.strip() for part in cleaned.split(",")]
@@ -612,8 +1185,11 @@ def normalize_position_location(raw: str | None) -> tuple[PositionLocation | Non
                     return Location(city=city, region=parts[1].upper()), False
             else:
                 part_country = recognize_country_name(parts[2])
-                if part_country is not None and re.fullmatch(r"[A-Za-z]{2}", parts[1]):
-                    return Location(city=city, region=parts[1].upper(), country=part_country), False
+                if part_country is not None:
+                    if re.fullmatch(r"[A-Za-z]{2}", parts[1]):
+                        return Location(city=city, region=parts[1].upper(), country=part_country), False
+                    if re.fullmatch(r"[A-Za-z][A-Za-z .'-]{1,40}", parts[1]):
+                        return Location(city=city, region=parts[1], country=part_country), False
     return None, True
 
 
@@ -625,6 +1201,7 @@ def map_extracted_resume_indexed(
     id_factory: Callable[[str], str] | None = None,
     names: SkillNames = _PLAIN_NAMES,
     tech_stacks: Mapping[str, str] = _NO_STACKS,
+    source_text: str | None = None,
 ) -> tuple[Candidate, tuple[str, ...], tuple[IntakeGap, ...]]:
     raw: dict[str, object] = payload.model_dump(exclude_unset=True)
     scrubbed = sanitize_redacted_values(raw)
@@ -679,10 +1256,27 @@ def map_extracted_resume_indexed(
     if payload.interests is not None:
         data["interests"] = [value.strip() for value in payload.interests if value.strip()]
 
+    verified_lines, unverified_lines = (
+        partition_planned_lines(source_text) if source_text is not None else ((), ())
+    )
     skills: dict[str, dict[str, object]] = {}
 
-    def add_skills(skill_names: list[str] | None, relation: str | None = None, row_id: str = "") -> None:
+    def add_skills(
+        skill_names: list[str] | None,
+        relation: str | None = None,
+        row_id: str = "",
+        *,
+        from_planned_entry: bool = False,
+    ) -> None:
         for name in skill_names or []:
+            if source_text is not None and is_planned_skill(
+                name,
+                None,
+                verified_lines=verified_lines,
+                unverified_lines=unverified_lines,
+                from_planned_entry=from_planned_entry,
+            ):
+                continue
             key = names.key(name)
             if not key:
                 continue
@@ -692,7 +1286,7 @@ def map_extracted_resume_indexed(
                 if row_id not in refs:
                     refs.append(row_id)
 
-    listed_skills = clean_skills(payload.skills or [], names=names)
+    listed_skills = clean_skills(payload.skills or [], names=names, source_text=source_text)
     named = frozenset(match_text(skill.name) for skill in listed_skills)
     for skill in listed_skills:
         key = names.key(skill.name)
@@ -759,7 +1353,12 @@ def map_extracted_resume_indexed(
             ),
         )
         projects.append(project)
-        add_skills(entry.skills, "project_ids", project_id)
+        add_skills(
+            entry.skills,
+            "project_ids",
+            project_id,
+            from_planned_entry=_is_planned_entry_dict({"name": entry.name, "description": entry.description}),
+        )
     if payload.projects is not None:
         data["projects"] = projects
 
@@ -781,11 +1380,18 @@ def map_extracted_resume_indexed(
                 coursework=list(row.coursework or []),
             )
         )
-        add_skills(row.skills, "education_ids", education_id)
+        add_skills(
+            row.skills,
+            "education_ids",
+            education_id,
+            from_planned_entry=_is_planned_entry_dict({"program": row.program}),
+        )
         if row.coursework:
             add_skills(  # D4: a course title is a skill only when also named in the skills section
                 [n for n in coursework_skill_names(row.coursework) if match_text(n) in named or names.known(n)],
-                "education_ids", education_id,
+                "education_ids",
+                education_id,
+                from_planned_entry=_is_planned_entry_dict({"program": row.program}),
             )
     if payload.education is not None:
         data["education"] = education
@@ -802,7 +1408,14 @@ def map_extracted_resume_indexed(
                 "description": credential_entry.description,
             }
         )
-        add_skills(credential_entry.skills, "credential_ids", credential_id)
+        add_skills(
+            credential_entry.skills,
+            "credential_ids",
+            credential_id,
+            from_planned_entry=_is_planned_entry_dict(
+                {"name": credential_entry.name, "description": credential_entry.description}
+            ),
+        )
     if payload.credentials is not None:
         data["credentials"] = credentials
 

@@ -50,6 +50,17 @@ class Resume:
     answer: dict[str, object]
     section: tuple[str, ...]  # every skill the skills section lists (compounds split)
     bullets: tuple[str, ...]  # skills named only in bullets
+    split: str | None = None
+    forbidden_skills: tuple[str, ...] = ()
+    expected_skills: tuple[str, ...] = ()
+    expected_categories: tuple[tuple[str, str], ...] = ()
+    expected_positions: tuple[tuple[str, str, str | None], ...] = ()
+    expected_education: tuple[tuple[str, str | None, str | None], ...] = ()
+    expected_credentials: tuple[tuple[str, str | None], ...] = ()
+    expected_project_highlights: tuple[tuple[str, str], ...] = ()
+    expected_project_tech_stacks: tuple[tuple[str, str], ...] = ()
+    expected_header_location: tuple[str, str] | None = None
+    bloated_answer: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -261,6 +272,225 @@ def _resume(i: int, rng: Random) -> Resume:
     return Resume(f"RES-{i:04d}", "\n".join(text), answer, names, bullets)
 
 
+def _master_cv_full_parity(n: int, split: str) -> Resume:
+    """Synthetic Run-3 master-CV parity case covering S38-01..S38-04."""
+    key = f"RES-{n:04d}"
+    text = "\n".join([
+        f"Pat Doe {n}",
+        f"Toronto, ON, Canada · github.com/pat{n}/querybridge",
+        "SUMMARY",
+        "Backend engineer building deterministic offline tooling.",
+        "EXPERIENCE",
+        "Acme Corp | Ottawa, ON, Canada | 2022-01 - Present",
+        "- Built deterministic services using Python and FastAPI.",
+        "Northbeam Labs | Montreal, QC | 2019-05 - 2021-12",
+        "- Automated ingestion pipelines with SQLite, REST, CI/CD, and GitHub Actions.",
+        "PROJECTS",
+        "QueryBridge — Local SQL assistant",
+        f"2025 · github.com/pat{n}/querybridge",
+        "- Built deterministic SQL planner.",
+        "Technologies: Python, FastAPI, SQLite",
+        "Status: Early-stage prototype",
+        "TECHNICAL SKILLS",
+        "Languages:\u007f Python, SQL",
+        "Data & Analytics\ue000: PostgreSQL, Data",
+        "Warehousing/ETL",
+        "EDUCATION",
+        "State University — B.Sc. in Computer Science (2015-09 – 2019-04)",
+        "CREDENTIALS",
+        "Azure Fundamentals — Microsoft (2024)",
+        "TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT",
+        "Workshop Lead — Python Meetup (2023 – Present)",
+        "- Mentored developers on FastAPI and PostgreSQL.",
+        "Planned Portfolio Development (Not Yet Verified)",
+        "- Build RAG service using vector and lexical retrieval in Python.",
+        "Current study: GraphRAG",
+    ])
+    experience_rows: list[dict[str, object]] = [
+        {
+            "company": "Acme Corp",
+            "title": "Senior Developer",
+            "start_date": "2022-01",
+            "end_date": "Present",
+            "skills": ["Python", "FastAPI", "RAG"],
+            "highlights": ["Built deterministic services using Python and FastAPI."],
+        },
+        {
+            "company": "Northbeam Labs",
+            "title": "Software Developer",
+            "location": "Montreal, QC",
+            "start_date": "2019-05",
+            "end_date": "2021-12",
+            "skills": ["SQLite", "REST", "CI/CD", "GitHub Actions"],
+            "highlights": ["Automated ingestion pipelines with SQLite, REST, CI/CD, and GitHub Actions."],
+        },
+    ]
+    education_row: dict[str, object] = {
+        "institution": "State University",
+        "program": "B.Sc. in Computer Science",
+        "start_date": "2015-09",
+        "end_date": "2019-04",
+        "end_date_status": "completed",
+    }
+    credential_row: dict[str, object] = {"name": "Azure Fundamentals", "date": "2024"}
+    answer: dict[str, object] = {
+        "complete": True,
+        "first_name": "Pat",
+        "last_name": f"Doe{n}",
+        "location_country": "Canada",
+        "professional_summary": "Backend engineer building deterministic offline tooling.",
+        "experience": experience_rows,
+        "projects": [
+            {
+                "name": "QueryBridge — Local SQL assistant",
+                "skills": ["Python", "FastAPI", "SQLite"],
+                "highlights": ["Built deterministic SQL planner."],
+                "links": [{"type": "GitHub", "url": f"https://github.com/pat{n}/querybridge"}],
+            },
+            {
+                "name": "Planned Portfolio Development (Not Yet Verified)",
+                "skills": ["RAG", "vector and lexical retrieval", "Python"],
+            },
+        ],
+        "skills": [
+            {"name": "Python", "source_category": "Languages"},
+            {"name": "SQL", "source_category": "Languages"},
+            {"name": "RAG", "source_category": "Planned"},
+            {"name": "vector and lexical retrieval", "source_category": "Planned"},
+            {"name": "GraphRAG", "source_category": "Current study"},
+        ],
+        "education": [education_row],
+        "credentials": [credential_row],
+    }
+    bloated_answer: dict[str, object] = {
+        **answer,
+        "middle_name": None,
+        "languages": [],
+        "interests": [],
+        "links": [],
+        "experience": [{**entry, "employment_type": None} for entry in experience_rows],
+        "projects": [
+            {**entry, "description": None, "highlights": entry.get("highlights", []), "links": entry.get("links", [])}
+            for entry in answer["projects"]  # type: ignore[attr-defined]
+        ],
+        "skills": [
+            *answer["skills"],  # type: ignore[misc]
+            {"name": "FastAPI", "source_category": None},
+            {"name": "SQLite", "source_category": None},
+            {"name": "REST", "source_category": None},
+            {"name": "CI/CD", "source_category": None},
+            {"name": "GitHub Actions", "source_category": None},
+            {"name": "PostgreSQL", "source_category": None},
+            {"name": "Data Warehousing/ETL", "source_category": None},
+        ],
+        "education": [{**education_row, "credential": None, "location": None, "coursework": None, "skills": None}],
+        "credentials": [{**credential_row, "issuer": None, "description": None, "skills": None}],
+    }
+    return Resume(
+        key=key,
+        text=text,
+        answer=answer,
+        section=("Python", "SQL", "PostgreSQL", "Data Warehousing/ETL"),
+        bullets=("FastAPI", "SQLite", "REST", "CI/CD", "GitHub Actions"),
+        split=split,
+        forbidden_skills=("RAG", "vector and lexical retrieval", "GraphRAG"),
+        expected_skills=("Python", "SQL", "PostgreSQL", "Data Warehousing/ETL", "FastAPI", "SQLite"),
+        expected_categories=(("Python", "Languages"), ("Data Warehousing/ETL", "Data & Analytics")),
+        expected_positions=(
+            ("Acme Corp", "Senior Developer", "Ottawa, ON"),
+            ("Northbeam Labs", "Software Developer", "Montreal, QC"),
+            ("Python Meetup", "Workshop Lead", None),
+        ),
+        expected_education=(("State University", "B.Sc.", "Computer Science"),),
+        expected_credentials=(("Azure Fundamentals", "Microsoft"),),
+        expected_project_highlights=(("QueryBridge", "Status: Early-stage prototype"),),
+        expected_project_tech_stacks=(("QueryBridge", "Python, FastAPI, SQLite"),),
+        expected_header_location=("Toronto", "ON"),
+        bloated_answer=bloated_answer,
+    )
+
+
+def _master_cv_cpd_parity(n: int, split: str) -> Resume:
+    """Synthetic Run-3 CPD study exclusion and remote location backfill case."""
+    key = f"RES-{n:04d}"
+    text = "\n".join([
+        f"Alex Morgan {n}",
+        "Vancouver, BC · Canada",
+        "EXPERIENCE",
+        "Beta Systems — Backend Engineer (2021-01 – 2023-12)",
+        "Remote",
+        "- Shipped containerized services with Docker and Python.",
+        "TECHNICAL SKILLS",
+        "Languages: Python, SQL",
+        "CONTINUING PROFESSIONAL DEVELOPMENT (CPD)",
+        "Cloud Architect Certificate — Cloud Academy (2024)",
+        "- Self-study: Rust and Kubernetes exam prep (in progress)",
+    ])
+    experience_row: dict[str, object] = {
+        "company": "Beta Systems",
+        "title": "Backend Engineer",
+        "start_date": "2021-01",
+        "end_date": "2023-12",
+        "skills": ["Docker", "Python"],
+        "highlights": ["Shipped containerized services with Docker and Python."],
+    }
+    credential_row: dict[str, object] = {"name": "Cloud Architect Certificate", "date": "2024"}
+    answer: dict[str, object] = {
+        "complete": True,
+        "first_name": "Alex",
+        "last_name": f"Morgan{n}",
+        "location_country": "Canada",
+        "experience": [experience_row],
+        "skills": [
+            {"name": "Python", "source_category": "Languages"},
+            {"name": "SQL", "source_category": "Languages"},
+            {"name": "Rust", "source_category": "CPD"},
+            {"name": "Kubernetes", "source_category": "CPD"},
+        ],
+        "credentials": [credential_row],
+    }
+    bloated_answer: dict[str, object] = {
+        **answer,
+        "middle_name": None,
+        "professional_summary": None,
+        "projects": [],
+        "education": [],
+        "languages": [],
+        "interests": [],
+        "links": [],
+        "experience": [{**experience_row, "location": None, "employment_type": None}],
+        "skills": [
+            *answer["skills"],  # type: ignore[misc]
+            {"name": "Docker", "source_category": None},
+        ],
+        "credentials": [{**credential_row, "issuer": None, "description": None, "skills": None}],
+    }
+    return Resume(
+        key=key,
+        text=text,
+        answer=answer,
+        section=("Python", "SQL"),
+        bullets=("Docker",),
+        split=split,
+        forbidden_skills=("Rust", "Kubernetes"),
+        expected_skills=("Python", "SQL", "Docker"),
+        expected_categories=(("Python", "Languages"), ("SQL", "Languages")),
+        expected_positions=(("Beta Systems", "Backend Engineer", "remote"),),
+        expected_credentials=(("Cloud Architect Certificate", "Cloud Academy"),),
+        expected_header_location=("Vancouver", "BC"),
+        bloated_answer=bloated_answer,
+    )
+
+
+def _master_cv_parity_cases(first: int) -> tuple[Resume, ...]:
+    return (
+        _master_cv_full_parity(first, "tuning"),
+        _master_cv_full_parity(first + 1, "held-out"),
+        _master_cv_cpd_parity(first + 2, "tuning"),
+        _master_cv_cpd_parity(first + 3, "held-out"),
+    )
+
+
 def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corpus:
     return Corpus(
         (
@@ -269,5 +499,8 @@ def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corp
             *_v7_cases(postings + 1),
             *_v8_cases(postings + 8),
         ),
-        tuple(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
+        (
+            *(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
+            *_master_cv_parity_cases(resumes),
+        ),
     )
