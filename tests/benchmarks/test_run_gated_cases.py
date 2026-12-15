@@ -17,6 +17,9 @@ _PINNED_CALLS = {
     "g-gate-passed-approve": 3, "g-gate-parked-docs": 3, "g-owner-revise-approve": 4,
     "g-final-review-changes-submit": 3, "h-gate-parked-docs": 3, "h-owner-revise-approve": 4,
     "h-final-review-changes-submit": 3,
+    # S8 (S35 D5): the new 07-run cases; park-then-continue drafts 4 letters (park, revise, two tailored)
+    "gh-e2e-no-submit": 2, "park-then-continue": 5, "site-filter-greenhouse": 2, "site-spoofed-host": 2,
+    "gh-e2e-no-submit-t": 2, "park-then-continue-t": 5, "site-filter-greenhouse-t": 2, "site-spoofed-host-t": 2,
 }  # fmt: skip
 
 

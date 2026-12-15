@@ -57,6 +57,7 @@ from job_automation.jobs.application.pipeline import (
     run_pipeline,
 )
 from job_automation.jobs.domain.models import Job, JobPreferencesPayload
+from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import (
     BoardSearchResult,
     JobSearchPort,
@@ -142,6 +143,14 @@ def add_commands(actions: Any) -> None:
     run.add_argument("--title", default="")
     run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
+    run.add_argument(
+        "--form-site",
+        action="append",
+        default=None,
+        metavar="KIND",
+        help="Keep only postings whose apply URL is this site (repeatable; overrides RUN_FORM_SITES).",
+    )
+    run.add_argument("--no-submit", action="store_true", help="Stop before submit; no click is made.")
     run.add_argument(
         "--resume",
         nargs="?",
@@ -576,10 +585,19 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
         if args.action == "tailor":
             return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
         if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
+            try:  # S35 D3: validated before any port, JobSpy or model call; the flag overrides the env
+                form_sites = parse_form_sites(args.form_site or settings.run_form_sites)
+            except FormSiteConfigError:
+                print("config:form_site_invalid", file=sys.stderr)
+                return 2
             resuming = args.resume is not None
             target = _resume_target(settings, args.resume or None) if resuming else None
             earlier: dict[str, str] = {} if target is None else {"run_id": target}  # a fresh run adds no argument
-            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location, **earlier)
+            site_inputs: dict[str, Any] = {} if form_sites is None else {"form_sites": form_sites}  # no filter = absent
+            if args.no_submit:  # the default run adds no argument (S35 D13)
+                site_inputs["no_submit"] = True
+            inputs: dict[str, Any] = {**earlier, **site_inputs}
+            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location, **inputs)
             session: BrowserRunSession | None = None
             if not args.no_form:
                 pause = partial(_terminal_pause, user=settings.mail_user)
@@ -597,7 +615,13 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
                 )
             )  # fmt: skip
             path = settings.app_data_root / "output" / report.run_id / "report.json"
-            print(json.dumps({"report": str(path), "stopped": report.stopped, "next_step": report.next_step}))
+            for number, posting in enumerate(report.postings, 1):  # S35: one terminal line per posting, with its site
+                print(f"{number}. site={posting.form_site or 'unknown'} last_step={posting.last_step}")
+            summary = {
+                "report": str(path), "stopped": report.stopped, "next_step": report.next_step,
+                "loop_stop": report.loop_stop, "counts": report.counts.model_dump(mode="json"),
+            }  # fmt: skip
+            print(json.dumps(summary))
             return 1 if report.stopped == "error" else 0
         if ports is None:
             container = build_job_search_container(settings)

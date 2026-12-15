@@ -4,6 +4,31 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 35 — Run reaches a Greenhouse form (`stage-35-run-reaches-greenhouse-form`)
+
+### Added
+- **Form site per posting**: each screened posting is labelled `greenhouse`, `lever`, `ashby`, `workday`, `smartrecruiters`, `indeed`, `external:<host>` or `unknown`, from the hostname of its apply URL only (pure function in `jobs/domain/sites.py`, no calls). Shown in the terminal (`site=`) and in `report.json` (`form_site`, `form_site_landed`). Traces carry the kind only (D1, D2, D12).
+- **Opt-in site filter**: `RUN_FORM_SITES` (env) or repeatable `run --form-site <kind>` (the flag overrides the env). Filtered postings are reported `site_filtered`, are never persisted and cost no fetch (D3, D4). An invalid value exits 2 with `config:form_site_invalid`.
+- **`--no-submit`**: `run` stops at the final review as a cancel, before `SubmitLedger.reserve`, with 0 clicks (D13).
+- **Run report**: `loop_stop` and per-outcome `counts` (D6).
+
+### Fixed
+- **One loop predicate**: `loop_continues` is shared by the `record` node and the edge, so a parked posting no longer stops the loop before `RUN_MAX_POSTINGS` is reached. The run-2 stop after a gate park is not reproducible in the graph; its cause is unconfirmed (D5, R2-F3).
+- **Preferred and range years**: years in a preferred-only sentence are ignored and a range uses its lower bound, so required minimums still skip. `MATCHER_VERSION` is bumped and stored `hard_years` skips are re-evaluated (D7, D8, R2-F4).
+- **`status_mismatch` scope**: the flag is sentence-scoped, so "(expected 2026-12)" lines and completed coursework no longer flag a valid student timeline. Real completion claims on an expected credential still park (D10, R2-F5).
+- **Apply URL**: `Job.apply_page` opens the employer apply URL through the shared `employer_apply_url` helper (D18).
+
+### Changed
+- `GRAPH_VERSION` is bumped for the new `RunState` fields `form_sites` and `no_submit`; older checkpoints are refused with `run:resume_incompatible` (D14).
+- Pinned test values changed by value only, each citing D5, D6, D8, D14 or D16. The `03-tailor` `status_mismatch` pin is unchanged.
+
+### Verified
+- Red-first per step; unit, integration and entrypoint suites pass, and ruff and mypy pass on touched code (see `docs/features/stage-35-run-reaches-greenhouse-form/verify.md`).
+- Offline end-to-end Greenhouse fill with `--no-submit`: 0 missing answers and 0 submit calls (S35-04).
+- The live operator check (S35-05) is pending an owner run.
+
+---
+
 ## Stage 34 — Whole-page form answers and validation (`stage-34-whole-page-form-answers-and-validation`)
 
 ### Changed

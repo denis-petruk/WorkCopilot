@@ -48,10 +48,22 @@ RUN_TRACE: ContextVar[tuple[str, str] | None] = ContextVar("run_trace", default=
 """(graph node, run id) set by the run graph around a node's port call; ids only, never field values."""
 
 
-def run_trace_fields() -> dict[str, str]:
-    """The ``node`` and ``run_id`` row fields of the active run context (empty outside a graph run)."""
+RUN_TRACE_KEYS: ContextVar[Mapping[str, str | bool | int] | None] = ContextVar("run_trace_keys", default=None)
+"""Extra run-context keys (S35 D2): enum, bool and int values only; never a host, URL, label or field value."""
+_RUN_TRACE_ALLOWED = frozenset({"form_site_kind"})  # only keys some run node actually sets
+_ENUM_VALUE = re.compile(r"[a-z][a-z_]{0,31}")
+
+
+def run_trace_fields() -> dict[str, str | bool | int]:
+    """The ``node`` and ``run_id`` row fields of the active run context plus its safe enum/bool/int keys."""
     ctx = RUN_TRACE.get()
-    return {} if ctx is None else {"node": ctx[0], "run_id": ctx[1]}
+    fields: dict[str, str | bool | int] = {} if ctx is None else {"node": ctx[0], "run_id": ctx[1]}
+    for name, value in (RUN_TRACE_KEYS.get() or {}).items():
+        if name not in _RUN_TRACE_ALLOWED:
+            continue
+        if isinstance(value, bool | int) or (isinstance(value, str) and _ENUM_VALUE.fullmatch(value)):
+            fields[name] = value
+    return fields
 
 
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]

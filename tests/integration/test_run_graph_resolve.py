@@ -160,7 +160,7 @@ def test_route_after_resolve(changes: dict[str, Any], expected: str) -> None:
     [
         ({"resolve_mode": "select", "current": None}, "resolve"),
         ({"resolve_mode": "ask_current", "current": "k"}, "resolve"),
-        ({"resolve_mode": "off", "current": "k", "tailored_count": 0}, "tailor"),
+        ({"resolve_mode": "off", "current": "k", "ranked": ["k"], "tailored_count": 0}, "tailor"),
         ({"resolve_mode": "off", "current": None}, "report"),
         ({"resolve_mode": "select", "last_decision": "eof"}, "report"),
         ({"resolve_mode": "select", "stopped": "error"}, "report"),

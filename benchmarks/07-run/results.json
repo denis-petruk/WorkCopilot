@@ -1,18 +1,18 @@
 {
   "suite": "07-run",
-  "dataset": "07-run-v4",
+  "dataset": "07-run-v5",
   "scorer_version": "07-run-v2",
   "model": "recorded-fake",
   "prompt_version": "form-answers-v3",
   "split": "held-out",
-  "generated_at": "2026-12-14",
+  "generated_at": "2026-12-15",
   "totals": {
     "accuracy": 1.0,
     "accuracy_metric": "route_accuracy",
     "accuracy_threshold": 1.0,
-    "determinism_share": 0.125,
-    "calls_per_item": 2.5,
-    "p50_ms": 70.98,
+    "determinism_share": 0.1,
+    "calls_per_item": 2.55,
+    "p50_ms": 107.97,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 44.8,
+      "latency_ms": 44.97,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 21.87,
+      "latency_ms": 24.65,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 34.52,
+      "latency_ms": 41.22,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 70.98,
+      "latency_ms": 111.1,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 94.28,
+      "latency_ms": 165.41,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 22.49,
+      "latency_ms": 28.72,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 35.72,
+      "latency_ms": 50.68,
       "reason": ""
     },
     {
@@ -77,7 +77,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 72.34,
+      "latency_ms": 107.97,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 72.32,
+      "latency_ms": 89.52,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 58.79,
+      "latency_ms": 78.93,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 111.89,
+      "latency_ms": 121.08,
       "reason": ""
     },
     {
@@ -109,7 +109,39 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 82.44,
+      "latency_ms": 76.24,
+      "reason": ""
+    },
+    {
+      "case_id": "gh-e2e-no-submit",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 113.76,
+      "reason": ""
+    },
+    {
+      "case_id": "park-then-continue",
+      "passed": true,
+      "score": 1.0,
+      "calls": 5,
+      "latency_ms": 304.43,
+      "reason": ""
+    },
+    {
+      "case_id": "site-filter-greenhouse",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 128.48,
+      "reason": ""
+    },
+    {
+      "case_id": "site-spoofed-host",
+      "passed": true,
+      "score": 1.0,
+      "calls": 2,
+      "latency_ms": 136.91,
       "reason": ""
     },
     {
@@ -117,22 +149,34 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 71.51,
+      "latency_ms": 202.86,
       "reason": ""
     }
   ],
   "tuning": {
+    "reach_form": 5.0,
+    "missing_answers": 0.0,
+    "submit_calls": 0.0,
+    "reserve_calls": 0.0,
+    "tailored_after_park": 2.0,
+    "site_accuracy": 1.0,
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 2.8182,
-    "deterministic_share": 0.0909,
-    "p50_ms": 63.49
+    "calls_per_posting": 2.8,
+    "deterministic_share": 0.0667,
+    "p50_ms": 87.66
   },
   "held_out": {
+    "reach_form": 5.0,
+    "missing_answers": 0.0,
+    "submit_calls": 0.0,
+    "reserve_calls": 0.0,
+    "tailored_after_park": 2.0,
+    "site_accuracy": 1.0,
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 2.5,
-    "deterministic_share": 0.125,
-    "p50_ms": 70.98
+    "calls_per_posting": 2.55,
+    "deterministic_share": 0.1,
+    "p50_ms": 107.97
   }
 }

@@ -38,9 +38,10 @@ from job_automation.jobs.domain.models import (
     SkipReason,
     WorkAuthorizationAssumption,
     YearsCheck,
+    YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v1"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v2"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 
 def normalize_label(value: str) -> str:
@@ -555,7 +556,11 @@ def match_job(
     duties = model.duties
     duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
     degree = _degree_check(model, background)
-    years = _years_check(model.min_years, background)
+    years_quote = None
+    if model.min_years is not None:
+        years_quote = shortest(model.requirements, stating_or_range(model.min_years))
+    minimum, years_reason = calibrate_min_years(model.min_years, years_quote)
+    years = _years_check(minimum, background)
     if years.status == "missing" and years.required is not None and background is not None:
         alternative = _years_alternative(model, years.required, background)
         if alternative is not None:
@@ -571,6 +576,7 @@ def match_job(
             years=years,
             degree=degree,
             duty_evidence=(duty_hits, len(duties)),
+            years_reason=years_reason,
         )
 
     allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
@@ -657,6 +663,40 @@ def _years_alternative(
         if same_years and unverifiable:
             result = "unknown"
     return result
+
+
+PREFERRED_CUES: Final[tuple[str, ...]] = ("preferred", "nice to have", "bonus", "ideally", "a plus", "asset")
+_PREFERRED_CUE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:" + "|".join(re.escape(cue_text) for cue_text in PREFERRED_CUES) + r")\b", re.IGNORECASE
+)
+_RANGE_YEARS: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\d.])(\d{1,2})\s*(?:-|\u2013|\u2014|to)\s*(\d{1,2})\+?\s*(?:years?|yrs?)\b", re.IGNORECASE
+)
+_SENTENCES: Final[re.Pattern[str]] = re.compile(r"(?<=[.;!?])\s+|\n")
+
+
+def stating_or_range(value: float) -> Callable[[str], bool]:
+    """A line stating the years as ``N years`` or as a range with N at either end."""
+    plain = stating_years(value)
+
+    def states(line: str) -> bool:
+        return plain(line) or any(value in (float(a), float(b)) for a, b in _RANGE_YEARS.findall(line))
+
+    return states
+
+
+def calibrate_min_years(min_years: float | None, quote: str | None) -> tuple[float | None, YearsReason]:
+    """D7: a preferred sentence drops the minimum, a range uses its lower bound; no quote keeps it strict."""
+    if min_years is None or not quote or not quote.strip():
+        return min_years, "no_quote"
+    sentences = [part for part in _SENTENCES.split(quote) if part.strip()]
+    chosen = next((part for part in sentences if _RANGE_YEARS.search(part) or stated_years(part) is not None), quote)
+    if _PREFERRED_CUE.search(chosen):
+        return None, "preferred_ignored"
+    ranged = _RANGE_YEARS.search(chosen)
+    if ranged is not None and int(ranged.group(1)) < int(ranged.group(2)):
+        return float(ranged.group(1)), "range_lower"
+    return min_years, "required"
 
 
 def _years_check(required: float | None, background: CandidateBackground | None) -> YearsCheck:

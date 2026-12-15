@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from job_automation.benchmarks.forms import make_pair
+from job_automation.benchmarks.forms import gh_full_form, make_pair
 from job_automation.benchmarks.runner import meets
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
 from job_automation.infrastructure.browser.jd_page import locate_jd
@@ -67,6 +67,7 @@ BASELINE = CASES_ROOT / "baseline.json"  # ``{"p50_ms": ...}``: a reference only
 _CATALOG = ("Python", "Django", "SQL", "Go", "AWS", "Kubernetes", "Rust", "MS SQL", "unit tests")
 _QUERY = SearchQuery(query_ordinal=0, title="Developer", country_code="CA", work_mode="remote", providers=("indeed",))
 _URL = "https://jobs.example.test/"
+GREENHOUSE_PAGE = gh_full_form()  # S35-04: the offline Greenhouse page fixture shared with the 04-forms and 07-run rigs
 
 
 class _Recorded:
@@ -95,7 +96,7 @@ def _posting(item: dict[str, Any]) -> ProviderPosting:
         facts=JobPostingFacts(title="Developer", company="Example " + item["id"], remote_country_codes=()),
         description=item["description"],
         description_issue=None if item["description"] else "missing",
-        apply_url=_URL + item["id"],
+        apply_url=item.get("apply_url", _URL + item["id"]),  # S35: a case may carry an employer (Greenhouse) URL
     )
 
 
@@ -130,7 +131,7 @@ async def _drive(
         return FormOutcome("applied")
 
     postings = [_posting(item) for item in case["postings"]]
-    by_url = {_URL + item["id"]: item for item in case["postings"]}
+    by_url = {item.get("apply_url", _URL + item["id"]): item for item in case["postings"]}
     files: dict[tuple[str, str], Any] = {}
     seen = {posting_key(p) for p in postings if p.alias.source.provider_job_id in case["seen"]}
 
@@ -188,7 +189,7 @@ async def _drive(
         extractor=LLMJobModelExtractor(_Recorded(recorded)),
         evidence=lambda: (supported, tuple(_Auth(code) for code in authorized)),
         tailor=tailor,
-        form=form if log is not None else None,
+        form=form if log is not None or "no_submit" in case else None,  # S35-04: Greenhouse route reaches form
         write=lambda key, name, data: files.__setitem__((key, name), data),
         sleep=no_sleep,
         profile=(lambda: PrescreenProfile(owned_keys(catalog, skills), False, False))
@@ -199,6 +200,8 @@ async def _drive(
         outcomes=_ResumeStore({key: SeenRecord("skipped", case["seen_reason"], None, 0, ()) for key in seen})
         if "seen_reason" in case
         else None,  # FIX-R2-05: the stored reason a duplicate row keeps
+        form_sites=frozenset(case["form_sites"]) if "form_sites" in case else None,  # S35 D3: absent = no filter
+        no_submit=bool(case.get("no_submit", False)),  # S35 D13
     )
     return await run_pipeline(ports, max_requests=3, backoff=0.0), files
 
@@ -236,13 +239,17 @@ def _score(case: dict[str, Any], report: RunReport, files: dict[tuple[str, str],
             matched = matched and got_value == want
     kept = [o.original_reason for o in report.postings if o.reason == "duplicate"]  # FIX-R2-05: reason is kept
     reasons_ok = kept == case.get("original_reasons", kept)
-    return {
+    row = {
         "route": got == case["outcomes"] and report.model_calls == case.get("calls", report.model_calls)
         and rank is not False and matched and reasons_ok,
         "rank": rank, "case_id": case["id"], "jd": jd, "chunks": chunks, "fields": fields, "ms": ms,
         "calls": report.model_calls, "postings": len(report.postings), "requests": report.jobspy_requests,
         "deterministic": sum(1 for o in report.postings if o.last_step in ("precheck", "jd")),
     }  # fmt: skip
+    if "form_sites" in case or "no_submit" in case:  # S35-04: only the Greenhouse-route cases carry these metrics
+        row["reach_form"] = sum(1 for o in report.postings if o.last_step == "form")
+        row["missing_answers"] = sum(1 for r in report.form_reasons if r.startswith("MISSING"))
+    return row
 
 
 def run_benchmark(split: str, cases_dir: Path | None = None, scheme: RankScheme = RANK_SCHEME) -> list[dict[str, Any]]:
@@ -630,6 +637,10 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     resume = summarize_resume(rows)
     main["resume_accuracy"] = resume["resume_accuracy"]
     main["repeated_calls_after_resume"] = resume["repeated_calls_after_resume"]
+    routed = [r for r in rows if "reach_form" in r]
+    if routed:  # S35-04: reported only when a case routes to a form
+        main["reach_form"] = float(sum(r["reach_form"] for r in routed))
+        main["missing_answers"] = float(sum(r["missing_answers"] for r in routed))
     return main
 
 

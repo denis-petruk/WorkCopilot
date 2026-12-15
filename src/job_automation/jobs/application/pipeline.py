@@ -38,7 +38,7 @@ from job_automation.jobs.domain.policies import (
     rank_key,
     requirement_groups,
     shortest,
-    stating_years,
+    stating_or_range,
     supports_name,
 )
 from job_automation.jobs.ports import (
@@ -57,6 +57,7 @@ from job_automation.jobs.ports import (
     SubmitLedger,
 )
 from job_automation.orchestration.run_edges import (
+    LoopStop,
     PrecheckResult,
     SeenRecord,
     VersionStamp,
@@ -79,7 +80,7 @@ _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 GateOutcome = Literal["passed", "revised", "parked"]
 
 
-OutcomeStatus = Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked"]
+OutcomeStatus = Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked", "site_filtered"]
 
 
 class PostingOutcome(DomainModel):
@@ -98,6 +99,8 @@ class PostingOutcome(DomainModel):
     documents: tuple[str, ...] = ()  # file names written for this posting
     facts_dropped: int | None = None  # facts the brief could not fit; None = not carried yet (never a fake 0)
     prescreen: bool = False  # the skip came from the pre-screen, before any model call (F48)
+    form_site: str = ""  # S35 D2: FormSite.label() of the apply URL at screening ("" = not screened)
+    form_site_landed: str = ""  # S35: FormSite.label() of the opened form page ("" = no browser page)
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,18 @@ class FormOutcome:
     reasons: tuple[str, ...] = ()
 
 
+class RunCounts(DomainModel):
+    """S35 D6: how many postings reached each stage, so a low tailor count is explained."""
+
+    screened: int = 0
+    site_filtered: int = 0
+    eligible: int = 0
+    tailored: int = 0
+    parked: int = 0
+    cancelled: int = 0
+    applied: int = 0
+
+
 class RunReport(DomainModel):
     run_id: str
     last_step: Step
@@ -133,6 +148,8 @@ class RunReport(DomainModel):
     documents: tuple[str, ...] = ()  # "<posting key>/<file name>" of every document written
     jobspy_requests: int = 0
     model_calls: int = 0
+    loop_stop: LoopStop | Literal[""] = ""  # S35 D6: why the ranked loop ended ("" = it did not run to an end)
+    counts: RunCounts = RunCounts()
     next_step: str
 
 
@@ -308,6 +325,8 @@ class PipelinePorts:
     on_posting: Callable[[Job | None, DocumentPair | None], None] | None = None  # P4-F3: the posting the graph loaded
     run_lock: RunLock | None = None  # P3 (R8): one run or resume at a time; None = unlocked (tests, benches)
     dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
+    form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
+    no_submit: bool = False  # S35 D13: stop as a cancel before SubmitLedger.reserve
 
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
@@ -345,7 +364,7 @@ def _years(value: float | None) -> Decimal | None:
 
 
 def _years_quote(model: JobModel, years: float) -> str:
-    return (shortest(model.requirements, stating_years(years)) or f"{years:g}+ years of experience")[:500]
+    return (shortest(model.requirements, stating_or_range(years)) or f"{years:g}+ years of experience")[:500]
 
 
 _CLEARANCE = re.compile(
@@ -465,6 +484,7 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
         revision=1,
         canonical_source=source,
         aliases=(posting.alias,),
+        fingerprint=identity_fingerprint(posting),  # S35-04: keeps the employer apply URL, so the form opens there
         posting=posting.facts,
         description=description,
         requirements=JobRequirementsSnapshot(

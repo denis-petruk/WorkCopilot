@@ -109,6 +109,9 @@ class AppSettings(BaseSettings):
     run_max_postings: int | None = Field(
         default=None, ge=1, validation_alias=AliasChoices("JOB_AGENT_RUN_MAX_POSTINGS", "RUN_MAX_POSTINGS")
     )
+    run_form_sites: str | None = Field(  # S35 D3: comma list of site kinds; the --form-site flag overrides it
+        default=None, validation_alias=AliasChoices("JOB_AGENT_RUN_FORM_SITES", "RUN_FORM_SITES")
+    )
     trace_enabled: bool = Field(
         default=True,
         validation_alias=AliasChoices("JOB_AGENT_TRACE", "TRACE"),

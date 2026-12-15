@@ -988,15 +988,47 @@ def _claim_flags(text: str, grounding: Grounding) -> tuple[str, ...]:
         _has(t, text) and not _has(t, grounding.allowed) for t in grounding.terms
     ):
         flags.append("unsupported_tech")
-    if any(_has(w, text) for w in _DONE):
-        for cred in grounding.expected:
-            if not cred.expected:
-                continue
-            name = cred.name.casefold()
-            if name in text.casefold() or any(_has(w, name) and _has(w, text) for w in _DEGREE):
-                flags.append("status_mismatch")
-                break
+    if completion_claims(text, grounding.expected):
+        flags.append("status_mismatch")
     return tuple(flags)
+
+
+EXPECTED_MARKERS: Final[tuple[str, ...]] = (
+    "expected", "anticipated", "in progress", "pursuing", "currently", "candidate",
+)  # fmt: skip
+_GENERIC_OBJECTS: Final[frozenset[str]] = frozenset(
+    {"coursework", "course", "courses", "project", "projects", "certification", "certifications", "training"}
+)
+_ABBREV = re.compile(r"\b([A-Za-z]{1,2})\.(?=[A-Za-z]{1,3}\b)")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])|\n+")
+
+
+def completion_claims(text: str, creds: Sequence[CredentialStatus]) -> list[tuple[str, str]]:
+    """(credential name, sentence hash) for sentences that claim an expected credential as finished."""
+    out: list[tuple[str, str]] = []
+    pending = [c for c in creds if c.expected]
+    if not pending:
+        return out
+    # "B.Sc." / "Ph.D." must not end a sentence: drop the dots inside such abbreviations.
+    flat = _ABBREV.sub(r"\1", text)
+    for sentence in _SENTENCE_END.split(flat):
+        if not sentence.strip() or any(_has(m, sentence) for m in EXPECTED_MARKERS):
+            continue
+        words = re.findall(r"[\w'+#]+", sentence.casefold())
+        for i, word in enumerate(words):
+            if word not in _DONE or _GENERIC_OBJECTS & set(words[i + 1 : i + 3]):
+                continue
+            hit = next((c for c in pending if _names_credential(c.name, sentence)), None)
+            if hit is not None:
+                digest = hashlib.sha256(sentence.strip().encode()).hexdigest()[:12]
+                out.append((hit.name, digest))
+                break
+    return out
+
+
+def _names_credential(name: str, sentence: str) -> bool:
+    folded = _ABBREV.sub(r"\1", name).casefold()
+    return folded in sentence.casefold() or any(_has(w, folded) and _has(w, sentence) for w in _DEGREE)
 
 
 def _known_org(captured: str, known: str) -> bool:

@@ -35,7 +35,7 @@ from job_automation.orchestration.run_edges import (
 
 
 def _state(**overrides: Any) -> RunState:
-    base: dict[str, Any] = {
+    base: Any = {
         "graph_version": GRAPH_VERSION,
         "run_id": "run-1",
         "page_offset": 0,
@@ -335,3 +335,37 @@ def test_payloads_json_primitives_and_sanitized() -> None:
     assert json.loads(json.dumps(doc)) == doc
     assert len(doc["employer"]) <= 200
     assert not any(unicodedata.category(ch) == "Cc" for ch in doc["employer"])
+
+
+# --- S35-02 (S4): loop predicate after a parked posting ---------------------------------
+
+
+def test_loop_continues_after_park_slot() -> None:
+    # S35-02 happy: one posting parked (a park still uses a slot, count 1), cap 3, two ranked left -> loop (D5).
+    from job_automation.orchestration.run_edges import loop_continues
+
+    assert loop_continues(1, 3, 2) is True
+
+
+def test_loop_stops_at_cap_or_exhausted() -> None:
+    # S35-02 failure: the cap or an empty ranked list stops the loop, with an explicit reason (D5, D6).
+    from job_automation.orchestration.run_edges import loop_continues, loop_stop_reason
+
+    assert loop_continues(3, 3, 5) is False
+    assert loop_stop_reason(3, 3, 5, 2) == "cap_reached"
+    assert loop_continues(1, 3, 0) is False
+    assert loop_stop_reason(1, 3, 0, 2) == "ranked_exhausted"
+    assert loop_stop_reason(1, 3, 2, 0) == "requests_exhausted"
+
+
+def test_route_after_record_parked_slot_bounds_loop() -> None:
+    # S35-02 failure (F5): the edge counts the parked posting's slot; at the cap it ends even with ranked left.
+    from job_automation.orchestration.run_edges import route_after_record
+
+    base: dict[str, Any] = {
+        "stopped": None, "last_decision": "next", "resolve_mode": "off", "current": "b", "run_max_postings": 2,
+    }
+    under_cap: Any = {**base, "tailored_count": 1, "ranked": ["b", "c"]}
+    at_cap: Any = {**base, "tailored_count": 2, "ranked": ["b", "c"]}
+    assert route_after_record(under_cap) == "tailor"  # 1 < 2
+    assert route_after_record(at_cap) == "report"  # cap reached

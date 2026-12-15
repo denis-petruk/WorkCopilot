@@ -97,7 +97,7 @@ def _runs(split: str, case_id: str) -> list[dict[str, object]]:
 def test_resume_metrics_registered_for_the_pass_rule() -> None:  # S31-04, D10 (done-when: bench 11-pipeline)
     assert runner.MINIMUMS["11-pipeline"]["resume_accuracy"] == 1.0
     assert runner.MAXIMUMS["11-pipeline"]["repeated_calls_after_resume"] == 0.0
-    assert runner._DATASETS["11-pipeline"] == "11-pipeline-v3"
+    assert runner._DATASETS["11-pipeline"] == "11-pipeline-v4"  # stage-35 D16/S8 dataset bump
     assert passes(summarize(run_benchmark("held-out")))
 
 
@@ -118,7 +118,7 @@ def test_main_summary_excludes_resume_rows() -> None:  # F6 (review-4): resume r
     main, resume = summarize(rows), summarize_resume(rows)
     for name in ("calls_per_posting", "max_calls_per_posting", "p50_ms", "deterministic_share", "route_accuracy"):
         assert main[name] == summarize(fresh)[name], name
-    assert main["calls_per_posting"] == 1.1471  # the held-out figure before the resume cases existed
+    assert main["calls_per_posting"] == 1.2105  # stage-35 D16/S8: held-out figure after the S8 11-pipeline cases
     assert (main["resume_accuracy"], main["repeated_calls_after_resume"]) == (
         resume["resume_accuracy"],
         resume["repeated_calls_after_resume"],

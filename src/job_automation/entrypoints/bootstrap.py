@@ -721,7 +721,13 @@ def _stored_query(root: Path) -> SearchQuery | None:
 
 
 def build_pipeline_ports(
-    settings: AppSettings, *, title: str, location: str, run_id: str | None = None
+    settings: AppSettings,
+    *,
+    title: str,
+    location: str,
+    run_id: str | None = None,
+    form_sites: frozenset[str] | None = None,
+    no_submit: bool = False,
 ) -> PipelinePorts:
     """Adapters for ``run_pipeline``; nothing here touches the network until the run starts.
 
@@ -869,6 +875,8 @@ def build_pipeline_ports(
         prompt_version=JOB_MODEL_VERSION,
         background=_candidate_background(SQLiteCandidateRepository(database), utc_now),
         run_max_postings=max_postings,
+        form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
+        no_submit=no_submit,  # S35 D13: --no-submit stops before SubmitLedger.reserve
         checkpointer=checkpointer,
         outcomes=outcomes,
         versions=versions,

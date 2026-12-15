@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import urlparse
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -40,6 +40,7 @@ from job_automation.jobs.application.pipeline import (
     OutcomeStatus,
     PipelinePorts,
     PostingOutcome,
+    RunCounts,
     RunReport,
     Scored,
     Step,
@@ -58,16 +59,20 @@ from job_automation.jobs.application.pipeline import (
 )
 from job_automation.jobs.domain.models import Job, JobModel, MatchResult, ProviderPosting
 from job_automation.jobs.domain.policies import match_job
+from job_automation.jobs.domain.sites import form_site
 from job_automation.jobs.ports import InterruptHandler, PostingScratch, RunSession
 from job_automation.orchestration.run_edges import (
     GRAPH_VERSION,
     MAX_REVISIONS,
     ArtifactRef,
     DocRef,
+    LoopStop,
     OutcomeRecord,
     OutcomeRow,
     PostingState,
     RunState,
+    loop_continues,
+    loop_stop_reason,
     recursion_limit,
     route_after_captcha,
     route_after_doc_review,
@@ -83,7 +88,7 @@ from job_automation.orchestration.run_edges import (
 )
 from job_automation.resolve.domain.models import Parked
 from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
-from job_automation.shared.llm_trace import RUN_TRACE, run_trace_fields
+from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS, run_trace_fields
 from job_automation.tailoring.application.files import (
     LetterRenderer,
     ResumeRenderer,
@@ -302,6 +307,17 @@ class _Run:
     missing: list[str] = field(default_factory=list)  # labels the form revealed while resolving
     earlier: dict[str, str] = field(default_factory=dict)  # posting key -> identity (rebuilt from an earlier run)
     reserved: bool = False  # the submit reservation succeeded for the active posting (F6)
+    sites: dict[str, str] = field(default_factory=dict)  # S35 D2: posting key -> FormSite.label() at screening
+    site_kinds: dict[str, str] = field(default_factory=dict)  # posting key -> FormSite.kind (trace enum only)
+    landed: dict[str, str] = field(default_factory=dict)  # posting key -> label of the opened form page
+    tally: dict[str, int] = field(default_factory=dict)  # S35 D6: outcome status -> count of tailored postings
+    screened: int = 0
+    eligible: int = 0
+    site_filtered: int = 0
+    loop_stop: LoopStop | Literal[""] = ""  # why the ranked loop ended (S35 D6)
+
+    def count(self, status: str) -> None:
+        self.tally[status] = self.tally.get(status, 0) + 1
 
     def reset_posting(self) -> None:
         self.reserved = False
@@ -349,6 +365,7 @@ class _Run:
         else:
             status, reasons = "failed", (code,)
         self.persist(item, status, reasons)  # type: ignore[arg-type]
+        self.count(status)
         detail = exc.step if isinstance(exc, PageError) else code  # S31-D15: reason = code, detail = step
         self.settle(status, detail=detail)  # type: ignore[arg-type]
         self.active = None
@@ -475,10 +492,25 @@ class _Run:
             form_status=self.form.status,
             form_reasons=self.form.reasons,
             error=self.error,
-            postings=dedupe_postings((*self.outcomes, *self.outranked())),
+            postings=tuple(
+                p.model_copy(
+                    update={"form_site": self.sites.get(p.key, ""), "form_site_landed": self.landed.get(p.key, "")}
+                )
+                for p in dedupe_postings((*self.outcomes, *self.outranked()))
+            ),
             documents=tuple(self.documents),
             jobspy_requests=requests,
             model_calls=self.ports.dispatched_calls() - self.base_calls if self.ports.dispatched_calls else self.calls,
+            loop_stop=self.loop_stop,
+            counts=RunCounts(
+                screened=self.screened,
+                site_filtered=self.site_filtered,
+                eligible=self.eligible,
+                tailored=len(self.handled),
+                parked=self.tally.get("parked", 0),
+                cancelled=self.tally.get("cancelled", 0),
+                applied=self.tally.get("applied", 0),
+            ),
             next_step=self.next_step or NEXT_STEPS[next_key].format(run=self.ports.run_id, key=self.key),
         )
 
@@ -496,8 +528,17 @@ def _posting_state(key: str, identity: str, employer: str, route: str) -> Postin
     }
 
 
-def _initial_state(run_id: str, *, interactive: bool = False, max_postings: int = 1) -> RunState:
+def _initial_state(
+    run_id: str,
+    *,
+    interactive: bool = False,
+    max_postings: int = 1,
+    form_sites: frozenset[str] | None = None,
+    no_submit: bool = False,
+) -> RunState:
     return {
+        "form_sites": None if form_sites is None else sorted(form_sites),
+        "no_submit": no_submit,
         "interactive": interactive,
         "run_max_postings": max_postings,
         "graph_version": GRAPH_VERSION,
@@ -545,6 +586,7 @@ def _compile(
                 page = run.call(pages.__anext__)
             except StopAsyncIteration:
                 run.stopped = "request_cap" if batches.capped else "no_postings"
+                run.loop_stop = "requests_exhausted" if batches.capped else "ranked_exhausted"
                 return {"stopped": run.stopped, "requests_used": batches.requests}
             if page:
                 break
@@ -569,6 +611,9 @@ def _compile(
         identity = posting_key(posting)
         key = run.key = hashlib.sha256(identity.encode()).hexdigest()[:12]
         run.step = "precheck"
+        site = form_site(posting.apply_url)  # S35 D1: once per posting, from the URL only (0 calls)
+        run.sites[key], run.site_kinds[key] = site.label(), site.kind
+        run.screened += 1
         detail, jd, screened = "", "", False
         model: JobModel | None = None
         match: MatchResult | None = None
@@ -593,6 +638,10 @@ def _compile(
             reason = None
         else:
             reason = precheck(posting, run.batch_seen, ports.seen([identity]), ports.applied)
+        if reason is None and state.get("form_sites") is not None and site.kind not in (state.get("form_sites") or []):
+            run.site_filtered += 1  # S35 D3/D4: report-only, before any JD fetch or model call; never persisted
+            run.outcomes.append(PostingOutcome(key=key, last_step="precheck", status="site_filtered"))
+            return {"batch_index": index + 1, "calls": run.calls}
         if reason is None:
             run.step = "jd"
             found = run.call(lambda: resolve_jd(posting, ports.jd_page, ports.locate_jd))
@@ -636,6 +685,7 @@ def _compile(
             reason = match.reason
         update: dict[str, Any] = {"batch_index": index + 1, "calls": run.calls}
         if reason is None and model is not None and match is not None:
+            run.eligible += 1
             session.keep(key, PostingScratch(index, posting, identity, jd, model, match))
             update["ranked"] = [*state["ranked"], key]
             if ports.read is not None:
@@ -681,9 +731,11 @@ def _compile(
         run.step, run.calls = "tailor", run.calls + 1
         async def traced() -> Any:
             token = RUN_TRACE.set(("tailor", ports.run_id))  # the writer's trace rows read node and run_id here
+            keys = RUN_TRACE_KEYS.set({"form_site_kind": run.site_kinds.get(key, "unknown")})  # enum only (S35 D2)
             try:
                 return await ports.tailor(job)
             finally:
+                RUN_TRACE_KEYS.reset(keys)
                 RUN_TRACE.reset(token)
 
         tailored = run.call(traced)
@@ -728,6 +780,7 @@ def _compile(
         run.form = run.call(lambda: form_port(job, key))
         run.stopped = "after_form"
         if run.form.status == "cancelled":  # a cancelled posting is offered again on the next run
+            run.count("cancelled")
             run.settle("cancelled" if ports.outcomes is not None else None)
         return {"last_decision": run.form.status}
 
@@ -771,6 +824,7 @@ def _compile(
         run.verify_documents(state, key)
         run.step = "form"
         page = session.page(key) or session.open_page(key, job.apply_page)
+        run.landed[key] = form_site(job.apply_page).label()  # S35: the page the form step opened
         recheck = state["last_decision"] == "changes"
         resume_path, letter_path = run.path(key, "resume") or "", run.path(key, "letter")
         cursor = run.cursor
@@ -826,6 +880,9 @@ def _compile(
 
     def final_review(state: RunState) -> dict[str, Any]:
         cursor = state["cursor"]
+        if state.get("no_submit", False):  # S35 D13: a cancel before any prompt or SubmitLedger.reserve; not persisted
+            run.form, run.stopped = FormOutcome("cancelled", ("NO_SUBMIT",)), "after_form"
+            return {"last_decision": "cancel"}
         decision = interrupt(
             {
                 "kind": "final_review",
@@ -845,6 +902,9 @@ def _compile(
         if steps is None or cursor is None or page is None:
             raise ValueError("submit needs an open form page")
         run.stopped = "after_form"
+        if state.get("no_submit", False):  # S35 D13: auto_submit and resumed threads stop here too, before reserve
+            run.form = FormOutcome("cancelled", ("NO_SUBMIT",))
+            return {"last_decision": "cancel"}
         if state["last_decision"] != "submit" and cursor.phase != "submitting":  # defence in depth
             run.form = FormOutcome("parked", ("NOT_AUTHORIZED",))
             return {"last_decision": "blocked"}
@@ -871,6 +931,7 @@ def _compile(
             if run.form.status == "not_run":
                 run.form = _undecided(state)
         status, reasons = run.verdict()
+        run.count(status)
         resolving = state["resolve_mode"] == "ask_current"  # a parked posting being resolved: the loop is over (D21)
         update: dict[str, Any] = {} if resolving else {"tailored_count": state["tailored_count"] + 1}
         store = ports.outcomes
@@ -891,6 +952,8 @@ def _compile(
                     "reasons": list(reasons),
                     "original_reason": None,
                     "step": run.step,
+                    "form_site": run.sites.get(item.key, ""),
+                    "form_site_landed": run.landed.get(item.key, ""),
                 }
                 update["outcomes"] = [row]
         run.active = None
@@ -901,7 +964,13 @@ def _compile(
             return update
         rest = [k for k in state["ranked"] if k != item.key]
         update.update(ranked=rest, current=rest[0] if rest else None)
-        loop_over = not rest or state["tailored_count"] + 1 >= state.get("run_max_postings", 1)
+        cap, filled = state.get("run_max_postings", 1), state["tailored_count"] + 1  # a park still uses a slot (D5)
+        loop_over = not loop_continues(filled, cap, len(rest))
+        if loop_over:  # S35 D6: the explicit reason the ranked loop ended
+            requests_left = max_requests - batches.requests
+            run.loop_stop = "stopped" if state["last_decision"] == "eof" else loop_stop_reason(
+                filled, cap, len(rest), requests_left
+            )
         if (
             loop_over
             and state["last_decision"] != "eof"
@@ -1093,6 +1162,8 @@ def _drain(
         run_id,
         interactive=handler is not None and run.ports.form_steps is not None,
         max_postings=run.ports.run_max_postings,
+        form_sites=run.ports.form_sites,
+        no_submit=run.ports.no_submit,
     )
     while True:
         for _ in graph.stream(work, config, stream_mode="values", durability="sync"):

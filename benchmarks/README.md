@@ -47,7 +47,7 @@ Each suite folder holds data only (`held-out/`, `tuning/`) plus `results.json`, 
 | `11-pipeline` | Bounded single-posting pipeline: JobSpy -> JD extraction -> match -> PDF tailoring |
 | `16-extraction` | Structured any-of job requirements and résumé skill recall (tuning & held-out splits) |
 
-## Latest Snapshot (2026-12-14, `offline-recorded`)
+## Latest Snapshot (2026-12-15, `offline-recorded`)
 
 ![All benchmark suites at a glance](charts/overview.svg)
 
@@ -63,12 +63,12 @@ Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benc
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 7.44 | PASS |
-| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 15.27 | PASS |
-| `04-forms` | `form-answers-v3` | 1 | 0.2143 | 0.7857 | 0.24 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.77 | PASS |
-| `07-run` | `form-answers-v3` | 1 | 2.5 | 0.125 | 70.98 | PASS |
-| `11-pipeline` | `job-model-extract-v7` | 1 | 1.147 | 0.2353 | 14.32 | PASS |
+| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 9.87 | PASS |
+| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 17.44 | PASS |
+| `04-forms` | `form-answers-v3` | 1 | 0.2069 | 0.7931 | 0.39 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 2.23 | PASS |
+| `07-run` | `form-answers-v3` | 1 | 2.55 | 0.1 | 108 | PASS |
+| `11-pipeline` | `job-model-extract-v7` | 1 | 1.21 | 0.2105 | 14.58 | PASS |
 | `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 0.56 | PASS |
 
 ## Prompt Revision History

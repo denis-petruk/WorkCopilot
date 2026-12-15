@@ -354,6 +354,11 @@ class PostingAsks(DomainModel):
     min_years: float | None = Field(default=None, ge=0)
 
 
+def employer_apply_url(key: str | None) -> str | None:
+    """The employer apply URL an apply key keeps (a query and no fragment), else ``None``; one rule for all callers."""
+    return f"https://{key}" if key and "?" in key and "#" not in key else None
+
+
 class Job(DomainModel):
     schema_version: Literal[1]
     job_id: str = Field(min_length=1)
@@ -371,7 +376,7 @@ class Job(DomainModel):
     def apply_page(self) -> str:
         """The employer apply URL kept in the apply key, else the board page."""
         key = self.fingerprint.company if self.fingerprint and self.fingerprint.title == "apply-key" else ""
-        return f"https://{key}" if "?" in key and "#" not in key else self.aliases[0].url
+        return employer_apply_url(key) or self.aliases[0].url
 
     @model_validator(mode="after")
     def validate_ownership(self) -> Self:
@@ -408,6 +413,7 @@ SkipReason = Literal[
     "hard_years",
     "skills_below_60",
     "outranked",
+    "site_filtered",
 ]
 
 
@@ -456,6 +462,9 @@ class DegreeCheck(DomainModel):
     status: DegreeStatus = "not_required"
 
 
+YearsReason = Literal["required", "preferred_ignored", "range_lower", "no_quote"]
+
+
 class MatchResult(DomainModel):
     route: Literal["proceed", "skip"]
     reason: SkipReason | None = None
@@ -465,6 +474,7 @@ class MatchResult(DomainModel):
     years: YearsCheck = Field(default_factory=YearsCheck)
     degree: DegreeCheck = Field(default_factory=DegreeCheck)
     duty_evidence: tuple[int, int] = (0, 0)
+    years_reason: YearsReason = "no_quote"
 
 
 Route = Literal["drop", "close", "advance", "park"]
