@@ -57,8 +57,8 @@ def clean_draft() -> dict[str, Any]:
 
 
 def long_letter_draft() -> dict[str, Any]:
-    """A 218-word letter: letter_length (hard)."""
-    return _draft(letter(218))
+    """A 330-word letter: letter_length (hard)."""
+    return _draft(letter(330))
 
 
 def gap_letter_draft() -> dict[str, Any]:

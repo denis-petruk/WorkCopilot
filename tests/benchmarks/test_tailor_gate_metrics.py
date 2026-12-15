@@ -21,6 +21,8 @@ _GATE_IDS = {
         "held-gate-survives-parks": "parked",
         "held-gate-project-names-employer": "passed",
         "held-gate-date-in-range": "passed",
+        "s40-letter-165-flag": "revised",
+        "s40-hybrid-unconfirmed": "revised",
     },
 }
 

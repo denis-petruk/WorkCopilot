@@ -4,6 +4,21 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-15 — Tailored Résumé Dates, Brief Budget, Cover-Letter Length & PDF Layout
+
+- **Year-only dates stay as written (`tailoring/domain/documents.py`, `pdf_writer.py`):** A date such as `2025` or `2021 – 2022` now prints as entered, with no invented `Jan` prefix. `2025-03` still prints as `Mar 2025`.
+  - *Why:* Tailored résumés were claiming a month the candidate never gave.
+- **Richer writer brief with fixed position labels:** The brief budget rose from 3,600 to 9,000 characters. Each role keeps at least its top two facts, and roles are labelled `P1`..`Pn`. If the model returns a role as "Title at Company" or by fact id, the role is still matched, so bullets are no longer dropped to a single verbatim line.
+  - *Why:* Multi-role profiles were losing most of their facts and falling back to one bullet per role.
+- **`facts_dropped` is now recorded:** The number of facts left out of the brief is kept on the tailoring result and in `report.json`, instead of `null`.
+- **Cover letters of 170–320 words pass:** A concise letter of about 200 words is no longer parked for being too short. A revision request now states the exact word count and how many words to add or remove.
+  - *Why:* A clean 200-word letter was being parked for missing a 230-word floor.
+- **Commute and date claims are checked:** A letter that says it can work hybrid or onsite is blocked unless the posting says so. "This June" written in December is flagged, and "completed in June 2026" passes. Apologetic openings such as "Although my formal education..." are flagged.
+  - *Why:* The letter was inventing commute openness and using dates relative to the wrong month.
+- **Cleaner résumé PDF:** Duplicate skill names such as `Azure` and `Microsoft Azure` appear once, stray `**` marks are gone from project titles, a wrapped contact line no longer ends in a loose `·`, Education uses a styled layout with right-aligned italic dates, and certifications are printed.
+- **Offline benchmark (`03-tailor`):** New synthetic cases cover each fix above and the render-structure check now looks for the same defects.
+- **Version bumps:** The tailoring and renderer versions were raised so cached drafts are rebuilt under the new rules. Older drafts remain readable.
+
 ## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening
 
 - **Greenhouse short-links & live ATS host classification (`jobs/domain/sites.py`):** Mapped `grnh.se` to `"greenhouse"` and eight live ATS domains (`icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `oraclecloud.com`, `applytojobs.ca`, `recruiterbox.com`) to a new `"ats"` site kind excluded from `--form-site` filter choices.

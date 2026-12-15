@@ -42,6 +42,7 @@ from job_automation.tailoring.domain.documents import (
     HARD_FLAGS,
     LETTER_WORDS,
     DocumentPair,
+    canonical_skill_alias,
     check,
     hard_flags,
 )
@@ -52,8 +53,10 @@ _DROPPED = {"unsupported_number", "unsupported_tech", "status_mismatch"}
 _UNSUPPORTED = {"unsupported_number", "unsupported_employer", "unsupported_tech", "status_mismatch"}
 _TODAY = date(2026, 12, 12)
 
-_BRIEF_CAP = 8_000
-_DATES = re.compile(r"\((?:[A-Z][a-z]{2} \d{4}) – (?:[A-Z][a-z]{2} \d{4}|Present)\)")
+_BRIEF_CAP = 9_000
+_DATES = re.compile(
+    r"\((?:(?:[A-Z][a-z]{2} )?\d{4})(?: – (?:(?:[A-Z][a-z]{2} )?\d{4}|Present))?\)"
+)  # "(Mar 2025 – Present)", "(2025)", "(2021 – 2022)"
 _ORDER = ("## Summary", "## Skills", "## Experience", "## Projects", "## Certifications", "## Education")
 
 _Recorded = Recorded  # the 03-tailor live stub name (the runner replaces it for `--live`)
@@ -107,6 +110,10 @@ class RenderStructureSpec(TypedDict, total=False):
     languages_line: str
     absent: list[str]
     contains: list[str]
+    sections: list[str]  # headings that must be present
+    no_alias_dupes: bool  # each canonical skill (after alias mapping) printed once
+    no_raw_project_stars: bool  # a Projects line carries at most one ** pair
+    no_dangling_dot: bool  # no line ends with a dangling middle dot
 
 
 def _render_structure_ok(text: str, spec: RenderStructureSpec) -> bool:
@@ -114,6 +121,18 @@ def _render_structure_ok(text: str, spec: RenderStructureSpec) -> bool:
     skills = text.split("## Skills", 1)[-1].split("\n## ", 1)[0].splitlines() if "## Skills" in text else []
     lines = [x.strip() for x in skills if ":" in x]
     by_group = {x.split(":", 1)[0]: [t.strip() for t in x.split(":", 1)[1].split(",")] for x in lines}
+    if spec.get("no_alias_dupes"):
+        names = [canonical_skill_alias(t) for group in by_group.values() for t in group]
+        if len(names) != len(set(names)):
+            return False
+    if spec.get("no_raw_project_stars"):
+        projects = text.split("## Projects", 1)[-1].split("\n## ", 1)[0].splitlines() if "## Projects" in text else []
+        if any(line.count("**") > 2 for line in projects):
+            return False
+    if spec.get("no_dangling_dot") and any(line.rstrip().endswith("·") for line in text.splitlines()):
+        return False
+    if any(h not in text.splitlines() for h in spec.get("sections", [])):
+        return False
     for skill, expected in spec.get("groups", {}).items():
         if skill not in by_group.get(expected, []):
             return False
