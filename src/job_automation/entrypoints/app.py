@@ -42,6 +42,7 @@ from job_automation.entrypoints.config import AppSettings, PreflightError, requi
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
+from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMPort
 
@@ -280,12 +281,18 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     except PreflightError as exc:
         print(exc.code)
         return
+    try:  # S35 D3: the menu path honours RUN_FORM_SITES too, validated before any search
+        form_sites = parse_form_sites(settings.run_form_sites)
+    except FormSiteConfigError as exc:
+        print(exc.code)
+        return
     _save_state(settings, {"last_title": title, "last_location": location})
 
     verb = "Resuming" if resuming else "Running"
     print(f"\n{verb}: '{title}' in '{location}' (form={'on' if use_form else 'off'})...")
     pipeline = build_pipeline_ports(
-        settings, title=title, location=location, run_id=unfinished if resuming else None
+        settings, title=title, location=location, run_id=unfinished if resuming else None,
+        form_sites=form_sites,
     )
     session = None
     if use_form:

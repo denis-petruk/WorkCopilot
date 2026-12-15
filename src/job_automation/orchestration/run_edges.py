@@ -11,11 +11,11 @@ import operator
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Final, Literal, NamedTuple, TypedDict
+from typing import Annotated, Final, Literal, NamedTuple, NotRequired, TypedDict
 
 from job_automation.jobs.domain.models import SkipReason
 
-GRAPH_VERSION: Final[int] = 4  # P3: resolve phase after the ranked loop (D12, D21)
+GRAPH_VERSION: Final[int] = 5  # S35 D14: form_sites and no_submit in RunState (P3: resolve phase, D12, D21)
 LABEL_MAX: Final[int] = 200
 MAX_REVISIONS: Final[int] = 3  # doc revise cap and final-review changes cap (D26); then parked REVIEW_LIMIT
 
@@ -55,10 +55,15 @@ class PostingState(TypedDict):
 
 class OutcomeRow(TypedDict):
     job_key: str
-    outcome: Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked"]
+    outcome: Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked", "site_filtered"]
     reasons: list[str]
     original_reason: str | None
     step: str
+    form_site: NotRequired[str]  # FormSite.label() at screening; absent = ""
+    form_site_landed: NotRequired[str]  # FormSite.label() of the opened page; absent = ""
+
+
+LoopStop = Literal["cap_reached", "ranked_exhausted", "requests_exhausted", "stopped"]
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,28 @@ class RunState(TypedDict):
     interactive: bool  # an interrupt handler and the form step API are configured (P2); absent = False
     run_max_postings: int  # tailored postings per run (P3, D19); absent = 1
     resolve_rounds: int  # question rounds of the posting being resolved (P3, D21); absent = 0
+    form_sites: NotRequired[list[str] | None]  # S35 D1/D4: site kinds to keep; absent or None = no filter
+    no_submit: NotRequired[bool]  # S35 D14: short-circuit before SubmitLedger.reserve; absent = False
+
+
+def loop_continues(tailored_count: int, run_max_postings: int, ranked_left: int) -> bool:
+    """S35 D5: the ranked loop continues while postings remain and the tailored cap is not reached.
+
+    A park still uses a slot (the record node counts it, D5), so the loop continues while slots and
+    ranked postings remain.
+    """
+    return ranked_left > 0 and tailored_count < run_max_postings
+
+
+def loop_stop_reason(tailored_count: int, run_max_postings: int, ranked_left: int, requests_left: int) -> LoopStop:
+    """S35 D6: the explicit reason the ranked loop ends, checked in the order cap, ranked, requests."""
+    if tailored_count >= run_max_postings:
+        return "cap_reached"
+    if ranked_left <= 0:
+        return "ranked_exhausted"
+    if requests_left <= 0:
+        return "requests_exhausted"
+    return "stopped"
 
 
 def route_after_fetch(state: RunState) -> Literal["score_posting", "report"]:
@@ -207,7 +234,9 @@ def route_after_record(state: RunState) -> Literal["tailor", "resolve", "report"
         return "report"
     if state["resolve_mode"] in ("select", "ask_current"):
         return "resolve"
-    if state["current"] is not None and state["tailored_count"] < state.get("run_max_postings", 1):
+    if state["current"] is not None and loop_continues(
+        state["tailored_count"], state.get("run_max_postings", 1), len(state["ranked"])  # current is queued
+    ):
         return "tailor"
     return "report"
 

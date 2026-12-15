@@ -281,6 +281,43 @@ def _kind(raw: str) -> FieldKind:
     return _KINDS.get(raw, "text")
 
 
+def _react_select(field_id: str, label: str, options: Sequence[str]) -> str:
+    """A Greenhouse react-select as the browser exposes it: a combobox named by ``aria-labelledby`` + a listbox."""
+    items = "".join(f'<div role="option">{o}</div>' for o in options)
+    return (
+        f'<div id="{field_id}-label">{label}</div>'
+        f'<input id="{field_id}" type="text" role="combobox" aria-labelledby="{field_id}-label" '
+        f'aria-controls="{field_id}-lb" aria-expanded="false" required>'
+        f'<div id="{field_id}-lb" role="listbox">{items}</div>'
+    )
+
+
+def gh_full_form(*, unanswerable: bool = False, how_heard: bool = False) -> str:
+    """Offline ``gh-full-form`` page (S35-04): resume and cover file inputs, text fields, three react-selects
+    (country, sponsorship, previously employed) and one custom question the profile answers (LinkedIn).
+
+    ``unanswerable`` adds a required question with no profile fact; ``how_heard`` adds a required react-select
+    whose options a model answer can miss. The parser and combobox handling are the existing ones (D11).
+    """
+    parts = [
+        '<label for="resume">Resume/CV</label><input id="resume" type="file" style="display:none" required>',
+        '<label for="cover">Cover Letter</label><input id="cover" type="file" style="display:none">',
+        '<label for="fn">First Name</label><input id="fn" type="text" required>',
+        '<label for="ln">Last Name</label><input id="ln" type="text" required>',
+        '<label for="em">Email</label><input id="em" type="text" required>',
+        '<label for="ph">Phone</label><input id="ph" type="text" required>',
+        _react_select("co", "Country", ("Canada", "United States")),
+        _react_select("sp", "Will you require visa sponsorship to work in Canada?", ("Yes", "No")),
+        _react_select("pe", "Have you previously worked at Example Corp?", ("Yes", "No")),
+        '<label for="li">LinkedIn Profile</label><input id="li" type="text" required>',
+    ]
+    if how_heard:
+        parts.append(_react_select("hd", "How did you hear about us?", ("Referral", "Job board", "Other")))
+    if unanswerable:
+        parts.append('<label for="ss">Social security number</label><input id="ss" type="text" required>')
+    return f"<form data-final>{''.join(parts)}</form>"
+
+
 def make_pair(job_id: str) -> DocumentPair:
     doc = Document(kind="resume", revision=1, text="resume", flags=())
     return DocumentPair(job_id=job_id, resume=doc, letter=doc.model_copy(update={"kind": "letter"}))

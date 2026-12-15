@@ -1,0 +1,123 @@
+"""S35 S6: run's --form-site / --no-submit flags, RUN_FORM_SITES env, terminal site line (offline)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints.config import AppSettings
+from job_automation.jobs.application.pipeline import PostingOutcome, RunReport
+
+
+def _block(*args: object, **kwargs: object) -> None:
+    raise AssertionError("JobSpy or LLM reached before site validation")
+
+
+def _capture(monkeypatch: pytest.MonkeyPatch, report: RunReport | None = None) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+
+    def build(settings: AppSettings, *, title: str, location: str, **inputs: Any) -> str:
+        seen["inputs"] = inputs
+        return "ports"
+
+    async def run(ports: str, **limits: float) -> RunReport:
+        return report or RunReport.model_validate(
+            {"run_id": "run-1", "last_step": "search", "stopped": "after_tailoring", "next_step": "Next."}
+        )
+
+    monkeypatch.setattr(_job_search, "build_pipeline_ports", build)
+    monkeypatch.setattr(_job_search, "run_pipeline", run)
+    return seen
+
+
+def test_site_filter_invalid_value_exits_2(  # S35-01 (failure)
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
+    monkeypatch.setattr(_job_search, "run_pipeline", _block)
+    monkeypatch.setattr(bootstrap, "build_pipeline_ports", _block)
+    assert app.main(["run", "--no-form", "--form-site", "greenhous"]) == 2
+    assert "config:form_site_invalid" in capsys.readouterr().err
+
+
+def test_run_terminal_line_shows_site(  # S35-01 (happy)
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    posting = PostingOutcome.model_validate({"key": "k1", "last_step": "tailor", "form_site": "greenhouse"})
+    report = RunReport.model_validate(
+        {"run_id": "run-1", "last_step": "tailor", "stopped": "after_tailoring", "next_step": "Next.",
+         "postings": (posting.model_dump(),)}
+    )
+    _capture(monkeypatch, report)
+    assert app.main(["run", "--no-form", "--title", "Python Developer", "--location", "CA"]) == 0
+    out = capsys.readouterr().out
+    assert "site=greenhouse" in out
+
+
+def test_form_site_flag_overrides_env(  # S35-01 (happy)
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RUN_FORM_SITES", "indeed")
+    seen = _capture(monkeypatch)
+    assert app.main(["run", "--no-form", "--form-site", "greenhouse", "--form-site", "lever"]) == 0
+    assert seen["inputs"]["form_sites"] == frozenset({"greenhouse", "lever"})
+
+
+def test_no_submit_flag_reaches_run_inputs(  # S35-04 (happy)
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen = _capture(monkeypatch)
+    assert app.main(["run", "--no-form", "--no-submit"]) == 0
+    assert seen["inputs"]["no_submit"] is True
+    capsys.readouterr()
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    ports = bootstrap.build_pipeline_ports(
+        settings, title="Python Developer", location="CA", form_sites=frozenset({"greenhouse"}), no_submit=True
+    )
+    assert ports.no_submit is True
+    assert ports.form_sites == frozenset({"greenhouse"})
+    assert json.dumps(sorted(ports.form_sites or ())) == '["greenhouse"]'
+
+
+class _Stop(Exception):
+    pass
+
+
+def _menu(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+
+    def build(settings: AppSettings, **kwargs: Any) -> None:
+        seen.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(app, "_active_candidate", lambda settings: object())
+    monkeypatch.setattr(app, "_unfinished_run", lambda settings: None)
+    monkeypatch.setattr(app, "_load_state", lambda settings: {})
+    monkeypatch.setattr(app, "_save_state", lambda settings, state: None)
+    monkeypatch.setattr(app, "build_pipeline_ports", build)
+    return seen
+
+
+def test_menu_run_forwards_env_form_sites(  # S35-01 (happy): F1 menu path reads RUN_FORM_SITES
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RUN_FORM_SITES", "greenhouse")
+    seen = _menu(monkeypatch, tmp_path)
+    answers = iter(["", "", "n"])
+    with pytest.raises(_Stop):
+        app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
+    assert seen["form_sites"] == frozenset({"greenhouse"})
+
+
+def test_menu_run_invalid_form_sites_returns_before_search(  # S35-01 (failure)
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RUN_FORM_SITES", "greenhous")
+    _menu(monkeypatch, tmp_path)
+    answers = iter(["", "", "n"])
+    app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
+    assert "config:form_site_invalid" in capsys.readouterr().out

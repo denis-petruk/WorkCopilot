@@ -44,8 +44,15 @@ from job_automation.jobs.application.pipeline import (
     RunReport,
     run_pipeline,
 )
-from job_automation.jobs.domain.models import Job, JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.domain.policies import CandidateBackground, Qualification, degree_level
+from job_automation.jobs.domain.models import (
+    Job,
+    JobAlias,
+    JobPostingFacts,
+    JobSourceKey,
+    ProviderPosting,
+    employer_apply_url,
+)
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification, apply_key, degree_level
 from job_automation.jobs.ports import PageRead, ReviewCancelled, SearchQuery
 from job_automation.orchestration.run_graph import gated_tailor, owner_revise
 from job_automation.shared.llm_counting import CountingLLMPort
@@ -241,6 +248,7 @@ class _GatedSession:
 
     def __init__(self, items: dict[str, dict[str, Any]]) -> None:
         self.items, self.opened, self.scratches = items, dict[str, HtmlPage](), dict[str, Any]()
+        self.history = list[HtmlPage]()  # every page ever opened: submit clicks and final fields survive close()
 
     def page(self, job_key: str) -> HtmlPage | None:
         return self.opened.get(job_key)
@@ -249,6 +257,7 @@ class _GatedSession:
         item = self.items[url]
         if job_key not in self.opened:
             self.opened[job_key] = HtmlPage(item["pages"], progress=item.get("progress", ()))
+            self.history.append(self.opened[job_key])
         return self.opened[job_key]
 
     def scratch(self, job_key: str) -> Any:
@@ -261,8 +270,42 @@ class _GatedSession:
         self.opened.clear()
 
 
+class _CountingLedger:
+    """Counts `SubmitLedger.reserve` calls (S35-04: `--no-submit` stops before any reservation)."""
+
+    def __init__(self) -> None:
+        self.reserved = 0
+
+    def reserve(self, idem_key: str, run_id: str, key: str) -> bool:
+        self.reserved += 1
+        return True
+
+
 async def _unused_callback(*_: object) -> Any:
     raise AssertionError("the step API never calls the terminal callbacks")
+
+
+async def _page_metrics(pages: Sequence[HtmlPage]) -> dict[str, Any]:
+    """S35-04 metrics of the last opened page: filled values, uploads, required fields left empty, option validity."""
+    if not pages:
+        return {"filled": {}, "uploads": [], "missing_answers": 0, "non_option_fills": 0, "submit_calls": 0}
+    snap = await pages[-1].snapshot()
+    chosen = [f for f in snap.fields if f.kind == "select" and f.value]
+    return {
+        "filled": {f.id: f.value for f in snap.fields if f.value},
+        "uploads": sorted(f.id for f in snap.fields if f.kind == "file" and f.value),
+        "missing_answers": sum(f.required and not f.value for f in snap.fields),
+        "non_option_fills": sum(f.value not in f.options for f in chosen),
+        "submit_calls": sum(page.clicks for page in pages),
+    }
+
+
+def _tailored_after_park(rows: Sequence[Any]) -> int:
+    parked, count = False, 0
+    for row in rows:
+        count += parked and row.last_step in ("tailored", "form")
+        parked |= row.gate == "parked"
+    return count
 
 
 async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
@@ -275,6 +318,11 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     )  # fmt: skip
     postings = [_posting(item) for item in case["postings"]]
     by_url = {_BOARD + item["id"]: item for item in case["postings"]}  # the job's apply page is its board URL
+    for item, posting in zip(case["postings"], postings, strict=True):  # ... or the employer URL kept in its apply key
+        key = apply_key(posting.apply_url, posting.facts.company, posting.requisition_id)
+        url = employer_apply_url(key)
+        if url is not None:  # a posting without a kept employer URL opens its board page only
+            by_url.setdefault(url, item)
     database = SQLiteDatabase(root / "application.db")
     database.apply_migrations()
     history, cache = SQLitePipelineRepository(database), SQLiteJobModelCache(database)
@@ -292,6 +340,8 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     labels: list[str] = []
     drafting: list[int] = []
     files: dict[tuple[str, str], Any] = {}
+    session, ledger, reports = _GatedSession(by_url), _CountingLedger(), list[RunReport]()
+    form_sites = frozenset(case["form_sites"]) if "form_sites" in case else None  # S35 D3: absent = no filter
     for number in range(len(case["expected"]["outcomes"])):
         before = counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls
 
@@ -312,14 +362,33 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
             chunk=lambda text: chunk_jd(text, catalog),
             extractor=LLMJobModelExtractor(counting["MODEL_EXTRACT"]), evidence=_evidence(candidate),
             tailor=tailor, revise=revise, write=lambda key, name, data: files.__setitem__((key, name), data),
-            sleep=no_sleep, form_steps=forms, session=_GatedSession(by_url),
+            sleep=no_sleep, form_steps=forms, session=session,
             interrupts=_ScriptedInterrupts(case["interrupts"][number]), cache=cache, prompt_version="bench",
             background=_background(candidate),
             profile=lambda: PrescreenProfile(frozenset(n.casefold() for n in catalog), False, False),
+            form_sites=form_sites, no_submit=bool(case.get("no_submit", False)), submit_ledger=ledger,
+            run_max_postings=int(case.get("run_max_postings", 1)),  # S35-02: a park does not stop the loop (D5)
         )  # fmt: skip
-        labels.append(_label(await run_pipeline(ports, max_requests=3, backoff=0.0)))
+        reports.append(await run_pipeline(ports, max_requests=3, backoff=0.0))
+        labels.append(_label(reports[-1]))
         drafting.append(counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls - before)
-    return {"outcomes": labels, "calls": {r: c.dispatched_calls for r, c in counting.items()}, "drafting": drafting}
+    rows = [row for report in reports for row in report.postings]
+    landed = [row.form_site_landed for row in rows if row.form_site_landed]
+    wanted = sorted(case.get("sites", {}).values())
+    last = reports[-1] if reports else None
+    return {
+        "outcomes": labels, "calls": {r: c.dispatched_calls for r, c in counting.items()}, "drafting": drafting,
+        "reach_form": len(landed), "reserve_calls": ledger.reserved, "landed": landed,
+        "form_status": last.form_status if last else "not_run", "form_reasons": list(last.form_reasons) if last else [],
+        "tailored_after_park": _tailored_after_park(rows),
+        "site_accuracy": 1.0 if not wanted else float(sorted(row.form_site for row in rows) == wanted),
+        **await _page_metrics(session.history),
+    }  # fmt: skip
+
+
+def drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
+    """The gated case with the S35 metrics (reach_form, missing_answers, submit_calls, reserve_calls, ...)."""
+    return asyncio.run(_drive_gated(case, root))
 
 
 def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -337,6 +406,8 @@ def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[
             "calls": sum(calls.values()), "ms": (time.perf_counter() - started) * 1000.0,
             "drafting_free": report["drafting"].count(0),
         })  # fmt: skip
+        if "form_sites" in case or "no_submit" in case:  # S35-04: only the Greenhouse-route cases carry these
+            rows[-1].update({k: report[k] for k in _S35_METRICS})
     return rows
 
 
@@ -391,9 +462,24 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
     return rows
 
 
+_S35_METRICS = (
+    "reach_form", "missing_answers", "submit_calls", "reserve_calls", "tailored_after_park", "site_accuracy",
+)  # fmt: skip
+
+
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     postings = sum(r["postings"] for r in rows) or 1  # deterministic: decided with no drafting or form call
+    routed = [r for r in rows if "reach_form" in r]
+    extra = (
+        {
+            **{k: float(sum(r[k] for r in routed)) for k in _S35_METRICS if k != "site_accuracy"},
+            "site_accuracy": mean([float(r["site_accuracy"]) for r in routed]),
+        }
+        if routed
+        else {}
+    )  # reported only when a case routes to a form
     return {
+        **extra,
         "route_accuracy": mean([float(r["route_ok"]) for r in rows]),
         "calls_within_budget": mean([float(r["budget_ok"]) for r in rows]),
         "calls_per_posting": round(sum(r["calls"] for r in rows) / postings, 4),

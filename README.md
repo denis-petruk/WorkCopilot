@@ -54,6 +54,10 @@ From one screen you can:
 # Run bounded pipeline (JobSpy -> JD extraction -> matching -> 1-page PDF résumé & cover letter)
 .venv/bin/python -m job_automation run --title "Junior AI Developer" --location CA --no-form
 
+# Each posting prints its form site (greenhouse, lever, indeed, external:<host>, ...).
+# Restrict tailoring to one site kind, and stop before the final submit:
+RUN_FORM_SITES=greenhouse .venv/bin/python -m job_automation run --title "FullStack Developer" --location "Toronto, ON, CA" --no-submit
+
 # Stop a run with Ctrl-C at a form pause, then continue it from its checkpoint
 # (the latest unfinished run, or a named RUN_ID); no search is repeated
 .venv/bin/python -m job_automation run --resume

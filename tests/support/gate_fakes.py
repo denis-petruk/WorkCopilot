@@ -112,11 +112,22 @@ class GateLLM:
         )  # fmt: skip
 
 
+def expected_degree_draft(extra: str) -> dict[str, Any]:
+    """Clean draft whose letter carries ``extra`` (a sentence about the expected MSc)."""
+    return _draft(letter(250, extra))
+
+
 def gate_service(
-    tmp_path: Path, *responses: dict[str, Any] | Exception
+    tmp_path: Path, *responses: dict[str, Any] | Exception, msc: bool = False
 ) -> tuple[TailoringService, CountingLLMPort]:
     llm = CountingLLMPort(GateLLM(*responses), record_requests=True)
-    candidate = build_candidate(json.loads(json.dumps(_CASE["candidate"])))
+    data = json.loads(json.dumps(_CASE["candidate"]))
+    if msc:
+        data["education"].append({
+            "education_id": "edu-2", "institution": "Harbor College", "program": "Computer Science",
+            "credential": "MSc", "end_date": "2027-06", "end_date_status": "expected",
+        })  # fmt: skip
+    candidate = build_candidate(data)
     service = TailoringService(
         port=LLMTailoringWriter(llm), repository=FileDocumentRepository(tmp_path / "data"),
         candidate=lambda: candidate, today=lambda: date(2026, 12, 12),

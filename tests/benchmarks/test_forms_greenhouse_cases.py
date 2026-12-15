@@ -14,7 +14,7 @@ _SPLIT_FILES = {
     "tuning": _ROOT / "benchmarks" / "04-forms" / "tuning" / "cases-v1.json",
     "held-out": _ROOT / "benchmarks" / "04-forms" / "held-out" / "cases-v1.json",
 }
-_GH_CASES = ("gh-dynamic-intl-tel", "gh-aria-labelledby", "gh-react-select")
+_GH_CASES = ("gh-dynamic-intl-tel", "gh-aria-labelledby", "gh-react-select", "gh-full-form")  # S35-04
 _GH20_TUNING = (
     "gh20-us-requires-sponsorship", "gh20-previous-employer-affirmative", "gh20-pronouns-two-forms",
     "gh-deterministic-only-zero-calls",
@@ -131,3 +131,12 @@ def test_existing_forms_cases_unchanged_metrics() -> None:
     summary = forms.summarize(forms.run_benchmark("held-out", None))
     assert summary["route_accuracy"] == 1.0
     assert summary["field_accuracy"] == 1.0
+
+
+def test_gh_full_form_fills_every_field_with_no_missing() -> None:  # S35-03/S35-04 (D11): fill accuracy 1.0, 0 missing
+    for split in _SPLIT_FILES:
+        rows = {r.case_id: r for r in forms.run_benchmark(split, None)}
+        row = rows["gh-full-form"]
+        assert row.field_hits == row.field_total, split
+        assert row.empty_labels == 0, split
+        assert row.combobox_correct == row.combobox_total, split

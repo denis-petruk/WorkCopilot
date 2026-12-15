@@ -912,6 +912,238 @@
   {"id": "degree-or-years-alternative", "candidate": {"skills": {"Python": 3}, "years": 3, "education": [], "authorized": ["CA"]}, "seen": [], "applied": [], "postings": [{"id": "da-0", "description": "Associate Developer…", "page": {"status": 200, "final_url": null, "blocks": ["Associate Developer\nRequirements\nExperience with Python\nBachelor's degree or 2 years of experience; self-taught welcome"], "challenge": false, "password_field": false}, "recorded": {"countries": ["CA"], "sponsorship": "", "clearance_required": false, "min_years": null, "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "degree": null, "requirement_lines": [], "duty_lines": [], "non_skill_requirements": [{"kind": "degree", "line": "Bachelor's degree or 2 years of experience; self-taught welcome", "any_of": ["Bachelor's degree", "2 years of experience", "self-taught"]}]}, "chunks": {}, "fields": {}, "match": {"degree.status": "met_by_alternative"}}], "outcomes": ["tailored"]},
   {"id": "years-alternative-degree", "candidate": {"skills": {"Python": 0.5}, "years": 0.5, "education": [{"credential": "Bachelor of Science", "expected": false}], "authorized": ["CA"]}, "seen": [], "applied": [], "postings": [{"id": "ya-0", "description": "Graduate Developer…", "page": {"status": 200, "final_url": null, "blocks": ["Graduate Developer\nRequirements\nExperience with Python\nBachelor's degree or 2 years of experience"], "challenge": false, "password_field": false}, "recorded": {"countries": ["CA"], "sponsorship": "", "clearance_required": false, "min_years": 2, "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "degree": null, "requirement_lines": [], "duty_lines": [], "non_skill_requirements": [{"kind": "degree", "line": "Bachelor's degree or 2 years of experience", "any_of": ["Bachelor's degree", "2 years of experience"]}]}, "chunks": {}, "fields": {}, "match": {"years.status": "met_by_alternative", "degree.status": "met"}}], "outcomes": ["tailored"]},
   {"id": "years-strict-below", "candidate": {"skills": {"Python": 3}, "years": 2.9167, "education": [], "authorized": ["CA"]}, "seen": [], "applied": [], "postings": [{"id": "ys-0", "description": "Mid Developer…", "page": {"status": 200, "final_url": null, "blocks": ["Mid Developer\nRequirements\nExperience with Python\n3+ years of professional experience"], "challenge": false, "password_field": false}, "recorded": {"countries": ["CA"], "sponsorship": "", "clearance_required": false, "min_years": 3, "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "degree": null, "requirement_lines": [], "duty_lines": [], "non_skill_requirements": []}, "chunks": {}, "fields": {}, "match": {"years.status": "missing"}}], "outcomes": ["hard_years"]},
-  {"id": "duplicate_key_and_precheck_reason", "candidate": {"skills": {"Python": 5, "Django": 3, "SQL": 4, "Go": 1}, "authorized": ["CA"]}, "seen": ["dupkey-0"], "applied": [], "postings": [{"id": "dupkey-0", "description": null, "page": {"status": 200, "final_url": null, "blocks": ["Welcome to our careers site", "Search jobs\nNo results"], "challenge": false, "password_field": false}, "recorded": null, "chunks": {}, "fields": {}}, {"id": "dupkey-0", "description": null, "page": {"status": 200, "final_url": null, "blocks": ["Welcome to our careers site", "Search jobs\nNo results"], "challenge": false, "password_field": false}, "recorded": null, "chunks": {}, "fields": {}}], "outcomes": ["duplicate"], "seen_reason": "DOCS:status_mismatch", "original_reasons": ["DOCS:status_mismatch"]}
+  {"id": "duplicate_key_and_precheck_reason", "candidate": {"skills": {"Python": 5, "Django": 3, "SQL": 4, "Go": 1}, "authorized": ["CA"]}, "seen": ["dupkey-0"], "applied": [], "postings": [{"id": "dupkey-0", "description": null, "page": {"status": 200, "final_url": null, "blocks": ["Welcome to our careers site", "Search jobs\nNo results"], "challenge": false, "password_field": false}, "recorded": null, "chunks": {}, "fields": {}}, {"id": "dupkey-0", "description": null, "page": {"status": 200, "final_url": null, "blocks": ["Welcome to our careers site", "Search jobs\nNo results"], "challenge": false, "password_field": false}, "recorded": null, "chunks": {}, "fields": {}}], "outcomes": ["duplicate"], "seen_reason": "DOCS:status_mismatch", "original_reasons": ["DOCS:status_mismatch"]},
+    {
+      "id": "gh-e2e-discovery-to-form",
+      "candidate": {
+        "skills": {
+          "Python": 5,
+          "SQL": 4
+        },
+        "years": 5,
+        "education": [],
+        "authorized": [
+          "CA"
+        ]
+      },
+      "seen": [],
+      "applied": [],
+      "form_sites": [
+        "greenhouse"
+      ],
+      "no_submit": true,
+      "postings": [
+        {
+          "id": "gh-e2e",
+          "description": "Who we are\nSample team builds synthetic tools.\nRequirements\n- 3+ years of Python\n- SQL experience",
+          "apply_url": "https://boards.greenhouse.io/example/jobs/gh-e2e?gh_jid=gh-e2e",
+          "page": {
+            "status": 200,
+            "final_url": null,
+            "blocks": [
+              "Mid Developer\nRequirements\nWho we are\nSample team builds synthetic tools.\nRequirements\n- 3+ years of Python\n- SQL experience"
+            ],
+            "challenge": false,
+            "password_field": false
+          },
+          "recorded": {
+            "countries": [
+              "CA"
+            ],
+            "sponsorship": "",
+            "clearance_required": false,
+            "min_years": null,
+            "required_skills": [
+              {
+                "name": "Python",
+                "min_years": null
+              },
+              {
+                "name": "SQL",
+                "min_years": null
+              }
+            ],
+            "preferred_skills": [],
+            "degree": null,
+            "requirement_lines": [],
+            "duty_lines": [],
+            "non_skill_requirements": []
+          },
+          "chunks": {},
+          "fields": {}
+        }
+      ],
+      "outcomes": [
+        "tailored"
+      ]
+    },
+    {
+      "id": "years-preferred",
+      "candidate": {
+        "skills": {
+          "Python": 3
+        },
+        "years": 2,
+        "education": [],
+        "authorized": [
+          "CA"
+        ]
+      },
+      "seen": [],
+      "applied": [],
+      "postings": [
+        {
+          "id": "yp",
+          "description": "Mid Developer\nRequirements\nExperience with Python\n5+ years of Python experience preferred",
+          "page": {
+            "status": 200,
+            "final_url": null,
+            "blocks": [
+              "Mid Developer\nRequirements\nExperience with Python\n5+ years of Python experience preferred"
+            ],
+            "challenge": false,
+            "password_field": false
+          },
+          "recorded": {
+            "countries": [
+              "CA"
+            ],
+            "sponsorship": "",
+            "clearance_required": false,
+            "min_years": 5,
+            "required_skills": [
+              {
+                "name": "Python",
+                "min_years": null
+              }
+            ],
+            "preferred_skills": [],
+            "degree": null,
+            "requirement_lines": [
+              "5+ years of Python experience preferred"
+            ],
+            "duty_lines": [],
+            "non_skill_requirements": []
+          },
+          "chunks": {},
+          "fields": {}
+        }
+      ],
+      "outcomes": [
+        "tailored"
+      ]
+    },
+    {
+      "id": "years-range",
+      "candidate": {
+        "skills": {
+          "Python": 3
+        },
+        "years": 2.5,
+        "education": [],
+        "authorized": [
+          "CA"
+        ]
+      },
+      "seen": [],
+      "applied": [],
+      "postings": [
+        {
+          "id": "yr",
+          "description": "Mid Developer\nRequirements\nExperience with Python\n2-4 years of Python experience",
+          "page": {
+            "status": 200,
+            "final_url": null,
+            "blocks": [
+              "Mid Developer\nRequirements\nExperience with Python\n2-4 years of Python experience"
+            ],
+            "challenge": false,
+            "password_field": false
+          },
+          "recorded": {
+            "countries": [
+              "CA"
+            ],
+            "sponsorship": "",
+            "clearance_required": false,
+            "min_years": 2,
+            "required_skills": [
+              {
+                "name": "Python",
+                "min_years": null
+              }
+            ],
+            "preferred_skills": [],
+            "degree": null,
+            "requirement_lines": [
+              "2-4 years of Python experience"
+            ],
+            "duty_lines": [],
+            "non_skill_requirements": []
+          },
+          "chunks": {},
+          "fields": {}
+        }
+      ],
+      "outcomes": [
+        "tailored"
+      ]
+    },
+    {
+      "id": "years-required-short",
+      "candidate": {
+        "skills": {
+          "Python": 3
+        },
+        "years": 2,
+        "education": [],
+        "authorized": [
+          "CA"
+        ]
+      },
+      "seen": [],
+      "applied": [],
+      "postings": [
+        {
+          "id": "yq",
+          "description": "Mid Developer\nRequirements\nExperience with Python\nMinimum 3 years of Python experience required",
+          "page": {
+            "status": 200,
+            "final_url": null,
+            "blocks": [
+              "Mid Developer\nRequirements\nExperience with Python\nMinimum 3 years of Python experience required"
+            ],
+            "challenge": false,
+            "password_field": false
+          },
+          "recorded": {
+            "countries": [
+              "CA"
+            ],
+            "sponsorship": "",
+            "clearance_required": false,
+            "min_years": 3,
+            "required_skills": [
+              {
+                "name": "Python",
+                "min_years": null
+              }
+            ],
+            "preferred_skills": [],
+            "degree": null,
+            "requirement_lines": [
+              "Minimum 3 years of Python experience required"
+            ],
+            "duty_lines": [],
+            "non_skill_requirements": []
+          },
+          "chunks": {},
+          "fields": {}
+        }
+      ],
+      "outcomes": [
+        "hard_years"
+      ]
+    }
  ]
 }

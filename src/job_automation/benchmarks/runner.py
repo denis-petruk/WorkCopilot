@@ -83,7 +83,7 @@ MAXIMUMS: dict[str, dict[str, float]] = {
 
 _SCORERS = {"07-run": "07-run-v2"}  # a changed outcome label gets a new scorer id
 # a changed suite gets a new dataset id
-_DATASETS = {"04-forms": "04-forms-v4", "07-run": "07-run-v4", "11-pipeline": "11-pipeline-v3"}
+_DATASETS = {"04-forms": "04-forms-v4", "07-run": "07-run-v5", "11-pipeline": "11-pipeline-v4"}
 
 
 def meets(stage: str, held_out: dict[str, float]) -> bool:

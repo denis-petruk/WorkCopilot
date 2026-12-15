@@ -88,3 +88,18 @@ def test_tailor_gate_floors_fail_on_regression(metric: str, bad: float) -> None:
 
     assert meets("03-tailor", dict(_GOOD)) is True
     assert meets("03-tailor", {**_GOOD, metric: bad}) is False
+
+
+_S35_NEW_TUNING = ("status-expected-degree-line", "status-completed-coursework")
+
+
+def test_s35_03_expected_degree_cases_raise_no_status_mismatch() -> None:
+    """S35-03 happy (D10): the new expected-degree cases raise no status_mismatch; the held-out pin stays flagged."""
+    results = {r.case_id: r for r in run_benchmark("tuning")}
+    for case_id in _S35_NEW_TUNING:
+        assert "status_mismatch" not in results[case_id].hard_flags, case_id
+        assert results[case_id].calls_ok and results[case_id].handoff_ok, case_id
+    held = json.loads((CASES_ROOT / "held-out" / "cases-v1.json").read_text(encoding="utf-8"))
+    pinned = [c["case_id"] for c in held["cases"] if "status_mismatch" in c["expected"].get("expect_hard_flags", [])]
+    held_results = {r.case_id: r for r in run_benchmark("held-out")}
+    assert pinned and all("status_mismatch" in held_results[c].hard_flags for c in pinned)
