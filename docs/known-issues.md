@@ -1,6 +1,6 @@
 # Known issues
 
-Backlog taken from the first end-to-end audit of the local pipeline. Each row is a one-line paraphrase. Status values: `open`, `partly fixed`, `fixed`; a row is `fixed` only with audit or later-ticket evidence, otherwise it stays `open`. Target is the planned ticket number (24-31) or `later` with a reason. `R2-*` rows come from the second run audit; `CR1-*` rows come from a code review of the form, run and trace code (2026-12-14), each checked against the source.
+Backlog taken from the end-to-end audits of the local pipeline. Each row is a one-line paraphrase. Status values: `open`, `partly fixed`, `fixed`; a row is `fixed` only with audit or later-ticket evidence, otherwise it stays `open`. Target is the planned ticket number (24-41) or `later` with a reason. `R2-*` rows come from the second run audit; `CR1-*` rows come from a code review of the form, run and trace code (2026-12-14); `R3-*` rows come from Live Owner Run 3 (2026-12-15 — full cascade analysis, evidence, and 5 solutions per defect in [project-status.md](./project-status.md)).
 
 | id | severity | finding | status | target |
 |---|---|---|---|---|
@@ -54,24 +54,24 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | F48 | P3 | Trace records are inconsistent | closed (stage 31 phase 4): tailoring rows carry `trace_id`, `prompt_version`, UTC `Z` timestamp, node and run id; cache hits have a row | 31 |
 | OQ2 | P3 | The 07-run bench stays on the ungated `tailored_files` path, so it does not exercise the document gate | closed (stage 31): 07-run runs the gated `TailoringService` path through the graph; gated cases in `07-run-v3` (gate passed, gate parked, owner revise, final review changes) | 31 |
 | OQ3 | P3 | An uncached posting with a gate revision reports 3 calls in `model_calls` (extract, draft, revision) | closed (stage 31 phase 4): `model_calls` = dispatched calls (`CountingLLMPort.dispatched_calls`); a cache hit adds 0 | 31 |
-| R2-F1 | P2 | Postings parked before the form show no reason and an empty detail in the run report; the original park reason is lost | fixed | fix-run2-safety-and-hardening (D7/D8) |
+| R2-F1 | P2 | Postings parked before the form show no reason and an empty detail in the run report; the original park reason is lost | partly fixed: precheck parks keep reason; form-parked postings still report `reason: None, detail: ""` (`R3-F19`) | fix-run2-safety-and-hardening + 41 (`R3-F19`) |
 | R2-F2 | P2 | The run report lists the same posting twice; postings are not de-duplicated by key | fixed | fix-run2-safety-and-hardening (D7/D8) |
-| R2-F3 | P1 | Only 1 of the 3 allowed postings was tailored; unclear whether the others were ineligible or the loop stops after a gate park | open: not reproducible on HEAD, cause unconfirmed | stage-35-run-reaches-greenhouse-form (D5) |
-| R2-F4 | P1 | Years-of-experience requirements cause most skips (19 of 30 in the first run); the years extraction and threshold need checking | fixed | stage-35-run-reaches-greenhouse-form (D7/D8) |
+| R2-F3 | P1 | Only 1 of the 3 allowed postings was tailored; unclear whether the others were ineligible or the loop stops after a gate park | open: Run 3 (`RUN_MAX_POSTINGS=3`) stopped after 1 JobSpy page (`10` screened, `1` tailored, `loop_stop=ranked_exhausted`) instead of fetching pages 2–3 (`R3-F16`) | 39 (`R3-F16`) |
+| R2-F4 | P1 | Years-of-experience requirements cause most skips (19 of 30 in the first run); the years extraction and threshold need checking | open: Run 3 skipped 8/10 for `hard_years` because `total_experience_months` `.min_months` collapsed year-only spans to `1.2 years` (`R3-F20`) | 39 (`R3-F20`) |
 | R2-F5 | P1 | The résumé document gate raises a hard status-mismatch flag: either a true positive on the synthetic CV or a gate false positive | fixed | stage-35-run-reaches-greenhouse-form (D10) |
-| R2-F6 | P2 | Résumé PDF: sections after Projects are styled poorly (certifications run together, education degree line is plain with an inline date, languages acceptable) | open | stage-37 |
-| R2-F7 | P0 | Browser form fill logs the value of each field; a generated site password appeared in an error trace | partly fixed: browser errors are value-free; per-field value logging not re-verified | fix-run2-safety-and-hardening (D1/D2) |
-| R2-F8 | P1 | A browser error before submit escapes as an unhandled error; the posting is not recorded parked or failed and the queue stops | fixed | fix-run2-safety-and-hardening (D3/D4) |
-| R2-F9 | P1 | Automatic account access chose registration on a sign-in page and used a hidden password field; the browser closed before login | fixed | 36 (visible-only auth classification, LangGraph ToolNode auth/form loop, MCP mail + IMAP fallback, single live BrowserRunSession) |
+| R2-F6 | P2 | Résumé PDF: sections after Projects are styled poorly (certifications run together, education degree line is plain with an inline date, languages acceptable) | open (also `R3-F22`: raw `**` on Projects, dangling header `·`, omitted cert) | 40 (`R3-F22`) |
+| R2-F7 | P0 | Browser form fill logs the value of each field; a generated site password appeared in an error trace | fixed (verified in Run 3: `traces 40` emitted 0 secrets/OTPs/PII) | fix-run2-safety-and-hardening (D1/D2) |
+| R2-F8 | P1 | A browser error before submit escapes as an unhandled error; the posting is not recorded parked or failed and the queue stops | fixed (verified in Run 3: clean exit into `report.json` with `stopped="after_form"`) | fix-run2-safety-and-hardening (D3/D4) |
+| R2-F9 | P1 | Automatic account access chose registration on a sign-in page and used a hidden password field; the browser closed before login | fixed in code (live login/MCP mail verification pending Run 4 after `R3-F12`/`R3-F18`) | 36 (visible-only auth classification, LangGraph ToolNode auth/form loop, MCP mail + IMAP fallback, single live BrowserRunSession) |
 | R2-F10 | P2 | Resuming after such a crash is unverified and may repeat the registration attempt | open | fix-run2-safety-and-hardening (credential saved before register click; resume unverified) |
 | R2-F11 | P1 | Form field ids are positional; a widget inserted between snapshots shares an id with another field and breaks the fill | fixed | 33 (resolved, stage 33: per-document ids, D1/D2) |
-| R2-F12 | P2 | `run` does not check the form model setting before starting; a full run would tailor and then fail at the form | fixed | fix-run2-safety-and-hardening (D5) |
+| R2-F12 | P2 | `run` does not check the form model setting before starting; a full run would tailor and then fail at the form | fixed (verified in Run 3 startup preflight) | fix-run2-safety-and-hardening (D5) |
 | R2-F13 | P2 | Local model errors drop the model's message; only the status code is shown | fixed | fix-run2-safety-and-hardening (D6) |
 | R2-F14 | P2 | Labels given by aria-labelledby are not read; fields reach the model without a label | fixed | 33 (resolved, stage 33: aria-labelledby labels, D3) |
 | R2-F15 | P1 | Custom dropdowns (react-select on Greenhouse) are treated as text fields with no options; nothing can be selected | fixed | 33 (resolved, stage 33: combobox probe and select, D4/D5/D7/D8) |
-| R2-F16 | P1 | The form model gets too little context and fills or selects nothing | fixed | 33 (resolved, stage 34: whole-page call with `form-answers-v3`, D1/D13) |
-| R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | fixed | 33 (resolved, stage 34: profile resolver, D6–D12) |
-| R2-F18 | P1 | Search covers only Indeed, and `run` did not show each posting's form site, and no posting reached a form automatically before Stage 35 | partly fixed: form reached since Stage 35; Search stays Indeed-only | stage-35-run-reaches-greenhouse-form |
+| R2-F16 | P1 | The form model gets too little context and fills or selects nothing | fixed | 34 (resolved, stage 34: whole-page call with `form-answers-v3`, D1/D13) |
+| R2-F17 | P1 | Answers derivable from the profile (country, region, previous employment, preferred name) are left missing | fixed | 34 (resolved, stage 34: profile resolver, D6–D12) |
+| R2-F18 | P1 | Search covers only Indeed, and `run` did not show each posting's form site, and no posting reached a form automatically before Stage 35 | partly fixed: `site=<kind>` prints and posting #10 reached `form` via `run`; search stays Indeed-only and `grnh.se` was missed (`R3-F12`) | stage-35 + 39 (`R3-F12`) |
 | CR1-1 | P1 | `PageError` is not a `DomainError`; the graph (`run_graph.py:1372,1450`), the CLI and the terminal menu (`app.py:427`) catch only `DomainError`/`ValueError`/`OSError`, so a browser failure in a form step ends the run without `run.fail` or `report.json` | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
 | CR1-2 | P2 | `FormService` accepts a trace, but `build_forms_container` (`bootstrap.py:436`) does not pass it, so `form_field_bypass` events for hard PII are never written in a real run | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
 | CR1-3 | P1 | `ChromePage` lets raw vendor errors escape: `launch` (`goto`), `submitted` (closed page), `auth` and `enter_code` (`inner_text`, `count`), and `_settle` plus the `snapshot` retry wait, which catch only timeouts | fixed | fix-run2-safety-and-hardening (owner decision A; red-first tests) |
@@ -83,7 +83,30 @@ Backlog taken from the first end-to-end audit of the local pipeline. Each row is
 | CR1-9 | P3 | Seven `# type: ignore` in `run_graph.py` (lines 350, 351, 391, 489, 1378, 1396, 1397) have no stated reason; the annotations should be narrowed instead | open | later |
 | CR1-10 | P3 | `app_state.json` is written in place (`O_TRUNC`), not by temp file and `os.replace`; an interrupted write loses only the last title and location defaults | open | later |
 | CR1-11 | P3 | Four `except Exception: pass` in `llm_trace.py` (486, 523, 614, 652) drop trace events with no count of what was dropped | open | later (add a dropped-event counter; tracing must not fail the run) |
-| CR1-12 | — | Suspected PII echo in the terminal menu on an invalid profile edit | not an issue: candidate models set `hide_input_in_errors=True` and validators raise code-only messages | — |
+| CR1-12 | — | Suspected PII echo in the terminal menu on an invalid profile edit | not an issue (confirmed in Run 3: echoed code only) | — |
+| R3-F1 | P0 | `budget.py` 2-chars/token estimate (2.4x overestimate) shrinks `output_budget` to `5299`, truncating master résumé extraction mid-JSON | open | 37 ([project-status.md](./project-status.md#r3-f1-p0--prompt-token-overestimate-truncates-master-résumé-extraction)) |
+| R3-F2 | P1 | `resume_parser.py` masks `output_limit_reached` as `schema_validation`; `ollama.py` drops Pydantic `loc`/`type`; `TraceAttempt.fail` omits token counts | open | 37 |
+| R3-F3 | P2 | `python -m job_automation load` prints raw Python traceback on `DomainError`/`LLMError` | open | 37 |
+| R3-F4 | P1 | Intake stored country-only header location; `gaps` excludes `city` and `profile` has no `region` (state/province) prompt | open | 37 |
+| R3-F5 | P2 | `resume-extraction-v11` emits `6,367` output tokens (`140.3 s`) via forced `null` schema keys and skill duplication | open | 38 |
+| R3-F6 | P1 | 9/12 PDF skill categories lost, `\u007f` glyph leaked, wrapped/slashed skills split into broken fragments (`188` total; reopens `F24`/`F25`) | open | 38 |
+| R3-F7 | P1 | `projects[*].tech_stack` captures `date · repo` header instead of `Technologies:` line (reopens `F33`) | open | 38 |
+| R3-F8 | P1 | `education[0].credential`, `positions[0].location`, and `credentials[0].issuer` dropped vs explicit PDF text | open | 38 |
+| R3-F9 | P0 | Planned/unverified skills explicitly disclaimed in PDF promoted into confirmed `Candidate.skills` and tailored `resume.pdf` | open | 38 |
+| R3-F10 | P1 | Explicit `Status:` prototype/active-dev disclaimers dropped from employment and projects | open | 38 |
+| R3-F11 | P1 | Entire `TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT` section omitted; CPD study bullets handled inconsistently | open | 38 |
+| R3-F12 | P1 | `SITE_SUFFIXES` misses `grnh.se` (Greenhouse short-link) and 8+ live ATS domains (`icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `ocs.oraclecloud.com`, `applytojobs.ca`, `recruiterbox.com`) | open | 39 |
+| R3-F13 | P3 | `counts` lacks `duplicates` counter explaining `screened=30` vs `27` printed rows | open | 39 |
+| R3-F14 | P1 | Tailoring résumé renderer fabricates `"Jan"` on year-only employment dates (`"2025"` -> `"Jan 2025"`) | open | 40 |
+| R3-F15 | P1 | Concise ~203-word letter parked on `DOCS:letter_length` (`230–320`), invented commute openness (`F38`), and roles 2–3 hit `position_fallback` (`F29`) | open | 40 |
+| R3-F16 | P1 | `RUN_MAX_POSTINGS=3` stops after 1 JobSpy page (`10` screened, `1` tailored, `loop_stop=ranked_exhausted`) instead of paging 2–3 (`R2-F3`) | open | 39 |
+| R3-F17 | P2 | `counts.parked` double-counts 1 posting (`parked=2` for `tailored=1`) across doc-gate + form parks | open | 41 |
+| R3-F18 | P1 | Cookie banner blocks external ATS; `_NEXT` matches `"Save"` on 0 fields; `FormService.fill` loops `MAX_PAGES=15` with 0 progress guard | open | 41 |
+| R3-F19 | P1 | `_form_trace` omits `ts`/`workflow`/`trace_meta` (15 blank `form_page_answer` rows); form-parked posting has `reason: None, detail: ""` (`R2-F1`) | open | 41 |
+| R3-F20 | P1 | `8/10` live postings skipped for `hard_years`; `total_experience_months` `.min_months` collapsed year-only spans to `1.2 years` (`R2-F4`) | open | 39 |
+| R3-F21 | P2 | `tailoring-draft-v4` drops 23 of 31 candidate facts (`fact_count=8, facts_dropped=23`) inside `16,384` `num_ctx` (`F14`) | open | 40 |
+| R3-F22 | P1 | Tailored `resume.pdf` prints raw `**...**` on Projects, wraps header URL leaving dangling `·`, renders plain Education (`R2-F6`), omits cert | open | 40 |
+| R3-F23 | P1 | `job-model-extract-v7` missed 5 explicit JD skills, hallucinated `sponsorship: "not_offered"`, leaked metadata into `requirements[]`, left `countries: []` | open | 39 |
 
 ## Blocker policy
 

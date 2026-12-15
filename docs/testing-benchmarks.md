@@ -2,7 +2,7 @@
 
 Offline tests use fixed synthetic responses and fake ports; live model comparisons run only when the operator explicitly starts them (`bench <suite> --live`; works only for `02-match`, `03-tailor`, `04-forms`, `16-extraction`, `benchmarks/runner.py:113`). See testing standards.
 
-## Current prompts and suites (as of 2026-12-12)
+## Current prompts and suites (as of 2026-12-15)
 
 | Prompt (version constant) | Source | Suite(s) |
 |---|---|---|
@@ -10,9 +10,13 @@ Offline tests use fixed synthetic responses and fake ports; live model compariso
 | `job-model-extract-v7` | `infrastructure/llm/job_inference.py` | `02-match`, `11-pipeline`, `16-extraction` |
 | `tailoring-draft-v4` | `infrastructure/llm/tailoring.py` | `03-tailor` (floors: `brief_recall` 1.0, `bullets_kept` 0.85) |
 | `form-answers-v3` | `infrastructure/llm/form_answers.py` | `04-forms`, `07-run` |
+| `form-tool-v1` | `orchestration/form_graph.py` | `04-forms`, `07-run` |
+| `form-open-writer-v1` | `infrastructure/llm/form_open_writer.py` | `04-forms`, `07-run` |
 | `recommend-v1` | `infrastructure/llm/recommend.py` | `05-resolve` |
 | `skills-propose-relations-v1` | `infrastructure/llm/skill_relation_proposer.py` | skill catalog tests |
 | `factual-scorer-v1` (scorer, not a prompt) | `benchmarks/facts.py` | `02-match` (imported by `benchmarks/match.py`) |
+
+Stages 35–36 (`04-forms`, `07-run`, `11-pipeline`): Stage 35 adds end-to-end `--no-submit` Greenhouse reach/fill scenarios (`reach_form >= 1`, `missing_answers == 0`, `0` submit clicks). Stage 36 adds multi-step login, missing-Keychain registration, MCP/IMAP email code verification, non-legal open/screening tool-calling cases, and legal/hard-PII protection checks in `04-forms` and `07-run` (`auth_route_accuracy == 1.0`, `hidden_password_fills == 0`, `missing_answers == 0`, `legal_override_rate == 0.0`, `secret_leaks == 0`, `calls_per_item <= 10`).
 
 Stage 34 (`04-forms-v4`, `form-answers-v3`): the `04-forms` suite adds whole-page form answer metrics. `calls_per_page` ≤ 1.0 (one whole-page call per page), `option_validity` 1.0 (no value outside the field's options reaches the fill), `false_sponsorship_no` 0 (no negative sponsorship answer without a confirmed fact), `hard_pii_llm_exposure` 0, `false_missing_profile` 0 (profile-derivable fields are never left missing), and `pronoun_asks` at most 1 per form. The `04-forms` gate in `benchmarks/runner.py` requires all of these together with the stage-34 thresholds. The dataset cases are in `benchmarks/04-forms/tuning/cases-v1.json` and `benchmarks/04-forms/held-out/cases-v1.json`; the file name is unchanged.
 
@@ -46,7 +50,7 @@ See delivery queue and [history](history.md).
 ## Gates G1–G5
 Run from the project root with the project virtual environment (Python 3.13):
 - **G1**: `.venv/bin/python -m compileall -q src tests`
-- **G2**: `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider` (must collect more than 0 tests; baseline 740+ passed)
+- **G2**: `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider` (must collect more than 0 tests; gate floor 740+ passed; 1,564 collected as of 2026-12-15)
 - **G3**: `.venv/bin/ruff check src tests` and `.venv/bin/python -m mypy --config-file pyproject.toml --no-incremental src tests`
 - **Bench and charts**: `.venv/bin/python -m job_automation bench all --update-docs` (7 of 7 offline benchmark suites PASS; refreshes `benchmarks/README.md`, `benchmarks/metrics_latest.csv`, and `benchmarks/charts/*.svg`)
 - **G4+G5**: fresh-context review of the diff against the review standard and the acceptance tests

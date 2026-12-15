@@ -2,7 +2,9 @@
 
 Local-first job application automation built with a **hexagonal, domain-first modular monolith**, structured local LLM inference via Ollama, deterministic matching and 1-page PDF rendering, human-gated Patchright form filling (driving the installed Google Chrome), owner-only JSONL LLM tracing, and per-stage offline/live benchmarks with `pandas`-generated charts.
 
-> **740 offline tests passing · 7/7 benchmark stages PASS · Python 3.13 · Strict `mypy` & `ruff` clean · Zero cloud data leaks**
+> **1,564 offline tests passing · 7/7 benchmark stages PASS · Python 3.13 · Strict `mypy` & `ruff` clean · Zero cloud data leaks**
+
+**New to the repo? Start at [`docs/project-status.md`](docs/project-status.md)** for the live Run-3 status, end-to-end failure cascade diagram, root causes (`R3-F1`–`R3-F23`), and recovery roadmap. Other core docs: [`docs/architecture.md`](docs/architecture.md) · [`docs/workflow.md`](docs/workflow.md) · [`docs/security.md`](docs/security.md) · [`docs/decisions.md`](docs/decisions.md) · [`docs/known-issues.md`](docs/known-issues.md) · [`docs/runbook.md`](docs/runbook.md) · [`docs/testing-benchmarks.md`](docs/testing-benchmarks.md).
 
 Everything runs locally on your machine: résumé files, SQLite database, tailored PDFs, browser profile, and LLM traces stay inside your private data directory (`0o700` / `0o600`).
 
@@ -56,6 +58,7 @@ From one screen you can:
 
 # Each posting prints its form site (greenhouse, lever, indeed, external:<host>, ...).
 # Restrict tailoring to one site kind, and stop before the final submit:
+.venv/bin/python -m job_automation run --title "FullStack Developer" --location "Toronto, ON, CA" --form-site greenhouse --no-submit
 RUN_FORM_SITES=greenhouse .venv/bin/python -m job_automation run --title "FullStack Developer" --location "Toronto, ON, CA" --no-submit
 
 # Stop a run with Ctrl-C at a form pause, then continue it from its checkpoint
@@ -95,18 +98,18 @@ job_automation/
 │   ├── resolve/                 # domain/ (gap ranking, value types), application/ (parked-posting resolution), ports.py
 │   ├── shared/                  # Errors, typed IDs, LLMPort contract, TraceEvent schema
 │   ├── benchmarks/              # `bench` runner, typed benchmark suites + pandas SVG chart & CSV reporter
-│   └── infrastructure/
+│   ├── infrastructure/
 │       ├── llm/                 # Single Ollama adapter + prompt modules (resume, jobs, tailor, forms)
 │       ├── storage/             # SQLite WAL + forward migrations (0001..0004), atomic file repos
 │       ├── documents/           # PDF/DOCX/TXT/MD decoder & deterministic 1-page Times PDF writer
 │       ├── browser/             # Patchright JD reader (installed Chrome, persistent profile) & windowed ATS form controller
 │       ├── search/              # Process-isolated JobSpy lookup with coverage & PII guard; employer text fetch
-│       ├── mail/                # IMAP verification code reader
+│       ├── mail/                # MCP mail adapter (stdio/HTTP JSON-RPC 2.0) + IMAP fallback for verification/login codes
 │       ├── secrets/             # OS Keychain secret storage
 │       ├── locking/             # Native advisory locks shared by every process using one app-data root
 │       ├── plain_text.py        # Plain text from untrusted HTML/markup (hidden blocks, tags, control chars dropped)
-│       ├── tracing/             # Owner-only JSONL trace sink & TracingLLMPort
-│       └── locking/             # Local single-run lock
+│       └── tracing/             # Owner-only JSONL trace sink & TracingLLMPort
+│   └── orchestration/           # LangGraph run graph (`run_graph.py`, `run_edges.py`) & bounded form tool loop (`form_graph.py`)
 ├── benchmarks/
 │   ├── README.md                # Auto-updated metrics snapshot, charts & prompt revision history
 │   ├── metrics_latest.csv       # Pandas-exported latest benchmark metrics
@@ -124,12 +127,13 @@ job_automation/
 |---|---|---|
 | **Stage 1 — Résumé Intake** | Privacy-first local PII scrubbing before LLM calls, single-call structured extraction (`resume-extraction-v11`), deterministic validation & `v1→v2→v3` migration, SQLite WAL + CAS storage | [`test_intake_workflow.py`](tests/integration/test_intake_workflow.py), [`test_candidate_storage.py`](tests/infrastructure/storage/test_candidate_storage.py) |
 | **Stage 2 — Skill Graph & Resolver** | Industry-neutral skill catalog with aliases and cycle-free directed relations (`equivalent_to`, `implies`, `related_to`); pure interval-union experience calculator | [`test_skill_resolver.py`](tests/unit/skills/test_skill_resolver.py) |
-| **Stage 3 — Job Search & Requirements** | Process-isolated JobSpy discovery, `OD-25` deduplication, pre-LLM filtering, heading-based JD chunking, verbatim-evidence requirement extraction (`job-model-extract-v5`) | [`test_job_search_workflow.py`](tests/unit/jobs/test_job_search_workflow.py), `bench 02-match`, `bench 16-extraction` |
-| **Stage 4 — Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 writer call for résumé + cover letter, Python-rendered headers/dates/employers, deterministic 1-page Times PDF output (`reportlab`) | [`test_tailoring_service_draft_review_and_handoff.py`](tests/unit/tailoring/test_tailoring_service_draft_review_and_handoff.py), [`test_pdf_writer.py`](tests/infrastructure/documents/test_pdf_writer.py), `bench 03-tailor` |
-| **Stage 5 — Forms & Human-Gated Submit** | Windowed Patchright ATS filling (Chrome channel, no bundled browser download), Keychain-backed site accounts, IMAP verification codes, CAPTCHA pause, mandatory human final review before submit | [`test_form_service_fill_pause_and_gate.py`](tests/unit/forms/test_form_service_fill_pause_and_gate.py), [`test_run_with_forms.py`](tests/integration/test_run_with_forms.py), `bench 04-forms` |
+| **Stage 3 — Job Search & Requirements** | Process-isolated JobSpy discovery, `OD-25` deduplication, pre-LLM filtering, heading-based JD chunking, verbatim-evidence requirement extraction (`job-model-extract-v7`) | [`test_job_search_workflow.py`](tests/unit/jobs/test_job_search_workflow.py), `bench 02-match`, `bench 16-extraction` |
+| **Stage 4 — Grounded Tailoring & PDFs** | Confirmed-evidence selection, 1 writer call for résumé + cover letter (`tailoring-draft-v4`), document gate, Python-rendered headers/dates/employers, deterministic 1-page Times PDF output (`reportlab`) | [`test_tailoring_service_draft_review_and_handoff.py`](tests/unit/tailoring/test_tailoring_service_draft_review_and_handoff.py), [`test_pdf_writer.py`](tests/infrastructure/documents/test_pdf_writer.py), `bench 03-tailor` |
+| **Stage 5 — Forms, Auth & Human-Gated Submit** | Windowed Patchright ATS filling (`form-answers-v3` + bounded `LangGraphFormToolLoop` `form-tool-v1` + `form-open-writer-v1`), Keychain-backed site accounts, MCP/IMAP email codes (`FallbackMailPort`), CAPTCHA pause, mandatory human final review (`SubmissionGate`, `--no-submit`) | [`test_form_service_fill_pause_and_gate.py`](tests/unit/forms/test_form_service_fill_pause_and_gate.py), [`test_run_login_and_forms.py`](tests/integration/test_run_login_and_forms.py), `bench 04-forms` |
 | **Stage 6 — Parked Resolution** (wired into `run` through the run graph's resolve step, stage 31) | Re-routing of parked postings after clarifying work authorization or missing fields, plus gap-ranked skill recommendations | [`test_parked_posting_resolution.py`](tests/unit/resolve/test_parked_posting_resolution.py), `bench 05-resolve` |
 | **Stage 7 — Bounded Pipeline, Tracing & Analytics** | End-to-end bounded `run` pipeline, owner-only JSONL LLM traces (`<app_data_root>/traces/`), single-file terminal app, and `pandas`-generated benchmark charts | [`test_run_pipeline.py`](tests/integration/test_run_pipeline.py), [`test_terminal_app.py`](tests/entrypoints/test_terminal_app.py), [`test_benchmark_charts.py`](tests/benchmarks/test_benchmark_charts.py) |
 | **Stage 31 — Run Graph** | The whole `run` is one LangGraph graph with interrupts (CAPTCHA, document review, final review, resolve), `SqliteSaver` resume (`run --resume`), outcomes `applied`/`parked`/`failed` (migration `0006`), a submit ledger, sha256 document checks, and up to `RUN_MAX_POSTINGS` ranked postings per run (default 3, capped at 5) | [`test_run_resume_command.py`](tests/entrypoints/test_run_resume_command.py), `bench 11-pipeline`, `bench 07-run` |
+| **Stages 33–36 — Form, Auth & Hybrid Workflow** | Stable per-document field IDs, `aria-labelledby` labels, custom `react-select` combobox probing, whole-page answers with profile validation, `--form-site` / `--no-submit`, visible-only multi-step auth, Keychain registration, MCP mail + IMAP verification, and open-writer tool loop | [`test_form_graph.py`](tests/unit/orchestration/test_form_graph.py), [`test_mcp_mail.py`](tests/infrastructure/mail/test_mcp_mail.py), `bench 04-forms`, `bench 07-run` |
 
 ---
 
@@ -151,10 +155,9 @@ job_automation/
 
 ## Roadmap (Next Planned Work)
 
-- **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
-- **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
-- **Owner operator checks**: the no-form run is done; the form-on run and the Greenhouse form check hit form errors (open, see [`docs/known-issues.md`](docs/known-issues.md)). Still pending: a form-on run that succeeds, and automatic site login. `MODEL_FORM` must be configured before a form-on run.
-- **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
+- **Run-3 recovery (Stages 37–41):** Live Owner Run 3 uncovered cascading intake, matching, tailoring, PDF, and external-ATS form defects (`R3-F1`–`R3-F23`). See [`docs/project-status.md`](docs/project-status.md) and [`docs/known-issues.md`](docs/known-issues.md) for full impact analysis and solutions.
+- **Stage 23 live sweeps & Run-4 gate:** Re-run `--live` sweeps and end-to-end Greenhouse/external form checks once Stages 37–41 land.
+- **Stage 42 & `BlockerPolicy`:** Benchmark history hygiene and video/payment/ID blocker rules (`docs/security.md`).
 
 Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).
 

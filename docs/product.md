@@ -5,7 +5,7 @@
 > **Claim Status:** `implemented/exists` for Stages 1–4 v3 intake, SQLite storage, review, `SkillCatalog`, pure qualification resolver (`skills/domain/resolver.py`), `JobPreferences`, `JobSpyAdapter`, `OD-25` dedupe, terminal exclusion, and structured job-requirements extraction; `approved target` for later stages (`5`–`8`).
 > **Owner:** `product maintainer`
 > **Applicable Decision & Acceptance IDs:** `A01`, `A05`–`A17`, `D17`, `D22`, `EF-AC01`, `EF-AC08`, `RI-D01`–`RI-D15`, `AC01`, `AC06`–`AC26`, `AC36`–`AC40`, `OD-09`–`OD-13`, `OD-34`
-> **Current Links:** [architecture.md](./architecture.md) · [decisions.md](./decisions.md) · [acceptance-matrix.md](./acceptance-matrix.md) · [workflow.md](./workflow.md) · [security.md](./security.md) · [persistence.md](./persistence.md) · [source-notes.md](./source-notes.md)
+> **Current Links:** [project-status.md](./project-status.md) · [architecture.md](./architecture.md) · [decisions.md](./decisions.md) · [acceptance-matrix.md](./acceptance-matrix.md) · [workflow.md](./workflow.md) · [security.md](./security.md) · [persistence.md](./persistence.md) · [source-notes.md](./source-notes.md)
 
 ---
 
@@ -23,13 +23,13 @@
 | Compatibility scoring & ranking | `match_job` hard checks with required professional groups (`any_of` counts once), strict overall years with degree/years alternatives, and degree ladder reported as statuses (A09-S11, `jobs/domain/policies.py`); batch ranking by W3 (required group coverage, then preferred, then met required groups, then batch order) (delivery stages 02, 21, 28); known gaps in the run-1 audit | `implemented/exists` (defects open) | Stage 5 |
 | Grounded one-page PDF résumé + Cover Letter tailoring | `tailoring-draft-v4`, fact-cited bullets, claim checker, one-page PDF (delivery stages 03, 19–21); quality defects in the run-1 audit | `implemented/exists` (defects open) | Stage 6 |
 | Form filling, accounts, CAPTCHA pause, final review, parked-job resolution | In-process Patchright form stage, Keychain credentials, email codes via MCP mail (primary) with IMAP fallback, human CAPTCHA pause, final review on by default, `resolve` (delivery stages 04, 05, 09, 22) | `implemented/exists` (custom dropdowns supported (R2-F15 fixed, stage 33); automatic login and email-code sign-in implemented (R2-F9 fixed, stage 36); browser errors before submit are recorded as `failed` with a code-only reason and stop the run, R2-F8 fixed in fix-r2; see [known-issues.md](./known-issues.md)) | Stage 7 |
-| Separate browser worker(s), `BlockerPolicy` / `SubmissionGate` as named components, Notion MCP | **Absent** | `approved target` | Stage 7 |
+| Separate browser worker(s), `BlockerPolicy` (video/payment/ID skip rules), Notion MCP | **Absent** (`SubmissionGate` is implemented in `forms/application/submit.py`) | `approved target` | Future stages |
 | FastAPI REST/SSE API, `EventBus`, `RunManager` | **Absent** | **Possible improvement, not planned** (owner decision 2026-12-12) | — |
 | Installed `job-agent` CLI | **Absent** | Later target | After terminal delivery |
 | LangGraph run graph | Single LangGraph state graph for `run` with interrupts (CAPTCHA, document review, final review, resolve), `SqliteSaver` resume (`run --resume`), migration `0006` outcomes/submit ledger, and `RUN_MAX_POSTINGS` cap (default 3, max 5) | `implemented/exists` | Delivery stage 31 |
 | Desktop shell (React/TypeScript/Electron) | **Absent** | **Possible improvement, not planned** (owner decision 2026-12-12) | — |
 
-Stage 1 evidence is recorded in the Stage 1 verification record, Stage 1–2 evidence in the Stage 1–2 verification record, regression fix evidence in the nested-schema verification record, and Stages 3–4 evidence in the Stages 3–4 verification record (these historical records are not part of this repository; see [source-notes.md](./source-notes.md)). Delivery stages 01–22 and 24–31 (plus the 31b `RUN_MAX_POSTINGS` cap, PR #42) are merged. Open: the owner operator checks and the stage 23 live prompt sweep. Historical architecture stage numbers in the table are not delivery order.
+Stage 1–4 historical records are kept outside this repository ([source-notes.md](./source-notes.md)). Delivery stages 01–36b (including `fix-r2`, `33`–`36`, and `36b`) are implemented; Live Owner Run 3 audited the end-to-end pipeline and surfaced `R3-F1`–`R3-F23`, tracked in [project-status.md](./project-status.md) and [known-issues.md](./known-issues.md). Historical architecture stage numbers in the table are not delivery order.
 
 ---
 

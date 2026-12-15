@@ -4,6 +4,14 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 36c: Run-3 live-audit docs sync & developer onboarding guide
+
+- **Changed**: added [`docs/project-status.md`](docs/project-status.md) (current project snapshot, contributor documentation map, Mermaid failure-cascade and JD-cascade diagrams, severity impact matrix, issue-by-issue root causes with 5 candidate solutions per defect for `R3-F1`–`R3-F23`, and Stages 37–42 recovery roadmap); updated [`README.md`](README.md), [`docs/known-issues.md`](docs/known-issues.md), [`docs/runbook.md`](docs/runbook.md), [`docs/demo-command-map.md`](docs/demo-command-map.md), [`docs/testing-benchmarks.md`](docs/testing-benchmarks.md), [`docs/architecture.md`](docs/architecture.md), [`docs/product.md`](docs/product.md), and [`docs/workflow.md`](docs/workflow.md) to reflect the Stage 36b codebase (`1,564` offline tests) and Run-3 operator findings. Docs only, zero `src/` or `tests/` edits.
+- **Why**: bring all repository docs up to date after Stages 33–36b and give any external developer or maintainer a single-stop view of current project state, failure cascades, and recovery work.
+- **Verified**: `pytest` doc-conformance & architecture checks + `python3 scripts/guard_core.py --audit-j` PASS.
+
+---
+
 ## Stage 36b: product docs sync (hybrid Auth/Form)
 
 - **Changed**: `docs/decisions.md` (§17 H1–H5), `docs/security.md` (primary email-code rows, 3-level field matrix), `docs/product.md`, `docs/workflow.md`, `docs/architecture.md` and `docs/known-issues.md` (R2-F rows reconciled to evidence; Blocker policy deferred to a separate future ticket). Docs only, no code change.
