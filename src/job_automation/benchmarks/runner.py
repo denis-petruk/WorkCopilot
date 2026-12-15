@@ -13,16 +13,22 @@ import io
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, Final, Literal, Protocol, cast
+
+from pydantic import BaseModel
 
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter, OllamaSettings
-from job_automation.shared.llm import ModelRole
+from job_automation.infrastructure.locking.local_lock import AdvisoryLock, SerializedLLMPort, job_locks
+from job_automation.shared.llm import LLMError, LLMPort, LLMRequest, LLMResult, ModelRole
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -38,11 +44,19 @@ def _provenance() -> tuple[str, bool]:
     return head.stdout.strip(), bool(status.stdout.strip())
 
 
+def _inside_git(directory: Path) -> bool:
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return _git("rev-parse", "--is-inside-work-tree", cwd=directory).stdout.strip() == "true"
+
+
+def _require_outside_git(directory: Path) -> None:
+    if _inside_git(directory):
+        raise SystemExit("benchmark: --save-dir must be outside git")
+
+
 def _write_private(path: Path, data: bytes) -> None:
     """Write a new 0600 file outside any git checkout; never overwrite."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if _git("rev-parse", "--is-inside-work-tree", cwd=path.parent).stdout.strip() == "true":
-        raise SystemExit("benchmark: --save-dir must be outside git")
+    _require_outside_git(path.parent)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
         handle.write(data)
 
@@ -204,24 +218,29 @@ def _case_rows(stage: str, results: Sequence[object]) -> list[dict[str, Any]]:
     return rows
 
 
-def _use_live(stage: str, settings: Callable[[], OllamaSettings] | None) -> None:
+def _ollama_port(role: ModelRole, settings: OllamaSettings) -> LLMPort:
+    return OllamaLLMAdapter(settings, role)
+
+
+def _use_live(
+    stage: str, settings: Callable[[], OllamaSettings] | None, *, port: LLMPort | None = None
+) -> None:
     if (live := STAGES[stage][6]) is None:
         raise SystemExit(f"--live is not supported for {stage}")
+    stub, role = live
+    if port is not None:
+        setattr(_module(STAGES[stage][0]), stub, lambda _responses: port)
+        return
     if settings is None:
         raise SystemExit("--live needs the app settings: run it as `python -m job_automation bench`")
-    stub, role = live
-    setattr(_module(STAGES[stage][0]), stub, lambda _responses: OllamaLLMAdapter(settings(), role))
+    setattr(_module(STAGES[stage][0]), stub, lambda _responses: _ollama_port(role, settings()))
 
 
-def _run(
-    stage: str, args: argparse.Namespace, settings: Callable[[], OllamaSettings] | None = None
-) -> tuple[dict[str, dict[str, float]], bool, dict[str, Any]]:
-    """Run both splits; return their summaries, the held-out verdict and the result payload (no provenance)."""
+def _suite_payload(stage: str, cases: Path | None, *, live: bool = False) -> dict[str, Any]:
+    """Run both splits of one suite (live stubs already installed) and build its result payload."""
     module, *_, gate, _live = STAGES[stage]
     mod = _module(module)
-    if args.live:
-        _use_live(stage, settings)
-    raw = {s: mod.run_benchmark(s, args.cases) for s in mod.SPLITS}
+    raw = {s: mod.run_benchmark(s, cases) for s in mod.SPLITS}
     summary = {s: mod.summarize(raw[s]) for s in mod.SPLITS}
     print(f"{'metric':<26}{'tuning':>10}{'held-out':>10}")
     for label, key in mod._ROWS:
@@ -233,7 +252,7 @@ def _run(
     payload: dict[str, Any] = {
         "suite": stage, "dataset": _DATASETS.get(stage, f"{stage}-v1"),
         "scorer_version": _SCORERS.get(stage, f"{stage}-v1"),
-        "model": "ollama" if args.live else "recorded-fake", "prompt_version": _prompt_version(stage),
+        "model": "ollama" if live else "recorded-fake", "prompt_version": _prompt_version(stage),
         "split": "held-out", "generated_at": datetime.now(UTC).strftime("%Y-%m-%d"),
         "totals": {
             "accuracy": held[acc], "accuracy_metric": acc, "accuracy_threshold": MINIMUMS.get(stage, {}).get(acc),
@@ -243,6 +262,18 @@ def _run(
         "cases": _case_rows(stage, raw["held-out"]),
         "tuning": summary["tuning"], "held_out": held,
     }  # fmt: skip
+    return payload
+
+
+def _run(
+    stage: str, args: argparse.Namespace, settings: Callable[[], OllamaSettings] | None = None
+) -> tuple[dict[str, dict[str, float]], bool, dict[str, Any]]:
+    """Run both splits; return their summaries, the held-out verdict and the result payload (no provenance)."""
+    if args.live:
+        _use_live(stage, settings)
+    payload = _suite_payload(stage, args.cases, live=bool(args.live))
+    summary = {"tuning": payload["tuning"], "held-out": payload["held_out"]}
+    passed = bool(payload["totals"]["gate_passed"])
     if args.save_dir is not None:
         sha, dirty = _provenance()
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -256,6 +287,201 @@ def _write_results(stage: str, payload: dict[str, Any]) -> None:
     path = _ROOT / "benchmarks" / stage / "results.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+LIVE_SWEEP_SUITES: Final[tuple[str, ...]] = ("16-extraction", "02-match", "03-tailor", "04-forms")
+SweepStatus = Literal["PASS", "FAIL", "ERROR", "SKIPPED"]
+_SWEEP_ERROR_CODE = "bench:sweep_suite_error"
+_CODE_RE = re.compile(r"^[a-z0-9_]+:[a-z0-9_]+$")
+
+
+class _SweepSettings(Protocol):
+    model_extract: str
+    model_writer: str
+    model_form: str
+
+
+@dataclass(frozen=True, slots=True)
+class SuiteSweepRow:
+    suite: str
+    prompt_version: str
+    model: str  # configured model name for the suite's STAGES role
+    status: SweepStatus
+    accuracy: float | None
+    accuracy_delta: float | None  # live - offline benchmarks/<suite>/results.json
+    calls_per_item: float | None
+    calls_delta: float | None
+    p50_ms: float | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    error_code: str | None  # code only, never message text
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSweepReport:
+    rows: tuple[SuiteSweepRow, ...]
+
+    @property
+    def ok(self) -> bool:
+        return all(row.status != "ERROR" for row in self.rows)
+
+
+class _SweepMeter:
+    """LLMPort decorator: wall time per call and summed response token usage (``None`` when never reported)."""
+
+    def __init__(self, inner: LLMPort, clock: Callable[[], float]) -> None:
+        self._inner, self._clock = inner, clock
+        self.latencies_ms: list[float] = []
+        self.prompt_tokens: int | None = None
+        self.completion_tokens: int | None = None
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        started = self._clock()
+        result = await self._inner.invoke(request, schema)
+        self.latencies_ms.append((self._clock() - started) * 1000)
+        usage = result.usage
+        if usage.prompt_tokens or usage.completion_tokens:
+            self.prompt_tokens = (self.prompt_tokens or 0) + usage.prompt_tokens
+            self.completion_tokens = (self.completion_tokens or 0) + usage.completion_tokens
+        return result
+
+
+def _baseline_totals(suite: str) -> dict[str, Any]:
+    """Offline ``benchmarks/<suite>/results.json`` totals, read-only; ``{}`` when missing or unreadable."""
+    try:
+        totals = json.loads((_ROOT / "benchmarks" / suite / "results.json").read_text(encoding="utf-8"))["totals"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return totals if isinstance(totals, dict) else {}
+
+
+def _delta(live: float, baseline: object) -> float | None:
+    if isinstance(baseline, bool) or not isinstance(baseline, int | float):
+        return None
+    return round(live - float(baseline), 4)
+
+
+def _error_code(exc: Exception) -> str:
+    text = str(exc)
+    return text if isinstance(exc, LLMError) and _CODE_RE.match(text) else _SWEEP_ERROR_CODE
+
+
+def _blank_row(suite: str, model: str, status: SweepStatus, code: str | None = None) -> SuiteSweepRow:
+    version = _prompt_version(suite)
+    return SuiteSweepRow(suite, version, model, status, None, None, None, None, None, None, None, code)
+
+
+def run_live_sweep(
+    settings: _SweepSettings,
+    save_dir: Path,
+    *,
+    make_port: Callable[[str], LLMPort],
+    lock: AdvisoryLock,
+    clock: Callable[[], float] = time.perf_counter,
+) -> LiveSweepReport:
+    """Run the four live suites in a fixed order, one serialized metered port each; stop at the first error."""
+    _require_outside_git(save_dir)
+    rows: list[SuiteSweepRow] = []
+    stopped = False
+    for suite in LIVE_SWEEP_SUITES:
+        module_name, _pv, acc_key, calls_key, *_rest, live = STAGES[suite]
+        assert live is not None
+        stub, role = live
+        model = str(getattr(settings, role.lower()))
+        if stopped:
+            rows.append(_blank_row(suite, model, "SKIPPED"))
+            continue
+        module = _module(module_name)
+        original = getattr(module, stub)
+        meter = _SweepMeter(make_port(role), clock)
+        try:
+            _use_live(suite, None, port=SerializedLLMPort(meter, lock))
+            with contextlib.redirect_stdout(io.StringIO()):
+                payload = _suite_payload(suite, None, live=True)
+            p50 = round(statistics.median(meter.latencies_ms), 2) if meter.latencies_ms else None
+            payload["sweep"] = {
+                "role": role, "model": model, "p50_ms": p50,
+                "prompt_tokens": meter.prompt_tokens, "completion_tokens": meter.completion_tokens,
+            }  # fmt: skip
+            _write_private(save_dir / f"{suite}.json", (json.dumps(payload, indent=2) + "\n").encode())
+            held, base = payload["held_out"], _baseline_totals(suite)
+            accuracy, calls = float(held[acc_key]), float(held[calls_key])
+            rows.append(SuiteSweepRow(
+                suite, _prompt_version(suite), model,
+                "PASS" if payload["totals"]["gate_passed"] else "FAIL",
+                accuracy, _delta(accuracy, base.get("accuracy")), calls, _delta(calls, base.get("calls_per_item")),
+                p50, meter.prompt_tokens, meter.completion_tokens, None,
+            ))  # fmt: skip
+        except Exception as exc:
+            rows.append(_blank_row(suite, model, "ERROR", _error_code(exc)))
+            stopped = True
+        finally:
+            setattr(module, stub, original)
+    report = LiveSweepReport(tuple(rows))
+    _write_private(save_dir / "live-sweep.md", render_live_sweep_md(report).encode())
+    return report
+
+
+_SWEEP_COLUMNS = (
+    "suite", "prompt_version", "model", "accuracy", "Δ acc", "calls/item", "Δ calls", "p50 ms", "prompt tok",
+    "completion tok", "status",
+)  # fmt: skip
+
+
+def _cell(value: float | int | None, *, signed: bool = False) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value:+.2f}" if signed else f"{value:.4g}" if isinstance(value, float) else str(value)
+
+
+def render_live_sweep_md(report: LiveSweepReport) -> str:
+    lines = ["| " + " | ".join(_SWEEP_COLUMNS) + " |", "|" + "---|" * len(_SWEEP_COLUMNS)]
+    for r in report.rows:
+        status = f"{r.status} ({r.error_code})" if r.error_code else r.status
+        cells = (
+            r.suite, r.prompt_version, r.model, _cell(r.accuracy), _cell(r.accuracy_delta, signed=True),
+            _cell(r.calls_per_item), _cell(r.calls_delta, signed=True), _cell(r.p50_ms),
+            _cell(r.prompt_tokens), _cell(r.completion_tokens), status,
+        )  # fmt: skip
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+class _SweepRunSettings(_SweepSettings, OllamaSettings, Protocol):
+    app_data_root: Path
+
+
+def _bench_all_live(
+    args: argparse.Namespace,
+    settings: _SweepRunSettings,
+    *,
+    make_port: Callable[[str], LLMPort] | None = None,
+    preflight: Callable[[Any], str | None] | None = None,
+) -> int:
+    """`bench all --live`: fail closed before any port build, then run the four-suite sweep (D8, D11, D12, D14).
+
+    ``preflight`` is the entrypoint's bench-live gate (D6), injected by the dispatcher; returns an error code or None.
+    """
+    if args.update_docs:
+        print("bench:live_update_docs_rejected", file=sys.stderr)
+        return 2
+    if preflight is not None and (code := preflight(settings)) is not None:
+        print(code, file=sys.stderr)
+        return 2
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    save_dir: Path = args.save_dir or settings.app_data_root / "bench-sweeps" / stamp
+    if _inside_git(save_dir):
+        print("bench:save_dir_in_git", file=sys.stderr)
+        return 2
+    if save_dir.exists() and (not save_dir.is_dir() or any(save_dir.iterdir())):
+        print("bench:save_dir_not_empty", file=sys.stderr)
+        return 2
+    factory = make_port or (lambda role: _ollama_port(cast(ModelRole, role), settings))
+    report = run_live_sweep(
+        settings, save_dir, make_port=factory, lock=job_locks(settings.app_data_root)[1]
+    )
+    print(render_live_sweep_md(report))
+    return 0 if report.ok else 1
 
 
 def _compare(a: Path, b: Path) -> int:
@@ -308,15 +534,17 @@ def update_benchmark_docs(
 
     With a ticket (and not ``live``) one line per row is also appended to ``history.csv`` beside the README.
     """
-    from job_automation.benchmarks.charts import SUITE_TITLES, export_metrics_csv
+    from job_automation.benchmarks.charts import SUITE_TITLES, export_metrics_csv, render_trends_chart
 
     target = doc_path or (_ROOT / "benchmarks" / "README.md")
     mode = "ollama-live" if live else "offline-recorded"
     stamp = datetime.now(UTC).strftime("%Y-%m-%d")
+    history_path = target.with_name("history.csv")
     if ticket is not None and not live and rows:
-        append_history_rows(
-            rows, ticket=ticket, commit=_provenance()[0][:7], date=stamp, path=target.with_name("history.csv")
-        )
+        append_history_rows(rows, ticket=ticket, commit=_provenance()[0][:7], date=stamp, path=history_path)
+    # Read before rendering: a HistoryError leaves an existing trends.svg unchanged.
+    history_rows = read_history_rows(history_path)
+    render_trends_chart(history_rows, target.parent / "charts" / "trends.svg")
     rows = _with_stored_suites(rows, target.parent)
     csv_path = (
         export_metrics_csv(merge_with_latest(rows, target.parent / "metrics_latest.csv"), target.parent)
@@ -378,6 +606,27 @@ def update_benchmark_docs(
         "  one green (pass) or red (fail) bar per case with its id, failures first; when `--runs` gives two or",
         "  more runs of the suite, a block showing the change between runs.",
         "- `charts/overview.svg`: every suite side by side with its gate verdict.",
+        "",
+        "## Trends",
+        "",
+        "`charts/trends.svg` plots the revisions recorded in `history.csv`, one line per suite, in three panels:",
+        "accuracy, calls/item and determinism share. The x-axis is the revision order and the chart shows the",
+        "last 30 revisions. With no history yet it shows a placeholder. It is refreshed by `bench all --update-docs`",
+        "and `bench charts`.",
+        "",
+        "## Live prompt sweep",
+        "",
+        "`bench all --live --save-dir DIR` (`--save-dir` optional) runs the four live suites",
+        "(`16-extraction`, `02-match`, `03-tailor`, `04-forms`) against local Ollama, one after another.",
+        "Before any suite runs, the model settings are checked;",
+        "a missing setting stops the run with exit 2 (`config:model_extract_unset`, `config:model_writer_unset`,",
+        "`config:model_form_unset`). Results go to `DIR`, which defaults to `app_data_root/bench-sweeps/<stamp>`.",
+        "The directory must not be inside a git work tree. `--update-docs` is rejected with live runs.",
+        "",
+        "`live-sweep.md` has one row per suite with the columns `suite`, `prompt_version`, `model`, `accuracy`,",
+        "`Δ acc` (against the offline baseline), `calls/item`, `Δ calls`, `p50 ms`, `prompt tok`, `completion tok`",
+        "and `status`. Exit codes: 0 = all suites ran (gate FAIL is reported, not an error), 1 = a suite errored and",
+        "the remaining suites were skipped, 2 = preflight or setup refused. The live sweep is manual and never in CI.",
         "",
         "## Stage Coverage",
         "",
@@ -484,6 +733,23 @@ def append_history_rows(
     return len(rows)
 
 
+def read_history_rows(path: Path) -> list[dict[str, str]]:
+    """Read ``history.csv`` as dicts keyed by ``HISTORY_COLUMNS``; a missing or empty file is ``[]``."""
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            reader = csv.reader(handle)
+            first = next(reader, None)
+            if first is None:
+                return []
+            if first != list(HISTORY_COLUMNS):
+                raise HistoryError(f"benchmark history has a foreign header: {path}")
+            return [dict(zip(HISTORY_COLUMNS, row, strict=False)) for row in reader if row]
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise HistoryError(f"benchmark history unreadable: {path}") from exc
+
+
 class TicketError(ValueError):
     """The ticket id is invalid or cannot be resolved from the branch."""
 
@@ -578,7 +844,12 @@ def _usage_error(message: str) -> SystemExit:
     return SystemExit(2)
 
 
-def run_benchmarks(args: argparse.Namespace, *, live_settings: Callable[[], OllamaSettings] | None = None) -> int:
+def run_benchmarks(
+    args: argparse.Namespace,
+    *,
+    live_settings: Callable[[], OllamaSettings] | None = None,
+    live_preflight: Callable[[Any], str | None] | None = None,
+) -> int:
     if args.compare:
         return _compare(*args.compare)
     names: list[str] = list(args.stage or [])
@@ -596,6 +867,10 @@ def run_benchmarks(args: argparse.Namespace, *, live_settings: Callable[[], Olla
             print("benchmark: no stage-* branch or --ticket; history.csv unchanged", file=sys.stderr)
         except TicketError as exc:
             raise _usage_error(str(exc)) from exc
+    if names == ["all"] and args.live:
+        if live_settings is None:
+            raise SystemExit("--live needs the app settings: run it as `python -m job_automation bench`")
+        return _bench_all_live(args, live_settings(), preflight=live_preflight)  # type: ignore[arg-type]
     if names and names != ["all"]:
         failed = False
         doc_rows: list[tuple[str, str, float, float, str, float, bool]] = []

@@ -148,7 +148,7 @@ job_automation/
 ## Roadmap (Next Planned Work)
 
 - **Hardening & edge-case polish (Stage 17)**: fail-loud transient error handling across live runs, sponsorship-check edge cases, and opt-in local developer diagnostics.
-- **Stage 23 sweep (re-planned after the audit fixes): live Ollama prompt A/B sweeps**: run `--live` benchmarks across `02-match`, `03-tailor`, `04-forms`, and `16-extraction` to compare candidate prompt revisions on unseen held-out cases and plot multi-revision accuracy/cost trends via `pandas`.
+- **Stage 23 (delivered in code, operator check pending): live Ollama prompt sweep and trends**: `bench all --live --save-dir DIR` runs `02-match`, `03-tailor`, `04-forms`, and `16-extraction` in order to compare prompt and model revisions; `benchmarks/charts/trends.svg` plots accuracy, calls/item and determinism across revisions from `benchmarks/history.csv`.
 - **Owner operator checks**: the no-form run is done; the form-on run and the Greenhouse form check hit form errors (open, see [`docs/known-issues.md`](docs/known-issues.md)). Still pending: a form-on run that succeeds, and automatic site login. `MODEL_FORM` must be configured before a form-on run.
 - **Expanded ATS form coverage**: additional deterministic field-mapping fixtures for common multi-step ATS layouts while preserving the fail-closed human submission gate.
 

@@ -153,3 +153,10 @@ date,ticket,commit,suite,prompt_versions,accuracy,calls_per_item,det_share,p50_m
 2026-12-14,stage-34-whole-page-form-answers-and-validation,7d2ce11,07-run,form-answers-v3,1.0,2.5,0.125,70.98,True
 2026-12-14,stage-34-whole-page-form-answers-and-validation,7d2ce11,11-pipeline,job-model-extract-v7,1.0,1.1471,0.2353,14.32,True
 2026-12-14,stage-34-whole-page-form-answers-and-validation,7d2ce11,16-extraction,job-model-extract-v7,1.0,1.0115,,0.56,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,02-match,job-model-extract-v7,0.8132,1.08,0.08,7.99,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,03-tailor,tailoring-draft-v4,1.0,1.0952,0.0952,14.01,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,04-forms,form-answers-v3,1.0,0.2143,0.7857,0.17,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,05-resolve,recommend-v1,1.0,0.3333,,2.94,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,07-run,form-answers-v3,1.0,2.5,0.125,62.84,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,11-pipeline,job-model-extract-v7,1.0,1.1471,0.2353,14.53,True
+2026-12-15,stage-23-live-prompt-sweep-trends,faa10a6,16-extraction,job-model-extract-v7,1.0,1.0115,,0.54,True

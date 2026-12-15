@@ -20,9 +20,16 @@ class ConfigurationError(ValueError):
 class PreflightError(Exception):
     """Startup check failed before any search, graph or model work (D5)."""
 
-    def __init__(self, code: Literal["config:model_form_unset"]) -> None:
+    def __init__(
+        self,
+        code: Literal[
+            "config:model_form_unset",
+            "config:model_extract_unset",
+            "config:model_writer_unset",
+        ],
+    ) -> None:
         super().__init__(code)
-        self.code: Literal["config:model_form_unset"] = code
+        self.code = code
 
 
 class AppSettings(BaseSettings):
@@ -152,6 +159,16 @@ class AppSettings(BaseSettings):
 def require_form_model(settings: AppSettings, *, forms_enabled: bool) -> None:
     """Pure config check: a forms-on run needs ``MODEL_FORM``; no network probe (D5)."""
     if forms_enabled and not settings.model_form.strip():
+        raise PreflightError("config:model_form_unset")
+
+
+def preflight_live_bench(settings: AppSettings) -> None:
+    """Pure config check for live bench: extract, writer, then form must be set (D6, D7); no probe."""
+    if not settings.model_extract.strip():
+        raise PreflightError("config:model_extract_unset")
+    if not settings.model_writer.strip():
+        raise PreflightError("config:model_writer_unset")
+    if not settings.model_form.strip():
         raise PreflightError("config:model_form_unset")
 
 

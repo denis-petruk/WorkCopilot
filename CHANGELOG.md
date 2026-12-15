@@ -4,6 +4,22 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Unreleased — Benchmark trends and live prompt sweep (`stage-23-live-prompt-sweep-trends`)
+
+### Added
+- **Trends chart**: `benchmarks/charts/trends.svg` plots `history.csv` across the last 30 revisions in three panels (accuracy, calls/item, determinism share), one line per suite. `bench all --update-docs` and `bench charts` both refresh it; a missing history draws a placeholder, a foreign history header fails closed (D1–D5, S23-01).
+- **Live prompt sweep**: `bench all --live [--save-dir DIR]` runs the four live suites in order against local Ollama and writes one `<suite>.json` per suite plus `live-sweep.md` (accuracy, Δ against the offline baseline, calls/item, p50 ms, prompt and completion tokens, status). The default folder is `app_data_root/bench-sweeps/<stamp>`. Exit 0/1/2; never in CI (D8–D16, S23-02).
+- **Model preflight**: `preflight_live_bench` checks the extract, writer and form model settings before any port is built, exit 2 on a missing setting (D6, S23-03). The `run` preflight is unchanged.
+- **Docs**: README sections for trends and the live sweep, and a compare workflow in `docs/prompts.md`.
+
+### Changed
+- **Usage totals**: the live sweep sums the existing response usage (`prompt_eval_count`/`eval_count`); zero or absent usage renders `n/a` (D9).
+
+### Verified
+- Red-first per step (see `docs/features/stage-23-live-prompt-sweep-trends/verify.md`). Offline bench stays 7/7 PASS; `history.csv` schema unchanged; suite JSON gains only an additive `sweep` key.
+
+---
+
 ## Stage 34 — Whole-page form answers and validation (`stage-34-whole-page-form-answers-and-validation`)
 
 ### Changed

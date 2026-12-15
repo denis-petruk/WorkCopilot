@@ -130,6 +130,16 @@ Constant: tailoring.TAILORING_VERSION
 - After, new metrics (`results.json`, held-out split): `brief_recall` 1.0; `bullets_kept` 1.0 (gate >= 0.85); `unsupported_claim_rate` 0.0; `invented_detected` 1.0; `calls_per_posting` 1.0; `evidence_coverage` 1.0 on tuning and held-out. Bench 7/7 PASS.
 - Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` unchanged in this stage.
 
+## Comparing prompt and model revisions
+
+To check whether a prompt or model change helps, run the live sweep twice into two folders and compare the saved suite results:
+
+1. Run the current revision: `python -m job_automation bench all --live --save-dir DIR_A`.
+2. Change the prompt version or the configured model, then run `python -m job_automation bench all --live --save-dir DIR_B`.
+3. Compare suite by suite: `python -m job_automation bench --compare DIR_A/<suite>.json DIR_B/<suite>.json`.
+
+Each folder holds `live-sweep.md` (one row per suite: `prompt_version`, `model`, accuracy, Δ acc against the offline baseline, calls/item, Δ calls, p50 ms, token totals and status). Compare the rows in the two `live-sweep.md` files, then use `--compare` for the per-case detail. Use fresh folders, not `bench-sweeps` defaults reused across revisions, so the two runs stay apart. The live sweep is a manual step and is never run in CI. `bench all --live` does not accept `--update-docs`, so sweep output never reaches the committed docs.
+
 ## Scorer versions
 
 Scorer versions are not LLM prompts. They make no model calls.
