@@ -306,3 +306,63 @@ def test_short_commands_route_to_intake_forms(monkeypatch: pytest.MonkeyPatch) -
     assert app.main(["profile"]) == 0
     assert app.main(["gaps"]) == 0
     assert calls == ["upfront", "gaps"]
+
+
+def _offline_container(tmp_path: Path) -> IntakeContainer:
+    settings = AppSettings(app_data_root=tmp_path / "application")
+    return build_intake_container(settings, llm_port=_NullPort())
+
+
+def _scripted_input(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
+    queue = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(queue))
+
+
+def test_profile_prompts_region_and_stores_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S37-04: the profile form asks for region and stores what was typed."""
+    container = _offline_container(tmp_path)
+    _scripted_input(monkeypatch, ["ON", "y"])
+    assert _intake._run_form(container.service, ("region",), False) == 0
+    state = container.service.get_active_state()
+    assert state is not None
+    assert state[0].personal_info.location is not None
+    assert state[0].personal_info.location.region == "ON"
+
+
+def test_region_long_name_not_uppercased(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S37-04: region is uppercased only when it is a short code."""
+    container = _offline_container(tmp_path)
+    _scripted_input(monkeypatch, ["Ontario", "y"])
+    assert _intake._run_form(container.service, ("region",), False) == 0
+    state = container.service.get_active_state()
+    assert state is not None
+    assert state[0].personal_info.location is not None
+    assert state[0].personal_info.location.region == "Ontario"
+
+
+def test_gaps_list_city_and_region_when_unset(tmp_path: Path) -> None:
+    """S37-04: a country-only profile lists city and region as non-blocking gaps."""
+    container = _offline_container(tmp_path)
+    container.service.submit_upfront_facts(_upfront())
+    state = container.service.get_active_state()
+    assert state is not None and state[1] is not None
+    by_field = {gap.field_key: gap for gap in state[1].gaps}
+    for field_key in ("personal_info.location.city", "personal_info.location.region"):
+        assert field_key in by_field, field_key
+        assert by_field[field_key].blocking is False
+
+
+def test_gaps_clear_after_profile_fill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S37-04: filling city and region through the profile removes both gap ids."""
+    container = _offline_container(tmp_path)
+    container.service.submit_upfront_facts(_upfront())
+    before = container.service.get_active_state()
+    assert before is not None and before[1] is not None
+    assert "personal_info.location.city" in {gap.field_key for gap in before[1].gaps}
+    _scripted_input(monkeypatch, ["Toronto", "ON", "y"])
+    assert _intake._run_form(container.service, ("city", "region"), False) == 0
+    state = container.service.get_active_state()
+    assert state is not None and state[1] is not None
+    fields = {gap.field_key for gap in state[1].gaps}
+    assert "personal_info.location.city" not in fields
+    assert "personal_info.location.region" not in fields

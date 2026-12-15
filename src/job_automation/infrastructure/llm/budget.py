@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from job_automation.shared.llm import LLMContextOverflow, LLMMessage
 
+CHARS_PER_TOKEN: float = 3.5
+
 
 def prompt_token_estimate(messages: Sequence[LLMMessage]) -> int:
-    """Estimate UTF-8 prompt tokens conservatively at two characters per token."""
-    return sum((len(message.content) + 1) // 2 + 1 for message in messages)
+    """Estimate prompt tokens at 3.5 characters per token, plus one per message (S37-01)."""
+    return sum(math.ceil(len(message.content) / CHARS_PER_TOKEN) + 1 for message in messages)
 
 
 def output_budget(

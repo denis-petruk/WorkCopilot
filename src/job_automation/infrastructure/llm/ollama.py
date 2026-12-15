@@ -7,7 +7,7 @@ import json
 import math
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 import httpx
@@ -34,6 +34,87 @@ from job_automation.shared.llm import (
     ToolCallItem,
     UsageSnapshot,
 )
+
+_MAX_VALIDATION_ITEMS = 5
+
+
+class OllamaCallError(LLMError):
+    """Endpoint failure; ``partial_usage`` carries prompt/eval counts only when Ollama reported them."""
+
+    def __init__(self, message: str, *, partial_usage: Mapping[str, int] | None = None) -> None:
+        super().__init__(message)
+        self.partial_usage = partial_usage
+
+
+class OllamaSchemaError(LLMSchemaError):
+    """Structured output failed validation; carries field names and error types, never values."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        validation_loc: tuple[str, ...] = (),
+        validation_type: tuple[str, ...] = (),
+        partial_usage: Mapping[str, int] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.validation_loc = validation_loc
+        self.validation_type = validation_type
+        self.partial_usage = partial_usage
+
+
+def _schema_field_names(schema: type[BaseModel]) -> frozenset[str]:
+    """Every property name in the schema's JSON form, including nested models."""
+    names: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            properties = node.get("properties")
+            if isinstance(properties, dict):
+                names.update(key for key in properties if isinstance(key, str))
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(schema.model_json_schema())
+    return frozenset(names)
+
+
+def _validation_details(exc: Exception, schema: type[BaseModel]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Schema field names and integer indices from ``exc.errors()`` plus error types; msg, input and ctx dropped."""
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return (), ()
+    names = _schema_field_names(schema)
+    locs: list[str] = []
+    types: list[str] = []
+    for error in errors():
+        if not isinstance(error, Mapping):
+            continue
+        for part in error.get("loc", ()):
+            if isinstance(part, bool):
+                continue
+            if isinstance(part, int) or (isinstance(part, str) and part in names):
+                locs.append(str(part))
+        error_type = error.get("type")
+        if isinstance(error_type, str):
+            types.append(error_type)
+    return tuple(locs[:_MAX_VALIDATION_ITEMS]), tuple(types[:_MAX_VALIDATION_ITEMS])
+
+
+def _partial_usage(raw: Any) -> Mapping[str, int] | None:
+    """Prompt and eval counts the response reported, or None when neither was reported."""
+    meta = getattr(raw, "response_metadata", None)
+    if not isinstance(meta, dict):
+        return None
+    counts = {
+        key: meta[key]
+        for key in ("prompt_eval_count", "eval_count")
+        if isinstance(meta.get(key), int) and not isinstance(meta.get(key), bool)
+    }
+    return counts or None
 
 
 class OllamaSettings(Protocol):
@@ -134,16 +215,19 @@ class OllamaLLMAdapter(LLMPort, LLMToolPort):
             else request.prompt
         )
         started = time.perf_counter()
+        mapped: LLMError | None = None
         try:
             raw = await runnable.ainvoke(payload)
         except (asyncio.CancelledError, LLMCancelled, LLMError):
             raise
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LLMTimeout("local Ollama request timed out") from exc
+        except (TimeoutError, httpx.TimeoutException):
+            mapped = LLMTimeout("local Ollama request timed out")
         except ollama.ResponseError as exc:
-            raise _classify_ollama_response_error(exc, self._role) from exc
-        except (ollama.RequestError, httpx.HTTPError, ConnectionError, OSError) as exc:
-            raise LLMError("local Ollama endpoint could not be reached") from exc
+            mapped = _classify_ollama_response_error(exc, self._role)
+        except (ollama.RequestError, httpx.HTTPError, ConnectionError, OSError):
+            mapped = OllamaCallError("local Ollama endpoint could not be reached")
+        if mapped is not None:  # raised outside the handler so no vendor exception is chained (G5)
+            raise mapped
 
         elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         parsed, raw_message = _parse_structured(raw, schema)
@@ -168,16 +252,19 @@ class OllamaLLMAdapter(LLMPort, LLMToolPort):
         )
         payload = [_to_langchain_message(msg) for msg in request.messages]
         started = time.perf_counter()
+        mapped: LLMError | None = None
         try:
             raw = runnable.invoke(payload)
         except (LLMCancelled, LLMError):
             raise
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LLMTimeout("local Ollama request timed out") from exc
+        except (TimeoutError, httpx.TimeoutException):
+            mapped = LLMTimeout("local Ollama request timed out")
         except ollama.ResponseError as exc:
-            raise _classify_ollama_response_error(exc, self._role) from exc
-        except (ollama.RequestError, httpx.HTTPError, ConnectionError, OSError) as exc:
-            raise LLMError("local Ollama endpoint could not be reached") from exc
+            mapped = _classify_ollama_response_error(exc, self._role)
+        except (ollama.RequestError, httpx.HTTPError, ConnectionError, OSError):
+            mapped = OllamaCallError("local Ollama endpoint could not be reached")
+        if mapped is not None:  # raised outside the handler so no vendor exception is chained (G5)
+            raise mapped
         elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         return _parse_tool_response(raw, elapsed_ms)
 
@@ -383,15 +470,20 @@ def _parse_structured(result: Any, schema: type[BaseModel]) -> tuple[BaseModel, 
         payload, raw_message = result.get("parsed"), result.get("raw")
     else:
         payload, raw_message = result, result
-    error = LLMSchemaError(f"structured output failed {schema.__name__} validation")
+    error = OllamaSchemaError(
+        f"structured output failed {schema.__name__} validation", partial_usage=_partial_usage(raw_message)
+    )
     error.raw_text = _extract_raw_text(raw_message, result)  # kept so a skipped posting can be explained
     if payload is None:
         error.args = (f"structured output failed {schema.__name__} parsing",)
         raise error
     try:
-        return schema.model_validate(json.loads(payload) if isinstance(payload, str) else payload), raw_message
+        validated = schema.model_validate(json.loads(payload) if isinstance(payload, str) else payload)
     except (ValidationError, TypeError, ValueError) as exc:
-        raise error from exc
+        error.validation_loc, error.validation_type = _validation_details(exc, schema)
+    else:
+        return validated, raw_message
+    raise error  # outside the handler: the ValidationError (which holds input values) is not chained (G5)
 
 
 def _extract_raw_text(raw_message: Any, result: Any) -> str | None:

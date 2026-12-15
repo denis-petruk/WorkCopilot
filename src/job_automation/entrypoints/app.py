@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -44,9 +45,10 @@ from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.shared.errors import DomainError
-from job_automation.shared.llm import LLMPort
+from job_automation.shared.llm import LLMError, LLMPort
 
 _STATE_FILE = "app_state.json"
+_ERROR_CODE = re.compile(r"[a-z_]+(:[a-z_]+)*")
 _INTAKE_ACTIONS = frozenset(
     {"upfront", "profile", "review", "ingest", "confirm", "gaps", "status",
     "resolve-skill", "catalog-list", "enrich-skills"}
@@ -146,6 +148,12 @@ def load_resume(
         )
     )
     return candidate
+
+
+def _load_error_code(exc: Exception) -> str:
+    """The typed code carried by the exception, or its type name when the message is not a bare code."""
+    message = str(exc)
+    return message if _ERROR_CODE.fullmatch(message) else type(exc).__name__
 
 
 def archive_database(settings: AppSettings) -> Path | None:
@@ -501,7 +509,11 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         if not path.is_file():
             print(f"File not found: {path}", file=sys.stderr)
             return 1
-        candidate = load_resume(settings, path)
+        try:
+            candidate = load_resume(settings, path)
+        except (DomainError, LLMError) as exc:
+            print(_load_error_code(exc), file=sys.stderr)
+            return 1
         print("Loaded and ready:")
         print(format_profile_summary(candidate))
         return 0
