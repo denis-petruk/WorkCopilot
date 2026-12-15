@@ -4,6 +4,18 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-15 — Intake Reliability & Failure Details
+
+- **Résumé loads keep their full output room:** The token estimate now assumes 3.5 characters per token instead of 2, so a 16k-character master CV keeps the full 8,192-token output budget under the default context size.
+  - *Why:* The old estimate cut the output room to about 5,300 tokens, which truncated longer résumés mid-JSON.
+- **Failed model calls keep their real error code and token counts:** Specific codes (`output limit reached`, `token usage missing`, `invalid structure`) are no longer replaced by a generic schema code. Failed trace rows record Ollama token counts when Ollama reports them, and schema failures record which fields failed, never the values.
+  - *Why:* Makes a failed intake call diagnosable from `traces` without exposing résumé content.
+- **`load` prints one line on failure:** Domain and model errors print the error code and exit with status 1 instead of a stack trace.
+- **Region is editable and city and region are listed as gaps:** `profile` asks for state or province, and `gaps` lists city and region as non-blocking when they are missing.
+  - *Why:* Application forms ask for both, and they were not being filled from the profile.
+
+---
+
 ## 2026-12-15 — Documentation Redesign & Code Hygiene
 
 - **Redesigned `README.md` and `docs/` for human readers and contributors:** Rewrote all repository guides (`product`, `architecture`, `workflow`, `decisions`, `security`, `persistence`, `prompts`, `testing-benchmarks`, `runbook`, `project-status`, `known-issues`, `history`) in plain Senior-to-Junior onboarding style—explaining the *why* behind each component, adding concrete prompt examples to `docs/prompts.md`, keeping only unresolved issues in `docs/known-issues.md`, and moving offline verification commands into `README.md`.

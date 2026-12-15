@@ -1,8 +1,8 @@
 stage,prompt_version,accuracy,calls_per_item,det_share,p50_ms,passed
-02-match,job-model-extract-v7,0.8132,1.08,0.08,6.48,True
-03-tailor,tailoring-draft-v4,1.0,1.0952,0.0952,15.05,True
-04-forms,form-answers-v3,1.0,0.6757,0.6757,0.57,True
-05-resolve,recommend-v1,1.0,0.3333,,1.59,True
-07-run,form-answers-v3,1.0,3.2273,0.0909,55.06,True
-11-pipeline,job-model-extract-v7,1.0,1.2105,0.2105,12.15,True
-16-extraction,job-model-extract-v7,1.0,1.0115,,0.52,True
+02-match,job-model-extract-v7,0.8132,1.08,0.08,7.28,True
+03-tailor,tailoring-draft-v4,1.0,1.0952,0.0952,12.76,True
+04-forms,form-answers-v3,1.0,0.6757,0.6757,0.59,True
+05-resolve,recommend-v1,1.0,0.3333,,1.69,True
+07-run,form-answers-v3,1.0,3.2273,0.0909,62.57,True
+11-pipeline,job-model-extract-v7,1.0,1.2105,0.2105,12.33,True
+16-extraction,job-model-extract-v7,1.0,1.0115,,0.55,True

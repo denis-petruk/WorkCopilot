@@ -348,6 +348,74 @@ def test_exhaustive_synthetic_resume_respects_context_and_output_budgets() -> No
     assert len(hit_output_cap.calls) == 2
 
 
+def test_length_truncation_keeps_output_limit_code() -> None:
+    events: list[TraceEvent] = []
+    port = _FakeLLMPort(
+        usage=lambda request: UsageSnapshot(calls=1, prompt_tokens=700, completion_tokens=request.max_tokens)
+    )
+    parser = LLMResumeParser(port, trace_publisher=TracePublisher(events.append))
+    with pytest.raises(LLMSchemaError, match="resume:output_limit_reached"):
+        asyncio.run(parser.extract(_SOURCE))
+    failed = [event for event in events if event.event_type == "call.failed"]
+    assert failed and failed[-1].error.code == "resume:output_limit_reached"
+    assert failed[-1].metrics is not None
+    assert failed[-1].metrics.prompt_eval_count == 700
+    assert failed[-1].metrics.eval_count == port.calls[0][0].max_tokens
+
+
+def test_usage_missing_keeps_specific_code() -> None:
+    events: list[TraceEvent] = []
+    port = _FakeLLMPort(usage=lambda _request: UsageSnapshot(calls=1, prompt_tokens=0, completion_tokens=0))
+    parser = LLMResumeParser(port, trace_publisher=TracePublisher(events.append))
+    with pytest.raises(LLMSchemaError, match="resume:token_usage_missing"):
+        asyncio.run(parser.extract(_SOURCE))
+    failed = [event for event in events if event.event_type == "call.failed"]
+    assert failed and failed[-1].error.code == "resume:token_usage_missing"
+
+
+def test_wrong_shape_keeps_invalid_structure_code() -> None:
+    events: list[TraceEvent] = []
+    port = _FakeLLMPort(lambda _request, _schema: _WrongPayload())
+    parser = LLMResumeParser(port, trace_publisher=TracePublisher(events.append))
+    with pytest.raises(LLMSchemaError, match="resume:invalid_structure"):
+        asyncio.run(parser.extract(_SOURCE))
+    failed = [event for event in events if event.event_type == "call.failed"]
+    assert failed and failed[-1].error.code == "resume:invalid_structure"
+
+
+def test_context_exhaustion_failed_row_keeps_partial_counts() -> None:
+    events: list[TraceEvent] = []
+    port = _FakeLLMPort(
+        usage=lambda request: UsageSnapshot(
+            calls=1, prompt_tokens=request.context_limit - 384, completion_tokens=384
+        )
+    )
+    parser = LLMResumeParser(port, trace_publisher=TracePublisher(events.append), max_retries=0)
+    with pytest.raises(LLMContextOverflow):
+        asyncio.run(parser.extract(_SOURCE))
+    failed = [event for event in events if event.event_type == "call.failed"]
+    assert len(failed) == 1
+    assert failed[0].error.code == "context_limit"
+    assert failed[0].metrics is not None
+    assert failed[0].metrics.prompt_eval_count == port.calls[0][0].context_limit - 384
+    assert failed[0].metrics.eval_count == 384
+
+
+def test_unlisted_resume_code_is_not_passed_to_trace() -> None:
+    events: list[TraceEvent] = []
+
+    def unlisted(_request: LLMRequest, _schema: type[BaseModel]) -> BaseModel:
+        raise LLMSchemaError("resume:not_a_listed_code")
+
+    port = _FakeLLMPort(unlisted)
+    parser = LLMResumeParser(port, trace_publisher=TracePublisher(events.append), max_retries=0)
+    with pytest.raises(LLMSchemaError, match="resume:schema_validation"):
+        asyncio.run(parser.extract(_SOURCE))
+    failed = [event for event in events if event.event_type == "call.failed"]
+    assert len(failed) == 1
+    assert failed[0].error.code == "schema_validation"
+
+
 def test_nested_schema_requires_all_properties() -> None:
     schema = ResumeExtraction.model_json_schema()
     for name, definition in schema["$defs"].items():
