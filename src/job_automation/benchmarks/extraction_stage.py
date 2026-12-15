@@ -19,7 +19,12 @@ from job_automation.benchmarks import extraction_corpus as corpus
 from job_automation.benchmarks.runner import meets
 from job_automation.candidate.domain.extraction import match_text, validate_and_normalize_extraction
 from job_automation.candidate.domain.intake import ExtractedResume
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd, is_generic_name
+from job_automation.infrastructure.llm.job_inference import (
+    LLMJobModelExtractor,
+    chunk_jd,
+    inherit_country,
+    is_generic_name,
+)
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.jobs.application.pipeline import model_requirements
 from job_automation.shared.errors import CandidateInvariantError, ExtractionInvalid
@@ -76,10 +81,16 @@ async def _job(post: Any) -> dict[str, Any]:
     llm = _Counted(_llm({post.key: list(post.answers)}))
     started = time.perf_counter()
     alt_total = sum(len(g) for g in post.non_skill_requirements)
+    v8_total = (
+        len(post.forbidden_requirements)
+        + len(post.recalled_skills)
+        + int(bool(post.expected_countries))
+        + int(post.expected_sponsorship is not None)
+    )
     row: dict[str, Any] = {
         "kind": "job", "fail": "", "any_of": [0, len(post.any_of)], "evidence": [0, 0],
         "req_lines": [0, len(post.requirements)], "duty_lines": [0, len(post.duties)],
-        "alternatives": [0, alt_total], "generic": 0,
+        "alternatives": [0, alt_total], "generic": 0, "v8_checks": [0, v8_total],
     }  # fmt: skip
     try:
         model = await LLMJobModelExtractor(llm).extract(chunk_jd(post.text, corpus.SKILLS))
@@ -102,6 +113,14 @@ async def _job(post: Any) -> dict[str, Any]:
         row["alternatives"][0] = sum(_norm(a) in stated for group in post.non_skill_requirements for a in group)
         names = [s.name for s in model.required_skills] + list(model.preferred_skills)
         row["generic"] = sum(is_generic_name(n) for n in names)
+        req_skills = {s.name.casefold() for s in model.required_skills}
+        v8_ok = sum(not any(_norm(f) in line for line in have) for f in post.forbidden_requirements)
+        v8_ok += sum(skill.casefold() in req_skills for skill in post.recalled_skills)
+        if post.expected_countries:
+            v8_ok += inherit_country(model.countries, post.posting_country) == post.expected_countries
+        if post.expected_sponsorship is not None:
+            v8_ok += model.sponsorship == post.expected_sponsorship
+        row["v8_checks"][0] = v8_ok
     return row | {"calls": llm.calls, "ms": (time.perf_counter() - started) * 1000}
 
 
@@ -163,6 +182,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
         "duty_recall": _share(r["duty_lines"] for r in jobs),
         "alternatives_kept": _share(r["alternatives"] for r in jobs),
         "generic_names": float(sum(r["generic"] for r in jobs)),
+        "v8_checks": _share(r["v8_checks"] for r in jobs),
         "section_recall": _share(r["section"] for r in rows if r["kind"] == "resume"),
         "bullet_recall": _share(r["bullets"] for r in rows if r["kind"] == "resume"),
         "calls_per_item": round(sum(r["calls"] for r in jobs) / max(len(jobs), 1), 4),
@@ -184,11 +204,12 @@ def passes(h: dict[str, float]) -> bool:
         and h["calls_per_item"] <= 1.02
         and h["failure_rate"] == 0.0
         and h.get("generic_names", 0) == 0
+        and h.get("v8_checks", 1.0) == 1.0
     )  # fmt: skip
 
 
 _ROWS = tuple((k.replace("_", " "), k) for k in (
     "any_of_accuracy", "evidence_verbatim", "requirement_line_recall", "duty_recall", "alternatives_kept",
-    "generic_names", "section_recall", "bullet_recall", "calls_per_item", "failure_rate",
+    "generic_names", "v8_checks", "section_recall", "bullet_recall", "calls_per_item", "failure_rate",
     "fail_schema", "fail_llm", "fail_empty", "p50_ms",
 ))  # fmt: skip

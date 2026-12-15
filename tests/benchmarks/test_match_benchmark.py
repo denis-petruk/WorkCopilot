@@ -49,3 +49,22 @@ def test_reference_answers_not_in_prompts() -> None:
                 assert all(canary not in prompt for prompt in results[case["case_id"]].prompts)
     assert canaries >= 4
 
+
+def test_s39_cases_pass_in_both_splits() -> None:
+    """S39-01..S39-04"""
+    for split in ("tuning", "held-out"):
+        rows = {r.case_id: r for r in run_benchmark(split)}
+        for suffix in (
+            "grnh-short-link",
+            "grnh-sub-and-query",
+            "year-only-midpoint-qualifies",
+            "month-exact-unchanged",
+            "hard-years-detail",
+            "sponsorship-unknown",
+        ):
+            assert rows[f"{split}-{suffix}"].route_ok is True
+        metrics = summarize(list(rows.values()))
+        assert metrics["facts_final"] >= 0.8132
+        assert metrics["route_accuracy"] == 1.0
+
+

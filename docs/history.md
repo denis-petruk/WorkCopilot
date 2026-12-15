@@ -4,6 +4,10 @@ A concise chronological record of **major product decisions and outcomes**—wha
 
 ---
 
+## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening (`job-model-extract-v8`)
+- **Decision:** Classify Greenhouse short-links (`grnh.se`) and eight live ATS hosts cleanly, replace pessimistic lower bounds on year-only résumé timelines with midpoint-length substitutes in `total_experience_months`, and harden JD extraction (`job-model-extract-v8`) with deterministic metadata-footer stripping, verbatim skill recall, posting-country fallback, and sponsorship denial verification (`"unknown"` unless explicitly denied).
+- **Outcome:** Offline tests reached `1,590` passing across `7/7` passing benchmark suites (`02-match` 0.8132, `16-extraction` 1.0, `11-pipeline` 1.0), eliminating unverified `sponsorship: "not_offered"` skips and year-only `hard_years` false skips at zero extra LLM calls.
+
 ## 2026-12-15 — Live End-to-End Audit & Documentation Overhaul
 - **Decision:** Run a full clean-database live walkthrough from résumé PDF import through search, matching, tailoring, and browser form opening, then split repository docs cleanly for human developers and external readers.
 - **Outcome:** Confirmed in live runs that zero secrets or personal data leak into JSONL traces, `MODEL_FORM` preflight catches missing configuration before search, `--no-submit` makes zero clicks, and browser errors exit cleanly. Identified a clear upstream-to-downstream cascade of live quality issues (intake token budgeting, planned-skill filtering, `grnh.se` classification, year-only experience bounds, PDF date/layout polish, and external-ATS cookie overlays) now tracked in [known-issues.md](./known-issues.md) and [project-status.md](./project-status.md).

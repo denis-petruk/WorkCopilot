@@ -28,10 +28,7 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **ATS host map misses `grnh.se` and additional live ATS domains:** `jobs/domain/sites.py` classifies Greenhouse short-links (`grnh.se`) and hosts like `icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `oraclecloud.com`, and `recruiterbox.com` as generic `external:<host>`. | `--form-site greenhouse` filters out valid `grnh.se` postings. |
 | **P1** | **Run stops after one JobSpy page when one posting matches:** With `RUN_MAX_POSTINGS=3`, finding 1 eligible job on page 1 ends the run with `loop_stop=ranked_exhausted` instead of fetching pages 2–3 to fill the quota. | Multi-posting runs under-deliver when page 1 has few matches. |
-| **P1** | **Year-only résumé dates collapse to pessimistic experience bounds:** `total_experience_months` uses `.min_months`, collapsing year-only spans (e.g., `2021–2022`, `2024–2025`, `2025–Present`) down to ~1.2 years and skipping most 2+ year roles as `hard_years` with an empty `detail`. | Over-skips qualified candidates with year-only résumé timelines. |
-| **P1** | **JD chunking & extraction inaccuracies:** Some `"Required Skills..."` headings misfile metadata footers into `requirements[]`, 9B models occasionally drop explicit JD skills, `countries` can stay empty when location is only in posting metadata, and the single few-shot example biases the model to emit `sponsorship: "not_offered"` even when the JD never mentions visas. | Distorts skill coverage scores, tailoring briefs, and sponsorship checks. |
 | **P1** | **Search provider is currently Indeed-only:** Discovery queries Indeed outbound links only rather than searching Greenhouse/Lever/Ashby boards directly. | Reaching specific ATS boards depends on Indeed's outbound links. |
 | **P3** | **Duplicate count omitted from summary `counts`:** `report.json` shows total `screened` without a separate `duplicates` counter, making `screened` appear larger than the printed unique posting rows. | Minor reporting confusion in terminal and JSON summaries. |
 

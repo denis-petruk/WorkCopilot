@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import fields
 from types import SimpleNamespace
 
 import pytest
 
-from job_automation.infrastructure.llm.job_inference import CHUNK_HINTS, JobModelExtraction, LLMJobModelExtractor
+from job_automation.infrastructure.llm.job_inference import (
+    CHUNK_HINTS,
+    DENIAL_PATTERNS,
+    JobModelExtraction,
+    LLMJobModelExtractor,
+    RefineCounts,
+    _post_processed,
+    chunk_jd,
+    verbatim_keyword_recall,
+    verify_sponsorship,
+)
 from job_automation.infrastructure.llm.ollama import _parse_structured
+from job_automation.jobs.application.pipeline import model_requirements
 from job_automation.jobs.domain.models import JobModel
-from job_automation.jobs.domain.policies import evidence_lines
+from job_automation.jobs.domain.policies import evidence_lines, match_job
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.llm import (
@@ -19,6 +31,7 @@ from job_automation.shared.llm import (
     LLMMessage,
     LLMSchemaError,
 )
+from job_automation.shared.llm_trace import CallCompleted, InferenceMetrics, TraceEvent, TracePublisher
 from tests.support.job_extractor_fakes import CHUNKS, LONG, _Port, payload
 
 
@@ -116,7 +129,7 @@ def test_v6_payload() -> None:  # JE-01
     asyncio.run(LLMJobModelExtractor(port).extract(CHUNKS))
     request, dropped = port.requests[0], {"title", "company", "about_company", "requirements"}
     system, example_out = request.messages[0].content, json.loads(request.messages[-2].content)
-    assert request.cache_key == "job-model-extract-v7"
+    assert request.cache_key == "job-model-extract-v8"
     assert not dropped & set(port.schemas[0].model_json_schema()["properties"])
     assert not dropped & set(example_out) and "countries" in example_out
     assert not any(f"- {key}:" in system.split("Chunk keys")[0] for key in dropped)
@@ -167,3 +180,89 @@ def test_evidence_lines_recovers_administrative_cue_lines() -> None:  # S18-02
 def test_evidence_lines_administrative_fields_unset_is_a_no_op() -> None:  # S18-02
     chunks = JobChunks(requirements="- authorized to work\n- sponsor\n- clearance\n- degree")
     assert evidence_lines(JobModel(), chunks).requirements == ()
+
+
+def test_sponsorship_reset_without_denial() -> None:  # S39-03
+    chunks = chunk_jd("Requirements\n- 3+ years of Python\n- Relocation support available", ("Python",))
+    raw = payload(countries=("CA",), sponsorship="not_offered")
+    port = _Port(raw)
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert model.sponsorship == "unknown"
+    _, counts, _ = _post_processed(chunks, JobModelExtraction.model_validate(raw))
+    assert counts["sponsorship_reset"] == 1
+    auth = SimpleNamespace(country_code="CA", authorized=True, requires_sponsorship=True)
+    match = match_job(model, (lambda q: True, (auth,)))
+    assert match.reason != "hard_visa" and match.route == "proceed"
+
+
+def test_sponsorship_kept_with_denial() -> None:  # S39-03
+    chunks = chunk_jd("Requirements\n- 3+ years of Python\n- We are unable to sponsor work visas", ("Python",))
+    raw = payload(countries=("CA",), sponsorship="not_offered")
+    port = _Port(raw)
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert model.sponsorship == "not_offered"
+    _, counts, _ = _post_processed(chunks, JobModelExtraction.model_validate(raw))
+    assert counts["sponsorship_reset"] == 0
+    auth = SimpleNamespace(country_code="CA", authorized=True, requires_sponsorship=True)
+    match = match_job(model, (lambda q: True, (auth,)))
+    assert (match.route, match.reason) == ("skip", "hard_visa")
+
+
+def test_sponsorship_is_not_offered_kept() -> None:  # S39-03
+    chunks = chunk_jd("Requirements\n- 3+ years of Python\n- Visa sponsorship is not offered", ("Python",))
+    raw = payload(countries=("CA",), sponsorship="not_offered")
+    model = asyncio.run(LLMJobModelExtractor(_Port(raw)).extract(chunks))
+    assert model.sponsorship == "not_offered"
+    assert verify_sponsorship("not_offered", "Visa sponsorship is not offered") == "not_offered"
+
+
+def test_sponsorship_mention_not_denial() -> None:  # S39-03
+    chunks = chunk_jd(
+        "Requirements\n- 3+ years of Python\n- Sponsorship available for qualified candidates",
+        ("Python",),
+    )
+    port = _Port(payload(countries=("CA",), sponsorship="not_offered"))
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert model.sponsorship == "unknown"
+    assert verify_sponsorship("not_offered", "Sponsorship available") == "unknown"
+    assert len(DENIAL_PATTERNS) == 4
+    assert verify_sponsorship("not_offered", ("x" * 2005) + "no sponsorship") == "unknown"
+
+
+def test_keyword_recall_verbatim_only() -> None:  # S39-03
+    chunks = chunk_jd("Requirements\n- 3+ years of Python\n- Experience with CI/CD and RDBMS", ("Python",))
+    raw = payload()
+    port = _Port(raw)
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert len(port.requests) == 1
+    assert {"Python", "CI/CD", "RDBMS"} <= {s.name for s in model.required_skills}
+    req_terms = {t.name for g in model_requirements(model).professional for t in g.terms}
+    assert {"CI/CD", "RDBMS"} <= req_terms
+    assert "CI/CD" in " ".join(model.requirements) and "RDBMS" in " ".join(model.requirements)
+    _, counts, _ = _post_processed(chunks, JobModelExtraction.model_validate(raw))
+    assert counts["keyword_recalled"] == 2
+
+
+def test_keyword_not_in_jd_not_added() -> None:  # S39-03
+    chunks = chunk_jd(
+        "About us\nWe use CI/CD internally.\n"
+        "Requirements\n- 3+ years of Python\n- Relational databases and event driven systems",
+        ("Python",),
+    )
+    port = _Port(payload())
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert [s.name for s in model.required_skills] == ["Python"]
+    assert verbatim_keyword_recall(model.requirements, chunks.requirements, ("Python",)) == (("Python",), 0)
+
+
+def test_extract_metrics_omit_deferred_country_inherited() -> None:  # S39-03 / D13
+    events: list[TraceEvent] = []
+    chunks = chunk_jd("Requirements\n- 3+ years of Python", ("Python",))
+    raw = payload(countries=())
+    asyncio.run(LLMJobModelExtractor(_Port(raw), trace_publisher=TracePublisher(events.append)).extract(chunks))
+    done = [e for e in events if isinstance(e, CallCompleted)]
+    assert done[0].metrics is not None
+    assert "country_inherited" not in InferenceMetrics.model_fields
+    assert "country_inherited" not in {f.name for f in fields(RefineCounts)}
+    _, counts, _ = _post_processed(chunks, JobModelExtraction.model_validate(raw))
+    assert "country_inherited" not in counts

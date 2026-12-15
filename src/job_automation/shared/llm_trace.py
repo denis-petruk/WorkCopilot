@@ -244,6 +244,9 @@ class InferenceMetrics(_StrictModel):
     generic_dropped: Nonnegative | None = None
     domain_moved: Nonnegative | None = None
     preferred_moved: Nonnegative | None = None
+    footer_dropped: Nonnegative | None = None
+    sponsorship_reset: Nonnegative | None = None
+    keyword_recalled: Nonnegative | None = None
 
 
 class ArtifactRef(_StrictModel):

@@ -63,13 +63,13 @@ Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benc
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v7` | 0.8132 | 1.08 | 0.08 | 7.28 | PASS |
-| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 12.76 | PASS |
-| `04-forms` | `form-answers-v3` | 1 | 0.6757 | 0.6757 | 0.59 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.69 | PASS |
-| `07-run` | `form-answers-v3` | 1 | 3.227 | 0.0909 | 62.57 | PASS |
-| `11-pipeline` | `job-model-extract-v7` | 1 | 1.21 | 0.2105 | 12.33 | PASS |
-| `16-extraction` | `job-model-extract-v7` | 1 | 1.012 | n/a | 0.55 | PASS |
+| `02-match` | `job-model-extract-v8` | 0.8132 | 1.08 | 0.08 | 6.83 | PASS |
+| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 12.84 | PASS |
+| `04-forms` | `form-answers-v3` | 1 | 0.6757 | 0.6757 | 0.62 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.92 | PASS |
+| `07-run` | `form-answers-v3` | 1 | 3.227 | 0.0909 | 58.26 | PASS |
+| `11-pipeline` | `job-model-extract-v8` | 1 | 1.21 | 0.2105 | 12.24 | PASS |
+| `16-extraction` | `job-model-extract-v8` | 1 | 1.011 | n/a | 0.53 | PASS |
 
 ## Prompt Revision History
 
@@ -78,6 +78,9 @@ Every `--update-docs` run with a ticket also appends one row per suite to `histo
 | Date | Stage | Prompt Version | Mode | Accuracy | Calls/Item | Gate |
 | --- | --- | --- | --- | ---: | ---: | :---: |
 <!-- PROMPT_HISTORY_START -->
+| 2026-12-15 | `02-match` | `job-model-extract-v8` | offline-recorded | 0.8132 | 1.08 | PASS |
+| 2026-12-15 | `11-pipeline` | `job-model-extract-v8` | offline-recorded | 1 | 1.21 | PASS |
+| 2026-12-15 | `16-extraction` | `job-model-extract-v8` | offline-recorded | 1 | 1.011 | PASS |
 | 2026-12-14 | `04-forms` | `form-answers-v3` | offline-recorded | 1 | 0.2143 | PASS |
 | 2026-12-14 | `07-run` | `form-answers-v3` | offline-recorded | 1 | 2.5 | PASS |
 | 2026-12-13 | `03-tailor` | `tailoring-draft-v4` | offline-recorded | 1 | 1 | PASS |

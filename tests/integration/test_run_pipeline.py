@@ -8,13 +8,34 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from pydantic import BaseModel
 
 from job_automation.forms.application.service import FormError
-from job_automation.jobs.application.pipeline import FormOutcome, FormStatus, PipelinePorts, posting_key, run_pipeline
-from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkillReq
-from job_automation.jobs.domain.policies import CandidateBackground, Qualification
+from job_automation.infrastructure.llm.job_inference import (
+    JOB_MODEL_VERSION,
+    LLMJobModelExtractor,
+    chunk_jd,
+)
+from job_automation.jobs.application.pipeline import (
+    FormOutcome,
+    FormStatus,
+    PipelinePorts,
+    posting_key,
+    run_pipeline,
+    with_posting_facts,
+)
+from job_automation.jobs.domain.models import (
+    Job,
+    JobLocation,
+    JobModel,
+    JobPostingFacts,
+    ProviderPosting,
+    SkillReq,
+)
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification, inherit_country
 from job_automation.jobs.ports import JobChunks
-from job_automation.shared.llm import LLMError
+from job_automation.shared.ids import RequestId
+from job_automation.shared.llm import LLMError, LLMRequest, LLMResult, UsageSnapshot
 from job_automation.tailoring.domain.documents import TailoringError
 from tests.support.pipeline_fakes import FULL, _Auth, _Fakes, posting
 
@@ -370,3 +391,97 @@ def test_background_read_once_per_run() -> None:  # S28-02
     report = asyncio.run(run_pipeline(fakes.ports(background=background), max_requests=3, backoff=0.0))
     assert report.model_calls >= 3
     assert len(reads) == 1
+
+
+class _SponsorshipPort:
+    def __init__(self, answer: dict[str, object]) -> None:
+        self.answer = answer
+        self.requests: list[LLMRequest] = []
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        self.requests.append(request)
+        return LLMResult(
+            request_id=RequestId("req-1"),
+            parsed=schema.model_validate(self.answer),
+            model_name="fake",
+            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
+        )
+
+
+def test_sponsorship_verified_on_cache_load() -> None:  # S39-03
+    jd = FULL + "\nSponsorship available."
+    jd_sha = hashlib.sha256(jd.encode()).hexdigest()
+    cache = _DictCache()
+    cache.put(
+        jd_sha,
+        "job-model-extract-v7",
+        JobModel(countries=("CA",), sponsorship="not_offered", required_skills=(SkillReq(name="Python"),)),
+    )
+    llm_port = _SponsorshipPort(
+        {"countries": ["CA"], "sponsorship": "not_offered", "required_skills": [{"name": "Python"}]}
+    )
+    fakes = _Fakes([posting("first", jd)])
+    ports = replace(
+        fakes.ports(),
+        cache=cache,
+        prompt_version=JOB_MODEL_VERSION,
+        chunk=lambda text: chunk_jd(text, ("Python",)),
+        extractor=LLMJobModelExtractor(llm_port),
+        evidence=lambda: ((lambda q: True), (_Auth("CA", requires_sponsorship=True),)),
+    )
+    first = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert len(llm_port.requests) == 1
+    assert first.postings[0].last_step == "tailored"
+    cached_v8 = cache.get(jd_sha, JOB_MODEL_VERSION)
+    assert cached_v8 is not None and cached_v8.sponsorship == "unknown"
+
+    llm_port.requests.clear()
+    fakes2 = _Fakes([posting("second", jd)])
+    ports2 = replace(
+        fakes2.ports(),
+        cache=cache,
+        prompt_version=JOB_MODEL_VERSION,
+        chunk=lambda text: chunk_jd(text, ("Python",)),
+        extractor=LLMJobModelExtractor(llm_port),
+        evidence=lambda: ((lambda q: True), (_Auth("CA", requires_sponsorship=True),)),
+    )
+    second = asyncio.run(run_pipeline(ports2, max_requests=3, backoff=0.0))
+    assert len(llm_port.requests) == 0
+    assert second.postings[0].last_step == "tailored"
+
+
+def test_country_inherited_when_prose_empty() -> None:  # S39-03
+    facts = JobPostingFacts(
+        title="Python Developer",
+        company="Example CA",
+        location=JobLocation(country_code="CA", region="ON", city="Toronto"),
+        remote_country_codes=(),
+    )
+    base_model = JobModel(countries=(), required_skills=(SkillReq(name="Python"),))
+    updated = with_posting_facts(base_model, facts)
+    assert "CA" in updated.countries
+    assert inherit_country((), "CA") == ("CA",)
+
+    class _EmptyCountryFakes(_Fakes):
+        async def extract(self, chunks: JobChunks) -> JobModel:
+            self.extracted.append(chunks.requirements)
+            return base_model
+
+    posting_ca = posting("ca-loc").model_copy(update={"facts": facts})
+    fakes = _EmptyCountryFakes([posting_ca])
+    ports = replace(fakes.ports(), evidence=lambda: ((lambda q: True), (_Auth("US"),)))
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    assert report.postings[0].last_step == "match"
+    assert report.postings[0].reason == "hard_country"
+
+
+def test_country_not_overwritten() -> None:  # S39-03
+    facts = JobPostingFacts(
+        title="Python Developer",
+        company="Example CA",
+        location=JobLocation(country_code="CA", region="ON", city="Toronto"),
+        remote_country_codes=(),
+    )
+    model = JobModel(countries=("US",), required_skills=(SkillReq(name="Python"),))
+    assert with_posting_facts(model, facts).countries == ("US",)
+    assert inherit_country(("US",), "CA") == ("US",)

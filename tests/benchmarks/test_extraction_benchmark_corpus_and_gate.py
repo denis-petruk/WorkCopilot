@@ -38,3 +38,12 @@ def test_live_gate_is_failure_rate_and_bullet_recall_only() -> None:  # EQ-06
     offline = {"live": 0.0, "any_of_accuracy": 0.95, "section_recall": 1.0, "evidence_verbatim": 1.0}
     offline |= {"calls_per_item": 1.02, "failure_rate": 0.0}
     assert stage.passes(offline) and not stage.passes(offline | {"calls_per_item": 1.03})
+
+
+def test_v8_cases_pass_in_both_splits() -> None:
+    """S39-03/S39-04"""
+    for split in ("tuning", "held-out"):
+        metrics = stage.summarize(stage.run_benchmark(split))
+        assert metrics["v8_checks"] == 1.0
+        assert metrics["generic_names"] == 0.0
+

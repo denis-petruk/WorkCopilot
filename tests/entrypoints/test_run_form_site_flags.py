@@ -44,6 +44,40 @@ def test_site_filter_invalid_value_exits_2(  # S35-01 (failure)
     assert "config:form_site_invalid" in capsys.readouterr().err
 
 
+def test_ats_kind_not_a_form_site_choice_cli(  # S39-01 (failure)
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
+    monkeypatch.setattr(_job_search, "run_pipeline", _block)
+    monkeypatch.setattr(bootstrap, "build_pipeline_ports", _block)
+    assert app.main(["run", "--no-form", "--form-site", "ats"]) == 2
+    assert "config:form_site_invalid" in capsys.readouterr().err
+
+
+def _run_with_filter(url: str) -> Any:
+    import asyncio
+    from dataclasses import replace
+
+    from job_automation.jobs.application.pipeline import run_pipeline
+    from tests.support.pipeline_fakes import FULL, _Fakes, posting
+
+    fakes = _Fakes([posting("s39", FULL).model_copy(update={"apply_url": url})])
+    ports = replace(fakes.ports(), form_sites=frozenset({"greenhouse"}))
+    report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
+    return fakes, report
+
+
+def test_greenhouse_run_filters_ats_host() -> None:  # S39-01 (failure)
+    fakes, report = _run_with_filter("https://careers.icims.com/jobs/1")
+    assert [row.status for row in report.postings] == ["site_filtered"]
+    assert fakes.urls == [] and fakes.tailored == []
+
+
+def test_run_grnh_posting_is_eligible() -> None:  # S39-01 (happy)
+    _, report = _run_with_filter("https://grnh.se/abc")
+    assert [row.status for row in report.postings] != ["site_filtered"]
+
+
 def test_run_terminal_line_shows_site(  # S35-01 (happy)
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

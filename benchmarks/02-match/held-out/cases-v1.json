@@ -1786,6 +1786,178 @@
     ],
     "calls": 2
    }
+  },
+  {
+   "case_id": "held-out-grnh-short-link",
+   "form_site_url": "https://grnh.se/held01",
+   "expected": {
+    "site": "greenhouse"
+   }
+  },
+  {
+   "case_id": "held-out-grnh-sub-and-query",
+   "form_site_url": "https://job-boards.grnh.se/role?ref=board",
+   "expected": {
+    "site": "greenhouse"
+   }
+  },
+  {
+   "case_id": "held-out-year-only-midpoint-qualifies",
+   "match_job": {
+    "spans": [
+     {
+      "start_date": "2020",
+      "end_date": "2021"
+     },
+     {
+      "start_date": "2022",
+      "end_date": "2024"
+     }
+    ],
+    "reference_date": "2026-01-05",
+    "countries": [
+     "CA"
+    ],
+    "min_years": 3.0,
+    "required_skills": [
+     {
+      "name": "Java"
+     }
+    ],
+    "requirements": [
+     "Required: 3+ years of experience"
+    ],
+    "supported": [
+     "Java"
+    ],
+    "authorizations": [
+     {
+      "country_code": "CA",
+      "authorized": true,
+      "requires_sponsorship": false
+     }
+    ]
+   },
+   "expected": {
+    "route": "proceed"
+   }
+  },
+  {
+   "case_id": "held-out-month-exact-unchanged",
+   "match_job": {
+    "spans": [
+     {
+      "start_date": "2022-06",
+      "end_date": "2024-05"
+     }
+    ],
+    "reference_date": "2026-01-05",
+    "countries": [
+     "CA"
+    ],
+    "min_years": 2.0,
+    "required_skills": [
+     {
+      "name": "Java"
+     }
+    ],
+    "requirements": [
+     "Required: 2+ years of experience"
+    ],
+    "supported": [
+     "Java"
+    ],
+    "authorizations": [
+     {
+      "country_code": "CA",
+      "authorized": true,
+      "requires_sponsorship": false
+     }
+    ]
+   },
+   "expected": {
+    "route": "skip",
+    "reason": "hard_years",
+    "detail_non_empty": true
+   }
+  },
+  {
+   "case_id": "held-out-hard-years-detail",
+   "match_job": {
+    "spans": [
+     {
+      "start_date": "2023-01",
+      "end_date": "2024-07"
+     }
+    ],
+    "reference_date": "2026-01-05",
+    "countries": [
+     "CA"
+    ],
+    "min_years": 5.0,
+    "required_skills": [
+     {
+      "name": "Kafka"
+     }
+    ],
+    "requirements": [
+     "Required: 5+ years of experience"
+    ],
+    "supported": [
+     "Kafka"
+    ],
+    "authorizations": [
+     {
+      "country_code": "CA",
+      "authorized": true,
+      "requires_sponsorship": false
+     }
+    ]
+   },
+   "expected": {
+    "route": "skip",
+    "reason": "hard_years",
+    "detail_non_empty": true
+   }
+  },
+  {
+   "case_id": "held-out-sponsorship-unknown",
+   "match_job": {
+    "spans": [
+     {
+      "start_date": "2019-01",
+      "end_date": "2024-01"
+     }
+    ],
+    "reference_date": "2026-01-05",
+    "countries": [
+     "CA"
+    ],
+    "raw_sponsorship": "not_offered",
+    "jd_text": "Backend Developer\nRequirements\n- Java\nSponsorship may be available for qualified candidates.",
+    "required_skills": [
+     {
+      "name": "Java"
+     }
+    ],
+    "requirements": [
+     "Required: Java"
+    ],
+    "supported": [
+     "Java"
+    ],
+    "authorizations": [
+     {
+      "country_code": "CA",
+      "authorized": true,
+      "requires_sponsorship": true
+     }
+    ]
+   },
+   "expected": {
+    "route": "proceed",
+    "sponsorship": "unknown"
+   }
   }
  ]
 }
