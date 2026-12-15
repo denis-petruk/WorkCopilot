@@ -1,11 +1,11 @@
 # Approved Decision to Implementation and Verification Matrix
 
-> **Scope / Area:** Normative acceptance obligations — Engineering Foundation Stage 0 (`EF-AC01`–`EF-AC13`), Product Target (`AC01`–`AC49`), Scoped Stage 1–2 Supersession (`AC07`/`A05` for `RI-D10`), and Deferred Obligations (`LEGACY-D01`, `LEGACY-D02`)
-> **Product Stage:** Stages 1–4 (`Resume Intake & Candidate` v2, `Skill Catalog & Qualification Resolution`, `Job Search & JobPreferences`, and `Job Requirements Extraction`); the broader obligations span Stages 1–8.
-> **Claim Status:** Foundation evidence comes from Stage 0 receipts; Stage 1 intake evidence is recorded in Stage 1 verification (not carried into this repository); Stage 1–2 v2 Candidate & Skill Intelligence evidence (`AC06`–`AC08`, `AC10`–`AC12`, `EX-01`–`EX-10`) is recorded in Stage 1–2 verification (not carried into this repository); regression evidence is in nested-schema verification (not carried into this repository); Stages 3–4 evidence (`AC02`, `AC04`, `AC09`, `AC13`–`AC15`, `JS-01`: `AC30`, `AC43`, `AC47`, `AC48`) is recorded in Stages 3–4 verification (not carried into this repository) (see finalization receipt (not carried into this repository) for local `` commit SHA and closure status). Later product obligations (Stage 5 ranking/matching and Stages 6–8) and deferred cases retain their existing statuses.
+> **Scope / Area:** Normative acceptance obligations — Engineering Foundation (`EF-AC01`–`EF-AC13`), Product Target (`AC01`–`AC49`), Scoped Stage 1–2 Supersession (`RI-D10`), and Deferred Obligations (`LEGACY-D01`, `LEGACY-D02`)
+> **Product Stage:** Terminal pipeline implemented end to end (Stages 01–36b); Run-3 recovery (`Stages 37–41`) planned in [project-status.md](./project-status.md).
+> **Claim Status:** Offline verification covers all delivered stages (`1,564` tests, `7/7` benchmarks PASS; see [testing-benchmarks.md](./testing-benchmarks.md) and [history.md](./history.md)). Live Run-3 operator checks and open gaps are tracked in [project-status.md](./project-status.md) and [known-issues.md](./known-issues.md).
 > **Owner:** `acceptance maintainer`
-> **Applicable Decision & Acceptance IDs:** `EF-AC01`–`EF-AC13`, `D16`–`D26`, `AC01`–`AC49`, `A01`–`A24`, `RI-D01`–`RI-D15`, `AC07`, `A05`, `AC06`, `AC08`, `AC11`, `JS-01`, `LEGACY-D01`, `LEGACY-D02`
-> **Current Links:** [decisions.md](./decisions.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [workflow.md](./workflow.md) · [testing-benchmarks.md](./testing-benchmarks.md) · Design (not carried into this repository) · Plan (not carried into this repository) · Implementation Receipt (not carried into this repository)
+> **Applicable Decision & Acceptance IDs:** `EF-AC01`–`EF-AC13`, `D16`–`D26`, `AC01`–`AC49`, `A01`–`A25`, `RI-D01`–`RI-D15`, `AC07`, `A05`, `AC06`, `AC08`, `AC11`, `JS-01`, `LEGACY-D01`, `LEGACY-D02`
+> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [decisions.md](./decisions.md) · [architecture.md](./architecture.md) · [product.md](./product.md) · [workflow.md](./workflow.md) · [testing-benchmarks.md](./testing-benchmarks.md)
 
 ---
 
@@ -27,7 +27,7 @@ See [decisions.md#4](decisions.md) (Scoped Supersession Cross-Reference).
 
 ## 4. Product Acceptance Obligations (`AC01`–`AC49` — Approved Target, Stages 1–8)
 
-*The product obligations below span Stages 1–8. Stage 1 evidence for `AC06`–`AC08` is listed in the Stage 1 plan coverage matrix (not carried into this repository) and Stage 1 verification (not carried into this repository). Stage 1–2 evidence for `AC06`–`AC08`, `AC10`–`AC12`, and `EX-01`–`EX-10` is listed in the Stage 1–2 plan (not carried into this repository) and Stage 1–2 verification (not carried into this repository). Stages 3–4 evidence for `AC02`, `AC04`, `AC09`, `AC13`–`AC15`, and `JS-01` (`AC30`, `AC43`, `AC47`, `AC48`) is listed in the Stages 3–4 plan (not carried into this repository) and Stages 3–4 verification (not carried into this repository) (with Stage 5 matching and compatibility ranking portions of `AC09` and `AC13`–`AC15` remaining Stage 5 scope). Later and cross-stage obligations require their own evidence.*
+*The product obligations below summarize required behavior across the full lifecycle. Historical stage design/plan archives remain outside this repository; current implementation and live verification status live in [project-status.md](./project-status.md).*
 
 | Case | Decision | Required Observable Behavior / Verification (`Approved Target`) | Target Stage |
 |---|---|---|---|
@@ -57,13 +57,13 @@ See [decisions.md#4](decisions.md) (Scoped Supersession Cross-Reference).
 | `AC24` | `A11` | Parking and skipping release the active job. CAPTCHA, mailbox authorization and enabled reviews freeze the run. | Stage 7 |
 | `AC25` | `A11` | Answers immediately update the candidate profile within the applicable scope. | Stage 7 |
 | `AC26` | `A11` | No submission quota. End finishes the active posting and enters issue resolution. | Stage 7 |
-| `AC27` | `A12` | One run graph (`A12-R24`; replaces the original two-graph `TailoringGraph`/`ApplicationGraph` spec); unique `thread_id`; persisted LangGraph checkpointer (`SqliteSaver` in private `run-state.db`, replacing the original `InMemorySaver`, no-checkpoint-DB spec). **Status: target, ticket `stage-31-langgraph-run` (D1; supersedes this row: one graph for the whole `run`, `SqliteSaver` checkpointer in private run-state.db). Not in code today.** | Stage 6–8 |
-| `AC28` | `A12` | Native `interrupt`/`resume` and conditional loops; bounded retries, minimal typed state IDs/revisions, no secrets/browser handles, idempotent node replay. **Status: target, ticket `stage-31-langgraph-run` (D1; interrupts for CAPTCHA/document review/final submit, parked/applied/failed statuses; Python decides routes).** | Stage 6–8 |
+| `AC27` | `A12-R24` | One run graph (`orchestration/run_graph.py`), unique `thread_id`, and durable `SqliteSaver` checkpointer in private `run-state.db`. **Implemented (Stage 31).** | Stage 6–8 |
+| `AC28` | `A12-R24` | Native `interrupt`/`resume` (CAPTCHA, document review, final review, resolve), bounded retries, minimal state IDs, zero secrets/handles, and idempotent replay (`parked`/`applied`/`failed`). **Implemented (Stage 31).** | Stage 6–8 |
 | `AC29` | `A12`, `OD-35` | Deterministic known fields + allowlisted bounded fallback; tools/indirect paths cannot bypass `SubmissionGate`. | Stage 7 |
 | `AC30` | `A13` | Shared `LLMPort` (`shared/llm.py:133`) + `OllamaLLMAdapter` (`infrastructure/llm/ollama.py:53`) exist; no separate Gateway/Queue type (`SerializedLLMPort` in `infrastructure/locking/local_lock.py` serializes calls); schema validation, bounded retry, context cap; one model call at a time, `Application > Tailoring > Analyzer`. | Stage 7–8 |
 | `AC31` | `A13` | Gateway has no business rules; fake adapter proves provider substitution and cancellation. | Stage 0, 8 |
 | `AC32` | `A14` | Central pure `BlockerPolicy` routes `CONTINUE`/`RETRY`/`ASK_USER`/`SKIP_JOB`/`REQUIRE_APPROVAL`. | Stage 7 |
-| `AC33` | `A14` | Mailbox verification and password recovery are scoped to the current account. Sign-in MFA skips for the run, including email MFA. | Stage 7 |
+| `AC33` | `A14` | Primary email verification and email-code sign-in are scoped to the current site via `FallbackMailPort` (MCP/IMAP) behind opaque `otp_N` handles (Stage 36 amendment, `decisions.md` §17); secondary 2FA/SMS MFA (`secondary_mfa`) and SSO-only (`sso_only`) skip fail-closed. | Stage 7 |
 | `AC34` | `A14` | No inferred protected traits or legal claims; country-scoped work auth/sponsorship; hard PII (`DOB`, SSN, criminal, etc.) never sent to LLM; use explicit scoped facts privately where permitted and park missing required facts. | Stage 1, 7 |
 | `AC35` | `A14` | Payment/identity verification/mandatory video interview skip; user performs formal assessment/scheduling; CAPTCHA interrupts for human verification in current scope (`2026-12-01`). | Stage 7 |
 | `AC36` | `A15` | Independent document and final review. Document revision affects flagged documents only. Final changes return to form filling. | Stage 6–8 |
@@ -76,7 +76,7 @@ See [decisions.md#4](decisions.md) (Scoped Supersession Cross-Reference).
 | `AC43` | `A19` | Single `entrypoints/bootstrap.py` constructs injected dependencies; no `BaseRepository`, service locator, global side-effectful init, or DI framework. | Stage 1–8 |
 | `AC44` | `A20` | Retry safe transient failures within bounds; persist the submit attempt before dispatch, count only confirmed applications and never replay a click. Dedicated uncertain-outcome recovery is outside this version. | Stage 7 |
 | `AC45` | `A20` | Restart preserves terminal history and unresolved attempts, not volatile graph/browser state. | Stage 7–8 |
-| `AC46` | `A21`, `OD-28`–`29` | Production Keychain namespace `job-automation.credentials.<site>`; SQLite holds refs only; secret-free errors; no bulk delete. | Stage 7 |
+| `AC46` | `A21`, `OD-28`–`29` | Single macOS Keychain keyring service `job-automation` (`infrastructure/secrets/credentials.py`); SQLite holds refs only; secret-free errors; no bulk delete. | Stage 7 |
 | `AC47` | `A22` | `AppSettings` centralizes policy limits; invalid values raise `ConfigurationError`; no secrets in defaults. | Stage 0, 8 |
 | `AC48` | `A23` | Four test levels; five-gate receipts; frontend checks when applicable; no live submissions or live model in default tests. | All |
 | `AC49` | `A24` | Lightweight native redacted logs with run/job context; bounded rotation; no standalone monitoring platform or raw prompt PII. | Stage 8 |

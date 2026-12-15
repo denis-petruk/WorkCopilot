@@ -1,12 +1,12 @@
-# Delivery history (stages 01-31 and fixes)
-Folded from earlier feature folders on 2026-12-09; the full originals are not carried into this repository. Keep only decisions, deviations and open checks here.
+# Delivery history (stages 01–36 and live audits)
+Folded from earlier feature folders; keep only decisions, deviations, and audit checkpoints here. For live-run cascade analysis and current onboarding, see [project-status.md](./project-status.md) and [CHANGELOG.md](../CHANGELOG.md).
 
-## State on 2026-12-09 (historical)
-- Works offline on main 23ea1ee, CI green: intake, `python -m job_automation run` (search, match, tailor, fill, final review, resolve), `bench all` for 02-match, 03-tailor, 04-forms, 05-resolve, 07-run.
-- Open work : fix-form-error-reasons (PR 13, awaiting merge); fix-posting-pii-false-positives (branch off 260432f, awaiting merge; a salary like "100 000 - 120 000" still matches the SIN shape); fix-job-description-line-structure (queued: JobSpy plain format flattens descriptions); owner live checks below (07 live run, 08 `bench 02-match --live`, operator checks 01-05).
-- Gates: see [testing benchmarks](testing-benchmarks.md).
+## Current state (2026-12-15)
+- **Delivered through Stage 36b (`stage-36-site-login-and-mcp-mail` / PR #52):** `1,564` offline tests passing, `7/7` offline benchmark suites PASS, `ruff` + strict `mypy` clean. Stages 32–36b added `JOB_AGENT_APP_DATA_ROOT` isolation, Run-2 safety/crash/redaction hardening (`fix-r2`), stable form DOM IDs + `aria-labelledby` + `react-select` dropdowns (`33`), whole-page form answers + profile validation (`34`), `--form-site` + `--no-submit` + `hard_years`/gate fixes (`35`), multi-step visible-only auth + Keychain + MCP/IMAP mail + bounded `LangGraphFormToolLoop` (`36`), and hybrid-workflow docs sync (`36b`).
+- **Live Run 3 Audit (2026-12-15):** Verified startup preflight (`R2-F12`), zero-secret/PII JSONL traces (`R2-F7`), clean form exit (`R2-F8`), `site=<kind>` display (`R2-F18`), and code-only invalid profile errors (`CR1-12`). Uncovered `R3-F1`–`R3-F23` across intake budget/parsing/truthfulness, `grnh.se` classification, `1.2 years` `.min_months` matching, JD extraction (`sponsorship` hallucination & missed skills), tailoring/PDF rendering, and external ATS cookie/navigation handling.
+- **Active recovery queue (`decisions.md` `R3-D1`–`R3-D6`):** Stages `37 → 38 → 39 → 40 → 41 → Live Run 4`, followed by Stage `42` (`history.csv` hygiene + `BlockerPolicy`).
 
-## Current state (2026-12-12)
+## State on 2026-12-12 (historical)
 - `main` @ `7b0af94` (PR #42, stage 31b). Stages 19–22 and 24–31 are merged; owner operator checks (live Ollama, browser, Ctrl-C and `run --resume`) are pending.
 - Works: `python -m job_automation` terminal app and `run` (search → JD → extract → match → rank → tailor → document gate → form → final review → resolve) as one LangGraph graph with `run --resume`; 7 offline bench suites PASS.
 - Live runs on 2026-12-12 showed tailoring and matching regressions (run-1 audit); tickets 24–31 addressed them. The stage 23 live prompt sweep is still pending.

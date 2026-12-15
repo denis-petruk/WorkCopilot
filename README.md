@@ -159,7 +159,7 @@ job_automation/
 - **Stage 23 live sweeps & Run-4 gate:** Re-run `--live` sweeps and end-to-end Greenhouse/external form checks once Stages 37–41 land.
 - **Stage 42 & `BlockerPolicy`:** Benchmark history hygiene and video/payment/ID blocker rules (`docs/security.md`).
 
-Product documentation (architecture, testing and benchmarks, security, decisions, known issues, runbook, prompts) lives in [`docs/`](docs/).
+Full product documentation index (status, architecture, decisions, security, testing, known issues, runbook, prompts) starts at [`docs/README.md`](docs/README.md) and [`docs/project-status.md`](docs/project-status.md).
 
 ---
 

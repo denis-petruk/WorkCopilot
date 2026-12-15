@@ -2,7 +2,7 @@
 
 > **Scope / Area:** How a change moves from idea to merged work, by role (owner, author, reviewer)
 > **Owner:** `app maintainer`
-> **Current Links:** [testing-benchmarks.md](./testing-benchmarks.md) · [decisions.md](./decisions.md) · [history.md](./history.md)
+> **Current Links:** [README.md](./README.md) · [project-status.md](./project-status.md) · [testing-benchmarks.md](./testing-benchmarks.md) · [decisions.md](./decisions.md) · [history.md](./history.md)
 
 Roles are described by responsibility, not by tool.
 

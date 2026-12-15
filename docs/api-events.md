@@ -5,13 +5,13 @@
 > **Claim Status:** `absent`: nothing in this document exists in `job_automation/`. There is no `presentation/` package, no FastAPI route, no `EventBus`, no `RunManager`, no `frontend/`, and `fastapi`/`uvicorn` are not in `pyproject.toml`.
 > **Owner:** `API maintainer`
 > **Applicable Decision & Acceptance IDs:** `A03`, `A15`, `A18`, `AC36`, `AC41`, `AC42`, `P06` (all superseded for planning by the 2026-12-12 decision)
-> **Current Links:** [architecture.md](./architecture.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [source-notes.md](./source-notes.md)
+> **Current Links:** [README.md](./README.md) · [architecture.md](./architecture.md) · [workflow.md](./workflow.md) · [persistence.md](./persistence.md) · [security.md](./security.md) · [source-notes.md](./source-notes.md)
 
 ---
 
 ## 1. Status
 
-The application is a terminal program (`python -m job_automation`). A FastAPI REST/SSE layer, an in-process `EventBus`, a `RunManager`, an Electron/React desktop shell and its trust boundary are a **possible improvement, not planned**. Run control is planned as a LangGraph state graph with `interrupt` points for CAPTCHA, document review and final submit (ticket `stage-31-langgraph-run`, see [workflow.md](./workflow.md)), not as an API.
+The application is a terminal program (`python -m job_automation`). A FastAPI REST/SSE layer, an in-process `EventBus`, a `RunManager`, an Electron/React desktop shell and its trust boundary are a **possible improvement, not planned**. Run control is implemented as a LangGraph state graph (`orchestration/run_graph.py`) with `interrupt` points for CAPTCHA, document review, final review, and resolve (see [workflow.md](./workflow.md)), not as an API.
 
 ## 2. Brief sketch (non-binding)
 
