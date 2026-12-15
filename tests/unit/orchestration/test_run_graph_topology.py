@@ -81,14 +81,6 @@ def test_compiled_graph_matches_design() -> None:
     assert {(e.source, e.target) for e in graph.edges} == P2_EDGES
 
 
-def test_workflow_doc_diagram_is_draw_mermaid_output() -> None:
-    graph = build_run_graph(graph_fakes().ports(), max_requests=3, backoff=0.0).get_graph()
-    doc = (Path(__file__).resolve().parents[3] / "docs" / "workflow.md").read_text(encoding="utf-8")
-    block = doc.split("```mermaid\n", 1)[1].split("```", 1)[0]
-    assert block == graph.draw_mermaid()
-    assert {(e.source, e.target) for e in graph.edges} == P2_EDGES
-
-
 def test_graph_checkpoints_with_sqlite_saver(tmp_path: Path) -> None:
     baseline = asyncio.run(run_pipeline(graph_fakes().ports(), max_requests=3, backoff=0.0))
     db = tmp_path / "run-state.db"

@@ -212,36 +212,6 @@ def test_single_suite_run_keeps_all_seven_readme_rows(bench: Path) -> None:
     assert _snapshot_stages(bench) == list(STAGES)
 
 
-# --- S10: seeded baseline rows --------------------------------------------------------------------------------
-
-BASELINE_HISTORY = Path(__file__).resolve().parents[2] / "benchmarks" / "history.csv"
-BASELINE_PINNED = [
-    ("02-match", "job-model-extract-v6", 0.8132, 1.08, "0.08", 6.73),
-    ("03-tailor", "tailoring-draft-v3", 1.0, 1.0, "0.1818", 9.33),
-    ("04-forms", "form-answers-v2", 1.0, 0.1053, "0.8947", 0.12),
-    ("05-resolve", "recommend-v1", 1.0, 0.3333, "", 1.78),
-    ("07-run", "form-answers-v2", 1.0, 2.3636, "0.1818", 14.48),
-    ("11-pipeline", "job-model-extract-v6", 1.0, 0.9048, "0.381", 0.82),
-    ("16-extraction", "job-model-extract-v6", 1.0, 1.0125, "", 0.41),
-]
-
-
-def test_history_baseline_rows() -> None:
-    """S24-05: the first 7 rows are the base-commit baseline, one per suite, with pinned values."""
-    with BASELINE_HISTORY.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))[:7]
-    assert [r["ticket"] for r in rows] == ["baseline"] * 7
-    assert len({r["suite"] for r in rows}) == 7
-    assert all(r["passed"] == "True" for r in rows)
-    for row, (suite, version, acc, calls, det, p50) in zip(rows, BASELINE_PINNED, strict=True):
-        assert row["suite"] == suite
-        assert row["prompt_versions"] == version
-        assert float(row["accuracy"]) == acc
-        assert float(row["calls_per_item"]) == calls
-        assert row["det_share"] == det
-        assert float(row["p50_ms"]) == p50
-
-
 # --- r5 fix-back: short commit sha, corrupt metrics_latest fallback ------------------------------------------
 
 

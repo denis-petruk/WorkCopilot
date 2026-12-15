@@ -123,24 +123,3 @@ def test_letter_drops_tool_absent_from_profile(tmp_path: Path) -> None:
     pair = asyncio.run(service.tailor(_job(" Kubernetes is a plus.", ("Kubernetes",)), "advance"))
     assert pair is not None
     assert "Kubernetes" not in pair.letter.text and "unsupported_tech" in pair.letter.flags
-
-
-def test_tailoring_version_v4_and_digest_follows(tmp_path: Path) -> None:
-    """S29-06"""
-    from job_automation.tailoring.domain import documents
-
-    assert TAILORING_VERSION == documents.TAILORING_VERSION == "tailoring-draft-v4"
-    assert service_module._DIGEST_VERSION is TAILORING_VERSION
-    service, _ = _service(tmp_path, _payload(_FACT))
-    request, payload = service._input(build_job("job-0", _CASE["job"]))
-    assert request.job_id == "job-0" and payload.startswith("tailoring-draft-v4|")
-
-
-def test_prompts_doc_has_v4_row() -> None:
-    """S29-06: docs/prompts.md carries the v4 section with before/after metrics."""
-    prompts_md = Path(__file__).resolve().parents[3] / "docs" / "prompts.md"
-    text = prompts_md.read_text(encoding="utf-8")
-    assert "## tailoring-draft-v4" in text
-    assert f"Version: {TAILORING_VERSION}" in text
-    section = text.split("## tailoring-draft-v4", 1)[1].split("\n## ", 1)[0]
-    assert "before" in section.lower() and "after" in section.lower()

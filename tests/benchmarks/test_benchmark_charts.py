@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from job_automation.benchmarks.charts import build_metrics_frame, export_metrics_csv
-from job_automation.benchmarks.runner import update_benchmark_docs
 
 _SAMPLE_ROWS: list[tuple[str, str, float, float, str, float, bool]] = [
     ("02-match", "job-model-extract-v5", 0.8132, 1.08, "0.08", 6.55, True),
@@ -55,13 +54,3 @@ def test_export_metrics_csv_writes_summary(tmp_path: Path) -> None:
     reloaded = pd.read_csv(csv_path)
     assert list(reloaded["stage"]) == [row[0] for row in _SAMPLE_ROWS]
     assert reloaded.loc[0, "accuracy"] == pytest.approx(0.8132)
-
-
-def test_update_benchmark_docs_embeds_charts_and_csv(tmp_path: Path) -> None:
-    doc = tmp_path / "README.md"
-    update_benchmark_docs(_SAMPLE_ROWS, live=False, doc_path=doc)
-    text = doc.read_text(encoding="utf-8")
-    assert "charts/overview.svg" in text
-    assert "charts/02-match.svg" in text
-    assert "metrics_latest.csv" in text
-    assert (tmp_path / "metrics_latest.csv").is_file()

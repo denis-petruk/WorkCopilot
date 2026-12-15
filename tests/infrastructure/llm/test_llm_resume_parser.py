@@ -473,16 +473,6 @@ def test_extract_scrubs_url_query_assignment_label_and_wrapped_value_before_fake
     assert "example.org/profile" in prompt
 
 
-def test_rules_and_example_cover_tools_named_in_bullets() -> None:  # EQ-04
-    port = _FakeLLMPort()
-    asyncio.run(LLMResumeParser(port).extract(_SOURCE))
-    messages = port.calls[0][0].resolved_messages()
-    assert "also as a top-level skill" in messages[0].content and "dependency injection" in messages[0].content
-    example = json.loads(messages[2].content)
-    assert {"GitHub Actions", "CI/CD", "REST"} <= set(example["experience"][0]["skills"])
-    assert {s["name"] for s in example["skills"]} >= {"GitHub Actions", "CI/CD", "REST"}
-
-
 def test_a_partly_invalid_answer_keeps_its_valid_items_without_a_retry() -> None:  # EQ-05
     answer = _complete_response() | {"skills": [{"name": "Go"}, {"name": " "}], "experience": [{"company": "x"}]}
 

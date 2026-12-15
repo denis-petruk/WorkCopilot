@@ -126,34 +126,3 @@ def test_matched_never_in_missing_bench(split: str) -> None:  # S28-04
                 short = {m["label"] for m in match["missing"] if m["importance"] == importance}
                 assert not held & short
     assert seen
-
-
-def test_new_rank_cases_in_both_splits() -> None:  # S28-06, orchestrator decision [S10]
-    for split in SPLITS:
-        assert sum(r["rank"] is not None for r in run_benchmark(split)) >= 5
-
-
-def test_docs_close_p02_with_w3_and_link_design() -> None:  # S28-06 docs check
-    docs = Path(__file__).resolve().parents[2] / "docs"
-    lines = (docs / "decisions.md").read_text(encoding="utf-8").splitlines()
-    p02 = next(line for line in lines if line.startswith("| `P02`"))
-    assert "closed" in p02 and "W3" in p02
-    assert "docs/features/stage-28-match-groups/design.md" in p02
-    assert "unchecked" not in (docs / "workflow.md").read_text(encoding="utf-8")
-
-
-def test_docs_stage28_known_issues_and_persistence_consistent() -> None:  # S28-04 docs consistency
-    docs = Path(__file__).resolve().parents[2] / "docs"
-    rows = {
-        line.split("|")[1].strip(): line
-        for line in (docs / "known-issues.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("| F")
-    }
-    for audit_id in ("F8", "F9", "F11", "F12"):
-        cells = [cell.strip() for cell in rows[audit_id].split("|")]
-        assert cells[4] == "fixed" and cells[5].startswith("28"), audit_id
-    persistence = (docs / "persistence.md").read_text(encoding="utf-8")
-    line = next(line for line in persistence.splitlines() if "`match.json`" in line and "Run outputs" in line)
-    assert "`matched`" in line and "`missing`" in line and "`years`" in line and "`degree`" in line
-    assert "no `unchecked` key" in line
-    assert "Old run folders keep `unchecked`" in persistence

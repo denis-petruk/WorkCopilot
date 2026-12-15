@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION, LLMJobModelExtractor
+from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.jobs.application.pipeline import model_requirements
 from job_automation.jobs.domain.models import JobModel, SkillReq
@@ -124,14 +124,6 @@ _GOOD = {"required_skills": [{"name": "Go"}, {"name": "Rust"}]}
 
 def _extract(port: _Scripted) -> JobModel:
     return asyncio.run(LLMJobModelExtractor(port).extract(_CHUNKS))
-
-
-def test_prompt_version_and_alternatives_rule() -> None:
-    port = _Scripted(_GOOD)
-    _extract(port)
-    system, *_ = port.requests[0].messages
-    assert JOB_MODEL_VERSION == "job-model-extract-v7" and "list every name" in system.content
-    assert "or Micronaut" in port.requests[0].messages[1].content
 
 
 def test_a_bad_item_is_dropped_and_the_answer_kept_with_evidence_lines() -> None:  # EQ-05

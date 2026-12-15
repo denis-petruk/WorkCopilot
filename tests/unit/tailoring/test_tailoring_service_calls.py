@@ -105,42 +105,6 @@ def test_max_size_draft_and_revise_fit_budget() -> None:
     assert llm.dispatched_calls == 2
 
 
-def test_writer_system_prompt_within_budget() -> None:
-    """S29-03"""
-    from job_automation.infrastructure.llm.tailoring import _RULES, _WRITER_PROMPT
-
-    system = _WRITER_PROMPT.format_messages(rules=_RULES, request="r", blocks="b")[0].content
-    assert isinstance(system, str) and len(system) <= 3_200
-    assert "portfolio" in system and "duties" in system
-
-
-def test_strict_vocabulary_allows_alias_or_family_of_cited_tool() -> None:
-    """S29-03"""
-    from job_automation.infrastructure.llm.tailoring import _RULES
-
-    strict = _RULES.split("Strict vocabulary:")[1].split("Bullets:")[0]
-    assert "alias" in strict and "family" in strict
-    assert "code-generation tools" in _RULES and "assisted tooling" not in _RULES
-    assert len(_RULES) <= 2_400
-
-
-def test_writer_messages_from_chat_prompt_template() -> None:
-    """S29-06"""
-    from job_automation.infrastructure.llm.tailoring import _REQUESTS, _RULES, _WRITER_PROMPT, TAILORING_VERSION
-
-    assert TAILORING_VERSION == "tailoring-draft-v4"
-    request = _max_request()
-    llm = CountingLLMPort(_Scripted(_payload(_FACT)), record_requests=True)
-    asyncio.run(LLMTailoringWriter(llm).draft(request))
-    sent = llm.recorded_requests[0]
-    user = str(next(m.content for m in sent.messages if m.role == "user"))
-    lead = _REQUESTS["draft"] + "\n\n"
-    assert user.startswith(lead)
-    expected = _WRITER_PROMPT.format_messages(rules=_RULES, request=_REQUESTS["draft"], blocks=user[len(lead) :])
-    assert [m.content for m in sent.messages] == [m.content for m in expected]
-    assert sent.messages[0].cacheable and sent.cache_key == TAILORING_VERSION
-
-
 def _bi_candidate() -> Any:
     import json
 

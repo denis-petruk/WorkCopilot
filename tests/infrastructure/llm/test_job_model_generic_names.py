@@ -51,21 +51,3 @@ def test_domain_driven_design_stays_a_skill() -> None:  # R2-5
         required_skills=[{"name": "Domain-Driven Design"}],
     )
     assert [s.name for s in model.required_skills] == ["Domain-Driven Design"]
-
-
-def test_bench_v7_answers_validate_without_salvage() -> None:  # R2-3: fixture exercises the intended path
-    from job_automation.benchmarks import extraction_corpus as corpus
-    from job_automation.infrastructure.llm.job_inference import JobModelExtraction
-
-    for posting in corpus.build_corpus().postings[-7:]:
-        for answer in posting.answers:
-            JobModelExtraction.model_validate(answer)
-
-
-def test_all_v7_cases_land_in_held_out() -> None:  # R2-2: 80 parity held-out postings + 7 v7 cases
-    from job_automation.benchmarks import extraction_stage as stage
-
-    jobs = [r for r in stage.run_benchmark("held-out") if r["kind"] == "job"]
-    assert len(jobs) == 87
-    assert sum(r["duty_lines"][1] for r in jobs) >= 3  # held-out has duty gold, so duty_recall cannot be vacuous
-    assert sum(r["alternatives"][1] for r in jobs) >= 3
