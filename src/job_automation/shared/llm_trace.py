@@ -70,6 +70,7 @@ Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "f
 ErrorCode = Literal[
     "transport", "timeout", "model_unavailable", "malformed_response", "schema_validation",
     "business_validation", "context_limit", "cancelled", "unknown",
+    "resume:output_limit_reached", "resume:token_usage_missing", "resume:invalid_structure",
 ]
 ArtifactKind = Literal["request", "raw_response", "parsed_output", "transformation", "validation", "persisted_result"]
 AggregateType = Literal["candidate"]
@@ -338,6 +339,8 @@ class CallFailed(_CallEvent):
     identity: Identity
     error: TraceError
     metrics: InferenceMetrics | None = None
+    validation_loc: tuple[str, ...] | None = None
+    validation_type: tuple[str, ...] | None = None
 
 
 class CallCancelled(_CallEvent):
@@ -676,6 +679,10 @@ class InferenceAttempt:
         *,
         elapsed_ns: int,
         payloads: Sequence[Any] = (),
+        prompt_eval_count: int | None = None,
+        eval_count: int | None = None,
+        validation_loc: tuple[str, ...] = (),
+        validation_type: tuple[str, ...] = (),
     ) -> None:
         if self._identity is not None and not self._terminal:
             self._terminal = True
@@ -683,12 +690,23 @@ class InferenceAttempt:
             if code == "cancelled":
                 self._emit("call.cancelled", error={"code": code})
             else:
+                metrics: dict[str, int] = {"client_elapsed_ns": elapsed_ns}
+                if prompt_eval_count is not None:
+                    metrics["prompt_eval_count"] = prompt_eval_count
+                if eval_count is not None:
+                    metrics["eval_count"] = eval_count
+                details: dict[str, tuple[str, ...]] = {}
+                if validation_loc:
+                    details["validation_loc"] = validation_loc
+                if validation_type:
+                    details["validation_type"] = validation_type
                 self._emit(
                     "call.failed",
                     payloads=merged_payloads,
                     identity=self._identity,
                     error={"code": code},
-                    metrics={"client_elapsed_ns": elapsed_ns},
+                    metrics=metrics,
+                    **details,
                 )
 
     def _emit(self, event_type: str, *, payloads: Sequence[Any] = (), **fields: object) -> None:

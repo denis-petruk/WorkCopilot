@@ -170,6 +170,7 @@ _FIELDS: tuple[tuple[str, str], ...] = (
     ("city", "City"),
     ("country", "Country"),
     ("date_of_birth", "Date of birth (YYYY-MM-DD)"),
+    ("region", "Region"),
 )
 _PERSONAL_ATTR = {
     "first_name": "first_name", "last_name": "last_name", "email": "email",
@@ -178,6 +179,7 @@ _PERSONAL_ATTR = {
 _KEY_PATH = {
     **{key: f"personal_info.{attr}" for key, attr in _PERSONAL_ATTR.items()},
     "city": "personal_info.location.city", "country": "personal_info.location.country",
+    "region": "personal_info.location.region",
 }
 _MAX_TRIES = 3
 
@@ -194,7 +196,7 @@ def _prompt(text: str) -> str:
 
 
 def _ask_field(
-    label: str, current: str | date | None, parse: Callable[[str], str | date],
+    label: str, current: str | date | None, parse: Callable[[str], str | date | None],
 ) -> str | date | None:
     for _ in range(_MAX_TRIES):
         raw = _prompt(f"{label} [{'' if current is None else current}]: ")
@@ -209,8 +211,13 @@ def _ask_field(
     return current
 
 
-def _parse_field(key: str, raw: str) -> str | date:
+def _parse_field(key: str, raw: str) -> str | date | None:
     attr = _PERSONAL_ATTR.get(key, key)
+    if key == "region":
+        text = raw.strip()
+        if not text:
+            return None
+        return text.upper() if len(text) <= 3 else text
     try:
         if key == "city":
             return raw
@@ -280,7 +287,7 @@ def _run_form(
     existing: dict[str, str | date | None] = {
         "first_name": info.first_name, "last_name": info.last_name, "email": info.email,
         "phone": info.phone_number, "city": location.city, "country": location.country,
-        "date_of_birth": info.date_of_birth,
+        "region": location.region, "date_of_birth": info.date_of_birth,
     }
     profile = candidate.application_profile if candidate is not None else None
     auths = list(profile.work_authorizations) if profile is not None else []
@@ -302,9 +309,11 @@ def _run_form(
         print("intake: not_saved", file=sys.stderr)
         return 0
     personal: dict[str, object] = {attr: values[key] for key, attr in _PERSONAL_ATTR.items() if key in values}
-    if "city" in values or "country" in values:
+    if "city" in values or "country" in values or "region" in values:
         personal["location"] = location.model_copy(update={
-            "city": values.get("city", location.city), "country": values.get("country", location.country),
+            "city": values.get("city", location.city),
+            "country": values.get("country", location.country),
+            "region": values.get("region", location.region),
         })
     command: dict[str, object] = {
         "expected_revision": (
@@ -321,7 +330,7 @@ def _run_form(
 
 
 _FORM_REASONS = ("required_fact_missing", "local_fact_missing")
-_GAP_FIELDS = {path: key for key, path in _KEY_PATH.items() if key != "city"}
+_GAP_FIELDS = {path: key for key, path in _KEY_PATH.items()}
 
 
 def _run_interactive_gaps(container: IntakeContainer, expected_revision: int | None) -> int:

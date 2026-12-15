@@ -6,10 +6,11 @@ import asyncio
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from time import perf_counter_ns
-from typing import Final, Literal
+from typing import Final, Literal, get_args
 
 from pydantic import ConfigDict, GetJsonSchemaHandler, ValidationError, model_validator
 from pydantic.json_schema import JsonSchemaValue
@@ -28,6 +29,7 @@ from job_automation.shared.llm import (
     LLMPort,
     LLMPriority,
     LLMRequest,
+    LLMResult,
     LLMSchemaError,
     LLMTimeout,
     LLMUnsupportedCapability,
@@ -124,6 +126,35 @@ class ResumeExtraction(ExtractedResume):
         return schema
 
 
+_RESUME_CODES: Final[dict[str, ErrorCode]] = {
+    code: code for code in get_args(ErrorCode) if code.startswith("resume:")
+}
+
+
+def _failure_code(exc: Exception) -> ErrorCode:
+    """A specific ``resume:`` code listed in ``ErrorCode`` wins over the generic mapping (S37-02, D5)."""
+    message = str(exc)
+    if message in _RESUME_CODES:
+        return _RESUME_CODES[message]
+    if isinstance(exc, LLMTimeout):
+        return "timeout"
+    if isinstance(exc, (LLMSchemaError, ValidationError)):
+        return "schema_validation"
+    return "transport"
+
+
+def _usage_of(exc: Exception) -> Mapping[str, int] | None:
+    usage = getattr(exc, "partial_usage", None)
+    return usage if isinstance(usage, Mapping) else None
+
+
+def _counts_for(exc: Exception, result: LLMResult | None) -> Mapping[str, int]:
+    """Token counts for a failed row: the completed response's usage when one arrived, else what the error carried."""
+    if result is not None:
+        return {"prompt_eval_count": result.usage.prompt_tokens, "eval_count": result.usage.completion_tokens}
+    return _usage_of(exc) or {}
+
+
 def _salvaged(error: Exception) -> ExtractedResume | None:
     try:
         data = json.loads(getattr(error, "raw_text", None) or "")
@@ -206,6 +237,7 @@ class LLMResumeParser:
                         num_ctx=request.context_limit,
                         num_predict=request.max_tokens,
                     )
+                result: LLMResult | None = None
                 try:
                     result = await self.llm.invoke(request, ResumeExtraction)
                     if min(result.usage.prompt_tokens, result.usage.completion_tokens) <= 0:
@@ -227,24 +259,34 @@ class LLMResumeParser:
                 except (LLMContextOverflow, LLMUnsupportedCapability) as exc:
                     code: ErrorCode = "context_limit" if isinstance(exc, LLMContextOverflow) else "model_unavailable"
                     if attempt:
-                        attempt.fail(code, elapsed_ns=perf_counter_ns() - started)
+                        counts = _counts_for(exc, result)
+                        attempt.fail(
+                            code,
+                            elapsed_ns=perf_counter_ns() - started,
+                            prompt_eval_count=counts.get("prompt_eval_count"),
+                            eval_count=counts.get("eval_count"),
+                        )
                     raise type(exc)(f"resume:{code}") from None
                 except (LLMError, ValidationError) as exc:
-                    if isinstance(exc, LLMTimeout):
-                        code = "timeout"
-                    elif isinstance(exc, (LLMSchemaError, ValidationError)):
-                        code = "schema_validation"
-                    else:
-                        code = "transport"
+                    failure = _failure_code(exc)
                     if attempt:
-                        attempt.fail(code, elapsed_ns=perf_counter_ns() - started)
+                        counts = _counts_for(exc, result)
+                        attempt.fail(
+                            failure,
+                            elapsed_ns=perf_counter_ns() - started,
+                            prompt_eval_count=counts.get("prompt_eval_count"),
+                            eval_count=counts.get("eval_count"),
+                            validation_loc=tuple(getattr(exc, "validation_loc", ())),
+                            validation_type=tuple(getattr(exc, "validation_type", ())),
+                        )
                     if (salvaged := _salvaged(exc)) is not None:  # keep the valid items of a partly invalid answer
                         return salvaged
                     if retry == self.max_retries:
                         if isinstance(exc, ValidationError):
                             raise LLMSchemaError("resume:invalid_structure") from None
-                        raise type(exc)(f"resume:{code}") from None
+                        raise type(exc)(failure if failure.startswith("resume:") else f"resume:{failure}") from None
                 else:
+                    assert result is not None
                     if attempt:
                         attempt.complete(
                             result.model_name,
