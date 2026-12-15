@@ -112,5 +112,5 @@ def test_old_hard_years_skip_reevaluated() -> None:  # S35-03
     old = VersionStamp(extractor="e-1", matcher="matcher-v1", catalog_rev="c", profile_rev="p")
     seen = {posting_key(item): SeenRecord(outcome="skipped", reason="hard_years", stamp=old, retries=0, docs=())}
     current = VersionStamp(extractor="e-1", matcher=MATCHER_VERSION, catalog_rev="c", profile_rev="p")
-    assert MATCHER_VERSION == "matcher-v2"
+    assert MATCHER_VERSION == "matcher-v3"
     assert precheck_route(item, set(), seen, lambda _: False, current).route == "reevaluate"

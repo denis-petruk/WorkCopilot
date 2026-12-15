@@ -77,16 +77,16 @@ Languages: Python, SQL
 
 ---
 
-## job-model-extract-v7
+## job-model-extract-v8
 
-Version: job-model-extract-v7
+Version: job-model-extract-v8
 Constant: job_inference.JOB_MODEL_VERSION
 
 - **What it does:** Extracts structured hiring requirements (`countries`, `sponsorship`, `clearance_required`, `min_years`, `required_skills`, `preferred_skills`, `degree`, `non_skill_requirements` with `any_of` alternatives, and verbatim lines from `unlabeled` text) from deterministic JD chunks.
 - **Module & model role:** `src/job_automation/infrastructure/llm/job_inference.py` · `MODEL_EXTRACT`
 - **Template & budget:** LangChain `ChatPromptTemplate` + 1 `FewShotChatMessagePromptTemplate` example + `<untrusted_job_chunks>`. One call per uncached JD (0 calls on `job_model_cache` hit), `max_tokens = 1,500`.
 - **Bench suites:** `02-match`, `11-pipeline`, `16-extraction`.
-- **Why it is shaped this way:** Python already owns the title, company, headed `requirements`, and `duties`, so the model spends its entire output budget on structured fields, alternative groups (`"Spring, Quarkus or Micronaut"`), and recovering requirements hidden under missing headings. Every model-returned line is verified verbatim against the source chunks before storage.
+- **Why it is shaped this way:** Python already owns the title, company, headed `requirements`, and `duties`, so the model spends its entire output budget on structured fields, alternative groups (`"Spring, Quarkus or Micronaut"`), and recovering requirements hidden under missing headings. Every model-returned line is verified verbatim against the source chunks before storage. Deterministic post-processing strips metadata footers, recalls verbatim skill keywords from requirement lines, and verifies sponsorship denials against explicit job-text denial patterns.
 
 ### Example
 

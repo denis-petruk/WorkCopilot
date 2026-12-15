@@ -41,7 +41,7 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v2"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v3"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 
 def normalize_label(value: str) -> str:
@@ -566,7 +566,9 @@ def match_job(
         if alternative is not None:
             years = years.model_copy(update={"status": alternative})
 
-    def result(route: Literal["proceed", "skip"], reason: SkipReason | None, cover: float) -> MatchResult:
+    def result(
+        route: Literal["proceed", "skip"], reason: SkipReason | None, cover: float, detail: str = ""
+    ) -> MatchResult:
         return MatchResult(
             route=route,
             reason=reason,
@@ -577,6 +579,7 @@ def match_job(
             degree=degree,
             duty_evidence=(duty_hits, len(duties)),
             years_reason=years_reason,
+            detail=detail,
         )
 
     allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
@@ -592,7 +595,13 @@ def match_job(
     if model.clearance_required:
         return result("skip", "hard_clearance", 0.0)
     if short_years or years.status == "missing":
-        return result("skip", "hard_years", 0.0)
+        if years.status == "missing" and years.candidate is not None and years.required is not None:
+            years_detail = f"years {years.candidate:g} < required {years.required:g}"
+        elif years.status == "missing" and years.required is not None:
+            years_detail = f"required {years.required:g}"
+        else:
+            years_detail = f"required groups {met_required}/{required_total}"
+        return result("skip", "hard_years", 0.0, years_detail)
     if coverage < 0.6:
         return result("skip", "skills_below_60", coverage)
     return result("proceed", None, coverage)
@@ -910,3 +919,11 @@ def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:
         if shortest(found, match) is None and (line := shortest(lines, match)) is not None:
             found += (line,)
     return model.model_copy(update={"requirements": found})
+
+
+def inherit_country(countries: tuple[str, ...], posting_country: str) -> tuple[str, ...]:
+    """Fill countries from posting_country only when prose extraction left countries empty (D11)."""
+    if countries:
+        return countries
+    code = posting_country.strip().upper()
+    return (code,) if len(code) == 2 and code.isalpha() else ()

@@ -42,13 +42,13 @@ Every benchmark suite lives as code in `src/job_automation/benchmarks/` and data
 
 | Suite | What It Measures | Key Prompt / Scorer |
 | --- | --- | --- |
-| `02-match` | JD requirement extraction accuracy, skill matching, and skip/proceed routing | `job-model-extract-v7`, `factual-scorer-v1` |
+| `02-match` | JD requirement extraction accuracy, skill matching, ATS site classification, year-only midpoint eligibility, and skip/proceed routing | `job-model-extract-v8`, `factual-scorer-v1` |
 | `03-tailor` | Brief recall, grounded bullet retention, zero unsupported claims, document gate hard-flag recall, and PDF/text render structure | `tailoring-draft-v4` |
 | `04-forms` | Whole-page form answers, custom dropdown selection, multi-step login & registration, MCP/IMAP email codes, legal/hard-PII protection (`0` leaks, `0.0` legal overrides), and CAPTCHA pause/resume | `form-answers-v3`, `form-tool-v1`, `form-open-writer-v1` |
 | `05-resolve` | Parked-posting re-routing, employer/country answer scope isolation, and gap-ranked recommendations | `recommend-v1` |
 | `07-run` | Full end-to-end `run` graph with document gate, human interrupts, login/registration, and `--no-submit` | `form-answers-v3`, `form-tool-v1`, `form-open-writer-v1` |
-| `11-pipeline` | Multi-posting batch ranking (`W3`), hard-years & degree evaluation, document-gate parking, and crash/restart `run --resume` with zero repeated LLM calls | `job-model-extract-v7` |
-| `16-extraction` | Structured `any_of` requirement groups and résumé skill recall | `job-model-extract-v7` |
+| `11-pipeline` | Multi-posting batch ranking (`W3`), hard-years & degree evaluation, document-gate parking, and crash/restart `run --resume` with zero repeated LLM calls | `job-model-extract-v8` |
+| `16-extraction` | Structured `any_of` requirement groups, metadata-footer exclusion, verbatim skill recall, country fallback, sponsorship denial verification, and résumé skill recall | `job-model-extract-v8` |
 
 ### Understanding Benchmark Artifacts
 
@@ -69,7 +69,7 @@ Run these from the repository root using the project `.venv`:
 # 1. Syntax compile check
 .venv/bin/python -m compileall -q src tests
 
-# 2. Full offline test suite (1,564+ tests; zero network or Ollama required)
+# 2. Full offline test suite (1,590+ tests; zero network or Ollama required)
 .venv/bin/python -m pytest -q --tb=short -p no:cacheprovider
 
 # 3. Lint and strict static type checking

@@ -36,6 +36,11 @@ class Posting:
     duties: tuple[str, ...] = ()  # gold duty lines
     non_skill_requirements: tuple[tuple[str, ...], ...] = ()  # gold alternatives of non-skill items
     split: str | None = None  # None: split by index parity; set: the split the case always lands in
+    forbidden_requirements: tuple[str, ...] = ()
+    recalled_skills: tuple[str, ...] = ()
+    posting_country: str = ""
+    expected_countries: tuple[str, ...] = ()
+    expected_sponsorship: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,7 +106,15 @@ def _long_headingless(i: int) -> Posting:
 def _v7_cases(first: int) -> tuple[Posting, ...]:
     """Seven synthetic held-out cases for the v7 lines, duties, alternatives, preferred, generic and domain rules."""
 
-    def case(n: int, body: list[str], answer: dict[str, object], **gold: tuple[Any, ...]) -> Posting:
+    def case(
+        n: int,
+        body: list[str],
+        answer: dict[str, object],
+        *,
+        requirements: tuple[str, ...] = (),
+        duties: tuple[str, ...] = (),
+        non_skill_requirements: tuple[tuple[str, ...], ...] = (),
+    ) -> Posting:
         key = f"JOB-{first + n:04d}"
         at = max(i for i, t in enumerate(body) if t in ("Qualifications", "Requirements")) + 1
         body = [*body[:at], alternatives, *body[at:]]  # every posting carries one alternatives group
@@ -109,7 +122,10 @@ def _v7_cases(first: int) -> tuple[Posting, ...]:
         extra = [{"name": n} for n in ("Ruby", "Scala", "Rust") if n not in names]
         answer = answer | {"required_skills": [*answer["required_skills"], *extra]}  # type: ignore[misc]
         text = "\n".join([f"Role {key}", f"Company Acme {first + n}", *body])
-        return Posting(key, text, (answer,), (("Ruby", "Scala", "Rust"),), split="held-out", **gold)
+        return Posting(
+            key, text, (answer,), (("Ruby", "Scala", "Rust"),),
+            requirements=requirements, duties=duties, non_skill_requirements=non_skill_requirements, split="held-out",
+        )  # fmt: skip
 
     alternatives = "- Experience with Ruby, Scala or Rust"
 
@@ -153,6 +169,65 @@ def _v7_cases(first: int) -> tuple[Posting, ...]:
     )  # fmt: skip
 
 
+def _v8_cases(first: int) -> tuple[Posting, ...]:
+    """Eight synthetic tuning and held-out cases for v8 footers, recall, country fallback, and sponsorship."""
+    alternatives = "- Experience with Ruby, Scala or Rust"
+
+    def case(n: int, split: str, body: list[str], answer: dict[str, object], **spec: Any) -> Posting:
+        key = f"JOB-{first + n:04d}"
+        at = max(i for i, t in enumerate(body) if t in ("Qualifications", "Requirements")) + 1
+        body = [*body[:at], alternatives, *body[at:]]
+        names = [s["name"] for s in answer["required_skills"]]  # type: ignore[attr-defined]
+        extra = [{"name": name} for name in ("Ruby", "Scala", "Rust") if name not in names]
+        merged = answer | {"required_skills": [*answer["required_skills"], *extra]}  # type: ignore[misc]
+        text = "\n".join([f"Role {key}", f"Company Acme {first + n}", *body])
+        return Posting(key, text, (merged,), (("Ruby", "Scala", "Rust"),), split=split, **spec)
+
+    return (
+        case(0, "tuning",
+             ["Requirements", "- 3+ years of Python", "Job Family Group: Engineering", "Time Type: Full time"],
+             {"min_years": 3, "required_skills": [{"name": "Python", "min_years": 3}]},
+             requirements=("- 3+ years of Python",),
+             forbidden_requirements=("Job Family Group: Engineering", "Time Type: Full time")),
+        case(1, "held-out",
+             ["Qualifications", "- Strong knowledge of SQL",
+              "- Job Family Group: Data Platform", "- Time Type: Regular"],
+             {"required_skills": [{"name": "SQL"}]},
+             requirements=("- Strong knowledge of SQL",),
+             forbidden_requirements=("Job Family Group: Data Platform", "Time Type: Regular")),
+        case(2, "tuning",
+             ["Requirements", "- Build CI/CD pipelines and tune RDBMS schemas", "- Strong knowledge of Python"],
+             {"required_skills": [{"name": "Python"}]},
+             requirements=("- Build CI/CD pipelines and tune RDBMS schemas", "- Strong knowledge of Python"),
+             recalled_skills=("CI/CD", "RDBMS")),
+        case(3, "held-out",
+             ["Qualifications", "- Lead API development in a Scrum team", "- Strong knowledge of Go"],
+             {"required_skills": [{"name": "Go"}]},
+             requirements=("- Lead API development in a Scrum team", "- Strong knowledge of Go"),
+             recalled_skills=("API development", "Scrum")),
+        case(4, "tuning",
+             ["Requirements", "- 2+ years of SQL"],
+             {"countries": [], "min_years": 2, "required_skills": [{"name": "SQL", "min_years": 2}]},
+             requirements=("- 2+ years of SQL",),
+             posting_country="CA", expected_countries=("CA",)),
+        case(5, "held-out",
+             ["Qualifications", "- 4+ years of Java"],
+             {"countries": [], "min_years": 4, "required_skills": [{"name": "Java", "min_years": 4}]},
+             requirements=("- 4+ years of Java",),
+             posting_country="CA", expected_countries=("CA",)),
+        case(6, "held-out",
+             ["Requirements", "- 3+ years of Python", "- We are unable to sponsor work visas for this role."],
+             {"sponsorship": "not_offered", "min_years": 3, "required_skills": [{"name": "Python", "min_years": 3}]},
+             requirements=("- 3+ years of Python", "- We are unable to sponsor work visas for this role."),
+             expected_sponsorship="not_offered"),
+        case(7, "held-out",
+             ["Requirements", "- 3+ years of Go", "- Visa sponsorship is available for qualified candidates."],
+             {"sponsorship": "not_offered", "min_years": 3, "required_skills": [{"name": "Go", "min_years": 3}]},
+             requirements=("- 3+ years of Go",),
+             expected_sponsorship="unknown"),
+    )  # fmt: skip
+
+
 def _resume(i: int, rng: Random) -> Resume:
     items = [*rng.sample(SKILLS, 5), *rng.sample(sorted(_COMPOUND), 2)]
     names = tuple(n for item in items for n in _COMPOUND.get(item, (item,)))
@@ -192,6 +267,7 @@ def build_corpus(seed: int = 16, postings: int = 160, resumes: int = 60) -> Corp
             *(_posting(i, Random(seed * 10_000 + i)) for i in range(postings)),
             _long_headingless(postings),
             *_v7_cases(postings + 1),
+            *_v8_cases(postings + 8),
         ),
         tuple(_resume(i, Random(seed * 10_000 + 5_000 + i)) for i in range(resumes)),
     )

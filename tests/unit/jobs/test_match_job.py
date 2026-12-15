@@ -106,6 +106,22 @@ def test_overall_years_below_minimum_skips_hard_years() -> None:  # S28-02
     assert [m.label for m in result.matched] == ["Python"]
 
 
+def test_hard_years_skip_has_detail() -> None:  # S39-02
+    model = JobModel(min_years=5, required_skills=skills("Python"))
+    result = match_job(model, _held("Python"), CandidateBackground(26, ()))
+    assert result.reason == "hard_years"
+    assert result.detail == "years 2.2 < required 5"
+
+
+def test_hard_years_skill_shortfall_when_overall_years_met_detail() -> None:  # S39-02
+    model = JobModel(min_years=3, required_skills=(SkillReq(name="SQL", min_years=4),))
+    for background in (CandidateBackground(48, ()), None):
+        result = match_job(model, evidence(), background)
+        assert result.reason == "hard_years"
+        assert result.detail.startswith("required groups ") and "<" not in result.detail
+        assert result.detail == "required groups 0/1"
+
+
 def test_years_checked_before_coverage() -> None:  # S28-02
     model = JobModel(min_years=5, required_skills=skills("Go"))
     result = match_job(model, _held(), CandidateBackground(26, ()))

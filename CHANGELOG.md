@@ -4,6 +4,18 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening
+
+- **Greenhouse short-links & live ATS host classification (`jobs/domain/sites.py`):** Mapped `grnh.se` to `"greenhouse"` and eight live ATS domains (`icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `oraclecloud.com`, `applytojobs.ca`, `recruiterbox.com`) to a new `"ats"` site kind excluded from `--form-site` filter choices.
+  - *Why:* `--form-site greenhouse` previously filtered out valid `grnh.se` Greenhouse short-links as generic `external:` hosts, while known external ATS portals lacked clean classification without routing into unsupported form adapters.
+- **Year-only experience midpoint & `hard_years` skip detail (`skills/domain/resolver.py`, `jobs/domain/{models,policies}.py`):** Replaced year-only employment spans in `total_experience_months` with midpoint-length month-exact substitutes (`(min_months + max_months) // 2`, preserving month-exact and unknown-endpoint spans and interval-union overlap merging), added a numbers-only `detail` on `hard_years` skips in `MatchResult`, and bumped `MATCHER_VERSION` to `matcher-v3`.
+  - *Why:* Using `.min_months` collapsed multi-year year-only timelines (such as `2021–2022`, `2024–2025`, `2025–Present`) down to ~1.2 years and over-skipped qualified candidates with empty skip details; bumping `MATCHER_VERSION` automatically re-evaluates prior skips.
+- **JD extraction post-verification & chunker hardening (`job-model-extract-v8`, `infrastructure/llm/job_inference.py`, `jobs/application/pipeline.py`, `shared/llm_trace.py`):** Excluded Workday/ATS metadata footers (`Job Family Group`, `Time Type`) from `requirements[]` in `chunk_jd`, added deterministic `verify_sponsorship` (`"not_offered"` kept only when an explicit denial pattern matches JD text, else `"unknown"`), added deterministic `verbatim_keyword_recall` (`CI/CD`, `RDBMS`, `Scrum`, `API development`, `event-driven`) at zero extra LLM calls, wired `inherit_country` fallback in `with_posting_facts` when JD prose leaves `countries` empty, added `footer_dropped` / `sponsorship_reset` / `keyword_recalled` trace metrics, and bumped `JOB_MODEL_VERSION` to `job-model-extract-v8`.
+  - *Why:* Stopped unstated `sponsorship: "not_offered"` hallucinations, metadata-footer leakage, and missed explicit skills without increasing the 1-call-per-posting budget, while invalidating stale `v7` cached job models cleanly.
+- **Offline tests & benchmarks (`02-match`, `16-extraction`):** Added regression cases for `grnh.se`, year-only midpoint matching, `hard_years` skip detail, metadata footers, verbatim skill recall, country fallback, and sponsorship verification (`1,590` tests passing, `7/7` benchmark suites PASS).
+
+---
+
 ## 2026-12-15 — Documentation Redesign & Code Hygiene
 
 - **Redesigned `README.md` and `docs/` for human readers and contributors:** Rewrote all repository guides (`product`, `architecture`, `workflow`, `decisions`, `security`, `persistence`, `prompts`, `testing-benchmarks`, `runbook`, `project-status`, `known-issues`, `history`) in plain Senior-to-Junior onboarding style—explaining the *why* behind each component, adding concrete prompt examples to `docs/prompts.md`, keeping only unresolved issues in `docs/known-issues.md`, and moving offline verification commands into `README.md`.

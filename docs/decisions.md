@@ -60,7 +60,7 @@ This document summarizes the key active product and architectural decisions behi
 
 ## 6. Structured JD Chunking, Verbatim Grounding & JD-Hash Caching
 
-**Decision:** Deterministically split job descriptions into labeled sections (`chunk_jd`) before calling `job-model-extract-v7` once per unique posting, verify model-returned lines verbatim against the source text, and cache results in `job_model_cache` keyed by `(jd_sha256, prompt_version)`.
+**Decision:** Deterministically split job descriptions into labeled sections (`chunk_jd`, stripping Workday/ATS metadata footers) before calling `job-model-extract-v8` once per unique posting, verify model-returned lines verbatim against the source text, run deterministic post-verification (`verify_sponsorship` resetting unverified `not_offered` to `"unknown"`, `verbatim_keyword_recall`, and `inherit_country` posting-country fallback), and cache results in `job_model_cache` keyed by `(jd_sha256, prompt_version)`.
 
 **Why:** Sending raw 15 KB job postings to an 8B–9B local model wastes context tokens on company boilerplate and degrades skill recall. Verbatim line verification prevents hallucinated requirements from entering matching, and hashing the JD + prompt version means re-runs cost zero extraction calls while automatically invalidating the cache whenever the prompt changes.
 
@@ -72,7 +72,7 @@ This document summarizes the key active product and architectural decisions behi
 
 **Decision:**
 - Treat each requirement group (including `"A, B, or C"` `any_of` alternatives) as one unit; aliases and `implies` relations in the skill catalog count as owned, while `related_to` skills stay missing.
-- Check hard gates (country authorization, sponsorship, clearance, strict overall minimum years with degree-or-years alternatives) before scoring required-group coverage (60% floor).
+- Check hard gates (country authorization, sponsorship `not_offered` vs `requires_sponsorship`, clearance, strict overall minimum years with degree-or-years alternatives and midpoint length calibration on year-only résumé spans) before scoring required-group coverage (60% floor).
 - Rank passing postings on each batch page using **W3** (`RANK_SCHEME` in `jobs/domain/policies.py`): required-group coverage → preferred coverage → count of met required groups → original batch order.
 - Record explicit `matched`, `missing`, `years`, and `degree` fields on every `match.json` result (removing the old ambiguous `unchecked` bucket).
 
@@ -121,6 +121,6 @@ This document summarizes the key active product and architectural decisions behi
 Live end-to-end testing uncovered a chain of upstream-to-downstream defects (tracked in [known-issues.md](./known-issues.md) and summarized in [project-status.md](./project-status.md)). We are fixing them strictly in **upstream-to-downstream order**:
 
 1. **Intake reliability & truthfulness first:** Calibrate the prompt token estimator (`budget.py`), stop planned/unverified résumé items from entering confirmed skills, fix PDF bullet/category extraction, and expose city/region editing cleanly.
-2. **Search, JD extraction & years matching next:** Map `grnh.se` and additional live ATS domains, page across multiple JobSpy batches until `RUN_MAX_POSTINGS` is satisfied, calibrate year-only experience bounds, and post-verify extracted sponsorship claims against the JD text.
+2. **Search paging & counts next:** After landing `grnh.se` / live ATS host classification, year-only experience midpoint calibration, and `job-model-extract-v8` post-verification, page across multiple JobSpy batches until `RUN_MAX_POSTINGS` is satisfied and expose `counts.duplicates` in run summaries.
 3. **Tailoring & PDF polish:** Preserve year-only date precision (never fabricate `"Jan"`), widen the writer fact budget so roles aren't starved, align cover-letter word bounds, and clean up PDF formatting on Projects, headers, Education, and Certifications.
 4. **Form navigation & reporting:** Handle cookie-consent overlays cleanly, stop treating bare `"Save"` buttons as page-advance actions, add a stuck-page progress guard, and populate timestamps and park reasons in form traces and `report.json`.

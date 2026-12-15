@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from time import perf_counter_ns
@@ -15,8 +16,15 @@ from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptT
 from pydantic import BaseModel, Field, ValidationError
 
 from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.jobs.domain.models import JobModel, Name, NonSkillKind, NonSkillRequirement, SkillReq
-from job_automation.jobs.domain.policies import evidence_lines, supports_name
+from job_automation.jobs.domain.models import (
+    JobModel,
+    Name,
+    NonSkillKind,
+    NonSkillRequirement,
+    SkillReq,
+    VerifiedSponsorship,
+)
+from job_automation.jobs.domain.policies import evidence_lines, inherit_country, supports_name
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId, stable_id
@@ -36,7 +44,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v7"
+JOB_MODEL_VERSION: Final = "job-model-extract-v8"
 
 
 class NonSkillExtraction(BaseModel):
@@ -206,18 +214,91 @@ def _jd_heading(line: str) -> tuple[str | None, re.Match[str] | None]:
     return mapped, heading if _titled(line, heading) else None
 
 
+_DENIAL_LINE_MAX_CHARS: Final = 2000
+DENIAL_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(
+        r"\b(?:unable|not able|cannot|can['\u2019]t|will not|won['\u2019]t|do not|does not|don['\u2019]t)"
+        r"\s+(?:\w+\s+){0,2}(?:sponsor|provide visa|offer sponsorship|provide sponsorship)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:no|without)\s+(?:visa\s+)?sponsorship\b", re.IGNORECASE),
+    re.compile(r"\bno\s+(?:work\s+)?visa\b", re.IGNORECASE),
+    re.compile(r"\b(?:visa\s+)?sponsorship\s+(?:is\s+)?not\s+(?:offered|available|provided)\b", re.IGNORECASE),
+)
+_METADATA_FOOTER: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:[-*\u2022\u00b7]+\s+)?(?:job\s+family\s+group|time\s+type)\s*(?::|$)",
+    re.IGNORECASE,
+)
+_RECALL_KEYWORDS: Final[tuple[str, ...]] = ("CI/CD", "RDBMS", "Scrum", "API development", "event-driven")
+_RECALL_PATTERNS: Final[tuple[tuple[str, str, re.Pattern[str]], ...]] = tuple(
+    (kw, kw.casefold(), re.compile(rf"(?<!\w){re.escape(kw)}(?!\w)", re.IGNORECASE)) for kw in _RECALL_KEYWORDS
+)
+_FOOTER_DROPPED: dict[int, int] = {}
+
+
+def _record_footer_dropped(chunks: JobChunks, count: int) -> None:
+    if count <= 0:
+        return
+    key = id(chunks)
+    _FOOTER_DROPPED[key] = count
+    weakref.finalize(chunks, _FOOTER_DROPPED.pop, key, None)
+
+
+def is_metadata_footer(line: str) -> bool:
+    """True for fixed Workday/ATS metadata footer keys (Job Family Group, Time Type)."""
+    return _METADATA_FOOTER.match(line) is not None
+
+
+def verify_sponsorship(value: str, jd_text: str) -> VerifiedSponsorship:
+    """Keep not_offered only when a finite denial pattern matches within 2,000-char lines; else unknown."""
+    if value == "offered":
+        return "offered"
+    if value == "unknown":
+        return "unknown"
+    if value != "not_offered":
+        return ""
+    for raw in jd_text.splitlines():
+        line = raw[:_DENIAL_LINE_MAX_CHARS]
+        if any(pattern.search(line) for pattern in DENIAL_PATTERNS):
+            return "not_offered"
+    return "unknown"
+
+
+def verbatim_keyword_recall(
+    requirements: tuple[str, ...], jd_text: str, skills: tuple[str, ...]
+) -> tuple[tuple[str, ...], int]:
+    """Add verbatim recall keywords from requirement lines and JD text when omitted from skills."""
+    existing = {skill.strip().casefold() for skill in skills}
+    added: list[str] = []
+    for kw, folded, pattern in _RECALL_PATTERNS:
+        if folded in existing:
+            continue
+        if pattern.search(jd_text) and any(pattern.search(line) for line in requirements):
+            added.append(kw)
+            existing.add(folded)
+    if not added:
+        return skills, 0
+    return (*skills, *added), len(added)
+
+
 def is_jd_heading(line: str) -> bool:
     mapped, heading = _jd_heading(line.strip())
     return bool(mapped or heading)
 
 
-def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
+def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
     """Split a JD into the six fixed keys by its headings; lines are kept verbatim, nothing is invented."""
     sections: dict[str, list[str]] = {}
     key: str | None = "unheaded"
+    footer_dropped = 0
     for raw in escaped(text).splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if is_metadata_footer(line):
+            footer_dropped += 1
+            if key != "unheaded":
+                key = None
             continue
         mapped, heading = _jd_heading(line)
         if mapped or heading:
@@ -239,7 +320,9 @@ def chunk_jd(text: str, skill_names: tuple[str, ...]) -> JobChunks:
     chunks = {name: "\n".join(lines) for name, lines in sections.items()}
     if len(unlabeled := chunks.get("unlabeled", "")) > _UNLABELED_CHARS:
         chunks["unlabeled"] = unlabeled[: max(unlabeled.rfind("\n", 0, _UNLABELED_CHARS + 1), 0)]
-    return JobChunks(**chunks, keywords=", ".join(keywords))
+    result = JobChunks(**chunks, keywords=", ".join(keywords))
+    _record_footer_dropped(result, footer_dropped)
+    return result
 
 
 _DUTY_MAX_LINES: Final = 20
@@ -256,6 +339,9 @@ class RefineCounts:
     domain_moved: int
     preferred_moved: int
     duties_capped: int
+    footer_dropped: int = 0
+    sponsorship_reset: int = 0
+    keyword_recalled: int = 0
 
 
 def _plain(line: str) -> str:
@@ -508,12 +594,20 @@ async def _invoke_traced(
 
 def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
     """The final model, its PII-free trace counts (D14) and whether the answer carries model-derived content."""
+    footer_dropped = _FOOTER_DROPPED.get(id(chunks), 0)
     unlabeled = tuple(ln.strip() for ln in chunks.unlabeled.splitlines() if ln.strip())
     asked = (*parsed.requirement_lines, *parsed.duty_lines)
     model_reqs = [v for t in parsed.requirement_lines if (v := verified_line(t, unlabeled))]
     model_duties = [v for t in parsed.duty_lines if (v := verified_line(t, unlabeled))]
     verified = (*model_reqs, *model_duties)
     base = JobModel.model_validate(parsed.model_dump(exclude=_V7_ONLY_FIELDS))
+    chunk_text = "\n".join(
+        text
+        for key in ("requirements", "skills", "unlabeled", "responsibilities", "about_company")
+        if (text := getattr(chunks, key))
+    )
+    verified_sponsorship = verify_sponsorship(base.sponsorship, chunk_text)
+    sponsorship_reset = int(base.sponsorship == "not_offered" and verified_sponsorship == "unknown")
     duties, capped = duty_lines(chunks, model_duties)
     duty_keys = {_norm(line) for line in duties}
     first = base.model_copy(update={"requirements": (*qualification_lines(chunks), *model_reqs)})
@@ -527,6 +621,9 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         seen.add(key)
         kept.append(ln)
     requirements = tuple(kept)
+    existing_skills = (*(skill.name for skill in evidenced.required_skills), *evidenced.preferred_skills)
+    recalled_skills, keyword_recalled = verbatim_keyword_recall(requirements, chunk_text, existing_skills)
+    recalled_required = tuple(SkillReq(name=name) for name in recalled_skills[len(existing_skills) :])
     source = _chunk_lines(chunks, "requirements", "skills", "unlabeled")
     non_skill = non_skill_requirements(parsed.non_skill_requirements, source)
     alternatives_dropped = sum(
@@ -537,7 +634,13 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         if kept.line == line and kept.kind == _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
     )
     model = evidenced.model_copy(
-        update={"requirements": requirements, "duties": duties, "non_skill_requirements": non_skill}
+        update={
+            "sponsorship": verified_sponsorship,
+            "required_skills": (*evidenced.required_skills, *recalled_required),
+            "requirements": requirements,
+            "duties": duties,
+            "non_skill_requirements": non_skill,
+        }
     )
     model_preferred = [v for t in parsed.preferred_lines if (v := verified_line(t, unlabeled))]
     block = preferred_block_lines(chunks.requirements.splitlines() + chunks.unlabeled.splitlines())
@@ -559,9 +662,17 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         "duties_capped": capped,
         "qualification_dropped": _qualification_dropped(chunks),
         "non_skill_n": len(model.non_skill_requirements),
+        "footer_dropped": footer_dropped,
+        "sponsorship_reset": sponsorship_reset,
+        "keyword_recalled": keyword_recalled,
     }
     usable = bool(
-        base.required_skills or base.preferred_skills or base.min_years is not None or verified or non_skill
+        base.required_skills
+        or base.preferred_skills
+        or base.min_years is not None
+        or verified
+        or non_skill
+        or keyword_recalled
     )
     return model, counts, usable
 
@@ -662,7 +773,15 @@ def _salvaged(raw: str | None) -> BaseModel | None:
 
 
 __all__ = [
-    "is_jd_heading",
+    "DENIAL_PATTERNS",
     "JOB_MODEL_VERSION",
     "LLMJobModelExtractor",
+    "RefineCounts",
+    "VerifiedSponsorship",
+    "chunk_jd",
+    "inherit_country",
+    "is_jd_heading",
+    "is_metadata_footer",
+    "verbatim_keyword_recall",
+    "verify_sponsorship",
 ]

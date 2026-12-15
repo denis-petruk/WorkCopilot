@@ -130,7 +130,7 @@ def test_prompt_version_and_alternatives_rule() -> None:
     port = _Scripted(_GOOD)
     _extract(port)
     system, *_ = port.requests[0].messages
-    assert JOB_MODEL_VERSION == "job-model-extract-v7" and "list every name" in system.content
+    assert JOB_MODEL_VERSION == "job-model-extract-v8" and "list every name" in system.content
     assert "or Micronaut" in port.requests[0].messages[1].content
 
 

@@ -13,7 +13,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +24,11 @@ from job_automation.benchmarks.facts import (
     JobRequirementsLike,
     score_job_requirements_extraction,
 )
+from job_automation.candidate.domain.models import Candidate, Employment, Position
 from job_automation.infrastructure.llm.job_inference import (
     LLMJobModelExtractor,
     chunk_jd,
+    verify_sponsorship,
 )
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -34,17 +36,21 @@ from job_automation.jobs.application.service import JobSearchService
 from job_automation.jobs.domain.models import (
     JobAlias,
     JobLocation,
+    JobModel,
     JobPostingFacts,
     JobPreferencesPayload,
     JobSourceKey,
     ProviderPosting,
+    SkillReq,
+    VerifiedSponsorship,
 )
-from job_automation.jobs.domain.policies import route
+from job_automation.jobs.domain.policies import CandidateBackground, match_job, route
+from job_automation.jobs.domain.sites import form_site
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.skills.domain.models import normalize_skill_name
-from job_automation.skills.domain.resolver import owned_keys
+from job_automation.skills.domain.resolver import owned_keys, total_experience_months
 from job_automation.skills.domain.seed import build_seed_catalog
 
 CASES_ROOT = Path(__file__).resolve().parents[3] / "benchmarks" / "02-match"
@@ -237,11 +243,71 @@ def _route_case(case: dict[str, Any]) -> CaseResult:
     return CaseResult(case["case_id"], [decided] == case["expected"]["routes"], True, None, 0, 0, None, None, ())
 
 
+def _form_site_case(case: dict[str, Any]) -> CaseResult:
+    actual = form_site(case["form_site_url"]).label()
+    return CaseResult(case["case_id"], actual == case["expected"]["site"], True, None, 0, 0, None, None, ())
+
+
+def _match_job_case(case: dict[str, Any]) -> CaseResult:
+    spec = case["match_job"]
+    expected = case["expected"]
+    positions = [
+        Position(
+            position_id=f"pos-{idx}",
+            title=span.get("title", "Developer"),
+            start_date=span["start_date"],
+            end_date=span.get("end_date"),
+            is_current=bool(span.get("is_current", False)),
+        )
+        for idx, span in enumerate(spec.get("spans", ()))
+    ]
+    candidate = Candidate(
+        candidate_id=f"cand-{case['case_id']}",
+        employment=[Employment(employment_id="emp-0", company="Example Co", positions=positions)] if positions else [],
+    )
+    ref_date = date.fromisoformat(spec.get("reference_date", "2026-01-05"))
+    total_months = total_experience_months(candidate, reference_date=ref_date)
+    background = CandidateBackground(total_months=total_months, education=())
+    supported = owned_keys(build_seed_catalog(), spec.get("supported", ()))
+    authorizations = [_Authorization(**item) for item in spec.get("authorizations", ())]
+    raw_sponsorship = spec.get("raw_sponsorship")
+    sponsorship: VerifiedSponsorship = (
+        verify_sponsorship(raw_sponsorship, spec.get("jd_text", ""))
+        if raw_sponsorship is not None
+        else spec.get("sponsorship", "")
+    )
+    model = JobModel(
+        countries=tuple(spec.get("countries", ())),
+        sponsorship=sponsorship,
+        clearance_required=bool(spec.get("clearance_required", False)),
+        min_years=spec.get("min_years"),
+        required_skills=tuple(SkillReq(**s) for s in spec.get("required_skills", ())),
+        preferred_skills=tuple(spec.get("preferred_skills", ())),
+        requirements=tuple(spec.get("requirements", ())),
+    )
+    res = match_job(model, (lambda q: normalize_skill_name(q.name) in supported, authorizations), background)
+    route_ok = (
+        res.route == expected["route"]
+        and res.reason == expected.get("reason")
+        and (not expected.get("detail_non_empty") or bool(res.detail))
+        and (expected.get("sponsorship") is None or model.sponsorship == expected["sponsorship"])
+    )
+    return CaseResult(case["case_id"], route_ok, True, None, 0, 0, None, None, ())
+
+
+def _run_dispatch(case: dict[str, Any]) -> CaseResult:
+    if "score" in case:
+        return _route_case(case)
+    if "form_site_url" in case:
+        return _form_site_case(case)
+    if "match_job" in case:
+        return _match_job_case(case)
+    return asyncio.run(_run_case(case))
+
+
 def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]:
     data = json.loads(((cases_dir or CASES_ROOT) / split / "cases-v1.json").read_text(encoding="utf-8"))
-    return [
-        _route_case(case) if "score" in case else asyncio.run(_run_case(case)) for case in data["cases"]
-    ]
+    return [_run_dispatch(case) for case in data["cases"]]
 
 
 def mean(values: list[float]) -> float:

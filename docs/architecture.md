@@ -15,7 +15,7 @@ We prevent that by splitting the codebase into four concentric layers:
 3. **Orchestration (`orchestration/`)**: LangGraph state graphs that manage durable pauses/resumes (`run_graph.py`) and the bounded browser tool loop (`form_graph.py`). Even here, routing decisions live in pure stdlib/DTO functions (`run_edges.py`).
 4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, Ollama, Patchright, JobSpy, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
 
-Because dependencies always point inward toward `domain/`, **all 1,564 unit, integration, architecture, and benchmark tests run 100% offline in seconds** by injecting typed fake adapters. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
+Because dependencies always point inward toward `domain/`, **all 1,590 unit, integration, architecture, and benchmark tests run 100% offline in seconds** by injecting typed fake adapters. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
 
 ---
 
@@ -100,7 +100,7 @@ Small local models (7B–9B quantized) struggle with raw job postings for four r
 ### What `chunk_jd` Does (0 LLM Calls)
 
 1. Splits the posting along heading lines into six predictable keys: `about_company`, `responsibilities`, `requirements`, `skills`, `keywords`, and `unlabeled`.
-2. Drops non-requirement sections (benefits, perks, salary, how-to-apply, culture, EEO).
+2. Drops non-requirement sections (benefits, perks, salary, how-to-apply, culture, EEO) and excludes fixed Workday/ATS metadata footers (`Job Family Group`, `Time Type`, closing any open `requirements` section).
 3. Routes headingless lines with requirement signals (years of experience, required/preferred cues, visa/sponsorship, degree, clearance, or 2+ catalog skills) directly into `requirements`, capping remaining `unlabeled` text at 1,500 characters on a clean line break.
 4. Computes `keywords`: catalog skill names matched anywhere in the posting, giving the model reliable deterministic anchors.
 5. Keeps every line verbatim so downstream grounding (`evidence_lines`) can verify every extracted requirement against real source text.

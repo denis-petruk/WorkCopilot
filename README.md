@@ -4,7 +4,7 @@
 
 WorkCopilot automates the tedious parts of applying for jobs—parsing a master résumé, searching and deduplicating postings, scoring skill-group compatibility, tailoring truthful 1-page PDFs, and filling ATS web forms—while keeping **100% of candidate data and LLM inference on your own machine** and putting deterministic Python and human review gates in front of every high-stakes action.
 
-> **`1,564` offline tests passing · `7/7` benchmark suites PASS · Python 3.13 · Strict `mypy` & `ruff` clean · Zero cloud LLM calls**
+> **`1,590` offline tests passing · `7/7` benchmark suites PASS · Python 3.13 · Strict `mypy` & `ruff` clean · Zero cloud LLM calls**
 
 ---
 
@@ -35,7 +35,7 @@ Per-suite breakdowns (accuracy vs. pass floor, zero-call deterministic share, ca
 | --- | --- |
 | **Privacy-First Résumé Intake** | Parses PDF, DOCX, TXT, or Markdown; scrubs contacts & hard PII locally before single-call structured extraction (`resume-extraction-v11`); merges re-imports safely with optimistic locking (`revision`) and `v1 → v2 → v3` upgrades in SQLite WAL. |
 | **Skill Catalog & Pure Resolver** | Industry-neutral skill DAG (`equivalent_to`, `implies`, `related_to`, cycle-validated) with a pure, zero-I/O experience interval resolver. |
-| **Context-Engineered Job Extraction** | Process-isolated JobSpy search, `OD-25` deduplication, deterministic section chunker (`chunk_jd`), zero-token prescreen, JD-hash caching, and single-call verbatim-grounded extraction (`job-model-extract-v7`). |
+| **Context-Engineered Job Extraction** | Process-isolated JobSpy search, `OD-25` deduplication, deterministic section chunker (`chunk_jd` with metadata-footer stripping), zero-token prescreen, JD-hash caching, and single-call verbatim-grounded extraction (`job-model-extract-v8`) with deterministic sponsorship verification, verbatim skill recall, and posting-country fallback. |
 | **Group Matching & W3 Ranking** | Evaluates hard eligibility (country authorization, visa sponsorship, clearance, strict years with degree alternatives) and `any_of` required skill groups; ranks passing jobs by required coverage → preferred coverage → met groups → batch order. |
 | **Truthful 1-Page PDF Tailoring** | One combined writer call (`tailoring-draft-v4`) writes fact-cited bullets and a cover letter while Python renders employers, titles, dates, education, and contacts, enforces a deterministic Document Gate, and auto-fits 1-page Letter PDFs via ReportLab. |
 | **Hybrid Auth & Form Filling** | Windowed Patchright driving installed Google Chrome; deterministic prefill + 3-level field policy (legal/PII Python-only, open writing via `FormOpenWriter`, screening options validated against live DOM); bounded 11-tool LangGraph loop (`form-tool-v1`, zero submit tools) backed by opaque `SecretVault` Keychain handles and MCP/IMAP email code retrieval; CAPTCHA pause and fail-closed `SubmissionGate`. |
@@ -104,7 +104,7 @@ You can verify the entire codebase **strictly offline**—zero network calls, ze
 | --- | --- | --- |
 | **Dependency lock** | `uv lock --check` | `pyproject.toml` and `uv.lock` are consistent |
 | **Syntax compile** | `.venv/bin/python -m compileall -q src tests` | Clean bytecode compilation across all modules |
-| **Offline test suite** | `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider` | `1,564` unit, adapter, entrypoint, integration, architecture, and benchmark tests (non-empty collection required; exit code `5` means zero tests ran) |
+| **Offline test suite** | `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider` | `1,590` unit, adapter, entrypoint, integration, architecture, and benchmark tests (non-empty collection required; exit code `5` means zero tests ran) |
 | **Lint** | `.venv/bin/ruff check src tests` | Zero lint issues (`line-length=120`, rules `E/F/I/UP/B`) |
 | **Strict typing** | `.venv/bin/python -m mypy --config-file pyproject.toml --no-incremental src tests` | Strict static type checking with the Pydantic plugin |
 | **Offline benchmarks** | `.venv/bin/python -m job_automation bench all --update-docs` | All `7/7` benchmark suites PASS + refreshes `benchmarks/README.md`, CSVs, and SVGs |
@@ -142,7 +142,7 @@ job_automation/
 
 ## Current Status & Honesty Note
 
-The offline architecture, safety boundaries, and all 7 benchmark suites are **green** (`1,564` tests passing). Recent live end-to-end testing confirmed zero-secret traces, clean preflight checks, and safe form exits while uncovering active real-world parsing, experience-bound, PDF layout, and external-ATS cookie-banner bugs. All open issues and the upstream-to-downstream fix plan are documented transparently in [`docs/project-status.md`](docs/project-status.md) and [`docs/known-issues.md`](docs/known-issues.md).
+The offline architecture, safety boundaries, and all 7 benchmark suites are **green** (`1,590` tests passing). Recent live end-to-end testing confirmed zero-secret traces, clean preflight checks, and safe form exits while uncovering active real-world parsing, experience-bound, PDF layout, and external-ATS cookie-banner bugs. All open issues and the upstream-to-downstream fix plan are documented transparently in [`docs/project-status.md`](docs/project-status.md) and [`docs/known-issues.md`](docs/known-issues.md).
 
 ---
 

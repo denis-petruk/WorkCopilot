@@ -35,6 +35,7 @@ from job_automation.jobs.domain.policies import (
     Qualification,
     RankScheme,
     identity_fingerprint,
+    inherit_country,
     rank_key,
     requirement_groups,
     shortest,
@@ -403,7 +404,14 @@ def prescreen(chunks: JobChunks, profile: PrescreenProfile) -> SkipReason | None
 
 
 def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
-    return model.model_copy(update={"title": facts.title, "company": facts.company})
+    posting_country = facts.location.country_code if facts.location and facts.location.country_code else ""
+    return model.model_copy(
+        update={
+            "title": facts.title,
+            "company": facts.company,
+            "countries": inherit_country(model.countries, posting_country),
+        }
+    )
 
 
 def model_requirements(model: JobModel) -> JobRequirements:

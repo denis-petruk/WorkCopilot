@@ -2088,6 +2088,178 @@
       ],
       "calls": 1
     }
+  },
+  {
+    "case_id": "tuning-grnh-short-link",
+    "form_site_url": "https://grnh.se/tune01",
+    "expected": {
+      "site": "greenhouse"
+    }
+  },
+  {
+    "case_id": "tuning-grnh-sub-and-query",
+    "form_site_url": "https://boards.grnh.se/role?utm_source=board",
+    "expected": {
+      "site": "greenhouse"
+    }
+  },
+  {
+    "case_id": "tuning-year-only-midpoint-qualifies",
+    "match_job": {
+      "spans": [
+        {
+          "start_date": "2021",
+          "end_date": "2022"
+        },
+        {
+          "start_date": "2023",
+          "end_date": "2025"
+        }
+      ],
+      "reference_date": "2026-01-05",
+      "countries": [
+        "CA"
+      ],
+      "min_years": 3.0,
+      "required_skills": [
+        {
+          "name": "Python"
+        }
+      ],
+      "requirements": [
+        "Required: 3+ years of experience"
+      ],
+      "supported": [
+        "Python"
+      ],
+      "authorizations": [
+        {
+          "country_code": "CA",
+          "authorized": true,
+          "requires_sponsorship": false
+        }
+      ]
+    },
+    "expected": {
+      "route": "proceed"
+    }
+  },
+  {
+    "case_id": "tuning-month-exact-unchanged",
+    "match_job": {
+      "spans": [
+        {
+          "start_date": "2023-01",
+          "end_date": "2024-12"
+        }
+      ],
+      "reference_date": "2026-01-05",
+      "countries": [
+        "CA"
+      ],
+      "min_years": 2.0,
+      "required_skills": [
+        {
+          "name": "Python"
+        }
+      ],
+      "requirements": [
+        "Required: 2+ years of experience"
+      ],
+      "supported": [
+        "Python"
+      ],
+      "authorizations": [
+        {
+          "country_code": "CA",
+          "authorized": true,
+          "requires_sponsorship": false
+        }
+      ]
+    },
+    "expected": {
+      "route": "skip",
+      "reason": "hard_years",
+      "detail_non_empty": true
+    }
+  },
+  {
+    "case_id": "tuning-hard-years-detail",
+    "match_job": {
+      "spans": [
+        {
+          "start_date": "2024-01",
+          "end_date": "2025-01"
+        }
+      ],
+      "reference_date": "2026-01-05",
+      "countries": [
+        "CA"
+      ],
+      "min_years": 4.0,
+      "required_skills": [
+        {
+          "name": "SQL"
+        }
+      ],
+      "requirements": [
+        "Required: 4+ years of experience"
+      ],
+      "supported": [
+        "SQL"
+      ],
+      "authorizations": [
+        {
+          "country_code": "CA",
+          "authorized": true,
+          "requires_sponsorship": false
+        }
+      ]
+    },
+    "expected": {
+      "route": "skip",
+      "reason": "hard_years",
+      "detail_non_empty": true
+    }
+  },
+  {
+    "case_id": "tuning-sponsorship-unknown",
+    "match_job": {
+      "spans": [
+        {
+          "start_date": "2020-01",
+          "end_date": "2025-01"
+        }
+      ],
+      "reference_date": "2026-01-05",
+      "countries": [
+        "CA"
+      ],
+      "raw_sponsorship": "not_offered",
+      "jd_text": "Backend Developer\nRequirements\n- Python\nVisa sponsorship inquiries welcome.",
+      "required_skills": [
+        {
+          "name": "Python"
+        }
+      ],
+      "requirements": [
+        "Required: Python"
+      ],
+      "supported": [
+        "Python"
+      ],
+      "authorizations": [
+        {
+          "country_code": "CA",
+          "authorized": true,
+          "requires_sponsorship": true
+        }
+      ]
+    },
+    "expected": {
+      "route": "proceed",
+      "sponsorship": "unknown"
+    }
   }
  ]
 }

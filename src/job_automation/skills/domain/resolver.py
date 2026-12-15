@@ -156,6 +156,38 @@ def resolve_skill_qualifications(
     )
 
 
+_EmploymentSpan = tuple[PartialDate, PartialDate]
+
+
+def _year_only_substitutes(
+    spans: Sequence[_EmploymentSpan], reference_date: date
+) -> tuple[_EmploymentSpan, ...]:
+    """Replace each year-only span with a month-exact span anchored at its start, sized to the midpoint of its bounds.
+
+    Month-exact spans pass through; spans with an unknown endpoint are left untouched (HEAD behaviour).
+    """
+    out: list[_EmploymentSpan] = []
+    for start, end in spans:
+        if "unknown" in (start.kind, end.kind) or "year" not in (start.kind, end.kind):
+            out.append((start, end))
+            continue
+        bounds = calculate_experience_bounds([(start, end)], reference_date=reference_date)
+        if bounds.min_months is None or bounds.max_months is None:
+            out.append((start, end))
+            continue
+        length = (bounds.min_months + bounds.max_months) // 2
+        year = start.year or 0
+        month = 1 if start.kind == "year" else (start.month or 1)
+        total = year * 12 + (month - 1) + length
+        out.append(
+            (
+                PartialDate(kind="year_month", year=year, month=month),
+                PartialDate(kind="year_month", year=total // 12, month=total % 12 + 1),
+            )
+        )
+    return tuple(out)
+
+
 def total_experience_months(candidate: Candidate, *, reference_date: date) -> int | None:
     """Lower-bound months over all dated positions (overlaps merged); None when no position is dated."""
     position_ids = [
@@ -172,7 +204,8 @@ def total_experience_months(candidate: Candidate, *, reference_date: date) -> in
     intervals = _matched_intervals(candidate, [every_position])
     if not intervals:
         return None
-    return calculate_experience_bounds(intervals, reference_date=reference_date).min_months
+    substituted = _year_only_substitutes(intervals, reference_date)
+    return calculate_experience_bounds(substituted, reference_date=reference_date).min_months
 
 
 def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:

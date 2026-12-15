@@ -3,7 +3,7 @@
   "dataset": "16-extraction-v1",
   "scorer_version": "16-extraction-v1",
   "model": "recorded-fake",
-  "prompt_version": "job-model-extract-v7",
+  "prompt_version": "job-model-extract-v8",
   "split": "held-out",
   "generated_at": "2026-12-15",
   "totals": {
@@ -11,8 +11,8 @@
     "accuracy_metric": "any_of_accuracy",
     "accuracy_threshold": 0.95,
     "determinism_share": null,
-    "calls_per_item": 1.0115,
-    "p50_ms": 0.52,
+    "calls_per_item": 1.0109,
+    "p50_ms": 0.54,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.62,
+      "latency_ms": 0.66,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.57,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.59,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -77,7 +77,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.58,
+      "latency_ms": 0.6,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.8,
       "reason": ""
     },
     {
@@ -109,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.56,
+      "latency_ms": 0.62,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -141,7 +141,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -157,7 +157,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.53,
       "reason": ""
     },
     {
@@ -165,7 +165,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -189,7 +189,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -197,7 +197,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -205,7 +205,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -213,7 +213,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -221,7 +221,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.69,
       "reason": ""
     },
     {
@@ -229,7 +229,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -237,7 +237,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -253,7 +253,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -261,7 +261,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -269,7 +269,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -277,7 +277,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.5,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -285,7 +285,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.71,
       "reason": ""
     },
     {
@@ -293,7 +293,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.76,
       "reason": ""
     },
     {
@@ -301,7 +301,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.89,
       "reason": ""
     },
     {
@@ -309,7 +309,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.56,
+      "latency_ms": 0.9,
       "reason": ""
     },
     {
@@ -317,7 +317,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 0.55,
+      "latency_ms": 1.06,
       "reason": ""
     },
     {
@@ -325,7 +325,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.68,
+      "latency_ms": 0.66,
       "reason": ""
     },
     {
@@ -333,7 +333,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.64,
       "reason": ""
     },
     {
@@ -341,7 +341,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.59,
       "reason": ""
     },
     {
@@ -349,7 +349,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.6,
       "reason": ""
     },
     {
@@ -357,7 +357,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -365,7 +365,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -373,7 +373,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -381,7 +381,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -389,7 +389,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.53,
       "reason": ""
     },
     {
@@ -397,7 +397,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.5,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -405,7 +405,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.59,
       "reason": ""
     },
     {
@@ -413,7 +413,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -421,7 +421,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -429,7 +429,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.67,
       "reason": ""
     },
     {
@@ -437,7 +437,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.62,
       "reason": ""
     },
     {
@@ -445,7 +445,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.56,
       "reason": ""
     },
     {
@@ -453,7 +453,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -461,7 +461,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -469,7 +469,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -477,7 +477,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.59,
       "reason": ""
     },
     {
@@ -485,7 +485,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.53,
       "reason": ""
     },
     {
@@ -493,7 +493,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -501,7 +501,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -509,7 +509,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.57,
+      "latency_ms": 0.6,
       "reason": ""
     },
     {
@@ -517,7 +517,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -525,7 +525,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -533,7 +533,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -541,7 +541,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.65,
       "reason": ""
     },
     {
@@ -549,7 +549,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.64,
       "reason": ""
     },
     {
@@ -557,7 +557,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.49,
+      "latency_ms": 0.53,
       "reason": ""
     },
     {
@@ -565,7 +565,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.55,
       "reason": ""
     },
     {
@@ -573,7 +573,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -581,7 +581,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.54,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -589,7 +589,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -597,7 +597,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.51,
+      "latency_ms": 0.52,
       "reason": ""
     },
     {
@@ -605,7 +605,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.58,
       "reason": ""
     },
     {
@@ -613,7 +613,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.59,
+      "latency_ms": 0.69,
       "reason": ""
     },
     {
@@ -621,7 +621,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -629,7 +629,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -637,7 +637,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.53,
+      "latency_ms": 0.54,
       "reason": ""
     },
     {
@@ -645,7 +645,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.55,
+      "latency_ms": 0.57,
       "reason": ""
     },
     {
@@ -653,7 +653,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.52,
+      "latency_ms": 0.53,
       "reason": ""
     },
     {
@@ -661,7 +661,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.48,
+      "latency_ms": 0.64,
       "reason": ""
     },
     {
@@ -669,7 +669,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.41,
+      "latency_ms": 0.44,
       "reason": ""
     },
     {
@@ -677,7 +677,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.45,
+      "latency_ms": 0.46,
       "reason": ""
     },
     {
@@ -693,7 +693,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.36,
+      "latency_ms": 0.38,
       "reason": ""
     },
     {
@@ -709,47 +709,47 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.4,
+      "latency_ms": 0.42,
       "reason": ""
     },
     {
-      "case_id": "resume-087",
+      "case_id": "job-087",
       "passed": true,
       "score": 1.0,
-      "calls": 0,
+      "calls": 1,
+      "latency_ms": 0.36,
+      "reason": ""
+    },
+    {
+      "case_id": "job-088",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
+      "latency_ms": 0.42,
+      "reason": ""
+    },
+    {
+      "case_id": "job-089",
+      "passed": true,
+      "score": 1.0,
+      "calls": 1,
       "latency_ms": 0.33,
       "reason": ""
     },
     {
-      "case_id": "resume-088",
+      "case_id": "job-090",
       "passed": true,
       "score": 1.0,
-      "calls": 0,
-      "latency_ms": 0.29,
+      "calls": 1,
+      "latency_ms": 0.42,
       "reason": ""
     },
     {
-      "case_id": "resume-089",
+      "case_id": "job-091",
       "passed": true,
       "score": 1.0,
-      "calls": 0,
-      "latency_ms": 0.28,
-      "reason": ""
-    },
-    {
-      "case_id": "resume-090",
-      "passed": true,
-      "score": 1.0,
-      "calls": 0,
-      "latency_ms": 0.41,
-      "reason": ""
-    },
-    {
-      "case_id": "resume-091",
-      "passed": true,
-      "score": 1.0,
-      "calls": 0,
-      "latency_ms": 0.27,
+      "calls": 1,
+      "latency_ms": 0.4,
       "reason": ""
     },
     {
@@ -757,7 +757,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.28,
+      "latency_ms": 0.37,
       "reason": ""
     },
     {
@@ -765,7 +765,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.31,
       "reason": ""
     },
     {
@@ -773,7 +773,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.28,
+      "latency_ms": 0.43,
       "reason": ""
     },
     {
@@ -781,7 +781,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.41,
+      "latency_ms": 0.31,
       "reason": ""
     },
     {
@@ -789,7 +789,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -797,7 +797,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -805,7 +805,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -813,7 +813,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -821,7 +821,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.29,
+      "latency_ms": 0.41,
       "reason": ""
     },
     {
@@ -829,7 +829,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.4,
+      "latency_ms": 0.27,
       "reason": ""
     },
     {
@@ -837,7 +837,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.44,
       "reason": ""
     },
     {
@@ -845,7 +845,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.32,
       "reason": ""
     },
     {
@@ -853,7 +853,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.29,
       "reason": ""
     },
     {
@@ -861,7 +861,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.29,
+      "latency_ms": 0.32,
       "reason": ""
     },
     {
@@ -869,7 +869,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.42,
       "reason": ""
     },
     {
@@ -877,7 +877,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.4,
+      "latency_ms": 0.29,
       "reason": ""
     },
     {
@@ -885,7 +885,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.26,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -893,7 +893,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -901,7 +901,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.29,
+      "latency_ms": 0.3,
       "reason": ""
     },
     {
@@ -909,7 +909,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
       "reason": ""
     },
     {
@@ -917,7 +917,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.41,
       "reason": ""
     },
     {
@@ -925,7 +925,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.4,
+      "latency_ms": 0.27,
       "reason": ""
     },
     {
@@ -941,7 +941,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.29,
+      "latency_ms": 0.3,
       "reason": ""
     },
     {
@@ -949,7 +949,47 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.27,
+      "latency_ms": 0.28,
+      "reason": ""
+    },
+    {
+      "case_id": "resume-117",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.41,
+      "reason": ""
+    },
+    {
+      "case_id": "resume-118",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.28,
+      "reason": ""
+    },
+    {
+      "case_id": "resume-119",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.28,
+      "reason": ""
+    },
+    {
+      "case_id": "resume-120",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.29,
+      "reason": ""
+    },
+    {
+      "case_id": "resume-121",
+      "passed": true,
+      "score": 1.0,
+      "calls": 0,
+      "latency_ms": 0.28,
       "reason": ""
     }
   ],
@@ -960,14 +1000,15 @@
     "duty_recall": 1.0,
     "alternatives_kept": 1.0,
     "generic_names": 0.0,
+    "v8_checks": 1.0,
     "section_recall": 1.0,
     "bullet_recall": 1.0,
-    "calls_per_item": 1.0247,
+    "calls_per_item": 1.0238,
     "failure_rate": 0.0,
     "fail_schema": 0,
     "fail_llm": 0,
     "fail_empty": 0,
-    "p50_ms": 0.49,
+    "p50_ms": 0.5,
     "live": 0.0
   },
   "held_out": {
@@ -977,14 +1018,15 @@
     "duty_recall": 1.0,
     "alternatives_kept": 1.0,
     "generic_names": 0.0,
+    "v8_checks": 1.0,
     "section_recall": 1.0,
     "bullet_recall": 1.0,
-    "calls_per_item": 1.0115,
+    "calls_per_item": 1.0109,
     "failure_rate": 0.0,
     "fail_schema": 0,
     "fail_llm": 0,
     "fail_empty": 0,
-    "p50_ms": 0.52,
+    "p50_ms": 0.54,
     "live": 0.0
   }
 }

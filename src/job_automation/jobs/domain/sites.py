@@ -18,6 +18,7 @@ SiteKind = Literal[
     "workday",
     "smartrecruiters",
     "indeed",
+    "ats",
     "external",
     "unknown",
 ]
@@ -25,16 +26,25 @@ SiteKind = Literal[
 SITE_SUFFIXES: Final[Mapping[str, SiteKind]] = MappingProxyType(
     {
         "greenhouse.io": "greenhouse",
+        "grnh.se": "greenhouse",
         "lever.co": "lever",
         "ashbyhq.com": "ashby",
         "myworkdayjobs.com": "workday",
         "smartrecruiters.com": "smartrecruiters",
         "indeed.com": "indeed",
+        "icims.com": "ats",
+        "bamboohr.com": "ats",
+        "dayforcehcm.com": "ats",
+        "workable.com": "ats",
+        "sapsf.eu": "ats",
+        "oraclecloud.com": "ats",
+        "applytojobs.ca": "ats",
+        "recruiterbox.com": "ats",
     }
 )
 
-# Kinds a site filter may name (external and unknown are not filter targets).
-_FILTERABLE: Final[frozenset[str]] = frozenset(SITE_SUFFIXES.values())
+# Kinds a site filter may name (external, unknown and ats are not filter targets).
+_FILTERABLE: Final[frozenset[str]] = frozenset(SITE_SUFFIXES.values()) - {"ats"}
 
 
 class FormSiteConfigError(ValueError):

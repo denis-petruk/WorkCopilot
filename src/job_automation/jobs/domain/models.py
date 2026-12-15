@@ -425,13 +425,16 @@ class SkillReq(DomainModel):
     min_years: float | None = Field(default=None, ge=0)
 
 
+VerifiedSponsorship = Literal["offered", "not_offered", "", "unknown"]
+
+
 class JobModel(DomainModel):
     model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
 
     title: str = ""
     company: str = ""
     countries: tuple[str, ...] = ()
-    sponsorship: Literal["offered", "not_offered", ""] = ""
+    sponsorship: VerifiedSponsorship = ""
     clearance_required: bool = False
     min_years: float | None = Field(default=None, ge=0)
     required_skills: tuple[SkillReq, ...] = ()
@@ -475,6 +478,7 @@ class MatchResult(DomainModel):
     degree: DegreeCheck = Field(default_factory=DegreeCheck)
     duty_evidence: tuple[int, int] = (0, 0)
     years_reason: YearsReason = "no_quote"
+    detail: str = ""
 
 
 Route = Literal["drop", "close", "advance", "park"]

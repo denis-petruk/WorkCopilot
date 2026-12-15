@@ -336,3 +336,49 @@ def test_total_experience_undated_is_none() -> None:
         ],
     )
     assert total_experience_months(candidate, reference_date=date(2026, 12, 1)) is None
+
+
+def _dated_candidate(*positions: Position) -> Candidate:
+    return Candidate(
+        candidate_id="cand-s39",
+        employment=[Employment(employment_id="emp-s39", company="Harbor Tools", positions=list(positions))],
+    )
+
+
+_S39_REFERENCE = date(2026, 12, 15)
+
+
+# S39-02 (happy): year-only runs get a midpoint substitute (design expectation ~42; HEAD gives 14)
+def test_year_only_run3_case() -> None:
+    candidate = _dated_candidate(
+        Position(position_id="p1", title="Dev", start_date="2021", end_date="2022", is_current=False),
+        Position(position_id="p2", title="Dev", start_date="2024", end_date="2025", is_current=False),
+        Position(position_id="p3", title="Dev", start_date="2025", is_current=True),
+    )
+    months = total_experience_months(candidate, reference_date=_S39_REFERENCE)
+    assert months is not None and 38 <= months <= 46
+
+
+# S39-02 (happy): a month-exact span keeps its HEAD value
+def test_month_exact_span_unchanged() -> None:
+    candidate = _dated_candidate(
+        Position(position_id="p1", title="Dev", start_date="2021-03", end_date="2023-08", is_current=False),
+    )
+    assert total_experience_months(candidate, reference_date=_S39_REFERENCE) == 29
+
+
+# S39-02 (happy): exact span contributes 6 (2021-03..2021-09); year-only 2022..2024 gives midpoint 24
+def test_mixed_exact_and_year_only() -> None:
+    candidate = _dated_candidate(
+        Position(position_id="p1", title="Dev", start_date="2021-03", end_date="2021-09", is_current=False),
+        Position(position_id="p2", title="Dev", start_date="2022", end_date="2024", is_current=False),
+    )
+    assert total_experience_months(candidate, reference_date=_S39_REFERENCE) == 30
+
+
+# S39-02 (failure): an unknown end date gets no midpoint substitute (HEAD behaviour: None)
+def test_unknown_dates_no_midpoint() -> None:
+    candidate = _dated_candidate(
+        Position(position_id="p1", title="Dev", start_date="2021", is_current=False),
+    )
+    assert total_experience_months(candidate, reference_date=_S39_REFERENCE) is None

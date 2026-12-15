@@ -80,3 +80,41 @@ def test_parse_form_sites_unknown_kind_raises_config_error() -> None:
     with pytest.raises(FormSiteConfigError) as exc:
         parse_form_sites("greenhous")
     assert exc.value.code == "config:form_site_invalid"
+
+
+# S39-01 (happy): grnh.se short links are Greenhouse
+def test_form_site_grnh_short_link() -> None:
+    assert form_site("https://grnh.se/abc").kind == "greenhouse"
+
+
+# S39-01 (happy): ATS hosts classify offline; no socket call is made
+_ATS_HOSTS = {
+    "https://acme.icims.com/jobs/1": "ats",
+    "https://acme.bamboohr.com/careers/2": "ats",
+    "https://acme.dayforcehcm.com/jobs/3": "ats",
+    "https://apply.workable.com/acme/j/4": "ats",
+    "https://acme.sapsf.eu/career/5": "ats",
+    "https://acme.oraclecloud.com/hcmUI/CandidateExperience/6": "ats",
+    "https://acme.applytojobs.ca/7": "ats",
+    "https://acme.recruiterbox.com/8": "ats",
+    "https://boards.greenhouse.io/acme/jobs/9": "greenhouse",
+    "https://job-boards.greenhouse.io/acme/jobs/10": "greenhouse",
+}
+
+
+def test_form_site_ats_hosts_classify_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    def _no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network touched during form_site classification")
+
+    monkeypatch.setattr(socket, "socket", _no_network)
+    monkeypatch.setattr(socket, "create_connection", _no_network)
+    for url, kind in _ATS_HOSTS.items():
+        assert form_site(url).kind == kind, url
+
+
+# S39-01 (failure): "ats" is a host kind, never a --form-site filter choice
+def test_ats_kind_not_a_form_site_choice() -> None:
+    with pytest.raises(FormSiteConfigError):
+        parse_form_sites("ats")
