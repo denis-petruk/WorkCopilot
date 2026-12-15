@@ -141,9 +141,12 @@ class WorkAuthorization(CandidateModel):
 
 
 class ApplicationProfile(CandidateModel):
+    """Rollback note: extra keys are forbidden, so before reverting remove ``pronouns`` from stored profile JSON."""
+
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
     notice_period_days: int = Field(default=0, ge=0)
     available_from: PartialDateStr | None = None
+    pronouns: str | None = None
 
     @field_validator("work_authorizations")
     @classmethod

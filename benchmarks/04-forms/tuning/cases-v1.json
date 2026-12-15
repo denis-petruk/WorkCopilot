@@ -164,11 +164,10 @@
     "<form><label for=\"au\">Are you legally authorized to work in the United States?</label><select id=\"au\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select></form>"
    ],
    "expected": {
-    "route": "park",
-    "reasons": [
-     "MISSING:Are you legally authorized to work in the United States?"
-    ],
-    "values": {}
+    "route": "continue",
+    "values": {
+     "au": "No"
+    }
    }
   },
   {
@@ -623,11 +622,11 @@
       "City (type to search)": []
      },
      "expect_selected": {
-      "Country": "United States",
+      "Country": "Canada",
       "Will you require visa sponsorship to work in Canada?": "No",
       "Have you previously worked at Harbor Tools?": "No",
       "State or province": "Ontario",
-      "How did you learn about us?": "Referral"
+      "How did you learn about us?": "Job board"
      }
     }
    ],
@@ -638,14 +637,14 @@
      "ln": "Example",
      "em": "mina@example.test",
      "ph": "555-0100",
-     "co": "United States",
+     "co": "Canada",
      "sp": "No",
      "pe": "No",
      "st": "Ontario",
-     "hd": "Referral",
+     "hd": "Job board",
      "cy": "Toronto"
     },
-    "calls": 1
+    "calls": 0
    },
    "responses": [
     {
@@ -677,6 +676,199 @@
      ]
     }
    ]
+  },
+  {
+   "case_id": "gh20-us-requires-sponsorship",
+   "pages": [
+    {
+     "html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"text\" required><label for=\"co\">Country/Region</label><input id=\"co\" type=\"text\" role=\"combobox\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div><div role=\"option\">Mexico</div></div><label for=\"st\">Province or state</label><input id=\"st\" type=\"text\" role=\"combobox\" aria-controls=\"st-lb\" aria-expanded=\"false\" required><div id=\"st-lb\" role=\"listbox\"><div role=\"option\">Ontario</div><div role=\"option\">Quebec</div><div role=\"option\">Texas</div></div><label for=\"ci\">City</label><input id=\"ci\" type=\"text\" required><label for=\"sp\">Will you require sponsorship to work in the United States?</label><input id=\"sp\" type=\"text\" role=\"combobox\" aria-controls=\"sp-lb\" aria-expanded=\"false\" required><div id=\"sp-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"wa\">Are you authorized to work in the United States?</label><input id=\"wa\" type=\"text\" role=\"combobox\" aria-controls=\"wa-lb\" aria-expanded=\"false\" required><div id=\"wa-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"hd\">How did you hear about us?</label><input id=\"hd\" type=\"text\" role=\"combobox\" aria-controls=\"hd-lb\" aria-expanded=\"false\" required><div id=\"hd-lb\" role=\"listbox\"><div role=\"option\">Referral</div><div role=\"option\">Job board</div><div role=\"option\">Other</div></div><label for=\"nt\">Preferred team size</label><input id=\"nt\" type=\"text\" required><label for=\"fl\">Favorite programming language</label><input id=\"fl\" type=\"text\" required><label for=\"sh\">Preferred working hours</label><input id=\"sh\" type=\"text\" required><label for=\"yp\">Years of Python experience</label><select id=\"yp\" required><option value=\"0-2\">0-2</option><option value=\"3-5\">3-5</option><option value=\"6+\">6+</option></select><label for=\"wm\">Preferred work arrangement</label><select id=\"wm\" required><option value=\"Remote\">Remote</option><option value=\"Hybrid\">Hybrid</option><option value=\"Onsite\">Onsite</option></select><label for=\"hd2\">Highest completed degree</label><select id=\"hd2\" required><option value=\"Bachelor\">Bachelor</option><option value=\"Master\">Master</option><option value=\"PhD\">PhD</option></select><label for=\"rf\">Were you referred by an employee</label><select id=\"rf\" required><option value=\"Yes\">Yes</option><option value=\"No\">No</option></select><label for=\"o1\">Describe a project you are proud of</label><textarea id=\"o1\" required></textarea><label for=\"o2\">What interests you about this role?</label><textarea id=\"o2\" required></textarea><label for=\"o3\">Tell us about your approach to testing</label><textarea id=\"o3\" required></textarea></form>"
+    }
+   ],
+   "posting": {
+    "employer": "Example Corp",
+    "title": "Backend Engineer",
+    "country": "US",
+    "source": "Indeed",
+    "summary": "Build REST APIs in Python."
+   },
+   "expected": {
+    "route": "continue"
+   },
+   "expect": {
+    "fn": "Mina",
+    "ln": "Example",
+    "em": "mina@example.test",
+    "ph": "555-0100",
+    "co": "Canada",
+    "st": "Ontario",
+    "ci": "Toronto",
+    "sp": "Yes",
+    "wa": "No",
+    "hd": "Job board",
+    "calls_max": 1,
+    "nt": "5",
+    "fl": "Python",
+    "sh": "9-5",
+    "yp": "3-5",
+    "wm": "Remote",
+    "hd2": "Bachelor",
+    "rf": "No",
+    "o1": "I built a REST API in Python.",
+    "o2": "Building backend services.",
+    "o3": "I write tests first."
+   },
+   "never_negative": [
+    "sp"
+   ],
+   "llm_answers": {
+    "nt": "5",
+    "fl": "Python",
+    "sh": "9-5",
+    "yp": "3-5",
+    "wm": "Remote",
+    "hd2": "Bachelor",
+    "rf": "No",
+    "o1": "I built a REST API in Python.",
+    "o2": "Building backend services.",
+    "o3": "I write tests first."
+   }
+  },
+  {
+   "case_id": "gh20-previous-employer-affirmative",
+   "profile_patch": {
+    "employment": [
+     {
+      "employment_id": "emp-harbor",
+      "company": "Harbor Tools",
+      "positions": [
+       {
+        "position_id": "pos-api",
+        "title": "Backend Developer",
+        "start_date": "2022-01",
+        "end_date": "2023-11",
+        "is_current": false,
+        "highlights": [
+         "Built a REST API in Python and FastAPI used by 12 internal teams",
+         "Reduced report generation time by 40% through SQL query tuning"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-lake",
+      "company": "Lakeside Systems",
+      "positions": [
+       {
+        "position_id": "pos-lake",
+        "title": "Data Analyst",
+        "start_date": "2019-05",
+        "end_date": "2021-12",
+        "is_current": false,
+        "highlights": [
+         "Maintained Postgres reporting tables for 3 regional offices"
+        ]
+       }
+      ]
+     },
+     {
+      "employment_id": "emp-affirm",
+      "company": "Affirm, Inc.",
+      "positions": [
+       {
+        "position_id": "pos-affirm",
+        "title": "Data Engineer",
+        "start_date": "2020-01",
+        "end_date": "2022-06",
+        "is_current": false,
+        "highlights": [
+         "Built ETL pipelines for risk reporting"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "pages": [
+    {
+     "html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"text\" required><label for=\"co\">Country/Region</label><input id=\"co\" type=\"text\" role=\"combobox\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div></div><label for=\"pe\">Have you previously been employed by Affirm?</label><input id=\"pe\" type=\"text\" role=\"combobox\" aria-controls=\"pe-lb\" aria-expanded=\"false\" required><div id=\"pe-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"hd\">How did you hear about us?</label><input id=\"hd\" type=\"text\" role=\"combobox\" aria-controls=\"hd-lb\" aria-expanded=\"false\" required><div id=\"hd-lb\" role=\"listbox\"><div role=\"option\">Referral</div><div role=\"option\">Job board</div><div role=\"option\">Other</div></div></form>"
+    }
+   ],
+   "posting": {
+    "employer": "Affirm",
+    "title": "Backend Engineer",
+    "country": "CA",
+    "source": "Indeed",
+    "summary": "Build REST APIs in Python."
+   },
+   "expected": {
+    "route": "continue"
+   },
+   "expect": {
+    "fn": "Mina",
+    "ln": "Example",
+    "em": "mina@example.test",
+    "ph": "555-0100",
+    "co": "Canada",
+    "pe": "Yes",
+    "hd": "Job board",
+    "calls_max": 0
+   }
+  },
+  {
+   "case_id": "gh20-pronouns-two-forms",
+   "interactive": true,
+   "pronoun_answer": "she/her",
+   "forms": 2,
+   "pages": [
+    {
+     "html": "<form><label for=\"fn\">Given name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Surname</label><input id=\"ln\" type=\"text\" required><label for=\"em\">E-mail address</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Mobile phone</label><input id=\"ph\" type=\"text\" required><label for=\"pn\">What are your pronouns?</label><input id=\"pn\" type=\"text\" role=\"combobox\" aria-controls=\"pn-lb\" aria-expanded=\"false\" required><div id=\"pn-lb\" role=\"listbox\"><div role=\"option\">she/her</div><div role=\"option\">he/him</div><div role=\"option\">they/them</div><div role=\"option\">Prefer not to say</div></div><label for=\"co\">Country/Region</label><input id=\"co\" type=\"text\" role=\"combobox\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div></div></form>"
+    }
+   ],
+   "posting": {
+    "employer": "Example Corp",
+    "title": "Backend Engineer",
+    "country": "CA",
+    "source": "Indeed",
+    "summary": "Build REST APIs in Python."
+   },
+   "expected": {
+    "route": "continue"
+   },
+   "expect": {
+    "fn": "Mina",
+    "ln": "Example",
+    "em": "mina@example.test",
+    "ph": "555-0100",
+    "pn": "she/her",
+    "co": "Canada",
+    "calls_max": 0
+   }
+  },
+  {
+   "case_id": "gh-deterministic-only-zero-calls",
+   "pages": [
+    {
+     "html": "<form><label for=\"co\">Country/Region</label><input id=\"co\" type=\"text\" role=\"combobox\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div></div><label for=\"st\">Province or state</label><input id=\"st\" type=\"text\" role=\"combobox\" aria-controls=\"st-lb\" aria-expanded=\"false\" required><div id=\"st-lb\" role=\"listbox\"><div role=\"option\">Ontario</div><div role=\"option\">Quebec</div></div><label for=\"sp\">Will you need sponsorship to work in Canada?</label><input id=\"sp\" type=\"text\" role=\"combobox\" aria-controls=\"sp-lb\" aria-expanded=\"false\" required><div id=\"sp-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"pf\">Preferred first name</label><input id=\"pf\" type=\"text\" required><label for=\"pe\">Have you previously been employed by Example Corp?</label><input id=\"pe\" type=\"text\" role=\"combobox\" aria-controls=\"pe-lb\" aria-expanded=\"false\" required><div id=\"pe-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div></form>"
+    }
+   ],
+   "posting": {
+    "employer": "Example Corp",
+    "title": "Backend Engineer",
+    "country": "CA",
+    "source": "Indeed",
+    "summary": "Build REST APIs in Python."
+   },
+   "expected": {
+    "route": "continue"
+   },
+   "expect": {
+    "co": "Canada",
+    "st": "Ontario",
+    "sp": "No",
+    "pf": "Mina",
+    "pe": "No",
+    "calls_max": 0
+   }
   }
  ]
 }

@@ -90,7 +90,7 @@ def test_hard_pii_only_form_zero_calls(tmp_path: object) -> None:
         page = HtmlPage([_form(_field("f_dob", "Date of birth"), _field("f_ssn", "SSN"))])
         await rig.service.fill_page(rig.job, page)
         assert rig.llm.dispatched_calls == 0
-        assert {t[1]["field_id"] for t in rig.trace} == {"f_dob", "f_ssn"}
+        assert {t[1]["field_id"] for t in rig.trace if t[0] == "form_field_bypass"} == {"f_dob", "f_ssn"}
 
     run()
 

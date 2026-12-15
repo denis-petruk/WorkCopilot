@@ -4,6 +4,22 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 34 — Whole-page form answers and validation (`stage-34-whole-page-form-answers-and-validation`)
+
+### Changed
+- **One whole-page answer call per form page** (`form-answers-v3`): the answerer receives every non-hard-PII field with its options and required flag, the candidate profile, résumé text and posting summary in one request, trimmed to fixed character caps (`PromptCaps`) within `num_ctx` 16384 with a 4,096-token output cap. Pages whose fields are all resolved in Python make 0 calls (R2-F16, D1, D3, D13).
+- **Deterministic profile resolver**: sponsorship and work authorization come from confirmed profile authorizations for the country named in the question (or the posting country). No entry for that country means "requires sponsorship"; a negative answer needs a confirmed entry that needs no sponsorship. No profile parks the legal fields. Country, region, city, previous employment, preferred name and learn-source answers are set in Python (R2-F17, D6–D11).
+- **Option validation**: every choice answer must match an exact `field.options` entry (stage-33 D9 rule); a non-option value is dropped and never reaches the browser. Resolver-owned answers always win over model output (D5, D6).
+- **Pronouns**: `ApplicationProfile.pronouns` is optional and saved once through the candidate repository when unset. The interactive `run` asks once per profile; non-interactive runs never prompt (D11, D12). Old candidate JSON without the key still loads.
+- **Privacy**: hard-PII fields are excluded from the page request, and the form trace (`form_page_answers`) records counts and reason codes only (D16, D17).
+- **Benchmark**: `04-forms` gains Greenhouse-scale cases (about 20 fields) and metrics for calls per page, option validity, false sponsorship "No", hard-PII exposure, false MISSING on profile fields and pronoun asks; dataset `04-forms-v4` (D15).
+
+### Verified
+- Red-first per step (see `docs/features/stage-34-whole-page-form-answers-and-validation/verify.md`). Unit and integration suites pass, ruff and mypy pass on touched code.
+- Benchmark metrics are recorded by `bench all --update-docs`; `history.csv` has `form-answers-v3` rows.
+
+---
+
 ## Stage 33 — Form DOM ids and dropdowns (`stage-33-form-dom-and-dropdowns`)
 
 ### Fixed

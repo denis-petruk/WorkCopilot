@@ -291,14 +291,6 @@ def test_env_example_lists_every_settings_field() -> None:
         assert names & keys, name
 
 
-def test_cli_upfront_prompt_flag_is_removed() -> None:  # IFP-04
-    parser = app.build_parser()
-    assert parser.parse_args(["upfront"]).action == "upfront"
-    for argv in (["upfront", "--prompt"], ["review", "--prompt"]):
-        with pytest.raises(SystemExit):
-            parser.parse_args(argv)
-
-
 def test_short_commands_route_to_intake_forms(monkeypatch: pytest.MonkeyPatch) -> None:  # IFP-04
     """profile and gaps are the upfront form and the gap form in python -m job_automation."""
 

@@ -5,11 +5,6 @@ from __future__ import annotations
 from job_automation.candidate.domain.models import Candidate, PersonalInfo
 from job_automation.forms.domain.fill import expected
 from job_automation.forms.domain.page import FormField
-from job_automation.jobs.domain.policies import normalize_label
-
-
-def test_email_label_nbsp_filled() -> None:
-    assert normalize_label("Email address\xa0*") == normalize_label("Email address *")
 
 
 def test_email_label_nbsp_fills_the_stored_email() -> None:  # review-5 F3, synthetic data

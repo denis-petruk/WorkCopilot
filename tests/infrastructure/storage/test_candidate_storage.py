@@ -983,3 +983,48 @@ def test_v2_project_tombstone_preserves_delimiters_in_name() -> None:
     payload["deleted_entity_keys"] = ["project:tools::parser::2022", "project:tools::2023"]
     candidate, _ = upgrade_persisted_candidate(2, payload, None)
     assert candidate.deleted_entity_keys == frozenset({"project:tools::parser", "project:tools"})
+
+
+def test_profile_writer_saves_pronouns_once_and_reloads(
+    storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
+) -> None:
+    # S34-04 happy path: the first save persists, a repeat save is a no-op, and a reload sees the value.
+    from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter
+
+    db, repo, _ = storage
+    repo.upsert_upfront_candidate(
+        _draft(), IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
+    )
+    writer = CandidateProfileWriter(repo)
+    writer.save_pronouns("she/her")
+    writer.save_pronouns("they/them")
+    reloaded = SQLiteCandidateRepository(SQLiteDatabase(db.path)).get_active_candidate()
+    assert reloaded is not None and reloaded[0].application_profile.pronouns == "she/her"
+
+
+def test_profile_writer_never_overwrites_existing_pronouns(
+    storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
+) -> None:
+    # S34-04: a value already on the profile is never replaced, even by a fresh writer instance.
+    from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter
+
+    db, repo, _ = storage
+    repo.upsert_upfront_candidate(
+        _draft(), IntakeReviewState(base_revision=0, upfront_facts_reviewed=True), expected_revision=None,
+    )
+    CandidateProfileWriter(repo).save_pronouns("he/him")
+    CandidateProfileWriter(SQLiteCandidateRepository(SQLiteDatabase(db.path))).save_pronouns("they/them")
+    reloaded = SQLiteCandidateRepository(SQLiteDatabase(db.path)).get_active_candidate()
+    assert reloaded is not None and reloaded[0].application_profile.pronouns == "he/him"
+
+
+def test_profile_writer_without_profile_raises_profile_write_error(
+    storage: tuple[SQLiteDatabase, SQLiteCandidateRepository, LocalFileArtifactStore],
+) -> None:
+    # S34-04 failure path: no active candidate means nothing to write to; the error is the port's error type.
+    from job_automation.forms.ports import ProfileWriteError
+    from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter
+
+    _, repo, _ = storage
+    with pytest.raises(ProfileWriteError):
+        CandidateProfileWriter(repo).save_pronouns("she/her")

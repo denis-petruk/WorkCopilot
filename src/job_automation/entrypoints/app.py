@@ -292,7 +292,8 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         pause = partial(_job_search._terminal_pause, user=settings.mail_user)
         with _job_search._run_counters(pipeline):
             forms, documents = build_run_form_stage(
-                settings, pause=pause, review=_job_search._terminal_final_review
+                settings, pause=pause, review=_job_search._terminal_final_review,
+                pronouns=_job_search._terminal_pronouns,
             )
         pipeline = replace(
             pipeline,

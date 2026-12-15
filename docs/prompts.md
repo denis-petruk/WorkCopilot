@@ -46,19 +46,27 @@ Constant: skill_relation_proposer.SKILL_RELATION_VERSION
 - Bench suite: none.
 - Version history: v1 current.
 
+## form-answers-v3
+
+Version: form-answers-v3
+Constant: form_answers.FORM_VERSION
+
+- Purpose: answer every unresolved field of one whole application page in a single call; resolved fields are context only.
+- Module: `infrastructure/llm/form_answers.py`.
+- Template kind: chat messages, structured output (answers list).
+- Inputs and caps: `PromptCaps` chars: fields 12k, profile 8k, resume 12k, posting 6k; output 4,096 tokens. Trim order: posting, resume, profile, option lists over 60 entries. Labels, options and posting are delimited untrusted data; hard_pii labels are refused before the request is built.
+- Output schema: answers DTO, one entry per unresolved field id; answers for other ids are discarded.
+- Budget: at most one call per page, 0 retries.
+- Bench suite: 04-forms.
+- Version history: v3 current (whole-page request, resume and posting context, caps). v2 was the prior version.
+
 ## form-answers-v2
 
 Version: form-answers-v2
-Constant: form_answers.FORM_VERSION
+Constant: none (superseded; the current constant is documented in the v3 section above)
 
-- Purpose: draft answers to application form questions.
-- Module: `infrastructure/llm/form_answers.py`.
-- Template kind: chat messages, structured output (answers list).
-- Inputs and caps: form questions and the candidate profile, bounded per request.
-- Output schema: answers DTO, one entry per question.
-- Budget: shared LLM call budget.
-- Bench suite: none.
-- Version history: v2 current.
+- Purpose: draft answers to leftover eligible form fields, facts and posting title only.
+- Version history: v2 superseded by v3 in stage 34 (kept for history).
 
 ## recommend-v1
 

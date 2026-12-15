@@ -42,6 +42,7 @@ _Implemented in `forms/` (fix-run2-safety-and-hardening, D9/D10): `hard_pii` fie
 1. A synthetic application form contains `[email, phone, date_of_birth, open_motivation_question]`.
 2. Deterministic field resolver fills confirmed `email`, `phone` and any applicable confirmed `date_of_birth` privately. A missing required date of birth is collected privately; no `LLMRequest` receives it.
 3. Only `open_motivation_question` is dispatched to `LLMPort`; diagnostic logs record `{"field_id": "f_dob", "category": "hard_pii"}` with **zero PII values**.
+4. Whole-page requests (`form-answers-v3`, stage 34): every hard_pii field is still excluded from the single page request, and the page's `hard_pii` evidence is redacted before any prompt is built. The request is refused with `HardPiiBlocked` if a hard_pii field is named. Resolver-owned legal answers (sponsorship, work authorization) and profile-derived answers are set in Python from confirmed facts; the model output for those classes is ignored, and a value outside the field's options never reaches `PagePort.fill`.
 
 ### Negative Failure Scenario (Synthetic): `SubmissionGate` Revocation
 _Target, not implemented (D5): `NOT_EXECUTED` / `submission_gate_revoked`; the implemented class is `SubmissionGate`._
