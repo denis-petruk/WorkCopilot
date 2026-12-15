@@ -74,7 +74,7 @@ UnresolvedReason = Literal[
 
 
 class ReviewCancelled(DomainError):
-    """The operator ended a review without an answer (end of input); nothing is submitted."""
+    """The user ended a review without an answer (end of input); nothing is submitted."""
 
     def __init__(self) -> None:
         super().__init__("review:cancelled")
@@ -347,6 +347,7 @@ class FormStepPort(Protocol):
         resume_path: str,
         letter_path: str | None = None,
         recheck: bool = False,
+        resume_context: str | None = None,
     ) -> FillStep: ...
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep: ...

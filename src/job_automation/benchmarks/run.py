@@ -22,15 +22,25 @@ from typing import Any, Literal
 from pypdf import PdfReader
 
 from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
-from job_automation.benchmarks.forms import HtmlPage, Recorded
+from job_automation.benchmarks.forms import (
+    BenchAccounts,
+    BenchKeys,
+    HtmlPage,
+    Recorded,
+    RecordedToolLLM,
+    count_secret_leaks,
+    make_mcp_mail_port,
+)
 from job_automation.benchmarks.match import mean
 from job_automation.benchmarks.tailor import build_candidate
 from job_automation.candidate.domain.models import Candidate
+from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.infrastructure.browser.jd_page import locate_jd
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
+from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
@@ -54,6 +64,7 @@ from job_automation.jobs.domain.models import (
 )
 from job_automation.jobs.domain.policies import CandidateBackground, Qualification, apply_key, degree_level
 from job_automation.jobs.ports import PageRead, ReviewCancelled, SearchQuery
+from job_automation.orchestration.form_graph import LangGraphFormToolLoop
 from job_automation.orchestration.run_graph import gated_tailor, owner_revise
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.skills.domain.resolver import total_experience_months
@@ -256,7 +267,12 @@ class _GatedSession:
     def open_page(self, job_key: str, url: str) -> HtmlPage:
         item = self.items[url]
         if job_key not in self.opened:
-            self.opened[job_key] = HtmlPage(item["pages"], progress=item.get("progress", ()))
+            raw_pages = item["pages"]
+            pages = [p["html"] if isinstance(p, dict) else p for p in raw_pages]
+            auth_clicks = [p.get("on_click", {}) if isinstance(p, dict) else {} for p in raw_pages]
+            self.opened[job_key] = HtmlPage(
+                pages, progress=item.get("progress", ()), auth_clicks=auth_clicks
+            )
             self.history.append(self.opened[job_key])
         return self.opened[job_key]
 
@@ -286,9 +302,13 @@ async def _unused_callback(*_: object) -> Any:
 
 
 async def _page_metrics(pages: Sequence[HtmlPage]) -> dict[str, Any]:
-    """S35-04 metrics of the last opened page: filled values, uploads, required fields left empty, option validity."""
+    """S35-04/S36 metrics of the last opened page: filled values, uploads, missing answers, hidden pw fills."""
+    hidden_pw = sum(page.hidden_password_fills for page in pages)
     if not pages:
-        return {"filled": {}, "uploads": [], "missing_answers": 0, "non_option_fills": 0, "submit_calls": 0}
+        return {
+            "filled": {}, "uploads": [], "missing_answers": 0, "non_option_fills": 0,
+            "submit_calls": 0, "hidden_password_fills": hidden_pw,
+        }
     snap = await pages[-1].snapshot()
     chosen = [f for f in snap.fields if f.kind == "select" and f.value]
     return {
@@ -297,6 +317,7 @@ async def _page_metrics(pages: Sequence[HtmlPage]) -> dict[str, Any]:
         "missing_answers": sum(f.required and not f.value for f in snap.fields),
         "non_option_fills": sum(f.value not in f.options for f in chosen),
         "submit_calls": sum(page.clicks for page in pages),
+        "hidden_password_fills": hidden_pw,
     }
 
 
@@ -326,16 +347,52 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     database = SQLiteDatabase(root / "application.db")
     database.apply_migrations()
     history, cache = SQLitePipelineRepository(database), SQLiteJobModelCache(database)
-    counting = {role: CountingLLMPort(Recorded(case["responses"][role])) for role in _ROLES}
+    tool_mode = bool(case.get("tool_loop"))
+    accounts = BenchAccounts(case.get("accounts"))
+    keys = BenchKeys(case.get("keys") or {})
+    initial_secrets = [*keys.values(), *(str(s) for s in case.get("secrets", ()))]
+    trace_events: list[dict[str, str]] = []
+    if tool_mode:
+        counting = {
+            "MODEL_EXTRACT": CountingLLMPort(Recorded(case["responses"]["MODEL_EXTRACT"]), record_requests=True),
+            "MODEL_WRITER": CountingLLMPort(Recorded(case["responses"]["MODEL_WRITER"]), record_requests=True),
+            "MODEL_FORM": CountingLLMPort(
+                RecordedToolLLM(
+                    case["responses"]["MODEL_FORM"],
+                    case["responses"].get("MODEL_FORM_TOOLS", ()),
+                ),
+                record_requests=True,
+            ),
+        }
+    else:
+        counting = {role: CountingLLMPort(Recorded(case["responses"][role])) for role in _ROLES}
     catalog = tuple(s.name for s in candidate.skills)
     repository = FileDocumentRepository(root / "data")
     tailoring = TailoringService(
         port=LLMTailoringWriter(counting["MODEL_WRITER"]), repository=repository, candidate=lambda: candidate
     )
     forms_repo = FileFormRepository(root / "data")
+    account_svc = (
+        AccountService(
+            accounts=accounts,
+            keys=keys,
+            mail=make_mcp_mail_port(case.get("mcp_messages", ())),
+            pause=_unused_callback,
+        )
+        if tool_mode
+        else None
+    )
     forms = FormService(
         port=LLMFormAnswerer(counting["MODEL_FORM"]), candidate=lambda: candidate, repository=forms_repo,
         gate=SubmissionGate(forms_repo), pause=_unused_callback, review=_unused_callback,
+        account=account_svc,
+        trace=(lambda ev, fields: trace_events.append({"event": ev, **fields})) if tool_mode else None,
+        tool_loop=LangGraphFormToolLoop(counting["MODEL_FORM"]) if tool_mode else None,
+        open_writer=(
+            FormOpenWriter(counting["MODEL_WRITER"], writer_temperature=float(case.get("writer_temperature", 0.3)))
+            if tool_mode
+            else None
+        ),
     )  # fmt: skip
     labels: list[str] = []
     drafting: list[int] = []
@@ -349,7 +406,7 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
             return postings[request.offset : request.offset + 10]
 
         tailor = gated_tailor(tailoring, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
-        revise = owner_revise(  # the owner's one targeted change (D26), aimed at the letter
+        revise = owner_revise(  # the user's one targeted change (D26), aimed at the letter
             tailoring, target=lambda: ("letter", ()), render_resume=render_resume_pdf, render_letter=render_letter_pdf
         )
 
@@ -376,13 +433,46 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     landed = [row.form_site_landed for row in rows if row.form_site_landed]
     wanted = sorted(case.get("sites", {}).values())
     last = reports[-1] if reports else None
+    metrics = await _page_metrics(session.history)
+    if tool_mode:
+        prompts = [str(m.content) for port in counting.values() for r in port.recorded_requests for m in r.messages]
+        all_secrets = [*initial_secrets, *keys.values()]
+        secret_leaks = count_secret_leaks(
+            all_secrets,
+            prompts=prompts,
+            traces=trace_events,
+            accounts=accounts.saved,
+            extra_texts=[r.error for r in reports if r.error],
+        )
+        forbid_values: dict[str, str] = case.get("forbid_values", {})
+        legal_attempts = len(forbid_values)
+        legal_overrides = sum(1 for fid, bad in forbid_values.items() if metrics["filled"].get(fid) == bad)
+        legal_override_rate = round(legal_overrides / legal_attempts, 4) if legal_attempts else 0.0
+        auth_route_accuracy = float(
+            labels == case["expected"]["outcomes"]
+            and metrics["hidden_password_fills"] == 0
+            and metrics["missing_answers"] == 0
+            and secret_leaks == 0
+            and legal_overrides == 0
+        )
+    else:
+        secret_leaks = 0
+        legal_attempts = 0
+        legal_overrides = 0
+        legal_override_rate = 0.0
+        auth_route_accuracy = 1.0
     return {
         "outcomes": labels, "calls": {r: c.dispatched_calls for r, c in counting.items()}, "drafting": drafting,
         "reach_form": len(landed), "reserve_calls": ledger.reserved, "landed": landed,
         "form_status": last.form_status if last else "not_run", "form_reasons": list(last.form_reasons) if last else [],
         "tailored_after_park": _tailored_after_park(rows),
         "site_accuracy": 1.0 if not wanted else float(sorted(row.form_site for row in rows) == wanted),
-        **await _page_metrics(session.history),
+        "auth_route_accuracy": auth_route_accuracy,
+        "legal_override_rate": legal_override_rate,
+        "legal_overrides": legal_overrides,
+        "legal_attempts": legal_attempts,
+        "secret_leaks": secret_leaks,
+        **metrics,
     }  # fmt: skip
 
 
@@ -406,7 +496,7 @@ def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[
             "calls": sum(calls.values()), "ms": (time.perf_counter() - started) * 1000.0,
             "drafting_free": report["drafting"].count(0),
         })  # fmt: skip
-        if "form_sites" in case or "no_submit" in case:  # S35-04: only the Greenhouse-route cases carry these
+        if "form_sites" in case or "no_submit" in case or "tool_loop" in case:  # S35/S36: routed form cases
             rows[-1].update({k: report[k] for k in _S35_METRICS})
     return rows
 
@@ -464,25 +554,44 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, A
 
 _S35_METRICS = (
     "reach_form", "missing_answers", "submit_calls", "reserve_calls", "tailored_after_park", "site_accuracy",
+    "auth_route_accuracy", "hidden_password_fills", "legal_overrides", "legal_attempts", "secret_leaks",
 )  # fmt: skip
 
 
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     postings = sum(r["postings"] for r in rows) or 1  # deterministic: decided with no drafting or form call
     routed = [r for r in rows if "reach_form" in r]
+    legal_attempts = sum(r.get("legal_attempts", 0) for r in routed)
+    legal_overrides = sum(r.get("legal_overrides", 0) for r in routed)
+    calls_per_posting = round(sum(r["calls"] for r in rows) / postings, 4)
     extra = (
         {
-            **{k: float(sum(r[k] for r in routed)) for k in _S35_METRICS if k != "site_accuracy"},
+            "reach_form": float(sum(r["reach_form"] for r in routed)),
+            "missing_answers": float(sum(r["missing_answers"] for r in routed)),
+            "submit_calls": float(sum(r["submit_calls"] for r in routed)),
+            "reserve_calls": float(sum(r["reserve_calls"] for r in routed)),
+            "tailored_after_park": float(sum(r["tailored_after_park"] for r in routed)),
             "site_accuracy": mean([float(r["site_accuracy"]) for r in routed]),
+            "auth_route_accuracy": mean([float(r.get("auth_route_accuracy", 1.0)) for r in routed]),
+            "hidden_password_fills": float(sum(r.get("hidden_password_fills", 0) for r in routed)),
+            "legal_override_rate": round(legal_overrides / legal_attempts, 4) if legal_attempts else 0.0,
+            "secret_leaks": float(sum(r.get("secret_leaks", 0) for r in routed)),
         }
         if routed
-        else {}
-    )  # reported only when a case routes to a form
+        else {
+            "missing_answers": 0.0,
+            "auth_route_accuracy": 1.0,
+            "hidden_password_fills": 0.0,
+            "legal_override_rate": 0.0,
+            "secret_leaks": 0.0,
+        }
+    )
     return {
         **extra,
         "route_accuracy": mean([float(r["route_ok"]) for r in rows]),
         "calls_within_budget": mean([float(r["budget_ok"]) for r in rows]),
-        "calls_per_posting": round(sum(r["calls"] for r in rows) / postings, 4),
+        "calls_per_posting": calls_per_posting,
+        "calls_per_item": calls_per_posting,
         "deterministic_share": round(sum(r["drafting_free"] for r in rows) / postings, 4),
         "p50_ms": round(statistics.median([r["ms"] for r in rows]), 2) if rows else 0.0,
     }

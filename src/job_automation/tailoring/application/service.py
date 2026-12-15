@@ -48,7 +48,7 @@ from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, Tailori
 
 MAX_REVISIONS = 3
 _DIGEST_VERSION: Final = TAILORING_VERSION
-_DRAFT_REVISION: Final = 1  # a draft that no automatic or owner revision has replaced yet (PD2)
+_DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
 
 
 def _plain(value: DomainModel) -> Mapping[str, object]:

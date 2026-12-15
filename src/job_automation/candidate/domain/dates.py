@@ -99,7 +99,7 @@ def parse_partial_date(raw: str | None) -> PartialDate:
 
 
 def format_partial_date(value: PartialDate) -> str | None:
-    """Render a known partial date as the owner-facing ISO string (``ongoing`` has no ISO form)."""
+    """Render a known partial date as the user-facing ISO string (``ongoing`` has no ISO form)."""
     if value.kind in {"ongoing", "unknown"} or value.year is None:
         return None
     key = f"{value.year:04d}"

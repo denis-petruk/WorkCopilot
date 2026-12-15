@@ -21,6 +21,7 @@ import docx
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
+from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.entrypoints import _intake
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
@@ -205,7 +206,7 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
 
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
-    """Show both documents and pause the run until the operator decides."""
+    """Show both documents and pause the run until the user decides."""
     print(f"\n=== RESUME (r{pair.resume.revision}) flags={list(pair.resume.flags)} ===\n{pair.resume.text}")
     print(f"\n=== LETTER (r{pair.letter.revision}) flags={list(pair.letter.flags)} ===\n{pair.letter.text}\n")
     warnings = review_warnings(pair)
@@ -240,7 +241,7 @@ async def _terminal_pause(reason: str, *, user: str) -> bool:
 
 
 async def _terminal_resolve_select(parked: list[Any]) -> dict[str, list[str]]:
-    """List the parked postings; the owner picks which to finish or close (x<n>); the rest stay parked."""
+    """List the parked postings; the user picks which to finish or close (x<n>); the rest stay parked."""
     print("\n=== PARKED POSTINGS ===")
     for number, entry in enumerate(parked, 1):
         suffix = "" if entry["resumable"] else " (cannot be resumed; close only)"
@@ -361,7 +362,7 @@ def _resume_target(settings: AppSettings, given: str | None) -> str | None:
 def _with_interrupts(
     settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer
 ) -> tuple[PipelinePorts, BrowserRunSession]:
-    """The form-on run on the graph: terminal handler, run-scoped browser session, step API and owner revise."""
+    """The form-on run on the graph: terminal handler, run-scoped browser session, step API and user revise."""
     box = PairBox()
 
     @asynccontextmanager
@@ -371,7 +372,7 @@ def _with_interrupts(
         if box.job is None or not box.holds(session, key):
             raise FormError("form:browser:no_job")
         folder = settings.app_data_root / "output" / ports.run_id / key
-        text = box.pair.resume.text if box.pair is not None else ""
+        text = redact_hard_pii(box.pair.resume.text)[0] if box.pair is not None else ""
         code: str | None = None
         try:
             async with _browser(settings, box.job, text, resume_pdf=folder / "resume.pdf") as (page, _path):
@@ -419,6 +420,8 @@ async def _drive(
     """Run the pipeline or resume its checkpoint; the browser session lives on this loop and closes before it ends."""
     if session is not None:
         session.loop = asyncio.get_running_loop()
+        if pipeline.session is None:
+            pipeline = replace(pipeline, session=session)
     try:
         if resume:
             return await resume_pipeline(pipeline, run_id=run_id, max_requests=max_requests, backoff=backoff)
@@ -534,7 +537,7 @@ def _extract(
     candidate, review = state if state is not None else (None, None)
     if candidate is None or review is None:
         raise CandidateNotReadyError("candidate:review_missing")
-    if not review.upfront_facts_reviewed:  # never confirmed from model output: the owner supplies them
+    if not review.upfront_facts_reviewed:  # never confirmed from model output: the user supplies them
         print("extract: upfront_facts_pending (run profile, then confirm)", file=sys.stderr)
         return 0
     service.confirm_candidate_ready(

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Literal, Protocol
 
-from job_automation.forms.domain.page import FieldKind, PageSnapshot
+from pydantic import BaseModel, ConfigDict
+
+from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot
 from job_automation.forms.domain.profile_answers import PostingContext
 from job_automation.jobs.domain.models import DomainModel
 
 PageErrorCode = Literal[
     "browser_error", "browser_timeout", "target_closed",
     "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
+    "hidden_input",
 ]  # fmt: skip
 PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry", "navigate"]
 
@@ -42,6 +45,9 @@ class PagePort(Protocol):
         self, step: Literal["login", "register", "reset_request", "reset"], email: str, secret: str = "", code: str = ""
     ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]: ...
     async def enter_code(self, code: str) -> bool: ...
+    async def click_auth(self, control_id: str) -> None: ...
+    async def fill_auth_control(self, control_id: str, value: str) -> None: ...
+    async def wait_settle(self, timeout_ms: int = 4000) -> None: ...
 
 
 class AskField(DomainModel):
@@ -88,7 +94,7 @@ class ParkStore(Protocol):
     def park(self, job_id: str, record: dict[str, object]) -> None: ...
 
 
-Purpose = Literal["verification", "recovery"]
+Purpose = Literal["verification", "login_code", "recovery"]
 
 
 class MailNotAuthorized(Exception):
@@ -117,3 +123,74 @@ class AttemptStore(Protocol):
     def begin_attempt(self, job_id: str) -> bool: ...
     def confirm_attempt(self, job_id: str) -> None: ...
     def attempt(self, job_id: str) -> str | None: ...
+
+
+class FormToolLoopRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    site: str
+    posting_title: str
+    company: str
+    max_llm_calls: int = 8
+    max_tool_steps: int = 12
+    max_empty_repeats: int = 3
+
+
+class FormToolLoopOutcome(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    status: Literal[
+        "completed",
+        "captcha",
+        "secondary_mfa",
+        "sso_only",
+        "budget_exhausted",
+        "auth_failed",
+        "unresolvable_field",
+    ]
+    reason_code: str = ""
+    llm_calls_used: int = 0
+    protected_refusals: int = 0
+    open_drafted: int = 0
+    filled_non_legal_ids: tuple[str, ...] = ()
+
+
+class FormToolToolboxPort(Protocol):
+    async def inspect_page(self) -> dict[str, object]: ...
+    async def check_site_credential(self) -> dict[str, object]: ...
+    async def create_account_credential(self) -> dict[str, object]: ...
+    async def fill_auth_credentials(
+        self, handle: str, submit_control_id: str | None = None
+    ) -> dict[str, object]: ...
+    async def click_auth_control(self, control_id: str) -> dict[str, object]: ...
+    async def fetch_email_verification_code(
+        self, purpose: Literal["verification", "login_code"]
+    ) -> dict[str, object]: ...
+    async def apply_email_verification_code(
+        self, otp_handle: str, submit_control_id: str | None = None
+    ) -> dict[str, object]: ...
+    async def fill_form_fields(self, answers: dict[str, str]) -> dict[str, object]: ...
+    async def draft_open_response(self, field_ids: list[str]) -> dict[str, object]: ...
+    async def advance_form_page(self) -> dict[str, object]: ...
+    async def park_application(self, reason_code: str) -> dict[str, object]: ...
+
+
+class OpenResponseRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    posting_title: str
+    company: str
+    resume_context_redacted: str
+    questions: tuple[FormField, ...]
+
+
+class FormOpenWriterPort(Protocol):
+    def draft(self, request: OpenResponseRequest) -> dict[str, str]: ...
+
+
+class FormToolLoopPort(Protocol):
+    async def run(
+        self,
+        request: FormToolLoopRequest,
+        toolbox: FormToolToolboxPort,
+    ) -> FormToolLoopOutcome: ...

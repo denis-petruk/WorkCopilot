@@ -27,6 +27,12 @@ class _Loc:
     async def count(self) -> int:
         return self.page.inputs
 
+    async def all(self) -> list[_Loc]:
+        return [self] * self.page.inputs
+
+    async def is_visible(self) -> bool:
+        return True
+
     async def wait_for(self, timeout: float) -> None:
         if self.page.error is not None:
             raise self.page.error

@@ -14,26 +14,71 @@ from patchright.async_api import Locator, Page
 from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
-from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.domain.page import (
+    AuthControl,
+    AuthStepKind,
+    FormField,
+    PageSnapshot,
+    classify_auth_page,
+    detect_challenge,
+)
 from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 
 _MAX_TEXT = 200
 _SNAPSHOT = """() => {
   const out = [];
-  const idNum = e => { const m = /^f(\\d+)$/.exec(e.dataset.jaId || ''); return m ? Number(m[1]) : 0; };
-  let seq = Math.max(window.__jaSeq || 0, ...[...document.querySelectorAll('[data-ja-id]')].map(idNum));
+  const authControls = [];
+  const idNum = (e, attr, prefix) => {
+    const raw = e.dataset[attr] || '';
+    const m = new RegExp('^' + prefix + '(\\\\d+)$').exec(raw);
+    return m ? Number(m[1]) : 0;
+  };
+  let seq = Math.max(
+    window.__jaSeq || 0,
+    ...[...document.querySelectorAll('[data-ja-id]')].map(e => idNum(e, 'jaId', 'f')),
+  );
+  let authSeq = Math.max(
+    window.__jaAuthSeq || 0,
+    ...[...document.querySelectorAll('[data-ja-auth-id]')].map(e => idNum(e, 'jaAuthId', 'a')),
+  );
   const seen = new Set();
+  const authSeen = new Set();
   const clean = s => (s || '').replace(/[\\x00-\\x1f\\x7f]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, __MAX_TEXT__);
+  const isVisible = el => {
+    if (!el || el.type === 'hidden') return false;
+    const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+    return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  };
   const named = el => clean((el.getAttribute('aria-labelledby') || '').split(/\\s+/)
     .map(i => { const n = i && document.getElementById(i); return n ? clean(n.textContent) : ''; })
     .filter(t => t).join(' '));
+  const fieldLabel = el => {
+    const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
+    const fallback = (lab && lab.innerText) || el.getAttribute('aria-label') || el.placeholder || el.name || '';
+    return named(el) || clean(fallback);
+  };
+  const assignAuthId = el => {
+    if (!el.dataset.jaAuthId || authSeen.has(el.dataset.jaAuthId)) el.dataset.jaAuthId = 'a' + (++authSeq);
+    authSeen.add(el.dataset.jaAuthId);
+    window.__jaAuthSeq = authSeq;
+    return el.dataset.jaAuthId;
+  };
+
+  let visibleNonAuthInputs = 0;
   document.querySelectorAll('input,select,textarea').forEach(el => {
     if (['hidden', 'submit', 'button', 'password'].includes(el.type)) return;
+    const vis = isVisible(el);
+    if (el.type !== 'file' && !vis) return;
     if (!el.dataset.jaId || seen.has(el.dataset.jaId)) el.dataset.jaId = 'f' + (++seq);
     seen.add(el.dataset.jaId);
     window.__jaSeq = seq;
     const box = ['checkbox', 'radio'].includes(el.type);
-    const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
+    const label = fieldLabel(el);
+    const meta = (label + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
+    if (vis && el.type !== 'file' && el.type !== 'email' && !/e-?mail|username|code|otp|token|passcode/.test(meta)) {
+      visibleNonAuthInputs += 1;
+    }
     const combo = el.tagName === 'INPUT' && (el.getAttribute('role') === 'combobox'
       || el.getAttribute('aria-haspopup') === 'listbox');
     let cached = null;
@@ -42,10 +87,9 @@ _SNAPSHOT = """() => {
       id: el.dataset.jaId, kind: el.type === 'file' ? 'file' : box ? 'checkbox'
         : el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
       widget: combo ? 'combobox' : 'native',
-      visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
+      visible: vis,
       cached_options: cached,
-      label: named(el) || ((lab && lab.innerText) || el.getAttribute('aria-label') || el.placeholder
-        || el.name || '').trim(),
+      label,
       required: el.required || el.getAttribute('aria-required') === 'true',
       options: el.tagName === 'SELECT' ? [...el.options].map(o => o.text.trim()).filter(t => t) : [],
       value: box ? String(el.checked) : el.type === 'file' ? (el.files[0] ? el.files[0].name : '')
@@ -57,13 +101,102 @@ _SNAPSHOT = """() => {
         .map(e => e.innerText).join(' ').slice(0, 500),
     });
   });
+
+  const pwEls = [...document.querySelectorAll('input[type=password]')];
+  let hasVisiblePw = false;
+  pwEls.forEach(el => {
+    const vis = isVisible(el);
+    if (vis) hasVisiblePw = true;
+    authControls.push({ id: assignAuthId(el), kind: 'password', label: fieldLabel(el) || 'Password', visible: vis });
+  });
+
+  const elMeta = el => (
+    (el.type || '') + ' ' + (el.name || '') + ' ' + (el.id || '') + ' '
+    + (el.autocomplete || '') + ' ' + fieldLabel(el)
+  ).toLowerCase();
+  const codeEls = [...document.querySelectorAll('input')].filter(el => {
+    if (['hidden', 'submit', 'button', 'password', 'file', 'checkbox', 'radio'].includes(el.type)) return false;
+    const meta = elMeta(el);
+    return el.autocomplete === 'one-time-code'
+      || /\\b(verification code|login code|one[- ]time|otp|passcode|security code|code|token)\\b/.test(meta);
+  });
+  let hasVisibleCode = false;
+  codeEls.forEach(el => {
+    const vis = isVisible(el);
+    if (vis) hasVisibleCode = true;
+    authControls.push({ id: assignAuthId(el), kind: 'code', label: fieldLabel(el) || 'Code', visible: vis });
+  });
+
+  const bodyText = clean(document.body ? document.body.innerText : '').slice(0, 1500);
+  const authCue = new RegExp(
+    '\\\\b(sign in|log in|login|create (?:an? )?account|register|sign up|'
+    + 'verification code|login code|one[- ]time code|2fa|mfa|two[- ]factor|authenticator|single sign[- ]on|sso)\\\\b',
+    'i',
+  ).test(bodyText);
+
+  const clickSel = 'button,input[type=submit],input[type=button],a[href],[role=button],[role=tab],[role=link]';
+  const rawClickables = [...document.querySelectorAll(clickSel)].filter(isVisible);
+  const hasNativeSubmit = rawClickables.some(
+    el => (el.tagName === 'BUTTON' && el.type !== 'button') || (el.tagName === 'INPUT' && el.type === 'submit'),
+  );
+  let hasAuthButtons = false;
+  rawClickables.forEach(el => {
+    const text = clean(el.innerText || el.value || el.getAttribute('aria-label') || '');
+    if (!text) return;
+    const role = el.getAttribute('role');
+    const isLink = el.tagName === 'A' || role === 'link' || role === 'tab'
+      || (el.tagName === 'BUTTON' && el.type === 'button' && hasNativeSubmit);
+    let kind = null;
+    if (/\\b(sign in with|continue with|single sign[- ]on|sso)\\b/i.test(text)) kind = 'sso';
+    else if (/\\b(verify|confirm code|submit code|verify email)\\b/i.test(text)) kind = 'submit_code';
+    else if (/\\b(create\\s+(?:an?\\s+)?account|register|sign\\s*up)\\b/i.test(text)) {
+      kind = isLink ? 'switch_register' : 'submit_register';
+    } else if (/\\b(sign\\s*in|log\\s*in|login)\\b/i.test(text)) {
+      kind = isLink ? 'switch_sign_in' : 'submit_sign_in';
+    }
+    if (kind) {
+      hasAuthButtons = true;
+      authControls.push({ id: assignAuthId(el), kind, label: text, visible: true });
+    }
+  });
+  if (hasVisiblePw || hasAuthButtons || (authCue && visibleNonAuthInputs === 0)) {
+    rawClickables.forEach(el => {
+      if (el.dataset.jaAuthId && authSeen.has(el.dataset.jaAuthId)) return;
+      const text = clean(el.innerText || el.value || el.getAttribute('aria-label') || '');
+      if (/^\\s*(continue|next)\\s*$/i.test(text) || /\\bcontinue\\b/i.test(text)) {
+        hasAuthButtons = true;
+        authControls.push({ id: assignAuthId(el), kind: 'submit_continue', label: text, visible: true });
+      }
+    });
+  }
+
+  if (hasVisiblePw || hasAuthButtons || hasVisibleCode || (authCue && visibleNonAuthInputs === 0)) {
+    document.querySelectorAll('input').forEach(el => {
+      if (['hidden', 'submit', 'button', 'password', 'file', 'checkbox', 'radio'].includes(el.type)) return;
+      if (el.dataset.jaAuthId && authSeen.has(el.dataset.jaAuthId)) return;
+      const vis = isVisible(el);
+      if (!vis) return;
+      const meta = elMeta(el);
+      if (el.type === 'email' || el.autocomplete === 'username' || /e-?mail/.test(meta)) {
+        authControls.push({ id: assignAuthId(el), kind: 'email', label: fieldLabel(el) || 'Email', visible: true });
+      }
+    });
+  }
+
   const marks = [...document.querySelectorAll('[id],[class]')].flatMap(e => [e.id, ...e.classList])
     .filter(t => /captcha|challenge|turnstile|cf-/i.test(t));
   const buttons = [...document.querySelectorAll('button,input[type=submit]')]
+    .filter(isVisible)
     .map(b => (b.innerText || b.value || '').trim());
+  const cues = [...document.querySelectorAll('h1,h2,h3,legend,[role=heading]')]
+    .filter(isVisible)
+    .map(h => clean(h.innerText))
+    .filter(Boolean);
+  if (bodyText) cues.push(bodyText);
   return {
     fields: out, markers: marks, frames: [...document.querySelectorAll('iframe')].map(f => f.src),
-    buttons, auth: !!document.querySelector('input[type=password]'),
+    buttons, auth: hasVisiblePw, auth_controls: authControls, cues,
+    has_next_button: buttons.some(b => /next|continue|save/i.test(b)),
   };
 }""".replace("__MAX_TEXT__", str(_MAX_TEXT))
 _READ_OPTIONS = """(e, [max, cap, cache]) => {
@@ -83,12 +216,32 @@ _SELECT_RETRIES = 1
 _MAX_OPTIONS = 500
 _FINAL = re.compile(r"submit|apply", re.IGNORECASE)
 _NEXT = re.compile(r"next|continue|save", re.IGNORECASE)
-_AUTH_BUTTON = re.compile(r"sign|log|create|register|reset|continue|submit", re.IGNORECASE)
+_SIGN_IN_PRIMARY = re.compile(
+    r"^(?!.*\b(?:google|microsoft|apple|github|linkedin|okta|sso|create|register|sign\s*up)\b)"
+    r".*\b(sign\s*in|log\s*in|login)\b",
+    re.IGNORECASE,
+)
+_REGISTER_PRIMARY = re.compile(
+    r"^(?!.*\b(?:google|microsoft|apple|github|linkedin|okta|sso|sign\s*in|log\s*in|login)\b)"
+    r".*\b(create\s+(?:an?\s+)?account|register|sign\s*up)\b",
+    re.IGNORECASE,
+)
+_CONTINUE_BTN = re.compile(
+    r"^(?!.*\b(?:google|microsoft|apple|github|linkedin|okta|sso)\b).*\b(continue|submit)\b",
+    re.IGNORECASE,
+)
+_AUTH_BUTTON_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "login": (_SIGN_IN_PRIMARY, _CONTINUE_BTN),
+    "register": (_REGISTER_PRIMARY, _CONTINUE_BTN),
+    "reset_request": (re.compile(r"\b(reset|recover|send|continue|submit)\b", re.IGNORECASE),),
+    "reset": (re.compile(r"\b(reset|save|update|continue|submit)\b", re.IGNORECASE),),
+    "code": (re.compile(r"\b(verify|confirm|continue|submit)\b", re.IGNORECASE),),
+}
 _DONE = re.compile(r"thank you|application (was )?(received|submitted|sent)", re.IGNORECASE)
 
 
 T = TypeVar("T")
-_ADAPTER_KEYS = ("widget", "visible", "cached_options")
+_ADAPTER_KEYS = ("widget", "cached_options")
 
 
 def _norm(text: str) -> str:
@@ -120,17 +273,40 @@ async def _guard(call: Awaitable[T], step: PageStep, field_id: str | None = None
     raise failure
 
 
-async def _settle(page: Page, step: PageStep, state: Literal["domcontentloaded", "load"] = "domcontentloaded") -> None:
+async def _settle(
+    page: Page,
+    step: PageStep,
+    state: Literal["domcontentloaded", "load"] = "domcontentloaded",
+    *,
+    timeout_ms: int = 5_000,
+) -> None:
     """Wait for the DOM with a bounded timeout (a timeout is fine); any other browser error is a PageError."""
     failure: PageError | None = None
     try:
-        await page.wait_for_load_state(state, timeout=5_000)
+        await page.wait_for_load_state(state, timeout=timeout_ms)
         return
     except BrowserTimeoutError:
         return
     except BrowserError as exc:
         failure = _page_error(exc, step)
     raise failure
+
+
+async def _visible_all(locator: Locator, step: PageStep) -> tuple[list[Locator], int]:
+    """Return all visible matches for ``locator`` alongside the total match count."""
+    matches = await _guard(locator.all(), step)
+    visible = [el for el in matches if await _guard(el.is_visible(), step)]
+    return visible, len(matches)
+
+
+async def _click_visible_auth_button(page: Page, action: str, step: PageStep) -> None:
+    """Click the first visible action-appropriate auth button; raises typed PageError when missing."""
+    for pattern in _AUTH_BUTTON_PATTERNS[action]:
+        visible, _ = await _visible_all(page.get_by_role("button", name=pattern), step)
+        if visible:
+            await _guard(visible[0].click(), step)
+            return
+    raise PageError("field_missing", step)
 
 
 class ChromePage:
@@ -176,10 +352,26 @@ class ChromePage:
                 continue
             buttons: list[str] = raw["buttons"]
             final = any(_FINAL.search(b) for b in buttons) and not any(_NEXT.search(b) for b in buttons)
+            has_next_button = bool(raw.get("has_next_button", any(_NEXT.search(b) for b in buttons)))
+            raw_controls = raw.get("auth_controls") or ()
+            auth_controls = tuple(AuthControl(**c) for c in raw_controls)
+            cues = tuple(str(c) for c in (raw.get("cues") or ()))
+            auth_step: AuthStepKind = (
+                classify_auth_page(auth_controls, cues)
+                if (auth_controls or cues)
+                else ("sign_in" if raw.get("auth") else "none")
+            )
+            auth = (auth_step != "none") if (auth_controls or cues) else bool(raw.get("auth"))
             rows = await self._with_options(raw["fields"])
             return PageSnapshot(
                 fields=tuple(FormField(**{**_form_row(f), "options": tuple(f["options"])}) for f in rows),
-                frames=tuple(raw["frames"]), markers=tuple(raw["markers"]), final=final, auth=bool(raw["auth"]),
+                frames=tuple(raw["frames"]),
+                markers=tuple(raw["markers"]),
+                final=final,
+                auth=auth,
+                auth_step=auth_step,
+                auth_controls=auth_controls,
+                has_next_button=has_next_button,
             )  # fmt: skip
         raise failure or PageError("browser_error", "snapshot")
 
@@ -340,18 +532,52 @@ class ChromePage:
         """Success only when no challenge signal remains on the live page; anything else stays paused."""
         return "unclear" if detect_challenge(await self.snapshot()) else "success"
 
+    async def _locate_auth(self, control_id: str, step: PageStep) -> Locator:
+        """The one visible auth control carrying ``control_id``; hidden controls fail closed."""
+        matches = await _guard(self.page.locator(f'[data-ja-auth-id="{control_id}"]').all(), step, control_id)
+        if len(matches) != 1:
+            raise PageError("field_missing" if not matches else "field_ambiguous", step, control_id)
+        target = matches[0]
+        if not await _guard(target.is_visible(), step, control_id):
+            raise PageError("hidden_input", step, control_id)
+        return target
+
+    async def click_auth(self, control_id: str) -> None:
+        target = await self._locate_auth(control_id, "click")
+        await _guard(target.click(), "click", control_id)
+
+    async def fill_auth_control(self, control_id: str, value: str) -> None:
+        target = await self._locate_auth(control_id, "login")
+        await _guard(target.fill(value), "login", control_id)
+
+    async def wait_settle(self, timeout_ms: int = 4000) -> None:
+        await _settle(self.page, "navigate", timeout_ms=min(max(1, timeout_ms), 4000))
+
     async def auth(
         self, step: Literal["login", "register", "reset_request", "reset"], email: str, secret: str = "", code: str = ""
     ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]:
         page = self.page
         if email and step != "reset":
-            mail = page.locator("input[type=email],input[name*=mail i],input[id*=mail i]").first
-            await _guard(mail.fill(email), "login")
-        for box in await _guard(page.locator("input[type=password]").all(), "login"):
-            await _guard(box.fill(secret), "login")
+            vis_mails, _ = await _visible_all(
+                page.locator("input[type=email],input[name*=mail i],input[id*=mail i]"), "login"
+            )
+            if vis_mails:
+                await _guard(vis_mails[0].fill(email), "login")
+        if step in ("login", "register", "reset"):
+            vis_pws, total_pws = await _visible_all(page.locator("input[type=password]"), "login")
+            if total_pws > 0 and not vis_pws:
+                raise PageError("hidden_input", "login")
+            for box in vis_pws:
+                await _guard(box.fill(secret), "login")
         if code:
-            await _guard(page.locator("input[name*=code i],input[name*=token i]").first.fill(code), "code_entry")
-        await _guard(page.get_by_role("button", name=_AUTH_BUTTON).first.click(), "login")
+            vis_codes, total_codes = await _visible_all(
+                page.locator("input[name*=code i],input[name*=token i]"), "code_entry"
+            )
+            if total_codes > 0 and not vis_codes:
+                raise PageError("hidden_input", "code_entry")
+            if vis_codes:
+                await _guard(vis_codes[0].fill(code), "code_entry")
+        await _click_visible_auth_button(page, step, "login")
         await _settle(page, "login")
         text = (await _guard(page.inner_text("body"), "login")).casefold()
         if re.search(r"two-factor|authenticator app|2-step|multi-factor", text):
@@ -362,17 +588,23 @@ class ChromePage:
             return "transient"
         if step == "reset_request":
             return "ok" if re.search(r"sent|check your", text) else "rejected"
-        pw_count = await _guard(page.locator("input[type=password]").count(), "login")
-        still_asking = pw_count and step in ("login", "register")
+        vis_pw_after, _ = await _visible_all(page.locator("input[type=password]"), "login")
+        still_asking = bool(vis_pw_after) and step in ("login", "register")
         return "rejected" if still_asking else "ok"
 
     async def enter_code(self, code: str) -> bool:
-        box = self.page.locator("input[name*=code i],input[name*=token i],input[type=text]").first
-        await _guard(box.fill(code), "code_entry")
-        verify = self.page.get_by_role("button", name=re.compile(r"verify|confirm|continue|submit", re.I)).first
-        await _guard(verify.click(), "code_entry")
+        code_selector = "input[name*=code i],input[name*=token i],input[autocomplete=one-time-code],input[type=text]"
+        vis_boxes, total_boxes = await _visible_all(self.page.locator(code_selector), "code_entry")
+        if not vis_boxes:
+            raise PageError("hidden_input" if total_boxes > 0 else "field_missing", "code_entry")
+        await _guard(vis_boxes[0].fill(code), "code_entry")
+        await _click_visible_auth_button(self.page, "code", "code_entry")
         await _settle(self.page, "code_entry")
         body = await _guard(self.page.inner_text("body"), "code_entry")
         if re.search(r"invalid|incorrect|expired|wrong code", body.casefold()):
             return False
-        return not await _guard(self.page.locator("input[name*=code i],input[name*=token i]").count(), "code_entry")
+        vis_remaining, _ = await _visible_all(
+            self.page.locator("input[name*=code i],input[name*=token i],input[autocomplete=one-time-code]"),
+            "code_entry",
+        )
+        return not vis_remaining

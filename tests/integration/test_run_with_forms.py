@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 from patchright.async_api import Error as BrowserError
@@ -19,6 +19,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import ApplyResult, FormError
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import PageError
+from job_automation.infrastructure.browser import chrome_page as chrome_page_mod
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 from job_automation.jobs.application.pipeline import PipelinePorts, RunReport, run_pipeline
 from job_automation.tailoring.application.service import Delivery
@@ -359,3 +360,251 @@ def test_form_browser_error_has_no_cause_or_context(monkeypatch: pytest.MonkeyPa
     rendered = str(info.value) + "".join(traceback.format_exception(info.value))
     assert "secret-vendor-text" not in rendered
     assert info.value.__cause__ is None and info.value.__context__ is None
+
+
+@dataclass
+class _FakeNode:
+    tag: str
+    kind: str = "text"
+    label: str = ""
+    visible: bool = True
+    auth_id: str | None = None
+    value: str = ""
+
+
+class _FakeChromeLocator:
+    def __init__(self, page: _FakeChromePage, selector: str, *, role_name: Any = None) -> None:
+        self._page = page
+        self._selector = selector
+        self._role_name = role_name
+
+    def _matches(self) -> list[_FakeNode]:
+        if self._role_name is not None:
+            return [
+                n
+                for n in self._page.nodes
+                if n.tag == "button" and self._role_name.search(n.label)
+            ]
+        sel = self._selector
+        if sel.startswith('[data-ja-auth-id="') and sel.endswith('"]'):
+            cid = sel[len('[data-ja-auth-id="') : -2]
+            return [n for n in self._page.nodes if n.auth_id == cid]
+        if "type=password" in sel:
+            return [n for n in self._page.nodes if n.tag == "input" and n.kind == "password"]
+        if "type=email" in sel:
+            return [n for n in self._page.nodes if n.tag == "input" and n.kind == "email"]
+        if "code" in sel or "token" in sel:
+            return [n for n in self._page.nodes if n.tag == "input" and n.kind in ("code", "text")]
+        return []
+
+    @property
+    def first(self) -> _FakeChromeLocator:
+        return _FakeChromeLocatorFirst(self._page, self._selector, role_name=self._role_name)
+
+    async def all(self) -> list[_FakeChromeLocator]:
+        return [_FakeChromeNodeLocator(self._page, node) for node in self._matches()]
+
+    async def count(self) -> int:
+        return len(self._matches())
+
+
+class _FakeChromeNodeLocator(_FakeChromeLocator):
+    def __init__(self, page: _FakeChromePage, node: _FakeNode) -> None:
+        super().__init__(page, "")
+        self._node = node
+
+    async def is_visible(self) -> bool:
+        return self._node.visible
+
+    async def fill(self, value: str) -> None:
+        if self._node.kind == "password" and not self._node.visible:
+            self._page.hidden_password_fills += 1
+        self._node.value = value
+        self._page.fills.append((self._node.auth_id or self._node.label, value))
+
+    async def click(self) -> None:
+        self._page.clicks.append(self._node.auth_id or self._node.label)
+        if self._page.on_click is not None:
+            self._page.on_click(self._node)
+
+
+class _FakeChromeLocatorFirst(_FakeChromeLocator):
+    async def _target(self) -> _FakeNode:
+        matches = self._matches()
+        if not matches:
+            raise BrowserError("locator resolved to 0 elements")
+        return matches[0]
+
+    async def is_visible(self) -> bool:
+        return (await self._target()).visible
+
+    async def fill(self, value: str) -> None:
+        node = await self._target()
+        await _FakeChromeNodeLocator(self._page, node).fill(value)
+
+    async def click(self) -> None:
+        node = await self._target()
+        await _FakeChromeNodeLocator(self._page, node).click()
+
+
+class _FakeChromePage:
+    def __init__(
+        self,
+        nodes: list[_FakeNode],
+        *,
+        eval_payload: dict[str, Any] | None = None,
+        body_text: str = "",
+        on_click: Any = None,
+    ) -> None:
+        self.nodes = nodes
+        self.eval_payload = eval_payload or {"fields": [], "markers": [], "frames": [], "buttons": [], "auth": False}
+        self.body_text = body_text
+        self.on_click = on_click
+        self.fills: list[tuple[str, str]] = []
+        self.clicks: list[str] = []
+        self.hidden_password_fills = 0
+        self.wait_timeouts: list[int] = []
+
+    async def evaluate(self, script: str) -> dict[str, Any]:
+        return dict(self.eval_payload)
+
+    def locator(self, selector: str) -> _FakeChromeLocator:
+        return _FakeChromeLocator(self, selector)
+
+    def get_by_role(self, role: str, *, name: Any) -> _FakeChromeLocator:
+        assert role == "button"
+        return _FakeChromeLocator(self, "", role_name=name)
+
+    async def wait_for_load_state(self, state: str, *, timeout: int = 5_000) -> None:
+        self.wait_timeouts.append(timeout)
+
+    async def inner_text(self, selector: str) -> str:
+        return self.body_text
+
+
+def test_chrome_page_visible_only_snapshot_excludes_hidden_inputs_and_keeps_file_upload() -> None:  # S36-01
+    js = chrome_page_mod._SNAPSHOT
+    assert "el.type !== 'file'" in js
+    assert "auth_controls" in js and "has_next_button" in js
+
+    page = _FakeChromePage(
+        [],
+        eval_payload={
+            "fields": [
+                {
+                    "id": "f1",
+                    "kind": "text",
+                    "widget": "native",
+                    "visible": True,
+                    "cached_options": None,
+                    "label": "First name",
+                    "required": True,
+                    "options": [],
+                    "value": "",
+                    "error": False,
+                    "message": "",
+                },
+                {
+                    "id": "f2",
+                    "kind": "file",
+                    "widget": "native",
+                    "visible": False,
+                    "cached_options": None,
+                    "label": "Resume",
+                    "required": True,
+                    "options": [],
+                    "value": "",
+                    "error": False,
+                    "message": "",
+                },
+            ],
+            "markers": [],
+            "frames": [],
+            "buttons": ["Next"],
+            "auth": False,
+            "auth_controls": [
+                {"id": "a1", "kind": "password", "label": "Password", "visible": False},
+            ],
+            "cues": ["Apply for Senior Engineer"],
+            "has_next_button": True,
+        },
+    )
+    snap = asyncio.run(ChromePage(cast(Any, page)).snapshot())
+    assert snap.auth is False
+    assert snap.auth_step == "none"
+    assert snap.has_next_button is True
+    assert snap.final is False
+    assert [f.id for f in snap.fields] == ["f1", "f2"]
+    assert snap.fields[0].visible is True
+    assert snap.fields[1].kind == "file" and snap.fields[1].visible is False and snap.fields[1].required is True
+
+
+def test_chrome_page_hidden_password_rejected_and_split_auth_buttons_clicked() -> None:  # S36-01, D9
+    secret = "SecretPass!99"
+    # 1. Hidden-only password fails closed with PageError("hidden_input", "login") and 0 hidden fills
+    hidden_only = _FakeChromePage(
+        [
+            _FakeNode("input", "email", "Email", visible=True, auth_id="a1"),
+            _FakeNode("input", "password", "Password", visible=False, auth_id="a2"),
+            _FakeNode("button", "button", "Create account", visible=True, auth_id="a3"),
+            _FakeNode("button", "button", "Sign in", visible=True, auth_id="a4"),
+        ]
+    )
+    cp_hidden = ChromePage(cast(Any, hidden_only))
+    with pytest.raises(PageError) as exc_info:
+        asyncio.run(cp_hidden.auth("login", "pat@example.test", secret))
+    assert exc_info.value.code == "hidden_input"
+    assert hidden_only.hidden_password_fills == 0
+    assert secret not in str(exc_info.value)
+
+    with pytest.raises(PageError) as ctrl_exc:
+        asyncio.run(cp_hidden.fill_auth_control("a2", secret))
+    assert ctrl_exc.value.code == "hidden_input"
+    assert hidden_only.hidden_password_fills == 0
+
+    # 2. Split auth button clicks "Sign in" rather than "Create account" when both exist in DOM
+    hidden_pw_after = _FakeNode("input", "password", "Hidden pw", visible=False, auth_id="a9")
+    visible_pw = _FakeNode("input", "password", "Password", visible=True, auth_id="a2")
+
+    def on_signin(node: _FakeNode) -> None:
+        if node.label == "Sign in":
+            visible_pw.visible = False  # logged in; only hidden password node remains in DOM
+
+    login_page = _FakeChromePage(
+        [
+            _FakeNode("input", "email", "Email", visible=True, auth_id="a1"),
+            visible_pw,
+            hidden_pw_after,
+            _FakeNode("button", "button", "Create account", visible=True, auth_id="a3"),
+            _FakeNode("button", "button", "Sign in", visible=True, auth_id="a4"),
+        ],
+        on_click=on_signin,
+    )
+    cp_login = ChromePage(cast(Any, login_page))
+    res = asyncio.run(cp_login.auth("login", "pat@example.test", secret))
+    assert res == "ok"
+    assert login_page.hidden_password_fills == 0
+    assert login_page.clicks == ["a4"] and "a3" not in login_page.clicks
+
+    # 3. fill_auth_control, click_auth, wait_settle (clamped <= 4000ms), and visible-only enter_code
+    code_input = _FakeNode("input", "code", "Verification code", visible=True, auth_id="a5")
+    hidden_code = _FakeNode("input", "code", "Hidden code", visible=False, auth_id="a6")
+    verify_btn = _FakeNode("button", "button", "Verify", visible=True, auth_id="a7")
+
+    def on_verify(node: _FakeNode) -> None:
+        if node.label == "Verify":
+            code_input.visible = False
+
+    code_page = _FakeChromePage([hidden_code, code_input, verify_btn], on_click=on_verify)
+    cp_code = ChromePage(cast(Any, code_page))
+    asyncio.run(cp_code.fill_auth_control("a5", "123456"))
+    asyncio.run(cp_code.click_auth("a7"))
+    asyncio.run(cp_code.wait_settle(9999))
+    assert code_page.wait_timeouts[-1] <= 4000
+    assert ("a5", "123456") in code_page.fills and "a7" in code_page.clicks
+
+    # enter_code skips hidden code inputs and succeeds when only hidden code remains after submit
+    code_input.visible = True
+    code_page2 = _FakeChromePage([hidden_code, code_input, verify_btn], on_click=on_verify)
+    assert asyncio.run(ChromePage(cast(Any, code_page2)).enter_code("654321")) is True
+    assert ("a6", "654321") not in code_page2.fills and ("a5", "654321") in code_page2.fills

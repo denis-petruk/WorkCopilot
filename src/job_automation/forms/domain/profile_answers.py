@@ -29,7 +29,7 @@ QuestionClass = Literal[
     "pronouns",
 ]
 Polarity = Literal["affirmative", "negative", "decline"]
-PRONOUNS_DECLINED = "decline"  # stored in ApplicationProfile.pronouns when the owner declined to share
+PRONOUNS_DECLINED = "decline"  # stored in ApplicationProfile.pronouns when the user declined to share
 
 _CLASS_TABLE: tuple[tuple[QuestionClass, re.Pattern[str]], ...] = (
     ("sponsorship", re.compile(r"sponsor|\bvisa\b")),
@@ -233,7 +233,7 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
         return _choice(field, qclass, facts.region)
     if qclass == "location":
         if re.search(r"prefer|relocat|willing", field.label.casefold()):
-            return None  # a preference is the owner's to give, not the current address
+            return None  # a preference is the user's to give, not the current address
         if re.search(r"\bcity\b", field.label.casefold()) and not re.search(r"\blocation\b", field.label.casefold()):
             return _choice(field, qclass, facts.city)
         parts = [p for p in (facts.city, facts.region, facts.country) if p]

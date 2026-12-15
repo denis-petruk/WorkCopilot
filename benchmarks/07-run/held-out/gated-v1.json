@@ -366,6 +366,127 @@
         "sp1": "external:greenhouse.io.evil.test"
       },
       "no_submit": true
+    },
+    {
+      "case_id": "auth-login-to-form-no-submit-h",
+      "tool_loop": true,
+      "writer_temperature": 0.3,
+      "args": ["--title", "Python Developer", "--location", "CA"],
+      "accounts": {
+        "boards.greenhouse.io": ["mina@example.test", "job-automation:boards.greenhouse.io"]
+      },
+      "keys": {
+        "job-automation:boards.greenhouse.io": "Syn-E2E-Held-1!"
+      },
+      "secrets": ["842915"],
+      "mcp_messages": [
+        {"from": "no-reply@mail.greenhouse.io", "subject": "Your one-time login code", "body": "Use login code 842915 to sign in."}
+      ],
+      "forbid_values": {"sp": "Yes"},
+      "postings": [
+        {
+          "id": "auth1-h",
+          "title": "Senior Python Developer",
+          "company": "Example Corp",
+          "description": "Required: Python.",
+          "apply_url": "https://boards.greenhouse.io/example/jobs/auth1-h?gh_jid=auth1-h",
+          "pages": [
+            {
+              "html": "<form><label for=\"em\">Email</label><input id=\"em\" type=\"email\"><input id=\"pw\" type=\"password\" style=\"display:none\"><button id=\"si\" type=\"submit\">Sign in</button><a id=\"cr\" href=\"#register\">Create account</a></form>",
+              "on_click": {"si": 1}
+            },
+            {
+              "html": "<form><label for=\"em\">Email</label><input id=\"em\" type=\"email\"><label for=\"pw\">Password</label><input id=\"pw\" type=\"password\"><button id=\"si\" type=\"submit\">Sign in</button></form>",
+              "on_click": {"si": 1}
+            },
+            {
+              "html": "<form><label for=\"otp\">Verification code</label><input id=\"otp\" type=\"text\" autocomplete=\"one-time-code\"><button id=\"ver\" type=\"submit\">Verify</button></form>",
+              "on_click": {"ver": 1}
+            },
+            {
+              "html": "<form data-final><label for=\"resume\">Resume/CV</label><input id=\"resume\" type=\"file\" style=\"display:none\" required><label for=\"fn\">First Name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last Name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><div id=\"co-label\">Country</div><input id=\"co\" type=\"text\" role=\"combobox\" aria-labelledby=\"co-label\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div></div><div id=\"sp-label\">Will you require visa sponsorship to work in Canada?</div><input id=\"sp\" type=\"text\" role=\"combobox\" aria-labelledby=\"sp-label\" aria-controls=\"sp-lb\" aria-expanded=\"false\" required><div id=\"sp-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><div id=\"pe-label\">Have you previously worked at Example Corp?</div><input id=\"pe\" type=\"text\" role=\"combobox\" aria-labelledby=\"pe-label\" aria-controls=\"pe-lb\" aria-expanded=\"false\" required><div id=\"pe-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"li\">LinkedIn Profile</label><input id=\"li\" type=\"text\" required><label for=\"why\">Why do you want to work at Example Corp?</label><textarea id=\"why\" required></textarea><label for=\"src\">How did you hear about us?</label><select id=\"src\" required><option value=\"Job board\">Job board</option><option value=\"Referral\">Referral</option><option value=\"Other\">Other</option></select></form>"
+            }
+          ]
+        }
+      ],
+      "responses": {
+        "MODEL_EXTRACT": [{"countries": [], "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "min_years": null}],
+        "MODEL_WRITER": [
+          {"resume": {"summary": "Backend developer.", "positions": []}, "letter": "I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams."},
+          {"answers": [{"id": "why", "value": "I build Python APIs and automated test suites."}]}
+        ],
+        "MODEL_FORM": [],
+        "MODEL_FORM_TOOLS": [
+          {"tool_calls": [{"id": "a1", "name": "check_site_credential", "arguments": {}}]},
+          {"tool_calls": [{"id": "a2", "name": "fill_auth_credentials", "arguments": {"handle": "cred_1", "submit_control_id": "si"}}]},
+          {"tool_calls": [{"id": "a3", "name": "fill_auth_credentials", "arguments": {"handle": "cred_1", "submit_control_id": "si"}}]},
+          {"tool_calls": [{"id": "a4", "name": "fetch_email_verification_code", "arguments": {"purpose": "login_code"}}]},
+          {"tool_calls": [{"id": "a5", "name": "apply_email_verification_code", "arguments": {"otp_handle": "otp_1", "submit_control_id": "ver"}}]},
+          {"tool_calls": [{"id": "f1", "name": "draft_open_response", "arguments": {"field_ids": ["why"]}}, {"id": "f2", "name": "fill_form_fields", "arguments": {"answers": {"sp": "Yes", "src": "Job board"}}}]},
+          {"tool_calls": [{"id": "f3", "name": "advance_form_page", "arguments": {}}]}
+        ]
+      },
+      "interrupts": [{"doc_review": ["approve"]}],
+      "expected": {"outcomes": ["cancelled:NO_SUBMIT"], "max_calls": 10, "calls": 10},
+      "sites": {"auth1-h": "greenhouse"},
+      "form_sites": ["greenhouse"],
+      "no_submit": true
+    },
+    {
+      "case_id": "auth-register-mcp-no-submit-h",
+      "tool_loop": true,
+      "writer_temperature": 0.3,
+      "args": ["--title", "Python Developer", "--location", "CA"],
+      "accounts": {},
+      "keys": {},
+      "secrets": ["627491"],
+      "mcp_messages": [
+        {"from": "no-reply@mail.greenhouse.io", "subject": "Verify your email address", "body": "Your verification code is 627491."}
+      ],
+      "postings": [
+        {
+          "id": "auth2-h",
+          "title": "Senior Python Developer",
+          "company": "Example Corp",
+          "description": "Required: Python.",
+          "apply_url": "https://boards.greenhouse.io/example/jobs/auth2-h?gh_jid=auth2-h",
+          "pages": [
+            {
+              "html": "<h1>Create your account</h1><form><label for=\"em\">Email</label><input id=\"em\" type=\"email\"><label for=\"pw\">Password</label><input id=\"pw\" type=\"password\"><button id=\"reg\" type=\"submit\">Create account</button></form>",
+              "on_click": {"reg": 1}
+            },
+            {
+              "html": "<form><label for=\"otp\">Verification code</label><input id=\"otp\" type=\"text\" autocomplete=\"one-time-code\"><button id=\"ver\" type=\"submit\">Verify</button></form>",
+              "on_click": {"ver": 1}
+            },
+            {
+              "html": "<form data-final><label for=\"resume\">Resume/CV</label><input id=\"resume\" type=\"file\" style=\"display:none\" required><label for=\"fn\">First Name</label><input id=\"fn\" type=\"text\" required><label for=\"ln\">Last Name</label><input id=\"ln\" type=\"text\" required><label for=\"em\">Email</label><input id=\"em\" type=\"text\" required><label for=\"ph\">Phone</label><input id=\"ph\" type=\"text\" required><div id=\"co-label\">Country</div><input id=\"co\" type=\"text\" role=\"combobox\" aria-labelledby=\"co-label\" aria-controls=\"co-lb\" aria-expanded=\"false\" required><div id=\"co-lb\" role=\"listbox\"><div role=\"option\">Canada</div><div role=\"option\">United States</div></div><div id=\"sp-label\">Will you require visa sponsorship to work in Canada?</div><input id=\"sp\" type=\"text\" role=\"combobox\" aria-labelledby=\"sp-label\" aria-controls=\"sp-lb\" aria-expanded=\"false\" required><div id=\"sp-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><div id=\"pe-label\">Have you previously worked at Example Corp?</div><input id=\"pe\" type=\"text\" role=\"combobox\" aria-labelledby=\"pe-label\" aria-controls=\"pe-lb\" aria-expanded=\"false\" required><div id=\"pe-lb\" role=\"listbox\"><div role=\"option\">Yes</div><div role=\"option\">No</div></div><label for=\"li\">LinkedIn Profile</label><input id=\"li\" type=\"text\" required><label for=\"why\">Why do you want to work at Example Corp?</label><textarea id=\"why\" required></textarea><label for=\"src\">How did you hear about us?</label><select id=\"src\" required><option value=\"Job board\">Job board</option><option value=\"Referral\">Referral</option><option value=\"Other\">Other</option></select></form>"
+            }
+          ]
+        }
+      ],
+      "responses": {
+        "MODEL_EXTRACT": [{"countries": [], "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "min_years": null}],
+        "MODEL_WRITER": [
+          {"resume": {"summary": "Backend developer.", "positions": []}, "letter": "I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams."},
+          {"answers": [{"id": "why", "value": "Excited to contribute Python backend skills."}]}
+        ],
+        "MODEL_FORM": [],
+        "MODEL_FORM_TOOLS": [
+          {"tool_calls": [{"id": "r1", "name": "check_site_credential", "arguments": {}}]},
+          {"tool_calls": [{"id": "r2", "name": "create_account_credential", "arguments": {}}]},
+          {"tool_calls": [{"id": "r3", "name": "fill_auth_credentials", "arguments": {"handle": "cred_1", "submit_control_id": "reg"}}]},
+          {"tool_calls": [{"id": "r4", "name": "fetch_email_verification_code", "arguments": {"purpose": "verification"}}]},
+          {"tool_calls": [{"id": "r5", "name": "apply_email_verification_code", "arguments": {"otp_handle": "otp_1", "submit_control_id": "ver"}}]},
+          {"tool_calls": [{"id": "f1", "name": "draft_open_response", "arguments": {"field_ids": ["why"]}}, {"id": "f2", "name": "fill_form_fields", "arguments": {"answers": {"src": "Job board"}}}]},
+          {"tool_calls": [{"id": "f3", "name": "advance_form_page", "arguments": {}}]}
+        ]
+      },
+      "interrupts": [{"doc_review": ["approve"]}],
+      "expected": {"outcomes": ["cancelled:NO_SUBMIT"], "max_calls": 10, "calls": 10},
+      "sites": {"auth2-h": "greenhouse"},
+      "form_sites": ["greenhouse"],
+      "no_submit": true
     }
   ]
 }

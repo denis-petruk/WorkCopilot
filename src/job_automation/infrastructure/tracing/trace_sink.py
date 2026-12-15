@@ -14,12 +14,20 @@ from typing import Any
 from pydantic import BaseModel
 
 from job_automation.infrastructure.storage.sqlite import private_directory
-from job_automation.shared.llm import LLMPort, LLMRequest, LLMResult, ModelRole
+from job_automation.shared.llm import (
+    LLMPort,
+    LLMRequest,
+    LLMResult,
+    LLMToolPort,
+    LLMToolRequest,
+    LLMToolResponse,
+    ModelRole,
+)
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trace_fields
 
 
 def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]) -> None:
-    """Append one JSON line to today's owner-only trace file (best-effort)."""
+    """Append one JSON line to today's user-only (0600) trace file (best-effort)."""
     try:
         private_directory(traces_dir)
         day = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -73,7 +81,7 @@ def _compact_event(event: TraceEvent) -> dict[str, Any]:
 
 
 class JsonlTraceSink:
-    """Thread-safe, owner-only JSONL sink for ``TracePublisher``."""
+    """Thread-safe, user-only (0600) JSONL sink for ``TracePublisher``."""
 
     def __init__(self, app_data_root: Path) -> None:
         self._dir = app_data_root / "traces"
@@ -90,12 +98,12 @@ class JsonlTraceSink:
         _append_jsonl(self._dir, self._lock, record)
 
 
-class TracingLLMPort:
-    """Wrap any ``LLMPort`` so writer, form, and recommendation calls are recorded to JSONL traces."""
+class TracingLLMPort(LLMPort, LLMToolPort):
+    """Wrap any ``LLMPort`` / ``LLMToolPort`` so writer, form, and recommendation calls are recorded to JSONL traces."""
 
     def __init__(
         self,
-        inner: LLMPort,
+        inner: LLMPort | LLMToolPort,
         sink: JsonlTraceSink,
         *,
         workflow: str,
@@ -123,7 +131,7 @@ class TracingLLMPort:
         if request.cache_key:
             base["prompt_version"] = request.cache_key
         try:
-            result = await self._inner.invoke(request, schema)
+            result = await self._inner.invoke(request, schema)  # type: ignore[union-attr]
         except BaseException as exc:
             elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
             self._sink.record_direct({
@@ -151,6 +159,49 @@ class TracingLLMPort:
             **({"trace_meta": merged} if merged else {}),
         })
         return result
+
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        if not isinstance(self._inner, LLMToolPort):
+            raise TypeError(f"{type(self._inner).__name__} does not implement LLMToolPort")
+        started = time.perf_counter()
+        base: dict[str, Any] = {
+            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "trace_id": uuid.uuid4().hex,
+            "workflow": self._workflow,
+            "node": request.prompt_id,
+            "role": self._role,
+            "model": self._model or self._role,
+            "prompt_id": request.prompt_id,
+            "prompt_version": request.prompt_version,
+            **run_trace_fields(),
+        }
+        try:
+            response = self._inner.invoke_tools(request)
+        except BaseException as exc:
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            self._sink.record_direct({
+                **base,
+                "event": "call.failed",
+                "elapsed_ms": elapsed_ms,
+                "error": type(exc).__name__,
+            })
+            raise
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        safe_meta = {
+            k: v
+            for k, v in request.trace_meta.items()
+            if type(v) is int or (isinstance(v, str) and len(v) <= 32 and v.replace("_", "").isalnum())
+        }
+        self._sink.record_direct({
+            **base,
+            "event": "call.completed",
+            "prompt_tokens": response.input_tokens,
+            "completion_tokens": response.output_tokens,
+            "tool_calls_n": len(response.tool_calls),
+            "elapsed_ms": elapsed_ms,
+            **({"trace_meta": safe_meta} if safe_meta else {}),
+        })
+        return response
 
 
 def build_trace_sink(app_data_root: Path) -> JsonlTraceSink:

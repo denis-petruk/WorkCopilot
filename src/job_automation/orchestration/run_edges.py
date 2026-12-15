@@ -246,7 +246,7 @@ def route_after_resolve(state: RunState) -> Literal["doc_review", "form_fill", "
     if state["stopped"] is not None or state["resolve_mode"] != "ask_current" or state["current"] is None:
         return "report"
     if state["last_decision"] == "answered":
-        return "form_fill"  # the owner's answers are saved: refill
+        return "form_fill"  # the user's answers are saved: refill
     return "doc_review" if state["gate"] == "parked" else "form_fill"
 
 

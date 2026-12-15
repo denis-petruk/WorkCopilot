@@ -31,6 +31,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
+from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.application.service import FormCursor
 from job_automation.forms.ports import PageError
 from job_automation.jobs.application.pipeline import (
@@ -167,9 +168,9 @@ def owner_revise(
     render_resume: ResumeRenderer,
     render_letter: LetterRenderer,
 ) -> Callable[[Job, str], Awaitable[TailoredPosting]]:
-    """The owner's revise at the document review: one targeted call on the chosen document (D26).
+    """The user's revise at the document review: one targeted call on the chosen document (D26).
 
-    The feedback is built here from the document's flags; the owner's free text never reaches the writer.
+    The feedback is built here from the document's flags; the user's free text never reaches the writer.
     Outcome policy: always "revised"; the revised pair's hard flags are re-shown at the next document review.
     """
 
@@ -827,12 +828,28 @@ def _compile(
         run.landed[key] = form_site(job.apply_page).label()  # S35: the page the form step opened
         recheck = state["last_decision"] == "changes"
         resume_path, letter_path = run.path(key, "resume") or "", run.path(key, "letter")
+        redacted_resume, _ = redact_hard_pii(pair.resume.text)
         cursor = run.cursor
-        step = run.call(
-            lambda: steps.fill(
-                page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck
-            )
-        )
+
+        async def _fill_traced() -> Any:
+            token = RUN_TRACE.set(("form_fill", ports.run_id))
+            keys_tok = RUN_TRACE_KEYS.set({"form_site_kind": run.site_kinds.get(key, "unknown")})
+            try:
+                return await steps.fill(
+                    page,
+                    job,
+                    pair,
+                    cursor,
+                    resume_path=resume_path,
+                    letter_path=letter_path,
+                    recheck=recheck,
+                    resume_context=redacted_resume,
+                )
+            finally:
+                RUN_TRACE_KEYS.reset(keys_tok)
+                RUN_TRACE.reset(token)
+
+        step = run.call(_fill_traced)
         run.cursor = live = step.cursor
         decision: str = step.status
         if step.status == "captcha":
@@ -1180,7 +1197,7 @@ def _drain(
             abandoned.set()
             run.stopped, run.step = "paused", "form"
             return
-        if abandoned.is_set():  # the owner interrupted the run: a late answer never resumes the graph
+        if abandoned.is_set():  # the user interrupted the run: a late answer never resumes the graph
             return
         work = Command(resume=answer)
 

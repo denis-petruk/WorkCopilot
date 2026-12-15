@@ -15,7 +15,15 @@ from pydantic import BaseModel
 
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PersistenceError
-from job_automation.shared.llm import LLMPort, LLMRequest, LLMResult, LLMTimeout
+from job_automation.shared.llm import (
+    LLMPort,
+    LLMRequest,
+    LLMResult,
+    LLMTimeout,
+    LLMToolPort,
+    LLMToolRequest,
+    LLMToolResponse,
+)
 
 if sys.platform != "win32":  # pragma: no cover - POSIX
     import fcntl
@@ -134,19 +142,37 @@ async def acquire_async(lock: AdvisoryLock, timeout_s: float) -> Lease | None:
         await asyncio.sleep(_POLL_INTERVAL_S)
 
 
-class SerializedLLMPort(LLMPort):
+class SerializedLLMPort(LLMPort, LLMToolPort):
     """Serialize app-issued model calls across intake, skills and jobs for one data root."""
 
-    def __init__(self, inner: LLMPort, lock: AdvisoryLock) -> None:
+    def __init__(
+        self,
+        inner: LLMPort | LLMToolPort,
+        lock: AdvisoryLock,
+        *,
+        default_timeout_s: float = 180.0,
+    ) -> None:
         self._inner = inner
         self._lock = lock
+        self._default_timeout_s = float(default_timeout_s)
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         lease = await acquire_async(self._lock, request.timeout_s)
         if lease is None:
             raise LLMTimeout("llm:inference_slot_busy")
         try:
-            return await self._inner.invoke(request, schema)
+            return await self._inner.invoke(request, schema)  # type: ignore[union-attr]
+        finally:
+            lease.release()
+
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        if not isinstance(self._inner, LLMToolPort):
+            raise TypeError(f"{type(self._inner).__name__} does not implement LLMToolPort")
+        lease = self._lock.acquire(self._default_timeout_s)
+        if lease is None:
+            raise LLMTimeout("llm:inference_slot_busy")
+        try:
+            return self._inner.invoke_tools(request)
         finally:
             lease.release()
 

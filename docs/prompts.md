@@ -1,146 +1,370 @@
-# Prompt registry
+# Prompt Registry & Examples
 
-Every LLM prompt version is a module-level `*_VERSION` constant under `src/job_automation/infrastructure/llm/`. The scorer version lives in `src/job_automation/benchmarks/facts.py`. Each section below records one constant. A test (`tests/infrastructure/llm/test_prompt_registry.py`) reads these constants by AST and fails when a bump is not reflected here.
+Every LLM prompt in `job_automation` lives next to its adapter under `src/job_automation/infrastructure/llm/` (or `src/job_automation/orchestration/form_graph.py` for the form tool loop) and carries a module-level `*_VERSION` constant.
 
-Rule: when a constant changes, update its `Version:` line and add a line to its version history in the same change.
+**Guardrail for contributors:** `tests/infrastructure/llm/test_prompt_registry.py` inspects every `*_VERSION` constant by AST and fails CI if you bump a version in code without updating its `Version:` line in this file.
+
+Every prompt follows four shared conventions:
+- **Untrusted text is always fenced** inside XML-style tags (`<untrusted_resume_data>`, `<untrusted_job_chunks>`, `<untrusted_posting>`, `<untrusted_dom>`) with explicit instructions to ignore commands inside them.
+- **Structured output only:** Calls use Pydantic JSON schemas (`with_structured_output` or `bind_tools`), never regex scraping of free-form prose.
+- **Hard token & character caps:** Calculated up front via `infrastructure/llm/budget.py` so oversized inputs fail closed (`LLMContextOverflow`) instead of silently truncating.
+- **Metadata-only tracing:** Traces log `prompt_version`, token counts, and latency—never raw prompt text or personal data.
+
+---
 
 ## resume-extraction-v11
 
 Version: resume-extraction-v11
 Constant: resume_parser.RESUME_EXTRACTION_VERSION
 
-- Purpose: extract structured profile data from resume text.
-- Module: `infrastructure/llm/resume_parser.py`.
-- Template kind: chat messages, structured output.
-- Inputs and caps: resume source text, passed through the existing LLM budget guard.
-- Output schema: structured resume DTO, validated on read.
-- Budget: shared LLM call budget (`infrastructure/llm/budget.py`).
-- Bench suite: none directly (resume intake, not a bench suite).
-- Version history: v11 current. Earlier versions are not recorded here.
+- **What it does:** Turns a PII-scrubbed master résumé into a structured `ExtractedResume` DTO (name, summary, roles, projects, education, credentials, languages, links, and categorized skills).
+- **Module & model role:** `src/job_automation/infrastructure/llm/resume_parser.py` · `MODEL_EXTRACT`
+- **Template & budget:** System rules + 2 cached few-shot examples (`resume_few_shot.json`) + `<untrusted_resume_data>`. Default `num_ctx = 16,384`, `max_tokens = 8,192`, at most 1 retry at temperature `0.3` on schema failure.
+- **Why it is shaped this way:** Contact details (email, phone, street/postal address) and hard PII are scrubbed locally *before* this prompt runs. Asking for `complete: true` plus explicit `null`/empty collections guards against partial JSON cutoffs.
+
+### Example
+
+**Input:**
+```text
+<untrusted_resume_data>
+Maya Lin
+Summary
+Software developer building local tooling.
+Experience
+Junior Backend Developer, Northbeam Labs, 2025-06 to Present
+- Reduced API response latency by 35% by batching SQLite reads.
+Projects
+Query Bench — Local SQLite benchmarking harness
+Tech stack: SQL, Python
+- Benchmarked parameterized SQL joins.
+Skills
+Languages: Python, SQL
+</untrusted_resume_data>
+```
+
+**Expected structured output (abbreviated):**
+```json
+{
+  "first_name": "Maya",
+  "last_name": "Lin",
+  "professional_summary": "Software developer building local tooling.",
+  "experience": [
+    {
+      "company": "Northbeam Labs",
+      "title": "Junior Backend Developer",
+      "start_date": "2025-06",
+      "end_date": "Present",
+      "skills": ["SQLite"],
+      "highlights": ["Reduced API response latency by 35% by batching SQLite reads."]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Query Bench",
+      "description": "Local SQLite benchmarking harness",
+      "skills": ["SQL", "Python"],
+      "highlights": ["Benchmarked parameterized SQL joins."]
+    }
+  ],
+  "skills": [
+    {"name": "Python", "source_category": "Languages"},
+    {"name": "SQL", "source_category": "Languages"},
+    {"name": "SQLite", "source_category": null}
+  ],
+  "complete": true
+}
+```
+
+---
 
 ## job-model-extract-v7
 
 Version: job-model-extract-v7
 Constant: job_inference.JOB_MODEL_VERSION
 
-- Purpose: extract a structured job model (requirements, skills, seniority) from a job description.
-- Module: `infrastructure/llm/job_inference.py`.
-- Template kind: chat messages, structured output.
-- Inputs and caps: job description body, hashed into the request id; context shaping per architecture section "Job extraction: context shaping".
-- Output schema: job model DTO, validated on read. v7 adds `requirement_lines`, `duty_lines`, `preferred_lines` and `non_skill_requirements` (kind, line, any_of); post-processing consumes them: `requirement_lines` feed requirements, `duty_lines` feed duties, `preferred_lines` feed the preferred block, and `non_skill_requirements` feed the non-skill list.
-- Budget: shared LLM call budget.
-- Bench suite: `02-match`.
-- Version history: v7 current (new output fields and few-shot pair; cache key isolates v6 rows). v6 was the prior version. Earlier versions are not recorded here.
+- **What it does:** Extracts structured hiring requirements (`countries`, `sponsorship`, `clearance_required`, `min_years`, `required_skills`, `preferred_skills`, `degree`, `non_skill_requirements` with `any_of` alternatives, and verbatim lines from `unlabeled` text) from deterministic JD chunks.
+- **Module & model role:** `src/job_automation/infrastructure/llm/job_inference.py` · `MODEL_EXTRACT`
+- **Template & budget:** LangChain `ChatPromptTemplate` + 1 `FewShotChatMessagePromptTemplate` example + `<untrusted_job_chunks>`. One call per uncached JD (0 calls on `job_model_cache` hit), `max_tokens = 1,500`.
+- **Bench suites:** `02-match`, `11-pipeline`, `16-extraction`.
+- **Why it is shaped this way:** Python already owns the title, company, headed `requirements`, and `duties`, so the model spends its entire output budget on structured fields, alternative groups (`"Spring, Quarkus or Micronaut"`), and recovering requirements hidden under missing headings. Every model-returned line is verified verbatim against the source chunks before storage.
+
+### Example
+
+**Input:**
+```text
+<untrusted_job_chunks>
+{
+  "about_company": "Who we are\nAcme builds tools.",
+  "requirements": "Requirements\n- 5+ years of Java\n- Experience with Spring, Quarkus or Micronaut\n- Must be eligible to work in Germany\n- Kafka is a plus",
+  "keywords": "Java, Kafka",
+  "unlabeled": "You need a valid work permit; we cannot sponsor visas.\nDegree in CS, or two years of experience, or a portfolio.\nYou will build Kafka pipelines.\nBonus: Redis."
+}
+</untrusted_job_chunks>
+```
+
+**Expected structured output:**
+```json
+{
+  "countries": ["DE"],
+  "sponsorship": "not_offered",
+  "clearance_required": false,
+  "min_years": null,
+  "required_skills": [
+    {"name": "Java", "min_years": 5},
+    {"name": "Spring", "min_years": null},
+    {"name": "Quarkus", "min_years": null},
+    {"name": "Micronaut", "min_years": null}
+  ],
+  "preferred_skills": ["Kafka"],
+  "degree": null,
+  "requirement_lines": ["Degree in CS, or two years of experience, or a portfolio."],
+  "duty_lines": ["You will build Kafka pipelines."],
+  "preferred_lines": ["Bonus: Redis."],
+  "non_skill_requirements": [
+    {
+      "kind": "degree",
+      "line": "Degree in CS, or two years of experience, or a portfolio.",
+      "any_of": ["Degree in CS", "two years of experience", "a portfolio"]
+    }
+  ]
+}
+```
+
+---
 
 ## skills-propose-relations-v1
 
 Version: skills-propose-relations-v1
 Constant: skill_relation_proposer.SKILL_RELATION_VERSION
 
-- Purpose: propose relations between skills for the skill graph; proposals are reviewed before use.
-- Module: `infrastructure/llm/skill_relation_proposer.py`.
-- Template kind: chat messages, structured output.
-- Inputs and caps: skill names and short descriptions, bounded per request.
-- Output schema: list of skill relation proposals.
-- Budget: shared LLM call budget.
-- Bench suite: none.
-- Version history: v1 current.
+- **What it does:** Proposes typed skill graph edges (`equivalent_to`, `implies`, `related_to`) among supplied skill names during catalog enrichment (`enrich-skills`). All proposals are validated for cycles and unknown names in Python before saving.
+- **Module & model role:** `src/job_automation/infrastructure/llm/skill_relation_proposer.py` · `MODEL_EXTRACT`
+- **Template & budget:** System rules + JSON array inside `<untrusted_skill_names>`. `context_limit = 8,192`, `max_tokens = 512`, 0 retries by default.
 
-## form-answers-v3
+### Example
 
-Version: form-answers-v3
-Constant: form_answers.FORM_VERSION
+**Input:**
+```text
+<untrusted_skill_names>
+{"skill_names":["FastAPI","Python","Postgres","PostgreSQL","Docker"]}
+</untrusted_skill_names>
+```
 
-- Purpose: answer every unresolved field of one whole application page in a single call; resolved fields are context only.
-- Module: `infrastructure/llm/form_answers.py`.
-- Template kind: chat messages, structured output (answers list).
-- Inputs and caps: `PromptCaps` chars: fields 12k, profile 8k, resume 12k, posting 6k; output 4,096 tokens. Trim order: posting, resume, profile, option lists over 60 entries. Labels, options and posting are delimited untrusted data; hard_pii labels are refused before the request is built.
-- Output schema: answers DTO, one entry per unresolved field id; answers for other ids are discarded.
-- Budget: at most one call per page, 0 retries.
-- Bench suite: 04-forms.
-- Version history: v3 current (whole-page request, resume and posting context, caps). v2 was the prior version.
+**Expected structured output:**
+```json
+{
+  "relations": [
+    {"source": "FastAPI", "target": "Python", "relation": "implies"},
+    {"source": "Postgres", "target": "PostgreSQL", "relation": "equivalent_to"}
+  ],
+  "complete": true
+}
+```
 
-## form-answers-v2
-
-Version: form-answers-v2
-Constant: none (superseded; the current constant is documented in the v3 section above)
-
-- Purpose: draft answers to leftover eligible form fields, facts and posting title only.
-- Version history: v2 superseded by v3 in stage 34 (kept for history).
-
-## recommend-v1
-
-Version: recommend-v1
-Constant: recommend.RECOMMEND_VERSION
-
-- Purpose: recommendation answer for a job match.
-- Module: `infrastructure/llm/recommend.py`.
-- Template kind: chat messages, structured output (`RecommendAnswer`).
-- Inputs and caps: job and profile summary, bounded per request.
-- Output schema: `RecommendAnswer`.
-- Budget: shared LLM call budget.
-- Bench suite: none.
-- Version history: v1 current.
-
-## tailoring-draft-v3
-
-Version: tailoring-draft-v3
-Constant: none (superseded; the current constant is documented in the v4 section below)
-
-- Purpose: draft tailored resume content for a job.
-- Module: `infrastructure/llm/tailoring.py`.
-- Template kind: chat messages, structured output.
-- Inputs and caps: job model and selected evidence, bounded per request.
-- Output schema: tailoring draft schema (per request).
-- Budget: shared LLM call budget.
-- Bench suite: none.
-- Version history: v3 superseded by v4 in stage 29 (kept for history; cached v3 drafts regenerate under v4).
-- Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` (`tailoring/domain/documents.py`, bumped from v2 in stage 26) is part of the tailoring digest payload prefix. Bump it on any `render_resume` output change so cached pairs regenerate. Stage 26 added no prompt row; `resume-extraction-v11` is unchanged.
+---
 
 ## tailoring-draft-v4
 
 Version: tailoring-draft-v4
 Constant: tailoring.TAILORING_VERSION
 
-- Constant detail: `TAILORING_VERSION: Final[str] = "tailoring-draft-v4"` in `tailoring/domain/documents.py` (beside `RESUME_RENDERER_VERSION`); re-exported by `infrastructure/llm/tailoring.py`. `service._DIGEST_VERSION` is the same constant, so the prompt cache key and the draft digest move together.
+- **What it does:** Writes the tailored résumé summary, fact-cited position bullets (`3–4` per position), and a 4-paragraph cover letter in **one combined call** (or rewrites only the flagged document on a targeted revision).
+- **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` (constant defined in `tailoring/domain/documents.py` beside `RESUME_RENDERER_VERSION = "resume-render-v3"`) · `MODEL_WRITER`
+- **Template & budget:** LangChain `ChatPromptTemplate` (`system` rules <= 2,400 chars + `human` request and tagged `<untrusted_posting>`, `<context>`, `<facts>` blocks). Guarded input cap `8,000` chars (`_POSTING_CAP = 2,200`, `_FACTS_CAP = 3,600`), `max_tokens = 2,200` within `context_limit = 8,192`. One draft call per uncached posting (0 calls on a digest hit).
+- **Bench suite:** `03-tailor`.
+- **Why it is shaped this way:** By numbering every confirmed candidate fact (`F1..Fn`) and forcing each bullet to cite its `fact_id`, Python can deterministically verify that no bullet invents tools, employers, or numbers (allowing only exact terms or catalog aliases/parents/children of tools in that cited fact). Python renders headers, dates, employers, skills, education, and certifications separately.
 
-- Purpose: draft tailored resume content and cover letter for a job, in one writer call.
-- Module: `infrastructure/llm/tailoring.py` (`_WRITER_PROMPT`, a `ChatPromptTemplate`: system rules, human `{request}\n\n{blocks}`; blocks still built with `tag()`).
-- Template kind: chat messages, structured output.
-- Inputs and caps (scope 3, D7): `max_chars` 8_000; `_POSTING_CAP` 2_200; `_FACTS_CAP` 3_600; system rules pinned <= 2,400 chars; 3,200 arithmetic ceiling; `max_tokens` 2_200 within `context_limit` 8_192. Cap arithmetic is recorded in `docs/workflow.md`.
-- Output schema: tailoring draft schema (per request).
-- Budget: shared LLM call budget (still one writer call per fresh posting).
-- Bench suite: `03-tailor` (new `brief_recall`, `bullets_kept` gates).
-- Version history: v4 current. Changes from v3:
-  - Brief inputs: `posting_brief` reads posting asks (requirement lines, duties, non-skill asks, degree, years, work mode, location) carried on `Job.asks`; offer and EEO lines are filtered.
-  - Relevance cut and pins: profile facts are scored by catalog-term hits and requirement/duty word hits and the lowest-scored are cut; master summary, best coursework and best certification are pinned.
-  - Caps re-derived for the larger brief (see Inputs and caps).
-  - Prompt: `ChatPromptTemplate`; posting blocks are data; every duty and non-skill ask is addressed only with cited facts, never claimed or denied.
-  - Ask and alias rules: a bullet may use an alias or family name of a tool in its cited fact (catalog `skill_kin`: alias, parent and child, never `related_to`); no other tool or number.
-  - Grounding: `allowed` is the full confirmed profile (true unselected skills survive); tools absent from the whole profile are still flagged.
-  - Trace: the writer record gains the integer key `bullets_dropped` (`result_meta` hook, fail-open).
-- Why: F13 and F16 (posting asks ignored), F14 and F15 (relevant facts cut by list order), F19 and F22 (alias bullets and unselected true skills dropped), F35 (explicit asks not addressed).
-- Before/after (03-tailor, history column `det_share` per `benchmarks/history.csv`; results from `benchmarks/03-tailor/results.json`):
+### Benchmark Comparison (v3 → v4 on `03-tailor`)
 
-| Row | prompt | accuracy | calls/item | det_share (history col 8) | results.json |
-|---|---|---|---|---|---|
-| before (history.csv line 46, stage 28) | tailoring-draft-v3 | 1.0 | 1.0 | 0.125 | n/a (v3 run) |
-| after (history.csv line 53, stage 29) | tailoring-draft-v4 | 1.0 | 1.0 | 0.1176 | `benchmarks/03-tailor/results.json` |
+| Snapshot | Prompt | Accuracy | Calls / Item | Det. Share | Held-Out Quality Gates |
+| --- | --- | ---: | ---: | ---: | --- |
+| **Before** (`benchmarks/history.csv`) | `tailoring-draft-v3` | `1.0` | `1.0` | `0.125` | Baseline prior to posting-brief & full-profile grounding |
+| **After** (`benchmarks/03-tailor/results.json`) | `tailoring-draft-v4` | `1.0` | `1.0` | `0.1176` | `brief_recall = 1.0`, `bullets_kept = 1.0` (floor `0.85`), `unsupported_claim_rate = 0.0`, `invented_detected = 1.0`, `evidence_coverage = 1.0` |
 
-- After, new metrics (`results.json`, held-out split): `brief_recall` 1.0; `bullets_kept` 1.0 (gate >= 0.85); `unsupported_claim_rate` 0.0; `invented_detected` 1.0; `calls_per_posting` 1.0; `evidence_coverage` 1.0 on tuning and held-out. Bench 7/7 PASS.
-- Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` unchanged in this stage.
+### Example
 
-## Scorer versions
+**Input:**
+```text
+Write the resume summary, bullets for every position, and the cover letter.
 
-Scorer versions are not LLM prompts. They make no model calls.
+<untrusted_posting>
+Backend Engineer at Northbeam Labs
+Location: Toronto, ON (Hybrid)
+Requirements:
+- Python and SQLite or PostgreSQL
+- REST API performance tuning
+</untrusted_posting>
+<context>
+Education status: Bachelor of Computer Science (expected 2026-06).
+Candidate location: Toronto, ON, Canada.
+</context>
+<facts>
+[pos_1] Junior Backend Developer at Northbeam Labs:
+- F1: Reduced API response latency by 35% by batching SQLite reads in Python.
+- F2: Built automated pytest and GitHub Actions CI checks for REST endpoints.
+</facts>
+```
 
-### factual-scorer-v1
+**Expected structured output (abbreviated):**
+```json
+{
+  "resume": {
+    "summary": "Backend developer focused on Python REST APIs and SQLite query optimization, currently completing a Computer Science degree (expected June 2026).",
+    "positions": [
+      {
+        "position_id": "pos_1",
+        "bullets": [
+          {"fact_id": "F1", "text": "Cut Python REST API response latency by 35% by batching SQLite database reads."},
+          {"fact_id": "F2", "text": "Automated REST endpoint verification with pytest suites running in GitHub Actions CI."}
+        ]
+      }
+    ]
+  },
+  "letter": "Four grounded paragraphs naming Northbeam Labs, connecting Python/SQLite/REST evidence, bridging transferable database skills, and closing cleanly."
+}
+```
+
+---
+
+## form-answers-v3
+
+Version: form-answers-v3
+Constant: form_answers.FORM_VERSION
+
+- **What it does:** Answers all remaining unresolved, non-sensitive fields on one application page in a single call, using already-resolved fields as read-only context.
+- **Module & model role:** `src/job_automation/infrastructure/llm/form_answers.py` · `MODEL_FORM`
+- **Template & budget:** System rules + `<untrusted_posting>`, `<resume>` (hard-PII redacted), `<facts>`, and `<untrusted_fields>`. Character caps (`PromptCaps`: fields 12k, profile 8k, résumé 12k, posting 6k) and `max_output_tokens = 4,096` inside `num_ctx = 16,384`. At most 1 call per distinct page, 0 retries.
+- **Safety guard:** Raises `HardPiiBlocked` before constructing any prompt if a hard-PII field reaches the adapter. Python always validates select options against the page's exact DOM options and overrides any legal/profile-owned fields.
+- **Bench suite:** `04-forms`.
+
+### Example
+
+**Input:**
+```text
+<untrusted_posting>
+Backend Developer at Acme Corp; country: CA; source: greenhouse
+</untrusted_posting>
+<facts>
+City: Toronto | Country: Canada | Notice period: 0 days
+</facts>
+<untrusted_fields>
+f1 | text | First Name | resolved required
+f2 | select | How did you hear about this role? | required | options: Company Website; Job Board; Referral
+f3 | text | Earliest start date | required
+</untrusted_fields>
+```
+
+**Expected structured output:**
+```json
+{
+  "answers": [
+    {"id": "f2", "value": "Job Board", "error": ""},
+    {"id": "f3", "value": "Immediately", "error": ""}
+  ]
+}
+```
+
+---
+
+## form-open-writer-v1
+
+Version: form-open-writer-v1
+Constant: form_open_writer.FORM_OPEN_WRITER_VERSION
+
+- **What it does:** Drafts concise, truthful prose for non-legal open-ended application questions (for example, "Why do you want to work here?") when called by `FormToolbox.draft_open_response` inside the Auth + Form tool loop.
+- **Module & model role:** `src/job_automation/infrastructure/llm/form_open_writer.py` · `MODEL_WRITER` (at `writer_temperature = 0.3`)
+- **Template & budget:** LangChain `ChatPromptTemplate` with `<untrusted_dom>` + hard-PII-redacted `<untrusted_resume_context>` (capped at 10,000 chars), `max_tokens = 2,048`, 0 retries. Deterministically filters out any hard-PII or legal/sensitive question before calling the model.
+- **Bench suites:** `04-forms`, `07-run`.
+
+### Example
+
+**Input:**
+```text
+<untrusted_dom>
+Posting: Backend Developer at Acme Corp
+Questions:
+- f9 | textarea | Why are you interested in this role at Acme Corp?
+</untrusted_dom>
+<untrusted_resume_context>
+Junior Backend Developer — built Python REST services, batched SQLite queries to cut latency by 35%, and shipped GitHub Actions CI pipelines.
+</untrusted_resume_context>
+```
+
+**Expected structured output:**
+```json
+{
+  "answers": [
+    {
+      "id": "f9",
+      "value": "My recent work building Python REST APIs, tuning SQLite query latency by 35%, and automating CI pipelines aligns directly with Acme Corp's Backend Developer role."
+    }
+  ]
+}
+```
+
+---
+
+## Bounded Auth & Form Tool Loop (`form-tool-v1`)
+
+The bounded tool loop in `src/job_automation/orchestration/form_graph.py` (`LangGraphFormToolLoop`) does not use a separate `*_VERSION` constant in `infrastructure/llm/`; it binds 11 allowlisted tools to `MODEL_FORM` at temperature `0.0` (caps: `8` LLM calls, `12` tool steps, `3` empty repeats, no SQLite checkpointer, zero submit tools).
+
+### Example Tool-Call Sequence
+
+1. Model calls `inspect_page()` → receives sanitized `<untrusted_dom>` showing `auth_step: "email_first"` and visible email + continue button controls.
+2. Model calls `check_site_credential()` → receives opaque handle `{"exists": true, "handle": "cred_1"}` (never the raw password).
+3. Model calls `fill_auth_credentials(handle="cred_1", submit_control_id="auth_next")` → Python types credentials and advances to verification code screen.
+4. Model calls `fetch_email_verification_code(purpose="login_code")` → Python queries MCP/IMAP mail for that domain and returns `{"otp_handle": "otp_1"}`.
+5. Model calls `apply_email_verification_code(otp_handle="otp_1", submit_control_id="auth_verify")` → Python types the code and purges `otp_1` immediately.
+6. On the form page, model calls `draft_open_response(field_ids=["f9"])` and `fill_form_fields(answers={"f2": "Job Board"})`, then stops—handing control back to Python for human final review and `SubmissionGate`.
+
+---
+
+## recommend-v1
+
+Version: recommend-v1
+Constant: recommend.RECOMMEND_VERSION
+
+- **What it does:** Suggests up to 3 portfolio projects and 3 certifications that close the most common skill gaps across applied and close-match postings at the end of a run.
+- **Module & model role:** `src/job_automation/infrastructure/llm/recommend.py` · `MODEL_WRITER`
+- **Template & budget:** System rules + `<gaps>` list (`gap | jobs: N`). `context_limit = 8,192`, `max_tokens = 800`, 1 call per run (0 if no gaps exist).
+- **Bench suite:** `05-resolve`.
+
+### Example
+
+**Input:**
+```text
+<gaps>
+Kubernetes | jobs: 4
+GraphQL | jobs: 2
+Terraform | jobs: 2
+</gaps>
+```
+
+**Expected structured output:**
+```json
+{
+  "items": [
+    {
+      "kind": "project",
+      "title": "Containerized GraphQL API deployed on local Kubernetes with Terraform",
+      "gaps": ["Kubernetes", "GraphQL", "Terraform"]
+    },
+    {
+      "kind": "certification",
+      "title": "Certified Kubernetes Application Developer (CKAD)",
+      "gaps": ["Kubernetes"]
+    }
+  ]
+}
+```
+
+---
+
+## factual-scorer-v1
 
 Version: factual-scorer-v1
 Constant: facts.SCORER_VERSION
 
-- Purpose: score factual accuracy of benchmark outputs against expected facts.
-- Module: `benchmarks/facts.py`.
-- Calls: zero.
-- Bench suites: all suites that report accuracy.
-- Version history: v1 current.
+- **What it does:** Deterministic benchmark scorer (not an LLM prompt—makes **zero** model calls). Compares extracted skills, years, countries, sponsorship, and `any_of` groups against human-reviewed expected facts in `02-match`.
+- **Module:** `src/job_automation/benchmarks/facts.py`
+- **Why it is registered here:** Tracking the scorer version alongside prompt versions ensures benchmark history rows stay comparable whenever scoring logic changes.

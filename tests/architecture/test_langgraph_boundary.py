@@ -37,6 +37,7 @@ def test_langgraph_dependency_pinned() -> None:
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"
 LANGGRAPH_ALLOWED = {
     Path("orchestration") / "run_graph.py",
+    Path("orchestration") / "form_graph.py",
     Path("entrypoints") / "bootstrap.py",
 }
 EDGES_FILE = Path("orchestration") / "run_edges.py"
@@ -74,6 +75,7 @@ def _boundary_violations(root: Path) -> list[str]:
 
 def test_langgraph_import_boundary() -> None:
     assert (SOURCE / EDGES_FILE).is_file(), "orchestration/run_edges.py must exist (S31-02)"
+    assert (SOURCE / "orchestration" / "form_graph.py").is_file(), "orchestration/form_graph.py must exist (S36-04, D1)"
     assert _boundary_violations(SOURCE) == []
 
 

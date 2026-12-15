@@ -60,7 +60,12 @@ class _Keys:
 class _Mail:
     def __init__(self, *, authorized: bool = True) -> None:
         self.asked: list[tuple[str, str]] = []
-        self.authorized, self.codes = authorized, {"verification": "482913", "recovery": "reset-77"}
+        self.authorized = authorized
+        self.codes: dict[Purpose, str] = {
+            "verification": "482913",
+            "login_code": "482913",
+            "recovery": "reset-77",
+        }
 
     async def message(self, site: str, purpose: Purpose) -> str | None:
         self.asked.append((site, purpose))
