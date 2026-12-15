@@ -43,10 +43,13 @@ def hard_pii_category(label: str) -> HardPiiCategory | None:
     return "hard_pii" if _HARD.search(normalize_label(label)) else None
 
 
-def _sensitive(label: str) -> bool:
+def is_sensitive(label: str) -> bool:
     """Hard identifiers, legal questions, EEO and consent: decided from confirmed facts only, never by a model."""
     text = normalize_label(label)
     return any(p.search(text) for p in (_HARD, _EEO, _PRONOUN, _AUTH, _SPONSOR, _CONSENT))
+
+
+_sensitive = is_sensitive
 
 
 _ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words
@@ -97,7 +100,7 @@ def _choose(field: FormField, value: str) -> str | None:
     """Map a confirmed value onto the field. A choice takes the matching option, else Other for non-sensitive fields."""
     if field.kind == "checkbox":
         return "true" if value.casefold() in _YES else "false"
-    if field.kind != "select":
+    if field.kind not in ("select", "radio"):
         return value
     folded = value.casefold()
     for option in field.options:
@@ -141,9 +144,20 @@ def valid_answer(field: FormField, value: str | None) -> str | None:
     """A model answer is used only if it is a permitted choice or bounded text."""
     if value is None or not value.strip():
         return None
-    if field.kind == "select":
+    if field.kind in ("select", "radio"):
         return next((o for o in field.options if o.casefold() == value.strip().casefold()), None)
     return value.strip() if len(value) <= MAX_ANSWER_CHARS else None
+
+
+def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
+    """True when a visible open/choice field is unresolved by profile facts and safe for model drafting."""
+    if not field.visible or field.kind not in ("text", "textarea", "select", "radio"):
+        return False
+    if field.value.strip():
+        return False
+    if _sensitive(field.label) or hard_pii_category(field.label) is not None:
+        return False
+    return expected(profile, field) is None
 
 
 def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str]) -> PageRoute:

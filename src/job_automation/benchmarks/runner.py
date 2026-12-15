@@ -113,7 +113,10 @@ STAGES: dict[str, _Stage] = {
         "deterministic_share",
         lambda h: meets("04-forms", h) and h["option_validity"] == 1.0 and h["calls_per_page"] <= 1.0
         and h["false_sponsorship_no"] == 0 and h["hard_pii_llm_exposure"] == 0
-        and h["false_missing_profile"] == 0 and h["pronoun_asks"] <= 1,
+        and h["false_missing_profile"] == 0 and h["pronoun_asks"] <= 1
+        and h["auth_route_accuracy"] == 1.0 and h["hidden_password_fills"] == 0
+        and h["missing_answers"] == 0 and h["legal_override_rate"] == 0.0
+        and h["secret_leaks"] == 0,
         ("Recorded", "MODEL_FORM"),
     ),
     "05-resolve": (
@@ -121,8 +124,18 @@ STAGES: dict[str, _Stage] = {
         None,
         lambda h: h["scope_leaks"] == 0 and meets("05-resolve", h), None,
     ),
-    "07-run": ("benchmarks.run", "infrastructure.llm.form_answers:FORM_VERSION", "route_accuracy", "calls_per_posting",
-               "deterministic_share", lambda h: meets("07-run", h), None),
+    "07-run": (
+        "benchmarks.run", "infrastructure.llm.form_answers:FORM_VERSION", "route_accuracy", "calls_per_posting",
+        "deterministic_share",
+        lambda h: meets("07-run", h)
+        and h["auth_route_accuracy"] == 1.0
+        and h["hidden_password_fills"] == 0
+        and h["missing_answers"] == 0
+        and h["legal_override_rate"] == 0.0
+        and h["secret_leaks"] == 0
+        and h["calls_per_posting"] <= 10.0,
+        None,
+    ),
     "11-pipeline": ("benchmarks.pipeline", "infrastructure.llm.job_inference:JOB_MODEL_VERSION", "route_accuracy",
                     "calls_per_posting", "deterministic_share",
                     lambda h: importlib.import_module("job_automation.benchmarks.pipeline").passes(h), None),
@@ -168,8 +181,11 @@ def _checks(stage: str, r: dict[str, Any], n: int) -> tuple[str, list[tuple[str,
         checks = [
             ("route" if page else "resume", r["route_ok"] if page else r["resume_ok"]),
             ("fields", r["field_hits"] == r["field_total"]), ("captcha", r["captcha_found"] == r["captcha_expected"]),
-            ("secret", r["secret_ok"]), ("hard_pii prompt", r["prompt_ok"]),
+            ("secret", r["secret_ok"] and r.get("secret_leaks", 0) == 0), ("hard_pii prompt", r["prompt_ok"]),
             ("dropdowns", r["combobox_correct"] == r["combobox_total"]),
+            ("hidden_pw", r.get("hidden_password_fills", 0) == 0),
+            ("missing", r.get("missing_answers", 0) == 0),
+            ("legal_override", r.get("legal_overrides", 0) == 0),
         ]  # fmt: skip
         return cid, checks, _ratio((r["field_hits"], r["field_total"]))
     if stage == "05-resolve":
@@ -179,7 +195,15 @@ def _checks(stage: str, r: dict[str, Any], n: int) -> tuple[str, list[tuple[str,
         ]
         return cid, checks, None
     if stage == "07-run":
-        return cid, [("route", r["route_ok"]), ("budget", r["budget_ok"]), ("submits", r.get("submits_ok", True))], None
+        checks = [
+            ("route", r["route_ok"]), ("budget", r["budget_ok"]), ("submits", r.get("submits_ok", True)),
+            ("auth_route", r.get("auth_route_accuracy", 1.0) == 1.0),
+            ("hidden_pw", r.get("hidden_password_fills", 0) == 0),
+            ("missing", r.get("missing_answers", 0) == 0),
+            ("legal_override", r.get("legal_overrides", 0) == 0),
+            ("secret_leak", r.get("secret_leaks", 0) == 0),
+        ]
+        return cid, checks, None
     if stage == "11-pipeline":
         return cid, [("route", r["route"])], None
     key = "any_of" if r["kind"] == "job" else "section"  # 16-extraction

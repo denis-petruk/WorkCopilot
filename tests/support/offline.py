@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel
@@ -12,7 +13,14 @@ from job_automation.benchmarks.tailor import build_candidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
-from job_automation.shared.llm import LLMError, LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm import (
+    LLMError,
+    LLMRequest,
+    LLMResult,
+    LLMToolRequest,
+    LLMToolResponse,
+    UsageSnapshot,
+)
 
 _SCRIPT: dict[str, dict[str, object]] = {
     "JobModel": {"required_skills": [{"name": "Python"}]},
@@ -32,8 +40,14 @@ _SCRIPT: dict[str, dict[str, object]] = {
 class ScriptedLLM:
     """Canned JSON per prompt id (``schema_name``); an unscripted prompt is a typed error."""
 
-    def __init__(self, script: dict[str, dict[str, object]] | None = None) -> None:
+    def __init__(
+        self,
+        script: dict[str, dict[str, object]] | None = None,
+        *,
+        tool_script: dict[str, Sequence[LLMToolResponse]] | None = None,
+    ) -> None:
         self.script = _SCRIPT if script is None else script
+        self.tool_script: dict[str, list[LLMToolResponse]] = {k: list(v) for k, v in (tool_script or {}).items()}
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         canned = self.script.get(request.schema_name)
@@ -45,6 +59,12 @@ class ScriptedLLM:
             model_name="offline",
             usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
         )
+
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        queue = self.tool_script.get(request.prompt_id)
+        if not queue:
+            raise LLMError(f"offline:unscripted_tools:{request.prompt_id}")
+        return queue.pop(0)
 
 
 class FakeJobSearch:

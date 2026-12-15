@@ -28,7 +28,8 @@ The accepted candidate fixes add undated projects, structured or remote position
 | LangChain-first rule (A25) | Today only `langchain-ollama` `ChatOllama(...).with_structured_output(json_schema)` in `infrastructure/llm/ollama.py` (every model call) and `ChatPromptTemplate` + `FewShotChatMessagePromptTemplate` in `job-model-extract-v6` (`infrastructure/llm/job_inference.py`); all other prompts are plain strings | `approved target` | Ticket by ticket |
 | React / TypeScript / Electron desktop shell (`frontend/`) | **Absent** in active tree (`FRONTEND_EXPECTED="false"` in CI) | possible improvement, not planned (owner decision 2026-12-12) | — |
 | `orchestration/` (LangGraph run graph) | **Present**: `orchestration/run_graph.py`, `orchestration/run_edges.py`; interrupts, the SQLite checkpointer and durable resume are implemented | `implemented/exists` | Ticket 31 |
-| `applications/`, MCP | **Absent** in active tree (form and run logic live in `forms/` and `jobs/application/pipeline.py`) | `approved target` (absent) | Stages 7–8 |
+| MCP mail adapter (`infrastructure/mail/mcp_mail.py`) | **Present** (behind `FallbackMailPort` with IMAP) | `implemented/exists` | Stage 36 |
+| `applications/`, SMS and Notion MCP | **Absent** in active tree (form and run logic live in `forms/` and `jobs/application/pipeline.py`) | `approved target` (absent) | Stages 7–8 |
 | Known defects in matching and tailoring | See the run-1 audit (48 findings, fix tickets 24–31) | `implemented, defective` | Stages 24–31 |
 
 ### Roadmap Stages (`Design` §9)
@@ -65,7 +66,7 @@ flowchart LR
  RUN --> LLM["Local Ollama (OllamaLLMAdapter / ChatOllama)"]
  RUN --> JS["JobSpy / job boards (JobSpyAdapter / ChildProcessLookupRunner)"]
  RUN --> PW["Patchright / employer sites (infrastructure/browser/, implemented)"]
- RUN --> MCP["Optional email/SMS/Notion MCP (approved target, absent)"]
+ RUN --> MCP["MCP mail adapter (infrastructure/mail/mcp_mail.py, implemented); SMS/Notion MCP (approved target, absent)"]
  API["FastAPI + EventBus + Electron shell (possible improvement, not planned, absent)"] -.-> RUN
 ```
 
@@ -93,7 +94,7 @@ src/job_automation/
   benchmarks/                  # typed offline benchmark runners [implemented/exists]
   applications/                # aggregate, fields, blocker policy, review/submit [approved target, absent]
   orchestration/               # LangGraph run graph (ticket 31, A12-R24): run_edges.py (stdlib, pure edges), run_graph.py (nodes, compile, driver) [implemented/exists]
-  infrastructure/              # ChatOllama adapter, resume parser v11, skill relation proposer, job expansion/extraction inference, JobSpyAdapter, local_lock.py, trace_sink.py, browser/ (Patchright: chrome_page.py, jd_page.py), KeyringStore credentials, IMAP mail, decoder, SQLite (0001–0005), artifact store [implemented/exists]; MCP [approved target, absent]
+  infrastructure/              # ChatOllama adapter, resume parser v11, skill relation proposer, job expansion/extraction inference, JobSpyAdapter, local_lock.py, trace_sink.py, browser/ (Patchright: chrome_page.py, jd_page.py), KeyringStore credentials, IMAP mail, MCP mail adapter (mail/mcp_mail.py), decoder, SQLite (0001–0005), artifact store [implemented/exists]; SMS/Notion MCP [approved target, absent]
   presentation/                # FastAPI, DTOs, SSE [possible improvement, not planned, absent]
   shared/                      # errors, ids, llm contracts, llm_trace [implemented/exists]
 frontend/                      # desktop UI [possible improvement, not planned]
@@ -114,7 +115,7 @@ frontend/                      # desktop UI [possible improvement, not planned]
 ## 5. Dependency Direction & Port Boundary (Synthetic Consumer)
 
 **Invariants (`A02`, `A19`, `EF-AC05`):**
-- **Domain:** Pure types, value objects, and deterministic policies only. Zero SQL, HTTP, LLM SDK, Playwright, LangGraph, or disk I/O imports.
+- **Domain:** Pure types, value objects, and deterministic policies only. Zero SQL, HTTP, LLM SDK, Patchright, LangGraph, or disk I/O imports.
 - **LangGraph import rule (`S31-02`, D1):** `langgraph` is imported only by `orchestration/run_graph.py` and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` is stdlib plus `jobs.application` DTO types only (no `langgraph`, `langchain*`, or `infrastructure.llm`). `jobs/application/pipeline.py` reaches the graph by a function-local import, so `jobs/` never imports LangGraph at module load. Enforced by `tests/architecture/test_langgraph_boundary.py`.
 - **Application / Use Cases:** Orchestrate domain logic and depend **only** on typed `Protocol` ports (e.g., `LLMPort` in `J:src/job_automation/shared/llm.py:133`).
 - **Adapters (`infrastructure/`):** Implement public ports (e.g., `OllamaLLMAdapter(LLMPort)` in `J:src/job_automation/infrastructure/llm/ollama.py:53`).

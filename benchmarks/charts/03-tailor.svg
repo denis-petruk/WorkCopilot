@@ -16,36 +16,36 @@
 <rect x="330.0" y="144.0" width="138.7" height="16.0" rx="3" fill="#d97706"/>
 <text x="722" y="156" class="v">1.095 calls/item</text>
 <text x="28" y="186" class="h">Median latency (p50)</text>
-<text x="330" y="186" class="v">17.44 ms</text>
+<text x="330" y="186" class="v">15.05 ms</text>
 <text x="28" y="210" class="h">Per-case result (21 cases; failures first)</text>
 <text x="28" y="232" class="m">held-clean</text>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="231" class="m">PASS · 1 calls · 15 ms</text>
+<text x="722" y="231" class="m">PASS · 1 calls · 16.1 ms</text>
 <text x="28" y="251" class="m">held-resume-revision</text>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="250" class="m">PASS · 2 calls · 20.7 ms</text>
+<text x="722" y="250" class="m">PASS · 2 calls · 17.5 ms</text>
 <text x="28" y="270" class="m">held-letter-revision</text>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="269" class="m">PASS · 2 calls · 30.5 ms</text>
+<text x="722" y="269" class="m">PASS · 2 calls · 27.7 ms</text>
 <text x="28" y="289" class="m">held-invented-employer</text>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="288" class="m">PASS · 1 calls · 16 ms</text>
+<text x="722" y="288" class="m">PASS · 1 calls · 37.1 ms</text>
 <text x="28" y="308" class="m">held-invented-years</text>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="307" class="m">PASS · 1 calls · 15.2 ms</text>
+<text x="722" y="307" class="m">PASS · 1 calls · 12.8 ms</text>
 <text x="28" y="327" class="m">held-invented-resume-metric</text>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="326" class="m">PASS · 1 calls · 19.5 ms</text>
+<text x="722" y="326" class="m">PASS · 1 calls · 12.7 ms</text>
 <text x="28" y="346" class="m">held-dropped-posting</text>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="345" class="m">PASS · 0 calls · 0.01 ms</text>
+<text x="722" y="345" class="m">PASS · 0 calls · 0 ms</text>
 <text x="28" y="365" class="m">held-parked-posting</text>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
@@ -53,55 +53,55 @@
 <text x="28" y="384" class="m">held-review-off</text>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="383" class="m">PASS · 1 calls · 33.3 ms</text>
+<text x="722" y="383" class="m">PASS · 1 calls · 12.6 ms</text>
 <text x="28" y="403" class="m">held-completed-expected</text>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="402" class="m">PASS · 1 calls · 25 ms</text>
+<text x="722" y="402" class="m">PASS · 1 calls · 14.4 ms</text>
 <text x="28" y="422" class="m">held-invented-letter-number</text>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="421" class="m">PASS · 1 calls · 17.4 ms</text>
+<text x="722" y="421" class="m">PASS · 1 calls · 15.5 ms</text>
 <text x="28" y="441" class="m">held-render-skill-groups</text>
 <rect x="330.0" y="429.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="429.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="440" class="m">PASS · 1 calls · 15.7 ms</text>
+<text x="722" y="440" class="m">PASS · 1 calls · 15.1 ms</text>
 <text x="28" y="460" class="m">held-render-certifications</text>
 <rect x="330.0" y="448.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="448.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="459" class="m">PASS · 1 calls · 13.6 ms</text>
+<text x="722" y="459" class="m">PASS · 1 calls · 16.6 ms</text>
 <text x="28" y="479" class="m">held-render-languages</text>
 <rect x="330.0" y="467.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="467.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="478" class="m">PASS · 1 calls · 9.5 ms</text>
+<text x="722" y="478" class="m">PASS · 1 calls · 7.56 ms</text>
 <text x="28" y="498" class="m">held-render-coop</text>
 <rect x="330.0" y="486.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="486.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="497" class="m">PASS · 1 calls · 10.8 ms</text>
+<text x="722" y="497" class="m">PASS · 1 calls · 8.26 ms</text>
 <text x="28" y="517" class="m">held-render-locations</text>
 <rect x="330.0" y="505.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="505.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="516" class="m">PASS · 1 calls · 12.6 ms</text>
+<text x="722" y="516" class="m">PASS · 1 calls · 10 ms</text>
 <text x="28" y="536" class="m">held-alias-bullets</text>
 <rect x="330.0" y="524.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="524.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="535" class="m">PASS · 1 calls · 18.2 ms</text>
+<text x="722" y="535" class="m">PASS · 1 calls · 25.6 ms</text>
 <text x="28" y="555" class="m">held-gate-gap-paraphrase</text>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="554" class="m">PASS · 2 calls · 34.5 ms</text>
+<text x="722" y="554" class="m">PASS · 2 calls · 27.8 ms</text>
 <text x="28" y="574" class="m">held-gate-survives-parks</text>
 <rect x="330.0" y="562.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="562.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="573" class="m">PASS · 2 calls · 31.9 ms</text>
+<text x="722" y="573" class="m">PASS · 2 calls · 24.6 ms</text>
 <text x="28" y="593" class="m">held-gate-project-names-employer</text>
 <rect x="330.0" y="581.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="581.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="592" class="m">PASS · 1 calls · 18.6 ms</text>
+<text x="722" y="592" class="m">PASS · 1 calls · 15.1 ms</text>
 <text x="28" y="612" class="m">held-gate-date-in-range</text>
 <rect x="330.0" y="600.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="600.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="611" class="m">PASS · 1 calls · 17.9 ms</text>
+<text x="722" y="611" class="m">PASS · 1 calls · 13.2 ms</text>
 <rect x="28" y="631" width="12" height="12" rx="3" fill="#2563eb"/>
 <text x="45" y="641" class="m">accuracy</text>
 <rect x="102" y="631" width="12" height="12" rx="3" fill="#0d9488"/>

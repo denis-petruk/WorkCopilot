@@ -25,10 +25,12 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
 from job_automation.forms.application.submit import SubmissionGate
+from job_automation.forms.ports import FormToolLoopPort, MailPort
 from job_automation.infrastructure.browser.jd_page import ChromeJDPage, locate_jd
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
+from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
@@ -46,6 +48,7 @@ from job_automation.infrastructure.locking.local_lock import (
     job_locks,
 )
 from job_automation.infrastructure.mail.imap import ImapMail
+from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
 from job_automation.infrastructure.search.employer_text import HttpEmployerText
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
@@ -80,13 +83,14 @@ from job_automation.jobs.ports import (
     JobSearchPort,
     SearchQuery,
 )
+from job_automation.orchestration.form_graph import LangGraphFormToolLoop
 from job_automation.orchestration.run_edges import VersionStamp
 from job_automation.orchestration.run_graph import gated_tailor as gated_tailor  # shared with the 07-run bench
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.orchestration.run_graph import owner_revise as owner_revise
 from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import PersistenceError
-from job_automation.shared.llm import LLMPort, ModelRole
+from job_automation.shared.llm import LLMPort, LLMToolPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
@@ -415,6 +419,24 @@ def _form_trace(
     return trace
 
 
+def _build_mail_port(settings: AppSettings, keys: KeyringStore) -> MailPort:
+    """Build MCP primary mail adapter (when enabled) with domain-scoped IMAP fallback."""
+    if not settings.mcp_mail_enabled:
+        return FallbackMailPort(None, ImapMail(settings.mail_host, settings.mail_user, keys))
+    mcp = McpMailAdapter(
+        transport=settings.mcp_mail_transport,
+        command=settings.mcp_mail_command,
+        args=settings.mcp_mail_args,
+        url=settings.mcp_mail_url,
+        tool_name=settings.mcp_mail_tool_name,
+        timeout_s=settings.mcp_mail_timeout_s,
+        poll_attempts=settings.mcp_mail_poll_attempts,
+        poll_interval_s=settings.mcp_mail_poll_interval_s,
+    )
+    imap = ImapMail(settings.mail_host, settings.mail_user, keys) if settings.mail_host.strip() else None
+    return FallbackMailPort(mcp, imap)
+
+
 def build_forms_container(
     settings: AppSettings,
     database: SQLiteDatabase,
@@ -433,6 +455,12 @@ def build_forms_container(
     llm = _traced_llm(
         settings, base_llm, workflow="forms", role="MODEL_FORM", model=settings.model_form or "local-form"
     )
+    base_writer = llm_port or _counted(
+        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters
+    )
+    writer_llm = _traced_llm(
+        settings, base_writer, workflow="forms", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+    )
     repo = FileFormRepository(settings.app_data_root)
     gate = SubmissionGate(repo)
     candidates = SQLiteCandidateRepository(database)
@@ -442,15 +470,29 @@ def build_forms_container(
         return None if found is None else found[0]
 
     keys = KeyringStore()
-    mail = ImapMail(settings.mail_host, settings.mail_user, keys)
+    mail = _build_mail_port(settings, keys)
     account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
     answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+    open_writer = FormOpenWriter(
+        writer_llm,
+        writer_temperature=settings.writer_temperature,
+        max_tokens=settings.ollama_num_predict,
+        context_limit=settings.llm_num_ctx,
+        timeout_s=settings.llm_timeout_s,
+    )
+    tool_loop: FormToolLoopPort | None = (
+        LangGraphFormToolLoop(llm)
+        if (llm_port is None or isinstance(llm_port, LLMToolPort)) and isinstance(llm, LLMToolPort)
+        else None
+    )
     trace = _form_trace(build_trace_sink(settings.app_data_root).record_direct) if settings.trace_enabled else None
     service = FormService(
         port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
         account=account, answers=repo.answer, term_expander=_term_expander(database), trace=trace,
         pronoun_prompt=None if pronouns is None else _CallablePronounPrompt(pronouns),
         profile_writer=CandidateProfileWriter(candidates),
+        tool_loop=tool_loop,
+        open_writer=open_writer,
     )  # fmt: skip
     return FormsContainer(service, gate, repo)
 
@@ -676,7 +718,11 @@ def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None
 
 
 def build_resolve_service(
-    settings: AppSettings, database: SQLiteDatabase, outcomes: SQLiteOutcomeStore
+    settings: AppSettings,
+    database: SQLiteDatabase,
+    outcomes: SQLiteOutcomeStore,
+    *,
+    counters: RunCounters | None = None,
 ) -> ResolveService:
     """The resolver behind the graph's resolve node (D21), on the real outcome store; no network until used."""
     async def no_pause(_: str) -> bool:
@@ -685,11 +731,11 @@ def build_resolve_service(
     async def no_submit(_: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
         return "changes"  # the graph's form steps own the review; this legacy path never submits
 
-    forms = build_forms_container(settings, database, pause=no_pause, review=no_submit)
+    forms = build_forms_container(settings, database, pause=no_pause, review=no_submit, counters=counters)
     _, inference_lock = job_locks(settings.app_data_root)
     writer = _traced_llm(
         settings,
-        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock),
+        _counted(SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters),
         workflow="resolve", role="MODEL_WRITER", model=settings.model_writer or "local-writer",
     )  # fmt: skip
     candidates = SQLiteCandidateRepository(database)
@@ -881,7 +927,7 @@ def build_pipeline_ports(
         outcomes=outcomes,
         versions=versions,
         submit_ledger=SQLiteSubmitLedger(database),  # per-posting reservation before any click (D22)
-        resolver=build_resolve_service(settings, database, outcomes),
+        resolver=build_resolve_service(settings, database, outcomes, counters=counters),
         read=stored,
         stored_pair=stored_pair,
         earlier=_earlier_reader(database, output),

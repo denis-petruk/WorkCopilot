@@ -92,7 +92,7 @@ def check_registry(constants: Constants, registry: dict[str, str]) -> list[str]:
 def test_registry_matches_current_code() -> None:
     constants = collect_version_constants(LLM_DIR, SCORER_FILE, TAILORING_FILE)
     registry = parse_prompt_registry(PROMPTS_MD.read_text(encoding="utf-8"))
-    assert len(constants) == 7, sorted(constants)
+    assert len(constants) == 8, sorted(constants)
     assert check_registry(constants, registry) == []
 
 

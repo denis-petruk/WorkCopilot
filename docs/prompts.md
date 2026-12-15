@@ -130,6 +130,20 @@ Constant: tailoring.TAILORING_VERSION
 - After, new metrics (`results.json`, held-out split): `brief_recall` 1.0; `bullets_kept` 1.0 (gate >= 0.85); `unsupported_claim_rate` 0.0; `invented_detected` 1.0; `calls_per_posting` 1.0; `evidence_coverage` 1.0 on tuning and held-out. Bench 7/7 PASS.
 - Renderer version (not a prompt): `RESUME_RENDERER_VERSION = "resume-render-v3"` unchanged in this stage.
 
+## form-open-writer-v1
+
+Version: form-open-writer-v1
+Constant: form_open_writer.FORM_OPEN_WRITER_VERSION
+
+- Purpose: draft concise, truthful answers to non-legal open-ended application questions from redacted candidate résumé context.
+- Module: `infrastructure/llm/form_open_writer.py`.
+- Template kind: chat messages (`_USER_PROMPT`, a `ChatPromptTemplate`), structured output (`OpenDraftResponse`).
+- Inputs and caps: eligible non-sensitive, non-hard-PII `FormField` labels/kinds and `resume_context_redacted` (hard PII redacted, fence tags stripped, résumé context capped at 10,000 chars); `max_tokens` bounded by `context_limit - approx_prompt_tokens` (floor 256); `writer_temperature` on `MODEL_WRITER`.
+- Output schema: `OpenDraftResponse` (`answers: list[OpenDraftItem]`); unknown field ids are discarded and answers are trimmed to `MAX_ANSWER_CHARS`.
+- Budget: bounded by caller (`LangGraphFormToolLoop` / `FormToolLoopRequest.max_llm_calls`); 0 retries.
+- Bench suite: `04-forms`, `07-run`.
+- Version history: v1 current.
+
 ## Scorer versions
 
 Scorer versions are not LLM prompts. They make no model calls.

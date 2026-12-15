@@ -20,6 +20,9 @@ _PINNED_CALLS = {
     # S8 (S35 D5): the new 07-run cases; park-then-continue drafts 4 letters (park, revise, two tailored)
     "gh-e2e-no-submit": 2, "park-then-continue": 5, "site-filter-greenhouse": 2, "site-spoofed-host": 2,
     "gh-e2e-no-submit-t": 2, "park-then-continue-t": 5, "site-filter-greenhouse-t": 2, "site-spoofed-host-t": 2,
+    # S36: login/register + MCP + tool loop + open writer --no-submit cases
+    "auth-login-to-form-no-submit-t": 10, "auth-register-mcp-no-submit-t": 10,
+    "auth-login-to-form-no-submit-h": 10, "auth-register-mcp-no-submit-h": 10,
 }  # fmt: skip
 
 

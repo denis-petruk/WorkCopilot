@@ -35,6 +35,9 @@ class _Loc:
     async def all(self) -> list[_Loc]:
         return [self]
 
+    async def is_visible(self) -> bool:
+        return True
+
 
 class _Page:
     def __init__(self, fail: BaseException | None = None) -> None:
@@ -123,6 +126,11 @@ class _BoomLoc(_Loc):
 
     async def count(self) -> int:
         raise Error("Target closed")
+
+    async def all(self) -> list[_Loc]:
+        if self.boom == "count":
+            raise Error("Target closed")
+        return [self]
 
 
 @pytest.mark.parametrize("name", ["settle", "inner_text", "count"])

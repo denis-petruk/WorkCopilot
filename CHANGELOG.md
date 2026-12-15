@@ -4,6 +4,35 @@ Every meaningful change to `job_automation` is recorded here with **what** chang
 
 ---
 
+## Stage 36b: product docs sync (hybrid Auth/Form)
+
+- **Changed**: `docs/decisions.md` (§17 H1–H5), `docs/security.md` (primary email-code rows, 3-level field matrix), `docs/product.md`, `docs/workflow.md`, `docs/architecture.md` and `docs/known-issues.md` (R2-F rows reconciled to evidence; Blocker policy deferred to a separate future ticket). Docs only, no code change.
+- **Why**: product docs still stated the blanket "model only reads/writes text" and "Sign-in MFA, including email" rules that the hybrid Auth/Form design supersedes, and the R2 rows were stale.
+- **Verified**: T1 `pytest -q tests/unit/orchestration/test_run_graph_topology.py -k workflow`; T7 `pytest -q tests/benchmarks/test_pipeline_benchmark.py -k docs`; T8 `git diff --stat -- src tests` empty; T9 `python3 scripts/guard_core.py --audit-j`, G2 and `bench all` 7/7.
+
+---
+
+## Stage 36 — Site login, MCP mail, and bounded form tool loop (`stage-36-site-login-and-mcp-mail`)
+
+### Added
+- **Deterministic auth classification & visibility filtering**: `AuthStepKind` (`none`, `sign_in`, `register`, `email_first`, `code_entry`, `secondary_mfa`, `sso_only`), `AuthControl`, `classify_auth_page`, and `is_non_legal_model_target` in `forms/domain/{page,fill}.py`. `ChromePage` filters non-file hidden inputs, keeps `input[type="file"]`, extracts visible auth controls/cues, and exposes `click_auth`, `fill_auth_control`, and `wait_settle` (`hidden_input` fail-closed on invisible controls).
+- **MCP mail + IMAP fallback**: `McpMailAdapter` (stdio with `shell=False` and HTTP JSON-RPC 2.0) and `FallbackMailPort` behind `MailPort`, enforcing site-domain scoping and primary login code preference while keeping raw emails and OTPs out of model prompts and traces (`entrypoints/config.py`, `.env.example`).
+- **Bounded LangGraph ToolNode loop & open writer**: `LangGraphFormToolLoop` (`orchestration/form_graph.py`) with 11 allowlisted auth/form tools (`0` submit tools, no SQLite checkpointer, `<untrusted_dom>` fence stripping, `max_llm_calls=8`, `max_tool_steps=12`, `max_empty_repeats=3`), `FormOpenWriter` (`infrastructure/llm/form_open_writer.py`, `MODEL_WRITER` at `writer_temperature`), and `SecretVault` + `FormToolbox` (`forms/application/toolbox.py`) behind opaque credential/OTP handles.
+- **Native tool-calling transport**: `LLMToolPort` (`shared/llm.py`), `CountingLLMPort.invoke_tools`, `TracingLLMPort.invoke_tools`, `OllamaLLMAdapter.invoke_tools` (through `SerializedLLMPort` / `local_lock`), and `BrowserRunSession` (`entrypoints/_run_driver.py`) keeping one live page open across multi-step login and CAPTCHA pause until `finally`.
+
+### Fixed
+- **Sign-in vs. registration & hidden password traps (`R2-F9`)**: `email_first -> sign_in` flows classify visible controls and reuse existing Keychain + `AccountStore` credentials instead of switching to registration or touching hidden password inputs; secondary 2FA (`MFA`) and `sso_only` fail closed and skip with zero model/mail calls.
+- **Legal, consent, and hard-PII protection**: `FormToolbox` enforces `_sensitive`, `hard_pii_category`, and profile-owned answer precedence with `0.0` legal override rate and zero hard-PII prompt exposure.
+
+### Changed
+- `FormService` preserves existing defaults (`tool_loop=None`, `open_writer=None`) and `FORM_VERSION == "form-answers-v3"` remains pinned; `bootstrap.py` wires `LangGraphFormToolLoop`, `FormOpenWriter`, and `FallbackMailPort(McpMailAdapter, ImapMail)` when enabled.
+- Benchmarks: `04-forms` gains 8 auth/tool-loop cases per split and `07-run` (`gated-v1.json`) gains `--no-submit` login/registration-to-filled-form e2e cases (`auth_route_accuracy == 1.0`, `hidden_password_fills == 0`, `missing_answers == 0`, `legal_override_rate == 0.0`, `secret_leaks == 0`, `calls_per_item <= 10`).
+
+### Verified
+- Red-first per feature step (`S1`–`S4`) and offline benchmark suite (`S5`); unit, integration, architecture, and benchmark suites pass (`7/7` `bench all --update-docs`).
+
+---
+
 ## Stage 35 — Run reaches a Greenhouse form (`stage-35-run-reaches-greenhouse-form`)
 
 ### Added

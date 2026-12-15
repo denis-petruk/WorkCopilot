@@ -10,9 +10,9 @@
     "accuracy": 1.0,
     "accuracy_metric": "route_accuracy",
     "accuracy_threshold": 1.0,
-    "determinism_share": 0.1,
-    "calls_per_item": 2.55,
-    "p50_ms": 107.97,
+    "determinism_share": 0.0909,
+    "calls_per_item": 3.2273,
+    "p50_ms": 55.06,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 44.97,
+      "latency_ms": 29.79,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 24.65,
+      "latency_ms": 16.75,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 41.22,
+      "latency_ms": 28.21,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 111.1,
+      "latency_ms": 55.28,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 165.41,
+      "latency_ms": 58.26,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 28.72,
+      "latency_ms": 15.73,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 50.68,
+      "latency_ms": 29.01,
       "reason": ""
     },
     {
@@ -77,7 +77,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 107.97,
+      "latency_ms": 56.45,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 89.52,
+      "latency_ms": 55.06,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 78.93,
+      "latency_ms": 51.46,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 121.08,
+      "latency_ms": 90.3,
       "reason": ""
     },
     {
@@ -109,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 76.24,
+      "latency_ms": 57.3,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 113.76,
+      "latency_ms": 52.59,
       "reason": ""
     },
     {
@@ -125,7 +125,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 304.43,
+      "latency_ms": 129.61,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 128.48,
+      "latency_ms": 52.76,
       "reason": ""
     },
     {
@@ -141,7 +141,23 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 136.91,
+      "latency_ms": 53.31,
+      "reason": ""
+    },
+    {
+      "case_id": "auth-login-to-form-no-submit-h",
+      "passed": true,
+      "score": 1.0,
+      "calls": 10,
+      "latency_ms": 72.2,
+      "reason": ""
+    },
+    {
+      "case_id": "auth-register-mcp-no-submit-h",
+      "passed": true,
+      "score": 1.0,
+      "calls": 10,
+      "latency_ms": 71.6,
       "reason": ""
     },
     {
@@ -149,34 +165,44 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 202.86,
+      "latency_ms": 55.18,
       "reason": ""
     }
   ],
   "tuning": {
-    "reach_form": 5.0,
+    "reach_form": 7.0,
     "missing_answers": 0.0,
     "submit_calls": 0.0,
     "reserve_calls": 0.0,
     "tailored_after_park": 2.0,
     "site_accuracy": 1.0,
+    "auth_route_accuracy": 1.0,
+    "hidden_password_fills": 0.0,
+    "legal_override_rate": 0.0,
+    "secret_leaks": 0.0,
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 2.8,
-    "deterministic_share": 0.0667,
-    "p50_ms": 87.66
+    "calls_per_posting": 3.6471,
+    "calls_per_item": 3.6471,
+    "deterministic_share": 0.0588,
+    "p50_ms": 57.4
   },
   "held_out": {
-    "reach_form": 5.0,
+    "reach_form": 7.0,
     "missing_answers": 0.0,
     "submit_calls": 0.0,
     "reserve_calls": 0.0,
     "tailored_after_park": 2.0,
     "site_accuracy": 1.0,
+    "auth_route_accuracy": 1.0,
+    "hidden_password_fills": 0.0,
+    "legal_override_rate": 0.0,
+    "secret_leaks": 0.0,
     "route_accuracy": 1.0,
     "calls_within_budget": 1.0,
-    "calls_per_posting": 2.55,
-    "deterministic_share": 0.1,
-    "p50_ms": 107.97
+    "calls_per_posting": 3.2273,
+    "calls_per_item": 3.2273,
+    "deterministic_share": 0.0909,
+    "p50_ms": 55.06
   }
 }

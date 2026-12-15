@@ -61,7 +61,7 @@ def validate_answers(
         raw = answers.get(field.id)
         if raw is None:
             continue
-        if field.options:
+        if field.kind in ("select", "radio") or field.options:
             chosen = match_option(raw, field.options)
             if chosen is None:
                 dropped.append(field.id)

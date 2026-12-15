@@ -358,11 +358,12 @@ class _PathSteps(ScriptedSteps):
 
     async def fill(
         self, page: Any, job: Any, pair: Any, cursor: Any, *, resume_path: str, letter_path: str | None = None,
-        recheck: bool = False,
+        recheck: bool = False, resume_context: str | None = None,
     ) -> Any:  # fmt: skip
         self.paths.append((resume_path, letter_path))
         return await super().fill(
-            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck
+            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
+            resume_context=resume_context,
         )
 
 

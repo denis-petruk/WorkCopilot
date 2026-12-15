@@ -10,6 +10,7 @@ from typing import Any, cast
 from job_automation.benchmarks.forms import make_pair
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
+from job_automation.forms.domain.page import PageSnapshot
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.jobs.application.pipeline import FormOutcome, PipelinePorts, TailoredPosting
 from job_automation.jobs.domain.models import Job, JobModel
@@ -197,6 +198,7 @@ class ScriptedSteps:
         resume_path: str,
         letter_path: str | None = None,
         recheck: bool = False,
+        resume_context: str | None = None,
     ) -> FillStep:
         self.fills.append((page, cursor, recheck))
         status = self.script.pop(0)
@@ -247,6 +249,9 @@ class PageErrorForm:
         self.fails, self.ok_first = fails, ok_first
         self.registrations = self.logins = self.calls = 0
         self.service = AccountService(accounts=_MemAccounts(), keys=_MemKeys(), mail=_NoMail(), pause=_no_pause)
+
+    async def snapshot(self) -> PageSnapshot:
+        return PageSnapshot()
 
     async def auth(self, action: str, *args: str) -> str:
         if action == "register":

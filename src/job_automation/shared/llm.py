@@ -5,8 +5,9 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Literal, Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
@@ -129,6 +130,68 @@ class LLMResult(BaseModel):
 
 class LLMPort(Protocol):
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult: ...
+
+
+class ToolSpec(BaseModel):
+    """JSON-schema tool definition bound onto a model call."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    description: str
+    parameters_schema: dict[str, object]
+
+
+class ToolCallItem(BaseModel):
+    """One model-emitted tool invocation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    arguments: dict[str, object]
+
+
+class LLMChatMessage(BaseModel):
+    """One message turn in a tool-calling conversation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str
+    tool_call_id: str | None = None
+    tool_calls: tuple[ToolCallItem, ...] = ()
+
+
+@dataclass(frozen=True)
+class LLMToolRequest:
+    """One tool-calling model turn."""
+
+    prompt_id: str
+    prompt_version: str
+    messages: tuple[LLMChatMessage, ...]
+    tools: tuple[ToolSpec, ...]
+    model_role: ModelRole = "MODEL_FORM"
+    priority: LLMPriority = LLMPriority.APPLICATION
+    temperature: float | None = None
+    max_tokens: int | None = None
+    trace_meta: dict[str, int | str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMToolResponse:
+    """Model response containing optional assistant text and zero or more tool calls."""
+
+    content: str
+    tool_calls: tuple[ToolCallItem, ...]
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+
+
+@runtime_checkable
+class LLMToolPort(Protocol):
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse: ...
 
 
 class LLMError(DomainError):

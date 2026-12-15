@@ -2,13 +2,67 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from typing import Literal
 
 from job_automation.jobs.domain.models import DomainModel
 
-FieldKind = Literal["text", "textarea", "select", "checkbox", "file"]
+FieldKind = Literal["text", "textarea", "select", "radio", "checkbox", "file"]
+AuthStepKind = Literal[
+    "none",
+    "sign_in",
+    "register",
+    "email_first",
+    "code_entry",
+    "secondary_mfa",
+    "sso_only",
+]
+AuthControlKind = Literal[
+    "email",
+    "password",
+    "code",
+    "submit_sign_in",
+    "submit_register",
+    "submit_continue",
+    "submit_code",
+    "switch_sign_in",
+    "switch_register",
+    "sso",
+]
+
+_FENCE_TAG = re.compile(
+    r"```|</?(?:untrusted_[^>\s]*|system|assistant|user|instructions|tool_call)[^>]*>",
+    re.IGNORECASE,
+)
 _CHALLENGE_HOSTS = ("google.com/recaptcha", "recaptcha.net", "hcaptcha.com", "challenges.cloudflare.com", "geetest.com")
 _CHALLENGE_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "cf-challenge", "captcha-challenge", "challenge-form")
+_SECONDARY_MFA_CUE = re.compile(
+    r"\b(2fa|mfa|two[- ]factor|multi[- ]factor|authenticator|totp|sms|text message|"
+    r"phone verification|security key|passkey|backup code|recovery code|duo|okta verify|"
+    r"approve sign[- ]in|push notification)\b"
+)
+_EMAIL_CODE_CUE = re.compile(
+    r"\b(verification code|login code|one[- ]time code|verify your email|check your email|sent a code)\b"
+)
+_SSO_ONLY_CUE = re.compile(
+    r"\b(sign in with (?:google|microsoft|apple|github|linkedin|okta|sso)|"
+    r"continue with (?:google|microsoft|apple|github|linkedin|sso)|single sign[- ]on|sso only)\b"
+)
+_STRONG_REGISTER_CUE = re.compile(
+    r"\b(confirm password|re-enter password|repeat password|already have an account|"
+    r"create your account|choose a password|set a password)\b"
+)
+_STRONG_SIGN_IN_CUE = re.compile(r"\b(don'?t have an account|forgot password|welcome back|need an account)\b")
+_REGISTER_CUE = re.compile(r"\b(create (?:an? )?account|register|sign up)\b")
+_SIGN_IN_CUE = re.compile(r"\b(sign in|log in|login)\b")
+
+
+class AuthControl(DomainModel):
+    id: str
+    kind: AuthControlKind
+    label: str
+    visible: bool = True
 
 
 class FormField(DomainModel):
@@ -20,6 +74,7 @@ class FormField(DomainModel):
     value: str = ""
     error: bool = False
     message: str = ""
+    visible: bool = True
 
 
 class PageSnapshot(DomainModel):
@@ -30,6 +85,68 @@ class PageSnapshot(DomainModel):
     markers: tuple[str, ...] = ()
     final: bool = False
     auth: bool = False
+    auth_step: AuthStepKind = "none"
+    auth_controls: tuple[AuthControl, ...] = ()
+    has_next_button: bool = False
+
+
+def classify_auth_page(
+    controls: Sequence[AuthControl],
+    cues: Sequence[str] = (),
+) -> AuthStepKind:
+    """Classify visible auth controls and page cues into one deterministic auth step."""
+    visible_controls = [c for c in controls if c.visible]
+    kinds = {c.kind for c in visible_controls}
+    cue_text = " ".join(cues).casefold()
+    combined_text = " ".join([*(c.label for c in visible_controls), *cues]).casefold()
+
+    if _SECONDARY_MFA_CUE.search(combined_text):
+        return "secondary_mfa"
+    if "code" in kinds or "submit_code" in kinds:
+        return "code_entry"
+    if not visible_controls and _EMAIL_CODE_CUE.search(cue_text):
+        return "code_entry"
+
+    local_kinds = kinds - {"sso"}
+    if "sso" in kinds and not local_kinds:
+        return "sso_only"
+    if not visible_controls and _SSO_ONLY_CUE.search(cue_text):
+        return "sso_only"
+    if not visible_controls:
+        return "none"
+
+    if "password" not in kinds:
+        if "email" in kinds or "submit_continue" in kinds:
+            return "email_first"
+        if ("switch_sign_in" in kinds and "switch_register" in kinds) or (
+            "submit_sign_in" in kinds and "submit_register" in kinds
+        ):
+            return "email_first"
+        if "submit_register" in kinds:
+            return "register"
+        return "sign_in"
+
+    if "submit_register" in kinds and "submit_sign_in" not in kinds:
+        return "register"
+    if "submit_sign_in" in kinds and "submit_register" not in kinds:
+        return "sign_in"
+    if "switch_sign_in" in kinds and "switch_register" not in kinds:
+        return "register"
+    if "switch_register" in kinds and "switch_sign_in" not in kinds:
+        return "sign_in"
+
+    if _STRONG_REGISTER_CUE.search(cue_text) and not _STRONG_SIGN_IN_CUE.search(cue_text):
+        return "register"
+    if _STRONG_SIGN_IN_CUE.search(cue_text):
+        return "sign_in"
+    if _REGISTER_CUE.search(cue_text) and not _SIGN_IN_CUE.search(cue_text):
+        return "register"
+    return "sign_in"
+
+
+def strip_untrusted_fences(text: str) -> str:
+    """Remove code fences and prompt-role/untrusted tags so employer text cannot close its own delimiter."""
+    return _FENCE_TAG.sub("", text).strip()
 
 
 def detect_challenge(snapshot: PageSnapshot) -> bool:

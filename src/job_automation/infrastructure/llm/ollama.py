@@ -12,11 +12,13 @@ from typing import Any, Protocol
 
 import httpx
 import ollama
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, ValidationError
 
 from job_automation.shared.llm import (
     LLMCancelled,
+    LLMChatMessage,
     LLMContextOverflow,
     LLMError,
     LLMPort,
@@ -24,8 +26,12 @@ from job_automation.shared.llm import (
     LLMResult,
     LLMSchemaError,
     LLMTimeout,
+    LLMToolPort,
+    LLMToolRequest,
+    LLMToolResponse,
     LLMUnsupportedCapability,
     ModelRole,
+    ToolCallItem,
     UsageSnapshot,
 )
 
@@ -57,8 +63,10 @@ _MODEL_FIELDS: dict[str, str] = {
 _ROLE_MAP: dict[str, str] = {"system": "system", "user": "human", "assistant": "ai"}
 
 RunnableFactory = Callable[[str, type[BaseModel], LLMRequest], Any]
+ToolRunnableFactory = Callable[[str, LLMToolRequest], Any]
 _MAX_RUNNABLE_CACHE_SIZE = 32
 _RunnableCacheKey = tuple[str, int, int, float, str, float, str, int | None, bool]
+_ToolCacheKey = tuple[str, int, int, float, str, float, bool, str]
 
 
 def _strip_local_authorization(request: httpx.Request) -> None:
@@ -69,11 +77,11 @@ async def _strip_local_authorization_async(request: httpx.Request) -> None:
     _strip_local_authorization(request)
 
 
-class OllamaLLMAdapter(LLMPort):
-    """One-role adapter using ChatOllama structured output with prefix caching.
+class OllamaLLMAdapter(LLMPort, LLMToolPort):
+    """One-role adapter using ChatOllama structured output and tool calling with prefix caching.
 
-    ``runnable_factory`` exists only for offline tests. Production code uses the
-    default ChatOllama construction and never reads environment variables directly.
+    ``runnable_factory`` and ``tool_runnable_factory`` exist only for offline tests. Production code uses
+    the default ChatOllama construction and never reads environment variables directly.
     """
 
     def __init__(
@@ -82,13 +90,16 @@ class OllamaLLMAdapter(LLMPort):
         role: ModelRole,
         *,
         runnable_factory: RunnableFactory | None = None,
+        tool_runnable_factory: ToolRunnableFactory | None = None,
         local_only_transport: bool = False,
     ) -> None:
         self._settings = settings
         self._role = role
         self._runnable_factory = runnable_factory
+        self._tool_runnable_factory = tool_runnable_factory
         self._local_only_transport = local_only_transport
         self._runnable_cache: OrderedDict[_RunnableCacheKey, Any] = OrderedDict()
+        self._tool_cache: OrderedDict[_ToolCacheKey, Any] = OrderedDict()
 
     def model_name(self) -> str:
         raw_name = getattr(self._settings, _MODEL_FIELDS[self._role])
@@ -144,6 +155,112 @@ class OllamaLLMAdapter(LLMPort):
             raw_text=_extract_raw_text(raw_message, raw),
         )
 
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        if request.model_role != self._role:
+            raise LLMUnsupportedCapability(
+                f"adapter role {self._role} cannot serve {request.model_role}"
+            )
+        name = self.model_name()
+        runnable = (
+            self._tool_runnable_factory(name, request)
+            if self._tool_runnable_factory is not None
+            else self._build_tool_runnable(name, request)
+        )
+        payload = [_to_langchain_message(msg) for msg in request.messages]
+        started = time.perf_counter()
+        try:
+            raw = runnable.invoke(payload)
+        except (LLMCancelled, LLMError):
+            raise
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            raise LLMTimeout("local Ollama request timed out") from exc
+        except ollama.ResponseError as exc:
+            raise _classify_ollama_response_error(exc, self._role) from exc
+        except (ollama.RequestError, httpx.HTTPError, ConnectionError, OSError) as exc:
+            raise LLMError("local Ollama endpoint could not be reached") from exc
+        elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
+        return _parse_tool_response(raw, elapsed_ms)
+
+    def _chat_ollama_kwargs(
+        self,
+        name: str,
+        *,
+        num_ctx: int,
+        num_predict: int,
+        temperature: float,
+        keep_alive: str,
+        timeout_s: float,
+        reasoning: bool,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        llm_kwargs: dict[str, Any] = {
+            "model": name,
+            "base_url": self._settings.ollama_host,
+            "temperature": temperature,
+            "num_ctx": num_ctx,
+            "num_predict": num_predict,
+            "keep_alive": keep_alive,
+            "reasoning": reasoning,
+            "client_kwargs": {"timeout": timeout_s},
+        }
+        if self._local_only_transport:
+            llm_kwargs["client_kwargs"] = {
+                "timeout": timeout_s,
+                "follow_redirects": False,
+                "trust_env": False,
+                "headers": {"Authorization": "benchmark-local"},
+            }
+            llm_kwargs["sync_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization]}}
+            llm_kwargs["async_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization_async]}}
+        if seed is not None:
+            llm_kwargs["seed"] = seed
+        return llm_kwargs
+
+    def _build_tool_runnable(self, name: str, request: LLMToolRequest) -> Any:
+        num_ctx = self._settings.llm_num_ctx
+        num_predict = (
+            min(request.max_tokens, self._settings.ollama_num_predict)
+            if request.max_tokens is not None
+            else self._settings.ollama_num_predict
+        )
+        temperature = self.temperature() if request.temperature is None else request.temperature
+        keep_alive = self._settings.ollama_keep_alive
+        reasoning = self._settings.ollama_reasoning
+        timeout_s = float(getattr(self._settings, "llm_timeout_s", 180.0))
+        tool_defs = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": dict(tool.parameters_schema),
+                },
+            }
+            for tool in request.tools
+        ]
+        tools_sig = json.dumps(tool_defs, sort_keys=True)
+        cache_key: _ToolCacheKey = (
+            name, num_ctx, num_predict, temperature, keep_alive, timeout_s, reasoning, tools_sig
+        )
+        cached = self._tool_cache.get(cache_key)
+        if cached is not None:
+            self._tool_cache.move_to_end(cache_key)
+            return cached
+        llm_kwargs = self._chat_ollama_kwargs(
+            name,
+            num_ctx=num_ctx,
+            num_predict=num_predict,
+            temperature=temperature,
+            keep_alive=keep_alive,
+            timeout_s=timeout_s,
+            reasoning=reasoning,
+        )
+        runnable = ChatOllama(**llm_kwargs).bind_tools(tool_defs)
+        if len(self._tool_cache) >= _MAX_RUNNABLE_CACHE_SIZE:
+            self._tool_cache.popitem(last=False)
+        self._tool_cache[cache_key] = runnable
+        return runnable
+
     def _build_runnable(self, name: str, schema: type[BaseModel], request: LLMRequest) -> Any:
         num_ctx = min(self._settings.llm_num_ctx, request.context_limit)
         num_predict = min(request.max_tokens, self._settings.ollama_num_predict)
@@ -165,27 +282,16 @@ class OllamaLLMAdapter(LLMPort):
         if cached is not None:
             self._runnable_cache.move_to_end(cache_key)
             return cached
-        llm_kwargs: dict[str, Any] = {
-            "model": name,
-            "base_url": self._settings.ollama_host,
-            "temperature": temperature,
-            "num_ctx": num_ctx,
-            "num_predict": num_predict,
-            "keep_alive": keep_alive,
-            "reasoning": reasoning,
-            "client_kwargs": {"timeout": request.timeout_s},
-        }
-        if self._local_only_transport:
-            llm_kwargs["client_kwargs"] = {
-                "timeout": request.timeout_s,
-                "follow_redirects": False,
-                "trust_env": False,
-                "headers": {"Authorization": "benchmark-local"},
-            }
-            llm_kwargs["sync_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization]}}
-            llm_kwargs["async_client_kwargs"] = {"event_hooks": {"request": [_strip_local_authorization_async]}}
-        if request.seed is not None:
-            llm_kwargs["seed"] = request.seed
+        llm_kwargs = self._chat_ollama_kwargs(
+            name,
+            num_ctx=num_ctx,
+            num_predict=num_predict,
+            temperature=temperature,
+            keep_alive=keep_alive,
+            timeout_s=request.timeout_s,
+            reasoning=reasoning,
+            seed=request.seed,
+        )
         runnable = ChatOllama(**llm_kwargs).with_structured_output(
             schema.model_json_schema(),
             method="json_schema",
@@ -195,6 +301,56 @@ class OllamaLLMAdapter(LLMPort):
             self._runnable_cache.popitem(last=False)
         self._runnable_cache[cache_key] = runnable
         return runnable
+
+
+def _to_langchain_message(message: LLMChatMessage) -> BaseMessage:
+    if message.role == "system":
+        return SystemMessage(content=message.content)
+    if message.role == "assistant":
+        calls = [
+            {"id": tc.id, "name": tc.name, "args": dict(tc.arguments), "type": "tool_call"}
+            for tc in message.tool_calls
+        ]
+        return AIMessage(content=message.content, tool_calls=calls)
+    if message.role == "tool":
+        return ToolMessage(content=message.content, tool_call_id=message.tool_call_id or "")
+    return HumanMessage(content=message.content)
+
+
+def _parse_tool_response(raw: Any, elapsed_ms: float) -> LLMToolResponse:
+    raw_content = getattr(raw, "content", "")
+    content = raw_content if isinstance(raw_content, str) else ""
+    raw_calls = getattr(raw, "tool_calls", None) or ()
+    parsed_calls: list[ToolCallItem] = []
+    for idx, tc in enumerate(raw_calls, start=1):
+        tc_id = str((tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", "")) or f"call_{idx}")
+        tc_name = str(tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", ""))
+        raw_args = tc.get("args") if isinstance(tc, dict) else getattr(tc, "args", None)
+        if raw_args is None and not isinstance(tc, dict):
+            raw_args = getattr(tc, "arguments", {})
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except ValueError as exc:
+                raise LLMSchemaError("tool call arguments failed JSON parsing") from exc
+        if raw_args is None:
+            raw_args = {}
+        if not isinstance(raw_args, dict) or not tc_name:
+            raise LLMSchemaError("tool call payload invalid")
+        parsed_calls.append(ToolCallItem(id=tc_id, name=tc_name, arguments=dict(raw_args)))
+    usage = _extract_usage(raw, elapsed_ms)
+    usage_meta = getattr(raw, "usage_metadata", None)
+    out_details = usage_meta.get("output_token_details") if isinstance(usage_meta, dict) else None
+    reasoning_tokens = _nonneg_int(
+        _first_numeric(out_details.get("reasoning") if isinstance(out_details, dict) else None)
+    )
+    return LLMToolResponse(
+        content=content,
+        tool_calls=tuple(parsed_calls),
+        input_tokens=usage.prompt_tokens,
+        output_tokens=usage.completion_tokens,
+        reasoning_tokens=reasoning_tokens,
+    )
 
 
 _DETAIL_MAX_CHARS = 160

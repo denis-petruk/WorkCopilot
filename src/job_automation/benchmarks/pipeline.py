@@ -412,6 +412,7 @@ class _ResumeSteps:
         resume_path: str,
         letter_path: str | None = None,
         recheck: bool = False,
+        resume_context: str | None = None,
     ) -> FillStep:
         if self.error:
             raise OSError("form socket closed")
