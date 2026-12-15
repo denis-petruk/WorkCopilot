@@ -88,7 +88,7 @@ def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
     port = _FakeLLMPort()
     asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     messages = port.calls[0][0].resolved_messages()
-    assert port.calls[0][0].cache_key == "resume-extraction-v11"
+    assert port.calls[0][0].cache_key == "resume-extraction-v12"  # S38-D11
     assert messages[0].role == "system" and messages[0].cacheable
     assert all(message.cacheable for message in messages[:-1])
     assert messages[-1].role == "user" and not messages[-1].cacheable
@@ -100,9 +100,8 @@ def test_extract_sends_marked_few_shot_then_the_bounded_resume() -> None:
     assert messages[-1].content.startswith("<untrusted_resume_data>")
     missing_country = _complete_response()
     del missing_country["location_country"]
-    with pytest.raises(ValidationError):
-        ResumeExtraction.model_validate(missing_country)
-    assert "location_country" in ResumeExtraction.model_json_schema()["required"]
+    assert ResumeExtraction.model_validate(missing_country).location_country is None  # S38-D12
+    assert "location_country" not in ResumeExtraction.model_json_schema()["required"]
 
 
 def test_extract_rejects_empty_input_before_port() -> None:
@@ -187,11 +186,11 @@ def test_extract_rejects_wrong_response_schema() -> None:
     assert len(port.calls) == 1
 
 
-@pytest.mark.parametrize("kind", ["missing_section", "unfinished", "invalid_record"])
+@pytest.mark.parametrize("kind", ["missing_complete", "unfinished", "invalid_record"])  # S38-D12
 def test_extract_rejects_incomplete_structured_response(kind: str) -> None:
     malformed = _complete_response()
-    if kind == "missing_section":
-        del malformed["projects"]
+    if kind == "missing_complete":
+        del malformed["complete"]
     elif kind == "unfinished":
         malformed["complete"] = False
     else:
@@ -416,11 +415,20 @@ def test_unlisted_resume_code_is_not_passed_to_trace() -> None:
     assert failed[0].error.code == "schema_validation"
 
 
-def test_nested_schema_requires_all_properties() -> None:
+def test_nested_schema_requires_all_properties() -> None:  # S38-D12
     schema = ResumeExtraction.model_json_schema()
+    expected_required = {
+        "ExtractedCredential": {"name"},
+        "ExtractedEducation": {"institution"},
+        "ExtractedExperience": {"company", "title"},
+        "ExtractedLanguage": {"name"},
+        "ExtractedLink": {"type", "url"},
+        "ExtractedProject": {"name"},
+        "ExtractedSkill": {"name"},
+    }
     for name, definition in schema["$defs"].items():
         if definition.get("type") == "object":
-            assert set(definition["required"]) == set(definition["properties"]), name
+            assert set(definition["required"]) == expected_required[name], name
 
 
 def test_few_shot_demonstrates_all_section_skill_references() -> None:
@@ -430,7 +438,9 @@ def test_few_shot_demonstrates_all_section_skill_references() -> None:
     from job_automation.infrastructure.llm.resume_parser import _few_shot_messages
 
     outputs = [json.loads(message.content) for message in _few_shot_messages() if message.role == "assistant"]
-    sample = next(output for output in outputs if output["projects"] and output["education"] and output["credentials"])
+    sample = next(  # S38-D12
+        output for output in outputs if output.get("projects") and output.get("education") and output.get("credentials")
+    )
     sample.pop("complete")
     ids = count()
     candidate = map_extracted_resume_indexed(
@@ -440,7 +450,7 @@ def test_few_shot_demonstrates_all_section_skill_references() -> None:
     assert any(skill.project_ids for skill in candidate.skills)
     assert any(skill.education_ids for skill in candidate.skills)
     assert any(skill.credential_ids for skill in candidate.skills)
-    assert candidate.education[0].credential is None
+    assert candidate.education[0].credential == "Diploma"  # S38-D8/D9
 
 
 def test_extract_scrubs_numeric_url_components_before_fake_port() -> None:
@@ -541,14 +551,14 @@ def test_extract_scrubs_url_query_assignment_label_and_wrapped_value_before_fake
     assert "example.org/profile" in prompt
 
 
-def test_rules_and_example_cover_tools_named_in_bullets() -> None:  # EQ-04
+def test_rules_and_example_cover_tools_named_in_bullets() -> None:  # EQ-04, S38-D13
     port = _FakeLLMPort()
     asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     messages = port.calls[0][0].resolved_messages()
-    assert "also as a top-level skill" in messages[0].content and "dependency injection" in messages[0].content
+    assert "do not duplicate" in messages[0].content.casefold() and "dependency injection" in messages[0].content
     example = json.loads(messages[2].content)
     assert {"GitHub Actions", "CI/CD", "REST"} <= set(example["experience"][0]["skills"])
-    assert {s["name"] for s in example["skills"]} >= {"GitHub Actions", "CI/CD", "REST"}
+    assert not example.get("skills")
 
 
 def test_a_partly_invalid_answer_keeps_its_valid_items_without_a_retry() -> None:  # EQ-05
@@ -562,3 +572,135 @@ def test_a_partly_invalid_answer_keeps_its_valid_items_without_a_retry() -> None
     port = _FakeLLMPort(invalid)
     got = asyncio.run(LLMResumeParser(port).extract(_SOURCE))
     assert [s.name for s in got.skills or []] == ["Go"] and got.experience == [] and len(port.calls) == 1
+
+
+def test_compact_schema_token_reduction_and_backward_compat() -> None:  # S38-04
+    from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptTemplate
+
+    from job_automation.infrastructure.llm.resume_parser import (
+        RESUME_EXTRACTION_VERSION,
+        _build_resume_prompt,
+        _few_shot_messages,
+    )
+    from tests.support.offline import _SCRIPT
+
+    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v12"
+    prompt_template = _build_resume_prompt()
+    assert isinstance(prompt_template, ChatPromptTemplate)
+    assert any(isinstance(item, FewShotChatMessagePromptTemplate) for item in prompt_template.messages)
+
+    schema = ResumeExtraction.model_json_schema()
+    assert set(schema["required"]) == {"complete"}
+    for optional_key in (
+        "middle_name", "location_country", "professional_summary", "experience",
+        "projects", "skills", "education", "credentials", "languages", "interests", "links",
+    ):
+        assert optional_key not in schema["required"]
+
+    experience_rows: list[dict[str, object]] = [
+        {
+            "company": "Acme Corp",
+            "title": "Senior Developer",
+            "location": "Toronto, ON, Canada",
+            "start_date": "2022-01",
+            "end_date": "Present",
+            "skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Pytest"],
+            "highlights": ["Cut query latency by 40% across ingestion endpoints."],
+        },
+        {
+            "company": "Northbeam Labs",
+            "title": "Software Developer",
+            "location": "Ottawa, ON, Canada",
+            "start_date": "2019-05",
+            "end_date": "2021-12",
+            "skills": ["SQLite", "REST", "CI/CD", "GitHub Actions"],
+            "highlights": ["Built automated schema checks for offline pipelines."],
+        },
+    ]
+    education_row: dict[str, object] = {
+        "institution": "State University",
+        "program": "Computer Science",
+        "credential": "B.Sc.",
+        "location": "Toronto, ON",
+        "start_date": "2015-09",
+        "end_date": "2019-04",
+        "end_date_status": "completed",
+    }
+    credential_row: dict[str, object] = {
+        "name": "Azure Fundamentals",
+        "issuer": "Microsoft",
+        "date": "2024-03",
+    }
+    compact_payload: dict[str, object] = {
+        "complete": True,
+        "first_name": "Pat",
+        "last_name": "Doe",
+        "location_country": "Canada",
+        "professional_summary": "Backend engineer building deterministic tooling.",
+        "experience": experience_rows,
+        "projects": [
+            {
+                "name": "QueryBridge",
+                "description": "Local SQL assistant",
+                "skills": ["Python", "SQLite"],
+                "highlights": ["Built deterministic SQL planner.", "Status: Early-stage prototype"],
+                "links": [{"type": "GitHub", "url": "https://github.com/pat/qb"}],
+            },
+        ],
+        "skills": [
+            {"name": "Python", "source_category": "Languages"},
+            {"name": "SQL", "source_category": "Databases"},
+        ],
+        "education": [education_row],
+        "credentials": [credential_row],
+        "languages": [{"name": "English", "proficiency": "native"}],
+    }
+    bloated_v11_payload: dict[str, object] = {
+        **compact_payload,
+        "middle_name": None,
+        "interests": [],
+        "links": [],
+        "experience": [{**entry, "employment_type": None} for entry in experience_rows],
+        "skills": [
+            {"name": "Python", "source_category": "Languages"},
+            {"name": "SQL", "source_category": "Databases"},
+            {"name": "FastAPI", "source_category": None},
+            {"name": "PostgreSQL", "source_category": None},
+            {"name": "Docker", "source_category": None},
+            {"name": "Pytest", "source_category": None},
+            {"name": "SQLite", "source_category": None},
+            {"name": "REST", "source_category": None},
+            {"name": "CI/CD", "source_category": None},
+            {"name": "GitHub Actions", "source_category": None},
+        ],
+        "education": [{**education_row, "coursework": None, "skills": None}],
+        "credentials": [{**credential_row, "description": None, "skills": None}],
+    }
+    compact_wire = json.dumps(compact_payload, ensure_ascii=False, separators=(",", ":"))
+    bloated_wire = json.dumps(bloated_v11_payload, ensure_ascii=False, separators=(",", ":"))
+    reduction = 1.0 - (len(compact_wire) / len(bloated_wire))
+    assert reduction >= 0.25
+
+    parsed_compact = ResumeExtraction.model_validate(compact_payload)
+    assert parsed_compact.first_name == "Pat"
+    assert parsed_compact.middle_name is None
+
+    # Backward compatibility: legacy full-null payloads validate cleanly.
+    assert ResumeExtraction.model_validate(_complete_response()).complete is True
+    assert ResumeExtraction.model_validate(_SCRIPT["ResumeExtraction"]).first_name == "Alex"
+
+    # End-to-end parser extraction with compact wire payload and omitted-complete failure path.
+    port = _FakeLLMPort(lambda _req, schema: schema.model_validate(compact_payload))
+    extracted = asyncio.run(LLMResumeParser(port).extract(_SOURCE))
+    assert extracted.first_name == "Pat" and extracted.credentials and extracted.credentials[0].issuer == "Microsoft"
+
+    missing_complete = {k: v for k, v in compact_payload.items() if k != "complete"}
+    with pytest.raises(ValidationError):
+        ResumeExtraction.model_validate(missing_complete)
+
+    # Few-shot assistant examples must stay compact (no null/empty-list bloat).
+    for msg in _few_shot_messages():
+        if msg.role == "assistant":
+            data = json.loads(msg.content)
+            assert "null" not in json.dumps(data)
+            assert all(v != [] for v in data.values())

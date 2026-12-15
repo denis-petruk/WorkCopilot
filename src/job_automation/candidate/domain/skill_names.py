@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from typing import Protocol
+
+_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
+
+
+def strip_control_glyphs(value: str) -> str:
+    """Remove DEL, C0 controls (except whitespace), and Private Use Area glyphs."""
+    return _CONTROL_OR_PUA.sub("", value)
 
 
 def match_text(value: str) -> str:
     """Normalize identity keys without interpreting a title or name (shared by candidate and skill identity)."""
-    return " ".join(value.casefold().split()).strip(" .,:;–—-")
+    return " ".join(strip_control_glyphs(value).casefold().split()).strip(" .,:;–—-")
 
 
 class SkillNames(Protocol):

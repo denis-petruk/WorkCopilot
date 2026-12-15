@@ -4,16 +4,11 @@
       "resume": "Mina Example\nExperience\nBuilder, Example Lab, 2022-01 to 2023-04\n- Used Python to cut report processing by 20%.\n- Shipped releases through GitHub Actions CI/CD and a REST API.\n- Load-tested the API with k6 and wrote Pact consumer tests.\nLanguages: French (conversational)",
       "output": {
         "first_name": "Mina",
-        "middle_name": null,
         "last_name": "Example",
-        "location_country": null,
-        "professional_summary": null,
         "experience": [
           {
             "company": "Example Lab",
             "title": "Builder",
-            "location": null,
-            "employment_type": null,
             "start_date": "2022-01",
             "end_date": "2023-04",
             "skills": [
@@ -31,56 +26,26 @@
             ]
           }
         ],
-        "projects": [],
-        "skills": [
-          {
-            "name": "GitHub Actions",
-            "source_category": null
-          },
-          {
-            "name": "CI/CD",
-            "source_category": null
-          },
-          {
-            "name": "REST",
-            "source_category": null
-          },
-          {
-            "name": "k6",
-            "source_category": null
-          },
-          {
-            "name": "Pact",
-            "source_category": null
-          }
-        ],
-        "education": [],
-        "credentials": [],
         "languages": [
           {
             "name": "French",
             "proficiency": "conversational"
           }
         ],
-        "interests": [],
-        "links": [],
         "complete": true
       }
     },
     {
-      "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs, 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench — Local SQLite benchmarking harness\nTech stack: SQL, Python\n- Benchmarked parameterized SQL joins.\nEducation\nHarbor College, Computing Systems, 2023-09 to Expected 2027-09\nCoursework: SQL database systems\nCredentials\nData Workshop, Example Institute\n- Practiced Python data processing.\nSkills\nPython, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
+      "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs · Halifax, NS, Canada · 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench — Local SQLite benchmarking harness\nTechnologies: SQL, Python\n- Benchmarked parameterized SQL joins.\nStatus: Early-stage prototype\nEducation\nHarbor College, Diploma in Computing Systems, Halifax, NS, 2023-09 to Expected 2027-09\nCoursework: SQL database systems\nCredentials\nData Workshop — Example Institute\n- Practiced Python data processing.\nSkills\nLanguages: Python, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
       "output": {
         "first_name": "Maya",
-        "middle_name": null,
         "last_name": "Lin",
-        "location_country": null,
         "professional_summary": "Software developer building local tooling.",
         "experience": [
           {
             "company": "Northbeam Labs",
             "title": "Junior Backend Developer",
-            "location": null,
-            "employment_type": null,
+            "location": "Halifax, NS, Canada",
             "start_date": "2025-06",
             "end_date": "Present",
             "skills": [
@@ -100,9 +65,9 @@
               "Python"
             ],
             "highlights": [
-              "Benchmarked parameterized SQL joins."
-            ],
-            "links": []
+              "Benchmarked parameterized SQL joins.",
+              "Status: Early-stage prototype"
+            ]
           }
         ],
         "skills": [
@@ -112,19 +77,15 @@
           },
           {
             "name": "SQL",
-            "source_category": "Databases"
-          },
-          {
-            "name": "SQLite",
-            "source_category": null
+            "source_category": "Languages"
           }
         ],
         "education": [
           {
             "institution": "Harbor College",
             "program": "Computing Systems",
-            "credential": null,
-            "location": null,
+            "credential": "Diploma",
+            "location": "Halifax, NS",
             "start_date": "2023-09",
             "end_date": "2027-09",
             "end_date_status": "expected",
@@ -140,15 +101,12 @@
           {
             "name": "Data Workshop",
             "issuer": "Example Institute",
-            "date": null,
             "description": "Practiced Python data processing.",
             "skills": [
               "Python"
             ]
           }
         ],
-        "languages": [],
-        "interests": [],
         "links": [
           {
             "type": "Portfolio",

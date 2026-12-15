@@ -780,3 +780,124 @@ def test_form_stale_revision_and_no_llm_call(tmp_path: Path, monkeypatch: pytest
     _script(monkeypatch, ["", "y"])
     assert _intake._run_form(service, ["email"], False) == 0
     assert port.calls == []
+
+
+def test_intake_end_to_end_truthfulness_compact_v12_and_recovery(tmp_path: Path) -> None:  # S38-01..S38-04
+    from job_automation.shared.llm import LLMSchemaError
+
+    source = (
+        "Pat Doe\n"
+        "Toronto, ON, Canada · +1 416-555-0100 · pat@example.invalid\n\n"
+        "TECHNICAL SKILLS\n"
+        "\x7f Backend & APIs: Python, ASP.NET Core, Entity Framework\n"
+        "Core, RESTful APIs\n"
+        "\x7f Architecture: Unit/Integration Testing, CI/CD, Git/GitHub\n\n"
+        "EXPERIENCE\n"
+        "Senior Developer, Acme Corp\n"
+        "Toronto, ON, Canada · 2022-01 to Present\n"
+        "- Built deterministic Python and SQLite services.\n\n"
+        "PROJECTS\n"
+        "QueryBridge — Local SQL Assistant\n"
+        "2025 · github.com/pat/qb\n"
+        "- Built local query planner.\n"
+        "Technologies: Python, FastAPI, SQLite\n"
+        "Status: Early-stage prototype\n\n"
+        "Planned Portfolio Development (Not Yet Verified)\n"
+        "- Build RAG pipeline with vector and lexical retrieval.\n"
+        "Current study: GraphRAG\n\n"
+        "EDUCATION\n"
+        "State University\n"
+        "B.Sc. in Computer Science (2018-09 – 2022-05)\n\n"
+        "CERTIFICATIONS\n"
+        "Azure Fundamentals — Microsoft\n\n"
+        "TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT\n"
+        "Open Source Maintainer — LocalTools (2023-01 – Present)\n"
+        "- Reviewed community pull requests.\n"
+    )
+    settings = AppSettings(app_data_root=tmp_path)
+    port = _ExtractionPort()
+    port.payload = {
+        "complete": True,
+        "first_name": "Pat",
+        "last_name": "Doe",
+        "experience": [
+            {
+                "company": "Acme Corp",
+                "title": "Senior Developer",
+                "start_date": "2022-01",
+                "end_date": "Present",
+                "highlights": ["Built deterministic Python and SQLite services."],
+                "skills": ["Python", "SQLite", "RAG"],
+            },
+        ],
+        "projects": [
+            {
+                "name": "QueryBridge — Local SQL Assistant",
+                "highlights": ["Built local query planner."],
+                "links": [{"type": "GitHub", "url": "https://github.com/pat/qb"}],
+                "skills": ["Python", "FastAPI", "SQLite"],
+            },
+        ],
+        "skills": [
+            {"name": "RAG", "source_category": "Planned"},
+            {"name": "GraphRAG", "source_category": "Current study"},
+        ],
+        "education": [
+            {
+                "institution": "State University",
+                "program": "B.Sc. in Computer Science",
+                "start_date": "2018-09",
+                "end_date": "2022-05",
+            },
+        ],
+        "credentials": [
+            {"name": "Azure Fundamentals — Microsoft"},
+        ],
+    }
+    service = build_intake_container(settings, llm_port=port, clock=lambda: _NOW).service
+    candidate, _ = asyncio.run(service.ingest_and_extract_resume(raw_bytes=source.encode("utf-8"), filename="cv.txt"))
+
+    assert port.calls[0].cache_key == "resume-extraction-v12"
+    assert "416-555-0100" not in port.calls[0].prompt
+    assert "pat@example.invalid" not in port.calls[0].prompt
+    assert "Acme Corp" in port.calls[0].prompt and "Toronto, ON, Canada" in port.calls[0].prompt
+    assert candidate.personal_info.location == Location(city="Toronto", region="ON", country="Canada")
+    assert any(
+        emp.company == "Acme Corp"
+        and pos.location == Location(city="Toronto", region="ON", country="Canada")
+        for emp in candidate.employment
+        for pos in emp.positions
+    )
+    assert any(
+        emp.company == "LocalTools" and pos.title == "Open Source Maintainer"
+        for emp in candidate.employment
+        for pos in emp.positions
+    )
+    assert candidate.projects[0].name == "QueryBridge"
+    assert candidate.projects[0].description == "Local SQL Assistant"
+    assert candidate.projects[0].tech_stack == "Python, FastAPI, SQLite"
+    assert "Status: Early-stage prototype" in candidate.projects[0].highlights
+    assert candidate.education[0].credential == "B.Sc."
+    assert candidate.education[0].program == "Computer Science"
+    assert candidate.credentials[0].name == "Azure Fundamentals"
+    assert candidate.credentials[0].issuer == "Microsoft"
+
+    skill_by_name = {sk.name: sk for sk in candidate.skills}
+    assert {
+        "Python", "FastAPI", "SQLite", "ASP.NET Core", "Entity Framework Core",
+        "RESTful APIs", "Unit/Integration Testing", "CI/CD", "Git", "GitHub",
+    } <= set(skill_by_name)
+    assert skill_by_name["Entity Framework Core"].source_category == "Backend & APIs"
+    assert skill_by_name["Unit/Integration Testing"].source_category == "Architecture"
+    assert "RAG" not in skill_by_name and "GraphRAG" not in skill_by_name
+
+    # Failure path: omitting required completion flag fails closed without mutating stored candidate.
+    port.payload = {"first_name": "Pat", "last_name": "Doe"}
+    with pytest.raises(LLMSchemaError, match="resume:invalid_structure"):
+        asyncio.run(service.ingest_and_extract_resume(
+            raw_bytes=(source + "\nUpdated\n").encode("utf-8"),
+            filename="cv2.txt",
+            expected_revision=candidate.revision,
+        ))
+    state = service.get_active_state()
+    assert state is not None and state[0].revision == candidate.revision
