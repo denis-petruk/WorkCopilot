@@ -36,6 +36,7 @@
     const box = input.parentElement;
     function close() {
       input.setAttribute("aria-expanded", "false");
+      clearTimeout(timer);
       const old = document.getElementById("lb-" + id);
       if (old) old.remove();
     }
@@ -62,10 +63,13 @@
       });
       box.appendChild(lb);
     }
+    let timer = 0;
     function open(filter) {
       input.setAttribute("aria-expanded", "true");
       if (never) return;
-      setTimeout(() => {
+      clearTimeout(timer);
+      if (document.getElementById("lb-" + id)) { render(filter); return; }
+      timer = setTimeout(() => {
         if (input.getAttribute("aria-expanded") === "true") render(filter);
       }, 50);
     }
