@@ -19,7 +19,7 @@ _REVISION = re.compile(r"(resume|letter)-(\d+)\.json")
 
 
 class FileDocumentRepository:
-    """``<root>/documents/<job_id>/<kind>-<revision>.json`` plus ``<root>/settings.json``; owner-only, atomic."""
+    """``<root>/documents/<job_id>/<kind>-<revision>.json`` plus ``<root>/settings.json``; user-only (0600), atomic."""
 
     def __init__(self, app_data_root: Path) -> None:
         self._root = app_data_root.absolute()

@@ -1,53 +1,97 @@
-# Runbook
+# User & Troubleshooting Runbook
 
-> **Scope / Area:** Operator procedures for the terminal workflow: pauses, errors, parked applications, and a safe read-only database dump
-> **Owner:** `app maintainer`
-> **Current Links:** [project-status.md](./project-status.md) · [known-issues.md](./known-issues.md) · [security.md](./security.md) · [persistence.md](./persistence.md)
+This is the practical day-to-day guide for running `job_automation` locally—how to prepare your environment, what to do when a run pauses, how to resume safely, and how to inspect your local SQLite database without touching live data.
 
-Procedures below describe what the owner does by hand. The automated handling of some of these cases is planned and is not implemented yet (see the blocker policy in the known-issues list).
+---
 
-## Operator checks
+## Before You Start (Preflight Checklist)
 
-Current state of the operator checks run through `run` (updated after Live Run 3, 2026-12-15; see [project-status.md](./project-status.md) and [known-issues.md](./known-issues.md)):
+1. **Ollama running locally:** Make sure Ollama is started and the models listed in `.env` (`MODEL_EXTRACT`, `MODEL_WRITER`, `MODEL_FORM`) are pulled.
+2. **`MODEL_FORM` set for form runs:** Any `run` with forms enabled (including `run --resume`) checks `MODEL_FORM` up front and exits with code `2` (`config:model_form_unset`) if it is empty. Runs with `--no-form` do not require it.
+3. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
+4. **Safe dry-run flag:** When testing a new search or ATS portal, pass `--no-submit` so the run fills forms and stops cleanly right before submission with zero submit clicks:
+   ```bash
+   .venv/bin/python -m job_automation run \
+     --title "Backend Developer" \
+     --location "Toronto, ON, CA" \
+     --form-site greenhouse \
+     --no-submit
+   ```
 
-- **Run 1–2:** No-form run completed; form-on run and Greenhouse check hit Run-2 errors (`R2-F7`–`R2-F9`, `R2-F11`–`R2-F17`, fixed in `fix-r2` and Stages 33–36).
-- **Run 3 (Stages 33–36):** `MODEL_FORM` preflight (`R2-F12`), zero-secret traces (`R2-F7`), clean form exit (`R2-F8`), and `site=<kind>` printing (`R2-F18`) passed. Blocked by intake budget clamp (`R3-F1`), planned-skill promotion (`R3-F9`), `grnh.se` missed in `SITE_SUFFIXES` (`R3-F12`), `1.2 years` `hard_years` skips (`R3-F20`), tailoring/PDF defects (`R3-F14`, `R3-F15`, `R3-F22`), and an external ATS cookie banner + `"Save"` loop (`R3-F18`, `R3-F19`).
-- **Still pending live verification:** Greenhouse full form fill (`S35-05`) and multi-step login / MCP mail (`S36-06`) after Stages 37–41 resolve the Run-3 blockers.
+---
 
-Precondition: `MODEL_FORM` must be configured before any form-on run.
+## 1. Handling a CAPTCHA Pause
 
-## 1. CAPTCHA pause
+When a job portal presents a CAPTCHA or anti-bot verification:
 
-1. The run stops before any form input when a CAPTCHA is shown. Nothing is submitted.
-2. The owner solves the CAPTCHA by hand in the browser session, or leaves the application parked (section 3).
-3. The owner resumes only after the page is back in its expected state. The run never solves CAPTCHAs itself.
+1. The run freezes before entering further form input and keeps the live Chrome tab open. Nothing is submitted.
+2. Solve the CAPTCHA yourself in the visible Chrome window, or choose to park the application if you prefer to skip it for now.
+3. Confirm in the terminal only after the site finishes verifying and shows the normal application page.
+4. If the challenge stays unsolved for 15 minutes (`900 s`), the posting automatically parks (`CAPTCHA_TIMEOUT`) so the run doesn't hang indefinitely.
 
-## 2. Form error
+---
 
-1. Read the error shown by the form or by the run output. Record the posting identifier, not the candidate's personal data.
-2. Do not retry a submit that may already have been accepted. Check the posting status first.
-3. If the form cannot be completed safely, park the application (section 3).
-4. Browser errors before submit exit cleanly without raw tracebacks (`R2-F8` fixed in `fix-r2`, verified in Run 3); note that form-parked postings currently omit `reason`/`detail` in `report.json` (`R3-F19`).
+## 2. Handling Form Errors
 
-## 3. Parked application
+If a browser or form error occurs during filling:
 
-1. Mark the application as parked with a short reason, such as "CAPTCHA not solved" or "form error".
-2. A parked application is never submitted automatically. It stays parked until the owner decides on it.
-3. Review parked applications before starting a new run for the same posting.
-4. Parking applies to the documents gate, form fill, and resolve steps (`R2-F8` fixed; form park reason reporting tracked under `R3-F19`).
+1. Read the short error code in the terminal and check `report.json` inside `output/<run_id>/`.
+2. **Never blindly retry a submit** if you clicked submit right before a timeout or network drop—check your email or the portal first to confirm whether the application went through.
+3. Browser errors before submit exit cleanly without raw stack traces, record the posting as `failed`, and preserve all earlier results in `report.json`.
+4. Running `run --resume` retries a `failed` posting cleanly (up to 3 retries before parking as `RETRY_LIMIT`) without re-registering an already-created site account.
 
-## 3a. Resuming an interrupted run
+---
 
-1. `run --resume` continues the latest unfinished run (`run --resume <run_id>` a specific one) from its checkpoint with no new search, extraction or writer calls. Only one run or resume is active at a time (`run:locked`).
-2. `run:no_unfinished` means nothing is waiting; `run:resume_incompatible` means the checkpoint is from another version: start a normal `run`.
-3. A document changed on disk after it was recorded fails that posting (`artifact_mismatch`); it is never uploaded.
-4. Deleting `<app_data_root>/run-state.db` (`-wal`, `-shm`) only loses resumability; outcomes in `application.db` stay. Note that `python -m job_automation reset --yes` archives `application.db` only; remove `run-state.db*` as well for a completely clean restart.
+## 3. Working With Parked Applications
 
-## 4. Safe read-only database dump
+A posting is **parked** whenever the app needs human input before moving forward—for example, a document-gate warning, a missing legal answer (such as country work authorization), an unsolved CAPTCHA, or a blocked page.
 
-Use this to inspect the local database without changing it.
+- A parked application is **never** submitted automatically.
+- At the end of a `run` (and during `run --resume`), the built-in `resolve` step lists parked postings from the current and previous runs.
+- From that prompt, you can pick which postings to supply answers for and finish, leave others parked for later, or close one permanently (`x<n>`).
 
-1. Open the database read-only. The connection must use the read-only mode: `sqlite3.connect("file:<db-path>?mode=ro", uri=True)`.
-2. Write the dump to an output path outside the repo, for example a folder in the home directory that is not under the repository root.
-3. Never write the dump into the repository. Dumps are never committed.
-4. Treat the dump as private: it can contain personal data. Delete it when the inspection is done.
+---
+
+## 4. Pausing With `Ctrl-C` and Resuming (`run --resume`)
+
+You can safely stop a run mid-flight (for example, at a document review or form pause) and continue later:
+
+```bash
+# Resume the most recent unfinished run
+.venv/bin/python -m job_automation run --resume
+
+# Or resume a specific run by ID
+.venv/bin/python -m job_automation run --resume run-20261212T192839222395Z
+```
+
+What to expect:
+- **Zero repeated work:** Completed search, extraction, and tailoring steps are restored from `<app_data_root>/run-state.db` with zero extra LLM calls.
+- **Single-run lock:** Only one `run` or `run --resume` can execute at a time (`run:locked`).
+- **Tamper check:** If a tailored PDF or text file was edited on disk after it was recorded, resume fails that posting (`artifact_mismatch`) instead of uploading an unverified file.
+- **Common status codes:**
+  - `run:no_unfinished` — no pending checkpoint is waiting to resume.
+  - `run:resume_incompatible` — the saved checkpoint came from an older graph version; start a fresh `run`.
+- **Clean reset note:** `.venv/bin/python -m job_automation reset --yes` archives `application.db` only. If you also want to wipe unfinished checkpoints, delete `<app_data_root>/run-state.db` (plus `-wal` and `-shm`). Deleting `run-state.db` never touches recorded outcomes in `application.db`.
+
+---
+
+## 5. Inspecting Traces & the Local Database Safely
+
+### Checking LLM Calls
+To see recent model calls, prompt versions, token counts, latency, and error codes without exposing any personal data:
+
+```bash
+.venv/bin/python -m job_automation traces 25
+```
+
+### Safe Read-Only SQLite Inspection
+If you want to inspect `application.db` directly when debugging:
+
+1. Always open the database in **read-only URI mode** so you cannot accidentally corrupt WAL state or mutate rows:
+   ```python
+   import sqlite3
+   con = sqlite3.connect("file:/path/to/application.db?mode=ro", uri=True)
+   ```
+   Or from the shell: `sqlite3 -readonly ~/.local/share/job-automation/application.db`.
+2. If you export a dump for debugging, write it to a private directory **outside** the Git repository (never inside the project checkout, and never commit it).
+3. Treat any database dump as private personal data and delete it as soon as you finish debugging.

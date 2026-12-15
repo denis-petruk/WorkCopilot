@@ -168,9 +168,9 @@ def owner_revise(
     render_resume: ResumeRenderer,
     render_letter: LetterRenderer,
 ) -> Callable[[Job, str], Awaitable[TailoredPosting]]:
-    """The owner's revise at the document review: one targeted call on the chosen document (D26).
+    """The user's revise at the document review: one targeted call on the chosen document (D26).
 
-    The feedback is built here from the document's flags; the owner's free text never reaches the writer.
+    The feedback is built here from the document's flags; the user's free text never reaches the writer.
     Outcome policy: always "revised"; the revised pair's hard flags are re-shown at the next document review.
     """
 
@@ -1197,7 +1197,7 @@ def _drain(
             abandoned.set()
             run.stopped, run.step = "paused", "form"
             return
-        if abandoned.is_set():  # the owner interrupted the run: a late answer never resumes the graph
+        if abandoned.is_set():  # the user interrupted the run: a late answer never resumes the graph
             return
         work = Command(resume=answer)
 

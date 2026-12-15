@@ -23,7 +23,7 @@ _T = TypeVar("_T")
 
 @dataclass
 class PairBox:
-    """The posting the run is on: its job, its reviewed pair and which document the owner asked to change."""
+    """The posting the run is on: its job, its reviewed pair and which document the user asked to change."""
 
     job: Job | None = None
     pair: DocumentPair | None = None

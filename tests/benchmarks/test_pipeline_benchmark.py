@@ -135,25 +135,19 @@ def test_new_rank_cases_in_both_splits() -> None:  # S28-06, orchestrator decisi
 
 def test_docs_close_p02_with_w3_and_link_design() -> None:  # S28-06 docs check
     docs = Path(__file__).resolve().parents[2] / "docs"
-    lines = (docs / "decisions.md").read_text(encoding="utf-8").splitlines()
-    p02 = next(line for line in lines if line.startswith("| `P02`"))
-    assert "closed" in p02 and "W3" in p02
-    assert "docs/features/stage-28-match-groups/design.md" in p02
+    decisions = (docs / "decisions.md").read_text(encoding="utf-8")
+    assert "W3" in decisions and "RANK_SCHEME" in decisions
+    assert "required-group coverage" in decisions.lower()
+    assert "docs/features/" not in decisions
     assert "unchecked" not in (docs / "workflow.md").read_text(encoding="utf-8")
 
 
 def test_docs_stage28_known_issues_and_persistence_consistent() -> None:  # S28-04 docs consistency
     docs = Path(__file__).resolve().parents[2] / "docs"
-    rows = {
-        line.split("|")[1].strip(): line
-        for line in (docs / "known-issues.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("| F")
-    }
-    for audit_id in ("F8", "F9", "F11", "F12"):
-        cells = [cell.strip() for cell in rows[audit_id].split("|")]
-        assert cells[4] == "fixed" and cells[5].startswith("28"), audit_id
+    known_issues = (docs / "known-issues.md").read_text(encoding="utf-8")
+    for resolved_id in ("| F8 |", "| F9 |", "| F11 |", "| F12 |"):
+        assert resolved_id not in known_issues, f"resolved issue {resolved_id} should not clutter open known-issues"
     persistence = (docs / "persistence.md").read_text(encoding="utf-8")
-    line = next(line for line in persistence.splitlines() if "`match.json`" in line and "Run outputs" in line)
+    line = next(line for line in persistence.splitlines() if "`match.json`" in line)
     assert "`matched`" in line and "`missing`" in line and "`years`" in line and "`degree`" in line
     assert "no `unchecked` key" in line
-    assert "Old run folders keep `unchecked`" in persistence

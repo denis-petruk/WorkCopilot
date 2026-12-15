@@ -27,7 +27,7 @@ from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trac
 
 
 def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]) -> None:
-    """Append one JSON line to today's owner-only trace file (best-effort)."""
+    """Append one JSON line to today's user-only (0600) trace file (best-effort)."""
     try:
         private_directory(traces_dir)
         day = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -81,7 +81,7 @@ def _compact_event(event: TraceEvent) -> dict[str, Any]:
 
 
 class JsonlTraceSink:
-    """Thread-safe, owner-only JSONL sink for ``TracePublisher``."""
+    """Thread-safe, user-only (0600) JSONL sink for ``TracePublisher``."""
 
     def __init__(self, app_data_root: Path) -> None:
         self._dir = app_data_root / "traces"

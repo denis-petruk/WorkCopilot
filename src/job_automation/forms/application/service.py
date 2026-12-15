@@ -372,7 +372,7 @@ class FormService:
         return FillStep("parked", cursor, route.reasons, calls)
 
     def _final(self, cursor: FormCursor, calls: int) -> FillStep:
-        """The last page is filled: owner review when the gate asks for it, else the automatic click."""
+        """The last page is filled: user review when the gate asks for it, else the automatic click."""
         if self.gate.reviewing():
             return FillStep("review", replace(cursor, phase="review"), (), calls)
         return FillStep("auto_submit", replace(cursor, phase="submitting"), (), calls)
@@ -667,7 +667,7 @@ class FormService:
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
         """The one click: authorize, persist the attempt, click, confirm. A second call is refused by the gate."""
-        if cursor.phase == "submitting":  # set only after the owner approved (or review is off); never loosened here
+        if cursor.phase == "submitting":  # set only after the user approved (or review is off); never loosened here
             self.gate.grant(cursor.job_key)
         if not self.gate.dispatch(cursor.job_key):
             return SubmitStep("blocked", ("NOT_AUTHORIZED",))

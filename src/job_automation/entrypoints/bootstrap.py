@@ -598,7 +598,7 @@ def build_run_form_stage(
 
 
 def _write_private(path: Path, data: str | bytes) -> None:
-    """Owner-only atomic write; a symlink at the target path is refused."""
+    """User-only (0600) atomic write; a symlink at the target path is refused."""
     if path.is_symlink():
         raise OSError("write:symlink_refused")
     raw = data.encode("utf-8") if isinstance(data, str) else data
@@ -700,7 +700,7 @@ def _earlier_reader(database: SQLiteDatabase, output: Path) -> Callable[[str, st
 
 
 def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None]:
-    """Save owner answers to the application profile through the intake service; built on first use."""
+    """Save user answers to the application profile through the intake service; built on first use."""
 
     def save(profile: ApplicationProfile) -> None:
         container = build_intake_container(settings)

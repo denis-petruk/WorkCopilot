@@ -406,7 +406,7 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
             return postings[request.offset : request.offset + 10]
 
         tailor = gated_tailor(tailoring, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
-        revise = owner_revise(  # the owner's one targeted change (D26), aimed at the letter
+        revise = owner_revise(  # the user's one targeted change (D26), aimed at the letter
             tailoring, target=lambda: ("letter", ()), render_resume=render_resume_pdf, render_letter=render_letter_pdf
         )
 

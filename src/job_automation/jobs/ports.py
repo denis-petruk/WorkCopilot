@@ -74,7 +74,7 @@ UnresolvedReason = Literal[
 
 
 class ReviewCancelled(DomainError):
-    """The operator ended a review without an answer (end of input); nothing is submitted."""
+    """The user ended a review without an answer (end of input); nothing is submitted."""
 
     def __init__(self) -> None:
         super().__init__("review:cancelled")

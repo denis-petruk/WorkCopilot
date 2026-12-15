@@ -581,7 +581,7 @@ class CaseResult:
     options_total: int = 0  # S34: filled dropdowns on the final snapshot ...
     options_valid: int = 0  # ... of which the value is one of the page's options (option validity)
     sponsorship_negative: int = 0  # S34-03: ``never_negative`` sponsorship fields filled with a negative answer
-    pronoun_asks: int = 0  # S34-04: owner prompts for pronouns during the case (at most 1 per candidate)
+    pronoun_asks: int = 0  # S34-04: user prompts for pronouns during the case (at most 1 per candidate)
     false_missing: int = 0  # S34-04: expected profile-derived values left blank
     auth_case: bool = False  # S36: auth/tool-loop benchmark case
     auth_route_ok: bool = True  # S36: auth routing + fail-closed status + control/writer/secret checks
@@ -708,7 +708,7 @@ def false_sponsorship_no(final: Mapping[str, str], ids: Sequence[str]) -> int:
 
 
 class _ScriptedPronouns:
-    """Scripted ``PronounPrompt``: the owner's answer (None = declined or no answer); counts the asks."""
+    """Scripted ``PronounPrompt``: the user's answer (None = declined or no answer); counts the asks."""
 
     def __init__(self, answer: str | None) -> None:
         self.answer, self.asks = answer, 0
@@ -740,7 +740,7 @@ def _patched(raw: dict[str, Any], case: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _run_whole_page(case: dict[str, Any], candidate: Candidate) -> CaseResult:
-    """S34: one page (or ``forms`` consecutive copies) through ``fill_page`` with a posting and a scripted owner."""
+    """S34: one page (or ``forms`` consecutive copies) through ``fill_page`` with a posting and a scripted user."""
     entries, expect = _pages(case), case["expect"]
     values: dict[str, str] = {k: v for k, v in expect.items() if k not in _EXPECT_META}
     current: dict[str, Candidate] = {"candidate": candidate}
@@ -1087,7 +1087,7 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]
         raw = {**data["candidate"], "personal_info": info}
         if case.get("tool_loop"):
             results.append(asyncio.run(_run_tool_case(case, build_candidate(_patched(raw, case)))))
-        elif "expect" in case:  # S34 whole-page cases: profile patch, posting, scripted owner and model output
+        elif "expect" in case:  # S34 whole-page cases: profile patch, posting, scripted user and model output
             results.append(asyncio.run(_run_whole_page(case, build_candidate(_patched(raw, case)))))
         else:
             results.append(asyncio.run(_run_case(case, build_candidate(raw))))

@@ -1,4 +1,4 @@
-"""Document flags are shown to the operator before the approve/revise prompt (BP-03)."""
+"""Document flags are shown to the user before the approve/revise prompt."""
 
 from __future__ import annotations
 
