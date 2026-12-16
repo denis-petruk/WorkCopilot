@@ -17,84 +17,84 @@
 <rect x="330.0" y="144.0" width="380.0" height="16.0" rx="3" fill="#d97706"/>
 <text x="722" y="156" class="v">3.227 calls/item</text>
 <text x="28" y="186" class="h">Median latency (p50)</text>
-<text x="330" y="186" class="v">60.08 ms</text>
+<text x="330" y="186" class="v">67.84 ms</text>
 <text x="28" y="210" class="h">Per-case result (19 cases; failures first)</text>
 <text x="28" y="232" class="m">h-eligible-final-review</text>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="220.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="231" class="m">PASS · 3 calls · 36.7 ms</text>
+<text x="722" y="231" class="m">PASS · 3 calls · 34.2 ms</text>
 <text x="28" y="251" class="m">h-country-skipped</text>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="239.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="250" class="m">PASS · 1 calls · 18.9 ms</text>
+<text x="722" y="250" class="m">PASS · 1 calls · 20.9 ms</text>
 <text x="28" y="270" class="m">h-form-error-parked</text>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="258.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="269" class="m">PASS · 3 calls · 32.2 ms</text>
+<text x="722" y="269" class="m">PASS · 3 calls · 33.3 ms</text>
 <text x="28" y="289" class="m">h-two-requisitions</text>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="277.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="288" class="m">PASS · 5 calls · 67.6 ms</text>
+<text x="722" y="288" class="m">PASS · 5 calls · 64.5 ms</text>
 <text x="28" y="308" class="m">h-next-run-continues</text>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="296.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="307" class="m">PASS · 5 calls · 79.7 ms</text>
+<text x="722" y="307" class="m">PASS · 5 calls · 72.9 ms</text>
 <text x="28" y="327" class="m">h-match-skipped</text>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="315.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="326" class="m">PASS · 1 calls · 22.6 ms</text>
+<text x="722" y="326" class="m">PASS · 1 calls · 19.1 ms</text>
 <text x="28" y="346" class="m">h-captcha-pause-resume</text>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="334.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="345" class="m">PASS · 3 calls · 45 ms</text>
+<text x="722" y="345" class="m">PASS · 3 calls · 31.6 ms</text>
 <text x="28" y="365" class="m">h-next-run-continues-slack</text>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="353.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="364" class="m">PASS · 5 calls · 68.8 ms</text>
+<text x="722" y="364" class="m">PASS · 5 calls · 70.9 ms</text>
 <text x="28" y="384" class="m">h-form-browser-error-keeps-outcomes</text>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="372.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="383" class="m">PASS · 4 calls · 64.8 ms</text>
+<text x="722" y="383" class="m">PASS · 4 calls · 82.7 ms</text>
 <text x="28" y="403" class="m">h-gate-parked-docs</text>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="391.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="402" class="m">PASS · 3 calls · 60.1 ms</text>
+<text x="722" y="402" class="m">PASS · 3 calls · 67.8 ms</text>
 <text x="28" y="422" class="m">h-owner-revise-approve</text>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="410.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="421" class="m">PASS · 4 calls · 107 ms</text>
+<text x="722" y="421" class="m">PASS · 4 calls · 112 ms</text>
 <text x="28" y="441" class="m">h-final-review-changes-submit</text>
 <rect x="330.0" y="429.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="429.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="440" class="m">PASS · 3 calls · 66 ms</text>
+<text x="722" y="440" class="m">PASS · 3 calls · 85.2 ms</text>
 <text x="28" y="460" class="m">gh-e2e-no-submit</text>
 <rect x="330.0" y="448.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="448.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="459" class="m">PASS · 2 calls · 59.3 ms</text>
+<text x="722" y="459" class="m">PASS · 2 calls · 73.8 ms</text>
 <text x="28" y="479" class="m">park-then-continue</text>
 <rect x="330.0" y="467.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="467.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="478" class="m">PASS · 5 calls · 143 ms</text>
+<text x="722" y="478" class="m">PASS · 5 calls · 163 ms</text>
 <text x="28" y="498" class="m">site-filter-greenhouse</text>
 <rect x="330.0" y="486.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="486.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="497" class="m">PASS · 2 calls · 59 ms</text>
+<text x="722" y="497" class="m">PASS · 2 calls · 56 ms</text>
 <text x="28" y="517" class="m">site-spoofed-host</text>
 <rect x="330.0" y="505.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="505.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="516" class="m">PASS · 2 calls · 59.2 ms</text>
+<text x="722" y="516" class="m">PASS · 2 calls · 57.5 ms</text>
 <text x="28" y="536" class="m">auth-login-to-form-no-submit-h</text>
 <rect x="330.0" y="524.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="524.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="535" class="m">PASS · 10 calls · 80.1 ms</text>
+<text x="722" y="535" class="m">PASS · 10 calls · 77.9 ms</text>
 <text x="28" y="555" class="m">auth-register-mcp-no-submit-h</text>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="543.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="554" class="m">PASS · 10 calls · 81.8 ms</text>
+<text x="722" y="554" class="m">PASS · 10 calls · 75.9 ms</text>
 <text x="28" y="574" class="m">pdf_auto_fit</text>
 <rect x="330.0" y="562.0" width="380.0" height="14.0" rx="3" fill="#e2e8f0"/>
 <rect x="330.0" y="562.0" width="380.0" height="14.0" rx="3" fill="#16a34a"/>
-<text x="722" y="573" class="m">PASS · 0 calls · 58 ms</text>
+<text x="722" y="573" class="m">PASS · 0 calls · 61.4 ms</text>
 <rect x="28" y="593" width="12" height="12" rx="3" fill="#2563eb"/>
 <text x="45" y="603" class="m">accuracy</text>
 <rect x="102" y="593" width="12" height="12" rx="3" fill="#0d9488"/>

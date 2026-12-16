@@ -24,7 +24,7 @@
 <text x="740.0" y="212.0" text-anchor="middle" class="m">stage-36-site-login-and-mcp-mail</text>
 <text x="783.3" y="212.0" text-anchor="middle" class="m">stage-37-intake-reliability-and-observability</text>
 <text x="826.7" y="212.0" text-anchor="middle" class="m">stage-39-search-ats-jd-extract-and-years</text>
-<text x="870.0" y="212.0" text-anchor="middle" class="m">stage-23b-live-prompt-sweep-trends</text>
+<text x="870.0" y="212.0" text-anchor="middle" class="m">stage-40-tailoring-grounding-dates-and-pdf-layout</text>
 <polyline points="90.0,124.8 133.3,124.8 176.7,124.8 220.0,124.8 263.3,124.8 306.7,124.8 350.0,124.8 393.3,124.8 436.7,124.8 480.0,124.8 523.3,124.8 566.7,124.8 610.0,124.8 653.3,124.8 696.7,124.8 740.0,124.8 783.3,124.8 826.7,124.8 870.0,124.8" fill="none" stroke="#2563eb" stroke-width="2"/>
 <circle cx="90.0" cy="124.8" r="3.5" fill="#2563eb"/>
 <circle cx="133.3" cy="124.8" r="3.5" fill="#2563eb"/>
@@ -186,7 +186,7 @@
 <text x="740.0" y="362.0" text-anchor="middle" class="m">stage-36-site-login-and-mcp-mail</text>
 <text x="783.3" y="362.0" text-anchor="middle" class="m">stage-37-intake-reliability-and-observability</text>
 <text x="826.7" y="362.0" text-anchor="middle" class="m">stage-39-search-ats-jd-extract-and-years</text>
-<text x="870.0" y="362.0" text-anchor="middle" class="m">stage-23b-live-prompt-sweep-trends</text>
+<text x="870.0" y="362.0" text-anchor="middle" class="m">stage-40-tailoring-grounding-dates-and-pdf-layout</text>
 <polyline points="90.0,317.9 133.3,317.9 176.7,317.9 220.0,317.9 263.3,317.9 306.7,317.9 350.0,317.9 393.3,317.9 436.7,317.9 480.0,317.9 523.3,317.9 566.7,317.9 610.0,317.9 653.3,317.9 696.7,317.9 740.0,317.9 783.3,317.9 826.7,317.9 870.0,317.9" fill="none" stroke="#2563eb" stroke-width="2"/>
 <circle cx="90.0" cy="317.9" r="3.5" fill="#2563eb"/>
 <circle cx="133.3" cy="317.9" r="3.5" fill="#2563eb"/>
@@ -207,7 +207,7 @@
 <circle cx="783.3" cy="317.9" r="3.5" fill="#2563eb"/>
 <circle cx="826.7" cy="317.9" r="3.5" fill="#2563eb"/>
 <circle cx="870.0" cy="317.9" r="3.5" fill="#2563eb"/>
-<polyline points="90.0,320.1 133.3,320.1 176.7,320.1 220.0,320.1 263.3,320.1 306.7,320.1 350.0,320.1 393.3,317.5 436.7,317.5 480.0,317.5 523.3,317.5 566.7,317.5 610.0,317.5 653.3,317.5 696.7,317.5 740.0,317.5 783.3,317.5 826.7,317.5 870.0,317.5" fill="none" stroke="#0d9488" stroke-width="2"/>
+<polyline points="90.0,320.1 133.3,320.1 176.7,320.1 220.0,320.1 263.3,320.1 306.7,320.1 350.0,320.1 393.3,317.5 436.7,317.5 480.0,317.5 523.3,317.5 566.7,317.5 610.0,317.5 653.3,317.5 696.7,317.5 740.0,317.5 783.3,317.5 826.7,317.5 870.0,316.5" fill="none" stroke="#0d9488" stroke-width="2"/>
 <circle cx="90.0" cy="320.1" r="3.5" fill="#0d9488"/>
 <circle cx="133.3" cy="320.1" r="3.5" fill="#0d9488"/>
 <circle cx="176.7" cy="320.1" r="3.5" fill="#0d9488"/>
@@ -226,7 +226,7 @@
 <circle cx="740.0" cy="317.5" r="3.5" fill="#0d9488"/>
 <circle cx="783.3" cy="317.5" r="3.5" fill="#0d9488"/>
 <circle cx="826.7" cy="317.5" r="3.5" fill="#0d9488"/>
-<circle cx="870.0" cy="317.5" r="3.5" fill="#0d9488"/>
+<circle cx="870.0" cy="316.5" r="3.5" fill="#0d9488"/>
 <polyline points="90.0,345.1 133.3,345.1 176.7,345.1 220.0,345.1 263.3,345.1 306.7,345.1 350.0,345.1 393.3,345.1 436.7,345.1 480.0,345.1 523.3,345.1 566.7,344.0 610.0,343.4 653.3,342.0 696.7,342.2 740.0,329.2 783.3,329.2 826.7,329.2 870.0,329.2" fill="none" stroke="#d97706" stroke-width="2"/>
 <circle cx="90.0" cy="345.1" r="3.5" fill="#d97706"/>
 <circle cx="133.3" cy="345.1" r="3.5" fill="#d97706"/>
@@ -348,7 +348,7 @@
 <text x="740.0" y="512.0" text-anchor="middle" class="m">stage-36-site-login-and-mcp-mail</text>
 <text x="783.3" y="512.0" text-anchor="middle" class="m">stage-37-intake-reliability-and-observability</text>
 <text x="826.7" y="512.0" text-anchor="middle" class="m">stage-39-search-ats-jd-extract-and-years</text>
-<text x="870.0" y="512.0" text-anchor="middle" class="m">stage-23b-live-prompt-sweep-trends</text>
+<text x="870.0" y="512.0" text-anchor="middle" class="m">stage-40-tailoring-grounding-dates-and-pdf-layout</text>
 <polyline points="90.0,490.8 133.3,490.8 176.7,490.8 220.0,490.8 263.3,490.8 306.7,490.8 350.0,490.8 393.3,490.8 436.7,490.8 480.0,490.8 523.3,490.8 566.7,490.8 610.0,490.8 653.3,490.8 696.7,490.8 740.0,490.8 783.3,490.8 826.7,490.8 870.0,490.8" fill="none" stroke="#2563eb" stroke-width="2"/>
 <circle cx="90.0" cy="490.8" r="3.5" fill="#2563eb"/>
 <circle cx="133.3" cy="490.8" r="3.5" fill="#2563eb"/>
@@ -369,7 +369,7 @@
 <circle cx="783.3" cy="490.8" r="3.5" fill="#2563eb"/>
 <circle cx="826.7" cy="490.8" r="3.5" fill="#2563eb"/>
 <circle cx="870.0" cy="490.8" r="3.5" fill="#2563eb"/>
-<polyline points="90.0,481.6 133.3,481.6 176.7,486.8 220.0,486.8 263.3,486.8 306.7,486.8 350.0,487.4 393.3,489.4 436.7,489.4 480.0,489.4 523.3,489.4 566.7,489.4 610.0,489.4 653.3,489.4 696.7,489.4 740.0,489.4 783.3,489.4 826.7,489.4 870.0,489.4" fill="none" stroke="#0d9488" stroke-width="2"/>
+<polyline points="90.0,481.6 133.3,481.6 176.7,486.8 220.0,486.8 263.3,486.8 306.7,486.8 350.0,487.4 393.3,489.4 436.7,489.4 480.0,489.4 523.3,489.4 566.7,489.4 610.0,489.4 653.3,489.4 696.7,489.4 740.0,489.4 783.3,489.4 826.7,489.4 870.0,492.2" fill="none" stroke="#0d9488" stroke-width="2"/>
 <circle cx="90.0" cy="481.6" r="3.5" fill="#0d9488"/>
 <circle cx="133.3" cy="481.6" r="3.5" fill="#0d9488"/>
 <circle cx="176.7" cy="486.8" r="3.5" fill="#0d9488"/>
@@ -388,7 +388,7 @@
 <circle cx="740.0" cy="489.4" r="3.5" fill="#0d9488"/>
 <circle cx="783.3" cy="489.4" r="3.5" fill="#0d9488"/>
 <circle cx="826.7" cy="489.4" r="3.5" fill="#0d9488"/>
-<circle cx="870.0" cy="489.4" r="3.5" fill="#0d9488"/>
+<circle cx="870.0" cy="492.2" r="3.5" fill="#0d9488"/>
 <polyline points="90.0,417.5 133.3,417.5 176.7,417.5 220.0,417.5 263.3,417.5 306.7,417.5 350.0,417.5 393.3,417.5 436.7,417.5 480.0,417.5 523.3,417.5 566.7,420.9 610.0,423.0 653.3,427.3 696.7,426.6 740.0,437.2 783.3,437.2 826.7,437.2 870.0,437.2" fill="none" stroke="#d97706" stroke-width="2"/>
 <circle cx="90.0" cy="417.5" r="3.5" fill="#d97706"/>
 <circle cx="133.3" cy="417.5" r="3.5" fill="#d97706"/>
