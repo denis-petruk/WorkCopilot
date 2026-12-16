@@ -46,3 +46,25 @@ All open items are tracked in [known-issues.md](./known-issues.md):
 1. **Fix live résumé extraction reliability (`P0`):** Resolve the attempt-1 `8,192`-token cap overflow on `qwen3.5:9b` (either fix section-split `F2` over-splitting under an approved `<= 4`-call budget, or slim `v12` for single-call headroom).
 2. **Run combined live verification on `main`:** Verify the merged offline fixes (intake truthfulness, multi-page search + duplicate counts, tailoring/PDF layout, and `--no-submit` Greenhouse/external-ATS form runs including cookie banners, stuck-form guard, and MCP/IMAP email verification).
 3. **Follow-up features:** Direct ATS board search beyond Indeed, live mid-form crash-and-resume test, tailoring density polish, and automated `BlockerPolicy`.
+
+---
+
+## Future Architectural Directions
+
+These options are **not scheduled yet** and require explicit design review before implementation. All of them preserve existing safety invariants (fail-closed `SubmissionGate`, human CAPTCHA pause, local-only privacy boundaries, and LinkedIn exclusion).
+
+### OS-Level GUI Automation ("Computer Use") as an Alternative Browser Driver
+
+Current form automation uses Patchright over Chrome DevTools Protocol (CDP). While DOM inspection is fast and reliable for structured ATS forms (`react-select` comboboxes, validation messages, file inputs), strict anti-bot layers (such as aggressive Cloudflare configurations) can still detect CDP instrumentation and synthetic browser events at the protocol level.
+
+Because browser control already sits behind hexagonal port boundaries (`FormPort`), an OS-level driver driving a standard, uninstrumented Chrome window is a viable future direction:
+
+1. **Path A — Local OCR + OS Input (lightweight, zero extra LLM calls):** Capture the active browser window, locate visible labels and buttons using macOS native Apple Vision OCR, and dispatch real OS-level pointer/keyboard events (`Quartz` / `CGEvent`).
+2. **Path B — Accessibility Tree + OCR Fallback:** Inspect structured browser UI elements through the macOS Accessibility API where exposed, falling back to Apple Vision OCR for custom controls.
+3. **Path C — Hybrid Driver Routing:** Keep Patchright/DOM as the primary driver for standard ATS portals (Greenhouse, Lever, Ashby) and switch to the OS-level driver only on strict anti-bot portals or when CDP encounters a protocol block.
+4. **Path D — Isolated Virtual Display / VM Execution:** Run OS-level input inside a secondary virtual display or lightweight VM so cursor and keyboard automation does not interfere with the user's active desktop session.
+
+**Trade-offs to weigh before adopting:**
+- **Focus contention:** OS-level input hijacks the desktop cursor and keyboard unless isolated (Path D).
+- **Form fragility:** Complex multi-step ATS forms (dynamic validation errors, scrollable comboboxes, hidden fields) are harder and slower to drive reliably from pixels/OCR than from DOM structure.
+- **Behavioral limits still apply:** Eliminating CDP detection does not bypass rate limits, session-pattern checks, or account-level anti-automation policies (LinkedIn remains excluded regardless of driver).
