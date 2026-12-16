@@ -27,17 +27,27 @@ SECTION_ALIASES = {
         "certifications and licenses", "licenses & certifications", "certifications & licenses",
         "professional certifications",
     ),
+    "leadership": (
+        "leadership",
+        "technical leadership",
+        "leadership & community involvement",
+        "leadership and community involvement",
+        "technical leadership & community involvement",
+        "technical leadership and community involvement",
+        "community involvement",
+    ),
 }
 _OTHER_HEADINGS = (
     "about me", "achievements", "awards", "contact", "contact information", "contact & profile",
-    "portfolio", "profile", "programming languages", "publications", "references", "summary",
-    "professional summary", "volunteering", "volunteer experience", "objective",
+    "continuing education", "continuing professional development", "continuing professional development (cpd)",
+    "cpd", "portfolio", "professional development", "profile", "programming languages", "publications",
+    "references", "summary", "professional summary", "volunteering", "volunteer experience", "objective",
 )
 HEADING_KEYS = {
     alias: key for key, aliases in SECTION_ALIASES.items() for alias in aliases
 } | dict.fromkeys(_OTHER_HEADINGS)
 _HEADING = re.compile(
-    r"^(?P<label>" + "|".join(re.escape(alias) for alias in HEADING_KEYS)
+    r"^(?P<label>" + "|".join(re.escape(alias) for alias in sorted(HEADING_KEYS, key=len, reverse=True))
     + r")(?:[ \t]*[:|][ \t]*|[ \t]+[-–—][ \t]+|$)(?P<inline>.*)$",
     re.IGNORECASE | re.ASCII,
 )
@@ -397,7 +407,9 @@ def _line_ending(line: str) -> str:
     return line[len(line.rstrip("\r\n")):]
 
 
-def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
+def _extract_and_scrub_local_pii(
+    decoded_text: str, *, allow_header_location: bool,
+) -> LocalPIIExtraction:
     text, flags = redact_hard_pii(decoded_text)
     contacts: dict[str, str] = {}
 
@@ -430,11 +442,11 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
         else:
             contacts.setdefault(field, value)
 
-    _leading_separators = " \t•*-–—|:;,"
+    _leading_separators = " \t•·*-–—|:;,"
 
     def strip_markers(text_line: str) -> str:
         cleaned = text_line.replace(PLACEHOLDER_HARD_PII, " ").replace(PLACEHOLDER_CONTACT, " ")
-        return re.sub(r"[ \t]{2,}", " ", cleaned).strip(" \t|,;")
+        return re.sub(r"[ \t]{2,}", " ", cleaned).strip(" \t|,;·•")
 
     def strip_leading_separators(text_value: str) -> str:
         return text_value.lstrip(_leading_separators)
@@ -460,7 +472,7 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
             elif trimmed.startswith(PLACEHOLDER_CONTACT):
                 cleaned = trimmed[len(PLACEHOLDER_CONTACT) :]
             else:
-                return trimmed.rstrip(" \t|;*_")
+                return trimmed.rstrip(" \t|;*•·_")
 
     def scrub_email_phone(text_value: str) -> str:
         result = text_value
@@ -478,9 +490,11 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
 
     in_address_block = False
     in_contact_heading = False
+    in_header = allow_header_location
+    header_nonempty_lines = 0
 
     def scrub_fragment(
-        fragment: str, *, allow_split: bool = True, contact_heading: bool = False,
+        fragment: str, *, allow_split: bool = True, contact_heading: bool = False, header_line: bool = False,
     ) -> tuple[str, bool]:
         nonlocal in_address_block
         had_hard_pii = PLACEHOLDER_HARD_PII in fragment
@@ -516,7 +530,10 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
         if embedded_heading is not None and strip_markers(inline_source) and len(inline_source) < len(fragment):
             inline_contact_heading = contact_heading or embedded_heading["label"].lower() in _CONTACT_HEADINGS
             scrubbed_inline, matched_addr = scrub_fragment(
-                inline_source, allow_split=allow_split, contact_heading=inline_contact_heading,
+                inline_source,
+                allow_split=allow_split,
+                contact_heading=inline_contact_heading,
+                header_line=header_line,
             )
             if scrubbed_inline != inline_source or matched_addr:
                 if not strip_leading_separators(strip_markers(scrubbed_inline)):
@@ -553,13 +570,14 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
             in_address_block = True
             return scrubbed_line(had_hard_pii), True
 
-        if in_address_block or contact_heading:
+        if in_address_block or contact_heading or header_line:
             if city_region := _CITY_REGION_LINE.fullmatch(clean_probe):
                 contacts.setdefault("city", city_region["city"])
                 contacts.setdefault("province", city_region["province"])
                 if city_region["country"] is not None:
                     contacts.setdefault("country", city_region["country"])
                 return scrubbed_line(had_hard_pii), True
+        if in_address_block or contact_heading:
             if postal := _POSTAL_ONLY_LINE.fullmatch(clean_probe):
                 contacts.setdefault("postal_code", postal["postal"])
                 return scrubbed_line(had_hard_pii), True
@@ -567,8 +585,8 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
                 contacts.setdefault("country", country_name)
                 return scrubbed_line(had_hard_pii), True
 
-        if allow_split and ("|" in working or ";" in working):
-            parts = re.split(r"([|;])", working)
+        if allow_split and any(sep in working for sep in ("|", ";", "·", "•")):
+            parts = re.split(r"([|;·•])", working)
             rebuilt: list[str] = []
             changed = working != fragment
             any_address = False
@@ -577,7 +595,7 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
                     rebuilt.append(part)
                     continue
                 seg_clean, seg_addr = scrub_fragment(
-                    part.strip(), allow_split=False, contact_heading=contact_heading,
+                    part.strip(), allow_split=False, contact_heading=contact_heading, header_line=header_line,
                 )
                 any_address = any_address or seg_addr
                 if seg_clean != part.strip():
@@ -603,6 +621,8 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
         ending = _line_ending(line)
         body = line[:len(line) - len(ending)]
         if not body.strip():
+            if contacts or in_address_block or in_contact_heading:
+                in_header = False
             in_address_block = False
             in_contact_heading = False
             processed.append(line)
@@ -617,7 +637,10 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
         heading_match = resume_heading(body)
         if heading_match is not None:
             in_address_block = False
-            in_contact_heading = heading_match["label"].lower() in _CONTACT_HEADINGS
+            is_contact_heading = heading_match["label"].lower() in _CONTACT_HEADINGS
+            in_contact_heading = is_contact_heading
+            if not is_contact_heading:
+                in_header = False
             inline = heading_match["inline"]
             if not strip_markers(inline):
                 processed.append(line)
@@ -629,8 +652,16 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
             target_text = body
             prefix = ""
 
+        if in_header:
+            header_nonempty_lines += 1
+        line_in_header = (
+            in_header
+            and header_nonempty_lines <= 8
+            and (len(raw_lines) > 1 or any(sep in body for sep in ("|", ";", "·", "•")))
+        )
+
         target_working = scrub_email_phone(target_text)
-        tokens = re.split(r"([ \t]*[|;][ \t]*)", target_working)
+        tokens = re.split(r"([ \t]*[|;·•][ \t]*)", target_working)
         trailing_had_hard = False
         while tokens and not strip_leading_markers(tokens[-1]):
             trailing_had_hard = trailing_had_hard or (PLACEHOLDER_HARD_PII in tokens[-1])
@@ -701,7 +732,9 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
                         continue
 
         was_in_address = in_address_block
-        scrubbed_target, matched_address = scrub_fragment(target_text, contact_heading=in_contact_heading)
+        scrubbed_target, matched_address = scrub_fragment(
+            target_text, contact_heading=in_contact_heading, header_line=line_in_header,
+        )
         if not matched_address and was_in_address:
             if heading_match is None and body[0] in (" ", "\t"):
                 scrubbed_target = scrubbed_line(has_hard_pii)
@@ -746,6 +779,10 @@ def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
     )
 
 
+def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
+    return _extract_and_scrub_local_pii(decoded_text, allow_header_location=True)
+
+
 @overload
 def sanitize_redacted_values(value: dict[str, object]) -> dict[str, object]: ...
 
@@ -761,7 +798,7 @@ def sanitize_redacted_values(value: object) -> object: ...
 def sanitize_redacted_values(value: object) -> object:
     """Clean wire data recursively while retaining input nulls and empty collections."""
     if isinstance(value, str):
-        clean = extract_and_scrub_local_pii(value).llm_safe_text
+        clean = _extract_and_scrub_local_pii(value, allow_header_location=False).llm_safe_text
         clean = clean.replace(PLACEHOLDER_HARD_PII, "").replace(PLACEHOLDER_CONTACT, "").strip()
         return clean if clean or not value.strip() else None
     if isinstance(value, list):

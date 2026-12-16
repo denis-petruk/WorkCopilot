@@ -39,7 +39,7 @@ from job_automation.entrypoints.bootstrap import (
     build_run_form_stage,
     build_tailoring_container,
 )
-from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.config import AppSettings, PreflightError, preflight_live_bench, require_form_model
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
@@ -494,6 +494,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _live_bench_preflight(settings: AppSettings) -> str | None:
+    """D6: the bench-live gate, returned as a code so the benchmarks package never imports entrypoints."""
+    try:
+        preflight_live_bench(settings)
+    except PreflightError as exc:
+        return exc.code
+    return None
+
+
 def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | None = None) -> int:
     """The single entry point: no arguments opens the terminal app; subcommands run directly."""
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -530,7 +539,7 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         print(f"Archived database to: {backup}" if backup else "No database file found — already clean.")
         return 0
     if action == "bench":
-        return bench.run_benchmarks(args, live_settings=AppSettings)
+        return bench.run_benchmarks(args, live_settings=AppSettings, live_preflight=_live_bench_preflight)
     if action in _INTAKE_ACTIONS:
         return _intake.run(args)
     if action == "run" and ports is None:  # run and `run --resume`: fail before search/graph/model (D5)

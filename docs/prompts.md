@@ -12,15 +12,15 @@ Every prompt follows four shared conventions:
 
 ---
 
-## resume-extraction-v11
+## resume-extraction-v12
 
-Version: resume-extraction-v11
+Version: resume-extraction-v12
 Constant: resume_parser.RESUME_EXTRACTION_VERSION
 
 - **What it does:** Turns a PII-scrubbed master résumé into a structured `ExtractedResume` DTO (name, summary, roles, projects, education, credentials, languages, links, and categorized skills).
 - **Module & model role:** `src/job_automation/infrastructure/llm/resume_parser.py` · `MODEL_EXTRACT`
-- **Template & budget:** System rules + 2 cached few-shot examples (`resume_few_shot.json`) + `<untrusted_resume_data>`. Default `num_ctx = 16,384`, `max_tokens = 8,192`, at most 1 retry at temperature `0.3` on schema failure.
-- **Why it is shaped this way:** Contact details (email, phone, street/postal address) and hard PII are scrubbed locally *before* this prompt runs. Asking for `complete: true` plus explicit `null`/empty collections guards against partial JSON cutoffs.
+- **Template & budget:** LangChain `ChatPromptTemplate` + 2 cached `FewShotChatMessagePromptTemplate` examples (`resume_few_shot.json`) + `<untrusted_resume_data>`. Default `num_ctx = 16,384`, `max_tokens = 8,192`, at most 1 retry at temperature `0.3` on schema failure.
+- **Why it is shaped this way:** Contact details (email, phone, street/postal address) and hard PII are scrubbed locally *before* this prompt runs. In `v12`, the prompt omits null scalar fields and empty arrays to reduce wire tokens while still requiring `complete: true`, excludes planned/unverified/current-study/CPD tracks, extracts leadership roles, position locations, project `Status:` caveats, separated education credentials/expected dates and credential issuers, and keeps entry skills scoped to their entries rather than duplicating them in top-level `skills`.
 
 ### Example
 
@@ -31,12 +31,13 @@ Maya Lin
 Summary
 Software developer building local tooling.
 Experience
-Junior Backend Developer, Northbeam Labs, 2025-06 to Present
+Junior Backend Developer, Northbeam Labs · Halifax, NS, Canada · 2025-06 to Present
 - Reduced API response latency by 35% by batching SQLite reads.
 Projects
 Query Bench — Local SQLite benchmarking harness
-Tech stack: SQL, Python
+Technologies: SQL, Python
 - Benchmarked parameterized SQL joins.
+Status: Early-stage prototype
 Skills
 Languages: Python, SQL
 </untrusted_resume_data>
@@ -52,6 +53,7 @@ Languages: Python, SQL
     {
       "company": "Northbeam Labs",
       "title": "Junior Backend Developer",
+      "location": "Halifax, NS, Canada",
       "start_date": "2025-06",
       "end_date": "Present",
       "skills": ["SQLite"],
@@ -63,13 +65,12 @@ Languages: Python, SQL
       "name": "Query Bench",
       "description": "Local SQLite benchmarking harness",
       "skills": ["SQL", "Python"],
-      "highlights": ["Benchmarked parameterized SQL joins."]
+      "highlights": ["Benchmarked parameterized SQL joins.", "Status: Early-stage prototype"]
     }
   ],
   "skills": [
     {"name": "Python", "source_category": "Languages"},
-    {"name": "SQL", "source_category": "Languages"},
-    {"name": "SQLite", "source_category": null}
+    {"name": "SQL", "source_category": "Languages"}
   ],
   "complete": true
 }
@@ -163,10 +164,20 @@ Constant: skill_relation_proposer.SKILL_RELATION_VERSION
 
 ---
 
+## tailoring-draft-v5
+
+Version: tailoring-draft-v5
+Constant: tailoring.TAILORING_VERSION
+
+- **What it does:** Same combined draft call as v4, with short position ids (`P1..Pn`) in the brief, a 9,000-char facts cap with a 2-fact floor per position, commute claims grounded only in posting facts, no apology framing, and anchored dates.
+- **Letter gate:** 170-320 words (`LETTER_WORDS`); letter-length revisions name the current count and the delta.
+- **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` · `MODEL_WRITER`
+- **Bench suite:** `03-tailor`.
+
 ## tailoring-draft-v4
 
 Version: tailoring-draft-v4
-Constant: tailoring.TAILORING_VERSION
+(superseded by tailoring-draft-v5 above; constant now documented there)
 
 - **What it does:** Writes the tailored résumé summary, fact-cited position bullets (`3–4` per position), and a 4-paragraph cover letter in **one combined call** (or rewrites only the flagged document on a targeted revision).
 - **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` (constant defined in `tailoring/domain/documents.py` beside `RESUME_RENDERER_VERSION = "resume-render-v3"`) · `MODEL_WRITER`

@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -312,6 +313,10 @@ class _Run:
     site_kinds: dict[str, str] = field(default_factory=dict)  # posting key -> FormSite.kind (trace enum only)
     landed: dict[str, str] = field(default_factory=dict)  # posting key -> label of the opened form page
     tally: dict[str, int] = field(default_factory=dict)  # S35 D6: outcome status -> count of tailored postings
+    duplicate_keys: set[str] = field(default_factory=set)  # S41 D3: keys of screened repeats (report only)
+    duplicates: int = 0  # S41 D3: duplicate occurrences, including repeated hits for the same key
+    screened_keys: set[str] = field(default_factory=set)  # report identities seen during this run
+    trace_dropped: int = 0
     screened: int = 0
     eligible: int = 0
     site_filtered: int = 0
@@ -450,16 +455,20 @@ class _Run:
         self.background = self.ports.background() if self.ports.background else None  # read once per run
         self.pages = self.batches.pages()
 
-    def settle(self, status: OutcomeStatus | None, *, detail: str = "") -> None:
+    def settle(self, status: OutcomeStatus | None, *, detail: str = "", reasons: tuple[str, ...] = ()) -> None:
         """Report the tailored posting; the outranked ones follow in ``report`` once the run stops."""
         item = self.active
         assert item is not None
         gated = self.gated
+        reason = (reasons[0] if reasons and reasons[0] else "parked") if status == "parked" else None
+        if reason:
+            detail = detail or f"{reason}; posting requires review"
         self.handled.add(item.key)
         self.outcomes.append(
             PostingOutcome(
                 key=item.key,
                 last_step=self.step,
+                reason=reason,
                 coverage=item.match.coverage,
                 detail=detail,
                 resume_flags=gated.resume_flags if gated else (),
@@ -486,6 +495,7 @@ class _Run:
 
     def report(self, requests: int) -> RunReport:
         next_key = f"after_form:{self.form.status}" if self.stopped == "after_form" else self.stopped
+        postings = dedupe_postings((*self.outcomes, *self.outranked()))
         return RunReport(
             run_id=self.ports.run_id,
             last_step=self.step,
@@ -497,7 +507,7 @@ class _Run:
                 p.model_copy(
                     update={"form_site": self.sites.get(p.key, ""), "form_site_landed": self.landed.get(p.key, "")}
                 )
-                for p in dedupe_postings((*self.outcomes, *self.outranked()))
+                for p in postings
             ),
             documents=tuple(self.documents),
             jobspy_requests=requests,
@@ -508,9 +518,10 @@ class _Run:
                 site_filtered=self.site_filtered,
                 eligible=self.eligible,
                 tailored=len(self.handled),
-                parked=self.tally.get("parked", 0),
+                parked=sum(p.status == "parked" for p in postings),
                 cancelled=self.tally.get("cancelled", 0),
                 applied=self.tally.get("applied", 0),
+                duplicates=self.duplicates,
             ),
             next_step=self.next_step or NEXT_STEPS[next_key].format(run=self.ports.run_id, key=self.key),
         )
@@ -578,6 +589,17 @@ def _compile(
     run = _Run(ports, batches, session, max_requests)
     run.base_calls = ports.dispatched_calls() if ports.dispatched_calls else 0
 
+    def resolve_opens(state: RunState) -> bool:
+        """The resolve phase opens once the ranked loop is over (S35 D21); the same gate as the record node."""
+        store = ports.outcomes
+        return (
+            state["last_decision"] != "eof"
+            and ports.resolver is not None
+            and store is not None
+            and state.get("interactive", False)
+            and bool(store.parked())
+        )
+
     def fetch_page(state: RunState) -> dict[str, Any]:
         run.begin()
         assert run.pages is not None
@@ -587,8 +609,14 @@ def _compile(
                 page = run.call(pages.__anext__)
             except StopAsyncIteration:
                 run.stopped = "request_cap" if batches.capped else "no_postings"
-                run.loop_stop = "requests_exhausted" if batches.capped else "ranked_exhausted"
+                run.loop_stop = "requests_exhausted" if batches.capped else "no_more_results"
+                if resolve_opens(state):  # S41: the pages are spent; parked postings are still offered
+                    return {"resolve_mode": "select", "requests_used": batches.requests}
                 return {"stopped": run.stopped, "requests_used": batches.requests}
+            except (DomainError, ValueError, OSError) as exc:  # S41 D2: the JobSpy fetch failed; fail closed
+                run.stopped, run.error = "error", error_text(exc)
+                run.loop_stop = "error"
+                return {"stopped": run.stopped, "error": run.error, "requests_used": batches.requests}
             if page:
                 break
         run.page = page
@@ -615,6 +643,10 @@ def _compile(
         site = form_site(posting.apply_url)  # S35 D1: once per posting, from the URL only (0 calls)
         run.sites[key], run.site_kinds[key] = site.label(), site.kind
         run.screened += 1
+        if key in run.screened_keys:
+            run.duplicates += 1
+            run.duplicate_keys.add(key)
+        run.screened_keys.add(key)
         detail, jd, screened = "", "", False
         model: JobModel | None = None
         match: MatchResult | None = None
@@ -625,12 +657,13 @@ def _compile(
             if routed.route in ("applied", "parked", "duplicate"):
                 original = routed.original_reason
                 kept = original if original is not None and is_skip(original) else "duplicate"
-                skip = {"applied": "applied", "parked": None, "duplicate": kept}[routed.route]
+                skip = {"applied": "applied", "parked": original or "parked", "duplicate": kept}[routed.route]
                 run.outcomes.append(
                     PostingOutcome(
                         key=key,
                         last_step="precheck",
                         reason=skip,
+                        detail=f"{skip}; previously recorded" if routed.route != "applied" else "",
                         status="skipped" if routed.route == "duplicate" else routed.route,
                         original_reason=original,
                     )
@@ -673,7 +706,21 @@ def _compile(
             elif cached is not None:
                 model = cached
             if reason is None and model is not None:
+                had_countries = bool(model.countries)
                 model = with_posting_facts(model, facts)
+                if not had_countries and model.countries and ports.trace is not None:  # S41 D8: non-PII row
+                    try:
+                        ports.trace({
+                            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                            "trace_id": uuid.uuid4().hex,
+                            "event": "country_inherited",
+                            "workflow": "run",
+                            "node": "extract",
+                            "run_id": ports.run_id,
+                        })
+                    except Exception:
+                        run.trace_dropped += 1
+                        logging.getLogger(__name__).warning("Trace writes dropped: %d", run.trace_dropped)
         if reason is None and model is not None:
             job_file = model.model_dump(mode="json")
             ports.write(key, "job.json", job_file)
@@ -694,6 +741,7 @@ def _compile(
                 entry["artifacts"] = artifacts
                 update["postings"] = {**state["postings"], key: entry}
             return update
+        detail = detail or (match.detail if match else "") or (reason or "skipped")
         run.outcomes.append(
             PostingOutcome(
                 key=key,
@@ -857,6 +905,8 @@ def _compile(
         elif step.status in ("parked", "skipped", "blocked"):
             code = step.reasons[0].split(":")[0] if step.reasons else step.status
             reasons = step.reasons if step.status == "parked" else (f"{step.status}:{code}",)
+            if code in ("cookie_blocked", "stuck_no_progress"):
+                reasons = (f"form:{code}",)
             missing = [r.partition(":")[2] for r in step.reasons if r.startswith("MISSING:")]
             if (
                 step.status == "parked"
@@ -959,7 +1009,7 @@ def _compile(
             if run.form.status != "cancelled" and not run.parked:
                 ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
         else:
-            run.settle(status)
+            run.settle(status, reasons=reasons)
             if status != "cancelled":  # a cancelled posting is offered again on the next run
                 if not run.applied_elsewhere:
                     run.persist(item, status, reasons)
@@ -982,12 +1032,14 @@ def _compile(
         rest = [k for k in state["ranked"] if k != item.key]
         update.update(ranked=rest, current=rest[0] if rest else None)
         cap, filled = state.get("run_max_postings", 1), state["tailored_count"] + 1  # a park still uses a slot (D5)
-        loop_over = not loop_continues(filled, cap, len(rest))
-        if loop_over:  # S35 D6: the explicit reason the ranked loop ended
-            requests_left = max_requests - batches.requests
-            run.loop_stop = "stopped" if state["last_decision"] == "eof" else loop_stop_reason(
-                filled, cap, len(rest), requests_left
-            )
+        requests_left, eof = max_requests - batches.requests, state["last_decision"] == "eof"
+        update["requests_left"] = requests_left  # S41 D1: read by route_after_record
+        more_queued = filled < cap and not eof and bool(rest)  # queued postings need no request (S41 D1)
+        loop_over = not (more_queued or loop_continues(filled, cap, requests_left, eof))
+        if loop_over:  # S41 D6: the explicit cause the ranked loop ended
+            stop = loop_stop_reason(filled=filled, cap=cap, requests_left=requests_left, eof=eof, error=False)
+            if stop is not None:
+                run.loop_stop = stop
         if (
             loop_over
             and state["last_decision"] != "eof"
@@ -1113,7 +1165,7 @@ def _compile(
     builder.add_node("resolve", resolve)
     builder.add_node("report", report)
     builder.add_edge(START, "fetch_page")
-    builder.add_conditional_edges("fetch_page", route_after_fetch, ["score_posting", "report"])
+    builder.add_conditional_edges("fetch_page", route_after_fetch, ["score_posting", "report", "resolve"])
     builder.add_conditional_edges(
         "score_posting", route_after_score, ["score_posting", "fetch_page", "rank", "report"]
     )
@@ -1128,7 +1180,7 @@ def _compile(
     builder.add_conditional_edges("final_review", route_after_final_review, ["submit", "form_fill", "record"])
     builder.add_edge("submit", "record")
     builder.add_conditional_edges("form", route_after_form, ["report", "record"])
-    builder.add_conditional_edges("record", route_after_record, ["tailor", "resolve", "report"])
+    builder.add_conditional_edges("record", route_after_record, ["tailor", "fetch_page", "resolve", "report"])
     builder.add_edge("report", END)
     return builder.compile(checkpointer=checkpointer or InMemorySaver()), run
 

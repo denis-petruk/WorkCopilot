@@ -3,6 +3,17 @@
   "dataset_id": "07-run-gated-v1",
   "dataset_revision": 1,
   "cases": [
+    {"case_id": "s41-search-eof", "args": ["--title", "Python", "--location", "CA"], "postings": [], "responses": {"MODEL_EXTRACT": [], "MODEL_WRITER": [], "MODEL_FORM": []}, "interrupts": [{}], "expected": {"outcomes": ["no_postings"], "max_calls": 0, "calls": 0, "report": {"loop_stop": "no_more_results", "jobspy_requests": 1}}},
+    {"case_id": "s41-search-error", "args": ["--title", "Python", "--location", "CA"], "postings": [], "search_error": true, "responses": {"MODEL_EXTRACT": [], "MODEL_WRITER": [], "MODEL_FORM": []}, "interrupts": [{}], "expected": {"outcomes": ["error"], "max_calls": 0, "calls": 0, "report": {"loop_stop": "error", "jobspy_requests": 0}}},
+    {
+      "case_id": "s41-stuck-form",
+      "args": ["--title", "Python Developer", "--location", "CA"],
+      "run_max_postings": 1,
+      "postings": [{"id": "s41", "title": "Senior Python Developer", "company": "Example Corp", "description": "Required: Python.", "apply_url": "https://boards.greenhouse.io/example/jobs/s41?gh_jid=s41", "pages": ["<form><label for=\"fn\">First name</label><input id=\"fn\" type=\"text\" required><button>Next</button></form>"]}],
+      "responses": {"MODEL_EXTRACT": [{"countries": [], "required_skills": [{"name": "Python", "min_years": null}], "preferred_skills": [], "min_years": null}], "MODEL_WRITER": [{"resume": {"summary": "Backend developer.", "positions": []}, "letter": "I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams. I build Python services for teams."}], "MODEL_FORM": []},
+      "interrupts": [{"doc_review": ["approve"]}],
+      "expected": {"outcomes": ["parked:form:stuck_no_progress"], "max_calls": 2, "calls": 2, "parked_reason": "form:stuck_no_progress"}
+    },
     {
       "case_id": "g-gate-passed-approve",
       "args": ["--title", "Python Developer", "--location", "CA"],

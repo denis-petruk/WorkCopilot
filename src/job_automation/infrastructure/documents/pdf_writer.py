@@ -78,7 +78,18 @@ def _styles(size: float) -> _Styles:
         "date": ParagraphStyle(
             "date", fontName=_ITAL, fontSize=size, leading=size + 3, textColor=_MUTED, alignment=2
         ),
+        "italic": ParagraphStyle("italic", fontName=_ITAL, fontSize=size, leading=size * 1.22, textColor=_INK),
     }
+
+
+_BOLD_RUN = re.compile(r"\*\*(?P<text>.+?)\*\*")
+_EDU_DATE = re.compile(r"^(?P<left>.+?) \((?P<date>[^()]*\d{4}[^()]*)\)$")
+_CERT_DATE = re.compile(r"^(?P<left>.*?), (?P<date>(?:[A-Z][a-z]{2,8} )?\d{4})(?P<rest>:.*)?$")
+
+
+def _inline(text: str) -> str:
+    """Escape, then turn inline **x** runs into bold markup (no raw stars reach the page)."""
+    return _BOLD_RUN.sub(r"<b>\g<text></b>", _esc(text))
 
 
 def _row(left: str, right: str, width: float, styles: _Styles) -> Any:
@@ -91,9 +102,10 @@ def _row(left: str, right: str, width: float, styles: _Styles) -> Any:
     return table
 
 
-def _bullets(items: list[str], styles: _Styles) -> Any:
+def _bullets(items: list[str], styles: _Styles, inline: bool = False) -> Any:
+    render = _inline if inline else _esc
     return ListFlowable(
-        [ListItem(Paragraph(_esc(b), styles["body"]), leftIndent=12, value="•") for b in items],
+        [ListItem(Paragraph(render(b), styles["body"]), leftIndent=12, value="•") for b in items],
         bulletType="bullet", start="•", leftIndent=12, bulletFontName=_REG, bulletFontSize=10, spaceBefore=1,
     )  # fmt: skip
 
@@ -106,7 +118,7 @@ def _heading(title: str, styles: _Styles) -> list[object]:
 def _header(name: str, contact: str, styles: _Styles) -> list[object]:
     out: list[object] = [Paragraph(_esc(name), styles["name"])]
     if contact:
-        out.append(Paragraph(_esc(" · ".join(p.strip() for p in contact.split("|") if p.strip())), styles["contact"]))
+        out.append(Paragraph(_esc(" · ".join(p.strip() for p in contact.split("|") if p.strip())), styles["contact"]))
     return out
 
 
@@ -196,21 +208,30 @@ def _resume_story(name: str, contact: str, sections: list[_Section], size: float
                 pending.append(line[2:].strip())
                 continue
             if pending:
-                story.append(_bullets(pending, styles))
+                story.append(_bullets(pending, styles, inline=key == "projects"))
                 pending = []
             label, sep, items = line.partition(": ")
             role = _ROLE.match(line)
+            edu, cert = _EDU_DATE.match(line), _CERT_DATE.match(line)
             if key == "skills" and sep:
                 story.append(Paragraph(f"<b>{_esc(label)}:</b> {_esc(items)}", styles["body"]))
             elif role:
                 left = f"{_esc(role['title'])} · {_esc(role['company'])}"
                 story += [Spacer(1, 3), _row(left, _esc(role["dates"]), width, styles)]
+            elif key == "education" and edu:
+                story.append(_row(_esc(edu["left"]), _esc(edu["date"]), width, styles))
+            elif key == "certifications" and cert:
+                story.append(_row(_esc(cert["left"] + (cert["rest"] or "")), _esc(cert["date"]), width, styles))
+            elif key == "projects" and line.startswith("**") and line.endswith("**") and line.count("**") == 2:
+                story += [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
+            elif key == "projects":
+                story.append(Paragraph(_inline(line), styles["body"]))
             elif line.startswith("**") and line.endswith("**"):
                 story += [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
             else:
                 story.append(Paragraph(_esc(line), styles["body"]))
         if pending:
-            story.append(_bullets(pending, styles))
+            story.append(_bullets(pending, styles, inline=key == "projects"))
     return story
 
 

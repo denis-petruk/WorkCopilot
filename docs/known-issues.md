@@ -11,12 +11,12 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
 | **Fixed (pending live check)** | **Conservative prompt token estimator truncated long résumés:** the estimator used ~2 chars/token (~2.4x overestimate), which could cut 3–4 page master résumés off mid-JSON under the default context size. It now uses 3.5 chars/token plus one token per message. | Default `load` keeps the full output budget for 16k-character résumés. Confirm on a real master CV. |
-| **P0** | **Planned or study skills promoted into confirmed skills:** Lines explicitly labeled *"planned"*, *"not yet verified"*, or *"current study"* in a résumé PDF are still extracted into confirmed `Candidate.skills`. | Unverified skills can leak into matching and tailored `resume.pdf` files. |
-| **P1** | **PDF skill categories lost & wrapped phrases fragmented:** PDF bullet control characters (`\u007f`) leak into category names, several bold skill categories are lost, and wrapped/slashed lines split into broken word fragments. | Inflates the stored skill list and clutters the `Skills: Other:` line on tailored résumés. |
-| **P1** | **Project tech stack captures date/URL headers:** `projects[*].tech_stack` sometimes captures the `"YYYY – Present · github.com/..."` header line instead of the explicit `Technologies:` line. | Tailored résumés print dates/links where project technologies belong. |
-| **P1** | **Missing credential, role location, and issuer fields:** Extraction can fold degree credentials into `program`, omit explicit city/region lines on roles, or leave certification `issuer` null. | Forces heuristic degree matching and leaves role locations blank on forms and PDFs. |
-| **P1** | **Explicit `Status:` caveats dropped:** Prototype or early-stage status disclaimers on roles and projects are dropped during intake. | Tailoring lacks explicit maturity caveats when phrasing bullets. |
-| **P1** | **Leadership/community sections omitted:** Dedicated `TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT` sections can be dropped during extraction, and professional-development study lines are mapped inconsistently. | Drops relevant leadership experience for junior/new-grad roles. |
+| **Fixed (pending live check)** | **Planned or study skills promoted into confirmed skills:** Lines explicitly labeled *"planned"*, *"not yet verified"*, or *"current study"* in a résumé PDF are still extracted into confirmed `Candidate.skills`. | Unverified skills can leak into matching and tailored `resume.pdf` files. |
+| **Fixed (pending live check)** | **PDF skill categories lost & wrapped phrases fragmented:** PDF bullet control characters (`\u007f`) leak into category names, several bold skill categories are lost, and wrapped/slashed lines split into broken word fragments. | Inflates the stored skill list and clutters the `Skills: Other:` line on tailored résumés. |
+| **Fixed (pending live check)** | **Project tech stack captures date/URL headers:** `projects[*].tech_stack` sometimes captures the `"YYYY – Present · github.com/..."` header line instead of the explicit `Technologies:` line. | Tailored résumés print dates/links where project technologies belong. |
+| **Fixed (pending live check)** | **Missing credential, role location, and issuer fields:** Extraction can fold degree credentials into `program`, omit explicit city/region lines on roles, or leave certification `issuer` null. | Forces heuristic degree matching and leaves role locations blank on forms and PDFs. |
+| **Fixed (pending live check)** | **Explicit `Status:` caveats dropped:** Prototype or early-stage status disclaimers on roles and projects are dropped during intake. | Tailoring lacks explicit maturity caveats when phrasing bullets. |
+| **Fixed (pending live check)** | **Leadership/community sections omitted:** Dedicated `TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT` sections can be dropped during extraction, and professional-development study lines are mapped inconsistently. | Drops relevant leadership experience for junior/new-grad roles. |
 | **Fixed (pending live check)** | **Header location and region:** `profile` now asks for region (state/province), and `gaps` lists both city and region as non-blocking. | Profile fills state/province for ATS forms. |
 | **Fixed (pending live check)** | **Error codes and token counts on failed LLM calls:** specific failure codes are kept, failed trace rows carry token counts when Ollama reports them, and schema failures record field names and error types without values. | Intake failures are easier to diagnose from `traces`. |
 | **P2** | **Verbose extraction schema slows `load`:** Forcing every nullable property into JSON `"required"` and repeating skills across entries inflates output tokens (~6k tokens / ~2 min on 9B models). | Slows fresh résumé ingestion. |
@@ -28,9 +28,9 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **Run stops after one JobSpy page when one posting matches:** With `RUN_MAX_POSTINGS=3`, finding 1 eligible job on page 1 ends the run with `loop_stop=ranked_exhausted` instead of fetching pages 2–3 to fill the quota. | Multi-posting runs under-deliver when page 1 has few matches. |
+| **Fixed (pending live check)** | **Search paging:** A run can request additional pages until the quota or request budget is reached. | Offline cases cover sparse pages and stop reasons; live verification remains. |
 | **P1** | **Search provider is currently Indeed-only:** Discovery queries Indeed outbound links only rather than searching Greenhouse/Lever/Ashby boards directly. | Reaching specific ATS boards depends on Indeed's outbound links. |
-| **P3** | **Duplicate count omitted from summary `counts`:** `report.json` shows total `screened` without a separate `duplicates` counter, making `screened` appear larger than the printed unique posting rows. | Minor reporting confusion in terminal and JSON summaries. |
+| **Fixed (pending live check)** | **Duplicate count:** `report.json` counts duplicate occurrences separately from unique posting rows. | Offline report reconciliation passes; live verification remains. |
 
 ---
 
@@ -38,10 +38,10 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **Résumé renderer fabricates `"Jan"` on year-only dates:** Stored dates like `"2025"` or `"2024"` render as `"Jan 2025"` / `"Jan 2024"` in tailored résumés. | Introduces unstated month precision on output PDFs. |
-| **P1** | **Cover-letter word floor parks concise drafts & unconfirmed commute claims can appear:** Clean ~200-word letters fail the `230–320` word hard gate (`DOCS:letter_length`), and the writer can invent hybrid/onsite commute willingness when no work-mode preference exists in the profile. | Forces manual override in `resolve` and requires checking cover-letter location claims. |
-| **P1** | **PDF visual formatting defects:** Project titles print literal `**...**` asterisks, wrapped contact lines leave a dangling trailing `·`, Education renders with plain inline dates instead of right-aligned italic dates, and Certifications can be omitted or run together. | Tailored PDFs need manual polish before external submission. |
-| **P2** | **Writer brief fact cap drops too many candidate facts:** `_FACTS_CAP` (`3,600` chars) can drop over two-thirds of a detailed profile's facts even inside `num_ctx=16384`, forcing older roles into single-bullet verbatim fallbacks. | Reduces tailoring depth on multi-role profiles. |
+| **Fixed in code, live check pending** | **Résumé renderer fabricated `"Jan"` on year-only dates:** Stored dates like `"2025"` or `"2024"` rendered as `"Jan 2025"` / `"Jan 2024"` in tailored résumés. | Introduced unstated month precision on output PDFs. Year-only dates now print as written. |
+| **Fixed in code, live check pending** | **Cover-letter word floor parked concise drafts & unconfirmed commute claims could appear:** Clean ~200-word letters failed the old `230–320` word gate, and the writer could invent hybrid/onsite commute willingness. | Letters of 170–320 words now pass. Hybrid or onsite claims are blocked unless the posting or profile confirms them, and revision requests state the exact word delta. |
+| **Fixed in code, live check pending** | **PDF visual formatting defects:** Project titles printed literal `**...**` asterisks, wrapped contact lines left a dangling trailing `·`, Education used plain inline dates, and Certifications could be omitted or run together. | Fixed: duplicate skill names appear once, Education has right-aligned italic dates, and Certifications print. |
+| **Fixed in code, live check pending** | **Writer brief dropped too many candidate facts:** The brief limit (`3,600` chars) could drop over two-thirds of a detailed profile's facts, forcing older roles into single-bullet fallbacks. | The limit is now 9,000 characters, with at least two facts kept per role. |
 | **P2** | **General tailoring polish backlog:** Cover-letter openings, cross-document consistency, and one-page fill-density balancing remain open for follow-up tuning after the core brief and layout fixes land. | Occasional short half-page résumés or generic letter openings. |
 
 ---
@@ -50,9 +50,8 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **Cookie banners & bare `"Save"` button loop on external ATS pages:** Blocking cookie-consent overlays leave `0` visible form fields while `_NEXT` matches `"Save"` across all `MAX_PAGES=15` iterations without a stuck-page progress guard. | External portals with cookie banners spin until page-limit park instead of dismissing or failing fast. |
-| **P1** | **Blank form trace rows & missing form park reasons in `report.json`:** `_form_trace` omits `ts`/`workflow`/`trace_meta` (printing blank rows in `traces`), and form-parked postings write `reason: None, detail: ""` into `report.json`. | Hides why a form parked during debugging. |
-| **P2** | **Double-counted `parked` metric:** A single posting that parks at the document gate, gets resolved, and later parks during form fill is counted twice in `counts.parked`. | Overstates parked count in run summaries. |
+| **Fixed (pending live check)** | **Cookie banners and stalled forms:** Common banners receive a bounded dismissal attempt, bare `"Save"` is not a next action, and two unchanged steps park with a reason. | Offline cases pass; external sites still need live verification. |
+| **Fixed (pending live check)** | **Form traces and reporting:** Events include timestamps and structural detail; parked forms retain a reason and detail and final parked postings count once. | Offline trace privacy and report checks pass; live verification remains. |
 | **P2** | **Live resume after mid-form browser crash unverified:** Account credentials save before the register click so resume should not re-register, but full live crash-and-resume verification is still pending. | Covered by offline tests only until live verification completes. |
 
 ---

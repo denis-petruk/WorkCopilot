@@ -12,6 +12,7 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements, Route
 from job_automation.shared.llm import LLMError
 from job_automation.tailoring.domain.documents import (
+    LETTER_WORDS,
     RESUME_RENDERER_VERSION,
     TAILORING_VERSION,
     BulletDrop,
@@ -36,6 +37,7 @@ from job_automation.tailoring.domain.documents import (
     ground_bullets,
     grounding_entities,
     hard_flags,
+    letter_delta_feedback,
     posting_brief,
     profile_text,
     relevance_words,
@@ -49,6 +51,17 @@ from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, Tailori
 MAX_REVISIONS = 3
 _DIGEST_VERSION: Final = TAILORING_VERSION
 _DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
+
+
+def _feedback(kind: Kind, document: Document) -> str:
+    """Targeted revision text: a letter_length flag names the word delta; every other hard flag its template."""
+    lines = []
+    for flag in hard_flags(document.flags):
+        if flag == "letter_length" and kind == "letter":
+            lines.append(letter_delta_feedback(len(document.text.split()), LETTER_WORDS[0], LETTER_WORDS[1]))
+        else:
+            lines.append(gate_feedback((flag,)))
+    return "\n".join(lines)
 
 
 def _plain(value: DomainModel) -> Mapping[str, object]:
@@ -106,7 +119,7 @@ class TailoringService:
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
             description=job.description.text, terms=terms, evidence=evidence, brief=brief,
             context=context_block(today, creds, location=place),
-            grounding=self._grounding(job, found, evidence, reqs, creds),
+            grounding=self._grounding(job, found, evidence, reqs, creds, today),
         )  # fmt: skip
         payload = request.model_dump_json(exclude={"context"}) + repr(creds)
         return request, f"{_DIGEST_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
@@ -118,12 +131,14 @@ class TailoringService:
         evidence: TailoringFacts,
         reqs: JobRequirements,
         creds: tuple[CredentialStatus, ...],
+        today: date | None = None,
     ) -> Grounding:
         terms = frozenset(requirement_terms(reqs))
         profile = profile_text(found)
         names = (*(s.name for s in found.skills), *terms, *tools_in(evidence.full_text() + "\n" + profile, terms))
         kin = self.term_kin(names) if self.term_kin else {}
         employers, positions, projects = grounding_entities(found)
+        assert job.description is not None  # _input raises tailoring:missing_inputs first
         return Grounding(
             allowed=evidence.full_text() + "\n" + profile,
             terms=terms,
@@ -134,6 +149,8 @@ class TailoringService:
             employers=employers,
             positions=positions,
             projects=projects,
+            posting=job.description.text,
+            today=today,
         )
 
     @staticmethod
@@ -179,13 +196,14 @@ class TailoringService:
         cleaned, kept = drop_unsupported(text.strip(), self._required(request))
         return self._document(request, "letter", cleaned, revision, kept)
 
-    async def _draft(self, job: Job) -> tuple[DocumentPair, WriterRaw | None]:
-        """The pair for unchanged inputs is reused (raw is None); otherwise one draft call."""
+    async def _draft(self, job: Job) -> tuple[DocumentPair, WriterRaw | None, int]:
+        """The pair for unchanged inputs is reused (raw is None); otherwise one draft call. Also facts_dropped."""
         request, payload = self._input(job)
+        dropped = request.brief.facts_dropped if request.brief is not None else 0
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         stored = self.repository.latest(job.job_id)
         if stored is not None and stored[1] == digest:
-            return self._with_consistency(stored[0]), None
+            return self._with_consistency(stored[0]), None, dropped
         draft = await self.port.draft(request, result_meta=self._bullet_meta(request))
         resume, reasons = self._resume(request, draft.resume, _DRAFT_REVISION)
         letter = self._letter(request, draft.letter, _DRAFT_REVISION)
@@ -195,7 +213,7 @@ class TailoringService:
             for i, r in enumerate(r for r in reasons if r in ("bullet_dropped", "position_fallback"))
         )
         raw = WriterRaw(draft=_plain(draft), revision=None, bullet_drops=drops)
-        return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter)), raw
+        return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter)), raw, dropped
 
     async def tailor(self, job: Job, route: Route) -> DocumentPair | None:
         """Zero calls unless the route is ``advance``; a pair for unchanged inputs is reused."""
@@ -205,31 +223,36 @@ class TailoringService:
 
     async def gated(self, job: Job) -> GateResult:
         """A10-R30: one targeted revision for hard flags; a hard flag that survives parks the posting."""
-        pair, raw = await self._draft(job)
+        pair, raw, dropped = await self._draft(job)
         hard = hard_flags((*pair.resume.flags, *pair.letter.flags))
         if not hard:
-            return self._result(pair, "passed", (), 0, raw)
+            return self._result(pair, "passed", (), 0, raw, dropped)
         fresh = pair.resume.revision == _DRAFT_REVISION and pair.letter.revision == _DRAFT_REVISION
         if not fresh:
-            return self._result(pair, "parked", hard, 0, raw)
+            return self._result(pair, "parked", hard, 0, raw, dropped)
         kind: Kind = "letter" if hard_flags(pair.letter.flags) else "resume"
         target = pair.letter if kind == "letter" else pair.resume
         try:
-            pair, revision = await self._revise(job, kind, gate_feedback(hard_flags(target.flags)))
+            pair, revision = await self._revise(job, kind, _feedback(kind, target))
         except (TailoringError, LLMError):
-            return self._result(pair, "parked", hard, 1, raw)
+            return self._result(pair, "parked", hard, 1, raw, dropped)
         if raw is not None:
             raw = replace(raw, revision=revision)
         left = hard_flags((*pair.resume.flags, *pair.letter.flags))
-        return self._result(pair, "parked" if left else "revised", left, 1, raw)
+        return self._result(pair, "parked" if left else "revised", left, 1, raw, dropped)
 
     @staticmethod
     def _result(
-        pair: DocumentPair, outcome: GateOutcome, hard: tuple[str, ...], calls: int, raw: WriterRaw | None
+        pair: DocumentPair,
+        outcome: GateOutcome,
+        hard: tuple[str, ...],
+        calls: int,
+        raw: WriterRaw | None,
+        facts_dropped: int,
     ) -> GateResult:
         return GateResult(
             pair=pair, outcome=outcome, resume_flags=pair.resume.flags, letter_flags=pair.letter.flags,
-            hard=hard, gate_calls=calls, raw=raw,
+            hard=hard, gate_calls=calls, raw=raw, facts_dropped=facts_dropped,
         )  # fmt: skip
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:

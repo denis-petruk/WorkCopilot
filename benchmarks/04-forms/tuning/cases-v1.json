@@ -1141,6 +1141,13 @@
         "status": "skipped",
         "reasons": ["MFA"]
       }
-    }
+    },
+    {"case_id":"s41-accept-all", "guard_case":true, "cookie_banner":"Accept all", "html":"<form data-final></form>", "expected":{"has_next":false,"dismissals":1}},
+    {"case_id":"s41-got-it", "guard_case":true, "cookie_banner":"Got it", "html":"<form data-final></form>", "expected":{"has_next":false,"dismissals":1}},
+    {"case_id":"s41-no-banner", "guard_case":true, "html":"<form data-final></form>", "expected":{"has_next":false}},
+    {"case_id":"s41-cookie-blocked", "guard_case":true, "cookie_banner":"Accept all", "cookie_survives":true, "html":"<h1>Sensitive-heading-token</h1><form><label for='x'>First Name</label><input id='x'><button type='button'>Continue</button></form>", "secrets":["Sensitive-heading-token"], "expected":{"has_next":true,"survived":true,"status":"parked","reasons":["cookie_blocked"],"advanced":2,"trace":true}},
+    {"case_id":"s41-bare-save", "guard_case":true, "test_navigation":true, "html":"<form><button type='button'>Save</button></form>", "expected":{"has_next":false,"advanced":0}},
+    {"case_id":"s41-save-continue", "guard_case":true, "test_navigation":true, "html":"<form><button type='button'>Save &amp; Continue</button></form>", "expected":{"has_next":true,"advanced":1}},
+    {"case_id":"s41-stuck", "guard_case":true, "html":"<form><label for='x'>First Name</label><input id='x'><button type='button'>Continue</button></form>", "expected":{"has_next":true,"status":"parked","reasons":["stuck_no_progress"],"advanced":2,"trace":true}}
   ]
 }

@@ -81,6 +81,7 @@ graph TD;
 	doc_review -.-> form_fill;
 	doc_review -.-> record;
 	fetch_page -.-> report;
+	fetch_page -.-> resolve;
 	fetch_page -.-> score_posting;
 	final_review -.-> form_fill;
 	final_review -.-> record;
@@ -93,6 +94,7 @@ graph TD;
 	form_fill -.-> resolve;
 	form_fill -.-> submit;
 	rank --> tailor;
+	record -.-> fetch_page;
 	record -.-> report;
 	record -.-> resolve;
 	record -.-> tailor;
@@ -122,7 +124,7 @@ graph TD;
 ### 1. Preflight & Search (`fetch_page`)
 - Confirms an active candidate profile exists (`ready`) and the skill catalog is seeded; otherwise stops immediately with a clear error before touching any job board.
 - Requests one bounded page of postings (`results_wanted=10`) through the process-isolated JobSpy adapter, excluding LinkedIn sources and redirects.
-- If no posting on a page passes matching, the graph requests the next offset page after a backoff delay, up to `jobspy_max_requests` (default `3`).
+- When more eligible postings are needed, the graph can request the next offset page after a backoff delay, up to `jobspy_max_requests` (default `3`). It records whether the run stopped at the quota, the request budget, the end of results, or a search error.
 
 ### 2. Pre-Check, Extraction & Matching (`score_posting`)
 Every posting on the fetched page is evaluated sequentially before any tailoring starts:
@@ -194,13 +196,14 @@ flowchart TD
   - *Level 3 (Non-legal screening/logistics):* Questions like start window or "How did you hear about us?" are answered by choosing a valid, non-blocking DOM option validated against the page's exact option list.
 - **Authentication & email codes:** Visible controls are classified deterministically (`email_first`, `sign_in`, `register`, `code_entry`, `secondary_mfa`, `sso_only`). Existing OS Keychain credentials are reused first; primary email verification/login codes are fetched via MCP mail (with IMAP fallback) and applied through opaque `otp_N` handles. Secondary 2FA/SMS and SSO-only portals skip fail-closed with zero model or mail calls.
 - **Custom widgets:** `react-select` and custom comboboxes are probed during snapshotting to extract valid options, clicked by index, and read back to confirm selection.
+- **Cookie and progress checks:** Common cookie banners receive a bounded deterministic dismissal attempt. A bare “Save” button is not treated as a next step. Two unchanged navigation attempts park the form as `form:cookie_blocked` or `form:stuck_no_progress`; the outer page limit remains in place.
 - **CAPTCHA pause:** Any CAPTCHA freezes the run (`900 s` timeout) so the user can solve it in the visible browser window.
 - **Final review & idempotent submit:** Final submission review defaults to on (`--no-submit` cancels cleanly before reserving a submit). Before any submit click, `SubmitLedger.reserve` records an idempotency key in SQLite so a crash or resume can never double-submit.
 
 ### 6. Recording, Parked Resolution & Report (`record` → `resolve` → `report`)
 - Every finished posting is appended to `posting_outcomes` as `applied`, `parked`, `failed`, or `skipped` (cancelled and `outranked` postings are not saved). Failed postings retry up to 3 times on `run --resume` before parking as `RETRY_LIMIT`.
 - After the ranked loop finishes, the `resolve` step lists parked postings (from this and earlier runs) so the user can supply missing answers, approve parked documents, finish selected postings, or close them (`x<n>`).
-- Finally, `report.json` summarizes every posting's outcome, form site, counts, `loop_stop` reason, and tailored file paths.
+- Finally, `report.json` summarizes every posting's outcome, form site, counts, `loop_stop` reason, and tailored file paths. Duplicate occurrences have their own count, parked postings count once by final outcome, and parked rows include a reason and detail. Form trace events contain timestamps and structural counts without field labels, values, or URLs.
 
 ---
 

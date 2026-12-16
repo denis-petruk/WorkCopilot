@@ -344,18 +344,21 @@ def test_loop_continues_after_park_slot() -> None:
     # S35-02 happy: one posting parked (a park still uses a slot, count 1), cap 3, two ranked left -> loop (D5).
     from job_automation.orchestration.run_edges import loop_continues
 
-    assert loop_continues(1, 3, 2) is True
+    assert loop_continues(1, 3, 2, False) is True
 
 
 def test_loop_stops_at_cap_or_exhausted() -> None:
-    # S35-02 failure: the cap or an empty ranked list stops the loop, with an explicit reason (D5, D6).
+    # S41-01b failure: the cap, the request budget or the end of results stops the loop, with an explicit cause.
     from job_automation.orchestration.run_edges import loop_continues, loop_stop_reason
 
-    assert loop_continues(3, 3, 5) is False
-    assert loop_stop_reason(3, 3, 5, 2) == "cap_reached"
-    assert loop_continues(1, 3, 0) is False
-    assert loop_stop_reason(1, 3, 0, 2) == "ranked_exhausted"
-    assert loop_stop_reason(1, 3, 2, 0) == "requests_exhausted"
+    assert loop_continues(3, 3, 2, False) is False
+    assert loop_stop_reason(filled=3, cap=3, requests_left=2, eof=False, error=False) == "quota_met"
+    assert loop_continues(1, 3, 0, False) is False
+    assert loop_stop_reason(filled=1, cap=3, requests_left=0, eof=False, error=False) == "requests_exhausted"
+    assert loop_continues(1, 3, 2, True) is False
+    assert loop_stop_reason(filled=1, cap=3, requests_left=2, eof=True, error=False) == "no_more_results"
+    assert loop_stop_reason(filled=1, cap=3, requests_left=2, eof=False, error=True) == "error"
+    assert loop_stop_reason(filled=1, cap=3, requests_left=2, eof=False, error=False) is None
 
 
 def test_route_after_record_parked_slot_bounds_loop() -> None:
@@ -364,8 +367,14 @@ def test_route_after_record_parked_slot_bounds_loop() -> None:
 
     base: dict[str, Any] = {
         "stopped": None, "last_decision": "next", "resolve_mode": "off", "current": "b", "run_max_postings": 2,
+        "requests_left": 2,
     }
     under_cap: Any = {**base, "tailored_count": 1, "ranked": ["b", "c"]}
     at_cap: Any = {**base, "tailored_count": 2, "ranked": ["b", "c"]}
     assert route_after_record(under_cap) == "tailor"  # 1 < 2
     assert route_after_record(at_cap) == "report"  # cap reached
+    # S41-01: the page's ranked list is spent but the quota and the request budget are not: page on
+    spent_page: Any = {**base, "tailored_count": 1, "ranked": [], "current": None}
+    assert route_after_record(spent_page) == "fetch_page"
+    no_budget: Any = {**spent_page, "requests_left": 0}
+    assert route_after_record(no_budget) == "report"

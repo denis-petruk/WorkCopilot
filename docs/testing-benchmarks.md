@@ -33,7 +33,7 @@ Three automated tests will catch you early if you break a structural invariant:
 
 ## How the 7 Benchmark Suites Work
 
-Unit tests verify individual functions; **benchmarks measure end-to-end quality, accuracy, safety, and LLM call budgets** across realistic synthetic cases.
+Unit tests verify individual functions; **benchmarks measure end-to-end quality, accuracy, safety, and LLM call budgets** across realistic synthetic cases. Running `bench all --update-docs` refreshes `benchmarks/README.md`, `benchmarks/metrics_latest.csv`, `benchmarks/charts/*.svg`, and `benchmarks/charts/trends.svg` (last 30 revisions from `history.csv`). For local model comparisons outside CI, `bench all --live --save-dir DIR` runs the four live suites in order and writes `live-sweep.md` plus per-suite JSON outside Git (`--update-docs` and in-git paths exit with status 2).
 
 Every benchmark suite lives as code in `src/job_automation/benchmarks/` and data in `benchmarks/<suite>/` with two strictly separated splits:
 

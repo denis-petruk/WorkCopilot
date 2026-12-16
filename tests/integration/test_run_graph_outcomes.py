@@ -172,7 +172,8 @@ def test_parked_next_run_reported_parked() -> None:
     fakes, store = _Fakes([posting("good")]), FakeOutcomes()
     _run(_ports(fakes, store, tailor=_parking_first(fakes)))
     second = _run(_ports(fakes, store, run_id="run-2"))
-    assert [(p.status, p.reason) for p in second.postings] == [("parked", None)]
+    assert [(p.status, p.reason) for p in second.postings] == [("parked", "DOCS:INVENTED")]
+    assert second.counts.parked == 1
     assert len(fakes.tailored) == 1 and store.parked()[0].job_key == posting_key(posting("good"))
 
 

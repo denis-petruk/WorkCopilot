@@ -289,11 +289,11 @@ def test_brief_overflow() -> None:
     """TE-05 failure"""
     from job_automation.tailoring.domain.documents import posting_brief
 
-    highlights = [f"Item{i} " + "x" * 190 for i in range(40)]
+    highlights = [f"Item{i} " + "x" * 190 for i in range(60)]
     pos = EvidencePosition(position_id="p9", company="BigCo", title="Big", dates="2020", highlights=tuple(highlights))
     facts = TailoringFacts(header=(), education=(), positions=(pos,), skills=())
     brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
-    assert len(brief.facts) <= 3_600 and brief.dropped > 0
+    assert len(brief.facts) <= 9_000 and brief.dropped > 0
     lines = brief.facts.splitlines()
     assert all(line.endswith("x" * 190) for line in lines if "Item" in line)
 
@@ -307,7 +307,7 @@ def _bi_facts() -> TailoringFacts:
             company=f"Co{n}",
             title="Dev",
             dates="2020",
-            highlights=tuple(f"Generic{n}{i} " + "g" * 260 for i in range(4)),
+            highlights=tuple(f"Generic{n}{i} " + "g" * 600 for i in range(4)),
         )
         for n in range(4)
     )
@@ -368,7 +368,7 @@ def test_brief_overflow_drops_whole_position() -> None:
         company="BigCo",
         title="Big",
         dates="2020",
-        highlights=tuple(f"Item{i} " + "x" * 190 for i in range(40)),
+        highlights=tuple(f"Item{i} " + "x" * 190 for i in range(50)),
     )
     second = EvidencePosition(
         position_id="p10",
@@ -380,7 +380,9 @@ def test_brief_overflow_drops_whole_position() -> None:
     facts = TailoringFacts(header=(), education=(), positions=(first, second), skills=())
     brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
     lines = brief.facts.splitlines()
-    assert brief.dropped > 0 and "Late" not in brief.facts and "[p10]" not in brief.facts
+    # S40-D3: each position keeps a floor of 2 facts, so P2 survives; only lower-ranked extras are cut.
+    assert brief.dropped > 0 and "Late2" not in brief.facts and "[P2]" in brief.facts
+    assert "Late0" in brief.facts and "Late1" in brief.facts
     headers = [i for i, line in enumerate(lines) if line.startswith("[")]
     assert headers and all(i + 1 < len(lines) and re.match(r"F\d+:", lines[i + 1]) for i in headers)
 
@@ -515,7 +517,8 @@ def test_brief_layout() -> None:
     )
     brief = facts.model_brief(posting_brief(_brief_job(), _reqs()))
     for p in positions:
-        assert f"[{p.position_id}] {p.title} at {p.company} (2020-2021)" in brief.facts
+        label = f"P{positions.index(p) + 1}"
+        assert f"[{label}] {p.title} at {p.company} (2020-2021)" in brief.facts
     assert "Skills: Python, SQL" in brief.facts
     assert "Project Tool: built cli" in brief.facts and "Cert AZ-900:" in brief.facts
     assert "Cert AZ-900: MS, 2022" in brief.facts

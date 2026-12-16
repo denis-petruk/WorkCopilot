@@ -6,7 +6,8 @@ import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Any, Final, Literal
 from urllib.parse import urlparse
 
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
@@ -54,11 +55,30 @@ from job_automation.shared.llm import LLMError
 from job_automation.tailoring.domain.documents import DocumentPair, requirement_terms, select_evidence
 
 MAX_PAGES = 15
+STUCK_LIMIT: Final[int] = 2
 MAX_CHANGES = 3
 MAX_EMPTY_CALLS = 3  # empty model results per posting before the rest goes to MISSING (D14)
 SUMMARY_CHARS = 6_000
 Status = Literal["applied", "unconfirmed", "parked", "skipped", "blocked"]
 _LETTER = re.compile(r"cover|letter", re.IGNORECASE)
+
+
+def form_trace(record: Callable[[dict[str, Any]], None]) -> Callable[[str, Mapping[str, str]], None]:
+    """Adapt structural form events to trace records."""
+    def trace(event: str, fields: Mapping[str, str]) -> None:
+        record({"event": event, "ts": datetime.now(UTC).isoformat(), "workflow": "form", "detail": {
+            "page": int(fields.get("page", "0")), "fields_count": int(fields.get("fields_count", "0")),
+            "action": fields.get("action", "none"), "reason": fields.get("reason", ""),
+        }})
+    return trace
+
+
+def _progress_sig(snap: PageSnapshot) -> tuple[str, frozenset[str], str]:
+    return (
+        snap.url,
+        frozenset(f"{f.id}:{f.kind}:{f.label}" for f in snap.fields),
+        snap.step_signature or f"{snap.auth_step}:{snap.final}:{snap.has_next_button}",
+    )
 
 
 class FormError(DomainError):
@@ -246,7 +266,8 @@ class FormService:
         return await page.snapshot() if refilled else after
 
     async def fill_page(
-        self, job: Job, page: PagePort, posting: PostingContext | None = None, *, resume_text: str | None = None
+        self, job: Job, page: PagePort, posting: PostingContext | None = None, *, resume_text: str | None = None,
+        page_index: int = 0,
     ) -> PageRoute:
         """Known values, resolver answers, then one model call for what remains; route from what the page holds."""
         candidate = self._candidate()
@@ -281,7 +302,8 @@ class FormService:
             if called and accepted == 0:
                 self._empty[job.job_id] = self._empty.get(job.job_id, 0) + 1
         self._page_trace(
-            snapshot.fields, owned, wanted, len(ask), calls, accepted, dropped, corrected, reasons, pronoun_asked
+            snapshot.fields, owned, wanted, len(ask), calls, accepted, dropped, corrected, reasons, pronoun_asked,
+            page_index=page_index,
         )
         final_snap = await self._refill_newly_mounted(job, candidate, page, wanted)
         return route_page(final_snap, wanted, refused)
@@ -332,12 +354,14 @@ class FormService:
         self, fields: Sequence[FormField], owned: Mapping[str, Resolution], wanted: Mapping[str, str | None],
         asked: int, calls: int, accepted: int, dropped: int, corrected: int, reasons: set[str],
         pronoun_asked: int = 0, extra: Mapping[str, str] | None = None,
+        page_index: int = 0, action: str = "fill", reason: str = "",
     ) -> None:  # fmt: skip
         """One `form_page_answers` event: counts and reason codes only, never a label, option or value."""
         sent = [f for f in fields if f.kind != "file" and hard_pii_category(f.label) is None]
         if self.trace is None or (not sent and not extra):
             return
         payload = {
+            "page": str(page_index), "fields_count": str(len(fields)), "action": action, "reason": reason,
             "fields": str(len(sent)), "resolved": str(sum(1 for f in sent if wanted.get(f.id) is not None)),
             "owned": str(len(owned)), "asked": str(asked), "calls": str(calls), "accepted": str(accepted),
             "dropped": str(dropped), "option_corrected": str(corrected),
@@ -442,7 +466,7 @@ class FormService:
         calls: int,
     ) -> FillStep | None:
         if outcome.status == "captcha":
-            return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
+                        return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
         if outcome.status == "secondary_mfa":
             return FillStep("skipped", cur, ("MFA",), calls)
         if outcome.status == "sso_only":
@@ -481,7 +505,7 @@ class FormService:
         if not targets:
             self._page_trace(
                 prefilled.fields, owned, wanted, 0, 0, 0, 0, 0, reasons, pronoun_asked,
-                extra=self._tool_trace_extra("none", "deterministic"),
+                extra=self._tool_trace_extra("none", "deterministic"), page_index=cur.page_index,
             )  # fmt: skip
             return route_page(prefilled, wanted, refused), None, False
 
@@ -505,20 +529,20 @@ class FormService:
         if stopped is not None:
             self._page_trace(
                 prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra,
+                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
             )  # fmt: skip
             return None, stopped, False
         if toolbox.parked_reason is not None:
             self._page_trace(
                 prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra,
+                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
             )  # fmt: skip
             self._park(job, pair, cur.page_index, (toolbox.parked_reason,))
             return None, FillStep("parked", cur, (toolbox.parked_reason,), calls), False
         if toolbox.pages_advanced > 0:
             self._page_trace(
                 prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra,
+                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
             )  # fmt: skip
             return PageRoute("continue"), None, True
 
@@ -529,7 +553,7 @@ class FormService:
                 wanted[field.id] = field.value
         self._page_trace(
             after.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-            len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra,
+            len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
         )  # fmt: skip
         return route_page(after, wanted, refused), None, False
 
@@ -561,23 +585,35 @@ class FormService:
             return stopped if stopped is not None else self._routed(job, pair, cur, route or PageRoute("continue"), 1)
         filled = list(cur.filled_pages)
         start = cur.page_index + 1 if cur.phase == "captcha" else cur.page_index  # a cleared CAPTCHA used its step
+        previous_sig: tuple[str, frozenset[str], str] | None = None
+        stuck = 0
         for step in range(start, MAX_PAGES):
             cur = replace(cur, page_index=step, filled_pages=tuple(filled), phase="filling")
             snapshot = await page.snapshot()
             if detect_challenge(snapshot):
                 return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
+            signature = _progress_sig(snapshot)
+            stuck = stuck + 1 if signature == previous_sig else 0
+            previous_sig = signature
+            if stuck >= STUCK_LIMIT:
+                reason = "cookie_blocked" if snapshot.cookie_banner_survived else "stuck_no_progress"
+                detail = f"page={step} fields={len(snapshot.fields)} action=none reason={reason}"
+                self._page_trace(snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(), extra={"guard": "stuck"},
+                                 page_index=step, action="none", reason=reason)
+                self._park(job, pair, step, (reason,))
+                return FillStep("parked", cur, (reason,), calls, (detail,))
             auth_step = effective_auth_step(snapshot)
             if snapshot.auth or auth_step != "none":
                 if auth_step == "secondary_mfa":
                     self._page_trace(
                         snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
-                        extra=self._tool_trace_extra("secondary_mfa", "secondary_mfa"),
+                        extra=self._tool_trace_extra("secondary_mfa", "secondary_mfa"), page_index=step,
                     )
                     return FillStep("skipped", cur, ("MFA",), calls)
                 if auth_step == "sso_only":
                     self._page_trace(
                         snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
-                        extra=self._tool_trace_extra("sso_only", "sso_only"),
+                        extra=self._tool_trace_extra("sso_only", "sso_only"), page_index=step,
                     )
                     return FillStep("skipped", cur, ("SSO_ONLY",), calls)
                 if self.account is None:
@@ -599,7 +635,7 @@ class FormService:
                         open_drafted=max(outcome.open_drafted, toolbox.open_drafted),
                     )
                     self._page_trace(
-                        snapshot.fields, {}, {}, 0, outcome.llm_calls_used, 0, 0, 0, set(), extra=extra
+                        snapshot.fields, {}, {}, 0, outcome.llm_calls_used, 0, 0, 0, set(), extra=extra, page_index=step
                     )
                     stopped = self._outcome_stop(job, pair, cur, outcome, calls)
                     if stopped is not None:
@@ -615,6 +651,7 @@ class FormService:
                 self._page_trace(
                     snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
                     extra=self._tool_trace_extra(auth_step, "account_ok" if access.ok else access.reason),
+                    page_index=step,
                 )
                 if not access.ok:
                     return FillStep("skipped", cur, (access.reason,), calls)
@@ -629,7 +666,7 @@ class FormService:
                 await page.upload(letter.id, letter_path)
                 cur = replace(cur, letter_sent=True)
             if self.tool_loop is None:
-                route = await self.fill_page(job, page, resume_text=res_text)
+                route = await self.fill_page(job, page, resume_text=res_text, page_index=step)
                 calls += 1
                 if route.route != "continue":
                     return self._stopped(job, pair, cur, route, calls)

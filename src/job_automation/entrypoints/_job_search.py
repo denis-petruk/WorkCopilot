@@ -192,6 +192,7 @@ FLAG_HINTS: Final[Mapping[str, str]] = {
     "date_mismatch": "a date in the document does not match the dates in your profile",
     "gap_admission": "the document admits a gap in your experience",
     "letter_resume_mismatch": "the cover letter names a tool or detail the résumé does not include",
+    "commute_unconfirmed": "the cover letter claims a work arrangement (e.g. hybrid) the posting does not state",
 }
 
 

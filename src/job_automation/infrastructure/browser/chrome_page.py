@@ -188,15 +188,17 @@ _SNAPSHOT = """() => {
   const buttons = [...document.querySelectorAll('button,input[type=submit]')]
     .filter(isVisible)
     .map(b => (b.innerText || b.value || '').trim());
-  const cues = [...document.querySelectorAll('h1,h2,h3,legend,[role=heading]')]
+  const cues = [...document.querySelectorAll('h1,h2,h3,legend,[role=heading],[aria-current="step"]')]
     .filter(isVisible)
     .map(h => clean(h.innerText))
     .filter(Boolean);
+  const stepSignature = cues.join(' ');
   if (bodyText) cues.push(bodyText);
   return {
     fields: out, markers: marks, frames: [...document.querySelectorAll('iframe')].map(f => f.src),
     buttons, auth: hasVisiblePw, auth_controls: authControls, cues,
-    has_next_button: buttons.some(b => /next|continue|save/i.test(b)),
+    url: window.location?.href || '', step_signature: stepSignature,
+    has_next_button: buttons.some(b => /next|continue/i.test(b)),
   };
 }""".replace("__MAX_TEXT__", str(_MAX_TEXT))
 _READ_OPTIONS = """(e, [max, cap, cache]) => {
@@ -215,7 +217,12 @@ _SELECT_TIMEOUT_MS = 3000
 _SELECT_RETRIES = 1
 _MAX_OPTIONS = 500
 _FINAL = re.compile(r"submit|apply", re.IGNORECASE)
-_NEXT = re.compile(r"next|continue|save", re.IGNORECASE)
+_NEXT = re.compile(r"next|continue", re.IGNORECASE)
+_COOKIE_BANNER = (
+    '[id*="cookie" i]:has(button), [class*="cookie" i]:has(button), '
+    '[role="dialog"]:has-text("cookie"):has(button)'
+)
+_COOKIE_ACCEPT = re.compile(r"^(?:accept all|got it|accept|agree)$", re.IGNORECASE)
 _SIGN_IN_PRIMARY = re.compile(
     r"^(?!.*\b(?:google|microsoft|apple|github|linkedin|okta|sso|create|register|sign\s*up)\b)"
     r".*\b(sign\s*in|log\s*in|login)\b",
@@ -313,6 +320,26 @@ class ChromePage:
     def __init__(self, page: Page) -> None:
         self.page = page
 
+    async def _cookie_banners(self) -> list[Locator]:
+        try:
+            banners = await self.page.locator(_COOKIE_BANNER).all()
+            return [banner for banner in banners[:20] if await banner.is_visible()]
+        except Exception:
+            return []
+
+    async def _dismiss_cookie_banner(self) -> bool:
+        """Try one visible, explicitly allowed button inside a cookie banner."""
+        try:
+            for banner in await self._cookie_banners():
+                buttons = await banner.get_by_role("button", name=_COOKIE_ACCEPT).all()
+                for button in buttons[:20]:
+                    if await button.is_visible():
+                        await button.click(timeout=1500)
+                        return True
+        except Exception:
+            return False
+        return False
+
     @classmethod
     async def launch(cls, url: str, profile: Path) -> tuple[ChromePage, Any]:
         """A visible Chrome window with a private profile so the human can take over the live tab."""
@@ -333,6 +360,8 @@ class ChromePage:
 
     async def snapshot(self) -> PageSnapshot:
         failure: PageError | None = None
+        await self._dismiss_cookie_banner()
+        cookie_banner_survived = bool(await self._cookie_banners())
         for attempt in range(4):
             destroyed = False
             try:
@@ -372,6 +401,9 @@ class ChromePage:
                 auth_step=auth_step,
                 auth_controls=auth_controls,
                 has_next_button=has_next_button,
+                cookie_banner_survived=cookie_banner_survived,
+                url=str(raw.get("url") or ""),
+                step_signature=str(raw.get("step_signature") or ""),
             )  # fmt: skip
         raise failure or PageError("browser_error", "snapshot")
 

@@ -35,6 +35,27 @@ Each suite folder holds data only (`held-out/`, `tuning/`) plus `results.json`, 
   more runs of the suite, a block showing the change between runs.
 - `charts/overview.svg`: every suite side by side with its gate verdict.
 
+## Trends
+
+`charts/trends.svg` plots the revisions recorded in `history.csv`, one line per suite, in three panels:
+accuracy, calls/item and determinism share. The x-axis is the revision order and the chart shows the
+last 30 revisions. With no history yet it shows a placeholder. It is refreshed by `bench all --update-docs`
+and `bench charts`.
+
+## Live prompt sweep
+
+`bench all --live --save-dir DIR` (`--save-dir` optional) runs the four live suites
+(`16-extraction`, `02-match`, `03-tailor`, `04-forms`) against local Ollama, one after another.
+Before any suite runs, the model settings are checked;
+a missing setting stops the run with exit 2 (`config:model_extract_unset`, `config:model_writer_unset`,
+`config:model_form_unset`). Results go to `DIR`, which defaults to `app_data_root/bench-sweeps/<stamp>`.
+The directory must not be inside a git work tree. `--update-docs` is rejected with live runs.
+
+`live-sweep.md` has one row per suite with the columns `suite`, `prompt_version`, `model`, `accuracy`,
+`Δ acc` (against the offline baseline), `calls/item`, `Δ calls`, `p50 ms`, `prompt tok`, `completion tok`
+and `status`. Exit codes: 0 = all suites ran (gate FAIL is reported, not an error), 1 = a suite errored and
+the remaining suites were skipped, 2 = preflight or setup refused. The live sweep is manual and never in CI.
+
 ## Stage Coverage
 
 | Stage | Focus |
@@ -47,7 +68,7 @@ Each suite folder holds data only (`held-out/`, `tuning/`) plus `results.json`, 
 | `11-pipeline` | Bounded single-posting pipeline: JobSpy -> JD extraction -> match -> PDF tailoring |
 | `16-extraction` | Structured any-of job requirements and résumé skill recall (tuning & held-out splits) |
 
-## Latest Snapshot (2026-12-15, `offline-recorded`)
+## Latest Snapshot (2026-12-16, `offline-recorded`)
 
 ![All benchmark suites at a glance](charts/overview.svg)
 
@@ -63,13 +84,13 @@ Raw metrics: [`metrics_latest.csv`](metrics_latest.csv); per-case results: `benc
 
 | Stage | Prompt Version | Accuracy | Calls/Item | Det. Share | p50 ms | Gate |
 | --- | --- | ---: | ---: | ---: | ---: | :---: |
-| `02-match` | `job-model-extract-v8` | 0.8132 | 1.08 | 0.08 | 6.83 | PASS |
-| `03-tailor` | `tailoring-draft-v4` | 1 | 1.095 | 0.0952 | 12.84 | PASS |
-| `04-forms` | `form-answers-v3` | 1 | 0.6757 | 0.6757 | 0.62 | PASS |
-| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.92 | PASS |
-| `07-run` | `form-answers-v3` | 1 | 3.227 | 0.0909 | 58.26 | PASS |
-| `11-pipeline` | `job-model-extract-v8` | 1 | 1.21 | 0.2105 | 12.24 | PASS |
-| `16-extraction` | `job-model-extract-v8` | 1 | 1.011 | n/a | 0.53 | PASS |
+| `02-match` | `job-model-extract-v8` | 0.8132 | 1.08 | 0.08 | 8.62 | PASS |
+| `03-tailor` | `tailoring-draft-v5` | 1 | 1.129 | 0.0645 | 14.02 | PASS |
+| `04-forms` | `form-answers-v3` | 1 | 0.6757 | 0.6757 | 0.64 | PASS |
+| `05-resolve` | `recommend-v1` | 1 | 0.3333 | n/a | 1.99 | PASS |
+| `07-run` | `form-answers-v3` | 1 | 3.227 | 0.0909 | 67.84 | PASS |
+| `11-pipeline` | `job-model-extract-v8` | 1 | 1.21 | 0.2105 | 14.18 | PASS |
+| `16-extraction` | `job-model-extract-v8` | 1 | 1.011 | n/a | 0.59 | PASS |
 
 ## Prompt Revision History
 
@@ -78,6 +99,7 @@ Every `--update-docs` run with a ticket also appends one row per suite to `histo
 | Date | Stage | Prompt Version | Mode | Accuracy | Calls/Item | Gate |
 | --- | --- | --- | --- | ---: | ---: | :---: |
 <!-- PROMPT_HISTORY_START -->
+| 2026-12-15 | `03-tailor` | `tailoring-draft-v5` | offline-recorded | 1 | 1.095 | PASS |
 | 2026-12-15 | `02-match` | `job-model-extract-v8` | offline-recorded | 0.8132 | 1.08 | PASS |
 | 2026-12-15 | `11-pipeline` | `job-model-extract-v8` | offline-recorded | 1 | 1.21 | PASS |
 | 2026-12-15 | `16-extraction` | `job-model-extract-v8` | offline-recorded | 1 | 1.011 | PASS |

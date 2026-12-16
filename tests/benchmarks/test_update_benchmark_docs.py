@@ -9,6 +9,21 @@ from job_automation.benchmarks import runner as bench
 from job_automation.entrypoints import app
 
 
+def test_readme_documents_trends_and_live_sweep(tmp_path: Path) -> None:
+    doc = tmp_path / "README.md"
+    rows: list[tuple[str, str, float, float, str, float, bool]] = [
+        ("02-match", "job-model-v1", 0.96, 1.0, "0.75", 12.3, True),
+    ]
+    bench.update_benchmark_docs(rows, live=False, doc_path=doc)
+    text = doc.read_text(encoding="utf-8")
+    assert "## Trends" in text and "charts/trends.svg" in text
+    assert "last 30 revisions" in text
+    assert "## Live prompt sweep" in text
+    assert "bench all --live --save-dir" in text
+    assert "bench-sweeps" in text and "live-sweep.md" in text
+    assert "never in CI" in text
+
+
 def test_update_benchmark_docs_deduplicates_prompt_revisions(tmp_path: Path) -> None:
     doc = tmp_path / "README.md"
     rows: list[tuple[str, str, float, float, str, float, bool]] = [
