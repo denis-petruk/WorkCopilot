@@ -110,10 +110,17 @@ def test_grounding_fills_employers_positions_projects(monkeypatch: pytest.Monkey
     monkeypatch.setattr(svc, "profile_text", lambda found: "", raising=False)
     monkeypatch.setattr(svc, "tools_in", lambda text, terms: (), raising=False)
     evidence = cast(Any, SimpleNamespace(full_text=lambda: ""))
-    job = cast(Any, SimpleNamespace(posting=SimpleNamespace(company="Acme Corp", title="Analyst")))
+    job = cast(
+        Any,
+        SimpleNamespace(
+            posting=SimpleNamespace(company="Acme Corp", title="Analyst"),
+            description=SimpleNamespace(text="Posting text"),
+        ),
+    )
     found = cast(Any, SimpleNamespace(skills=()))
     reqs = cast(Any, SimpleNamespace(requirements=[]))
     grounding = _service(_Port(), _Repo())._grounding(job, found, evidence, reqs, ())
+    assert grounding.posting == "Posting text"
     assert grounding.employers == frozenset({"Acme Corp"})
     assert grounding.positions == (COOP,)
     assert grounding.projects == (PROJECT,)

@@ -12,13 +12,14 @@ from job_automation.tailoring.domain.documents import (
     hard_flags,
 )
 
-SIX = {
+SEVEN = {
     "letter_length",
     "gap_admission",
     "project_attribution",
     "date_mismatch",
     "unsupported_employer",
     "status_mismatch",
+    "commute_unconfirmed",
 }
 
 
@@ -45,7 +46,7 @@ def test_gate_feedback_empty_without_hard_flag() -> None:
 
 
 def test_gate_templates_cover_hard_flags() -> None:
-    assert set(HARD_FLAGS) == SIX
+    assert set(HARD_FLAGS) == SEVEN
     assert set(GATE_TEMPLATES) == set(HARD_FLAGS)
     for code, template in GATE_TEMPLATES.items():
         assert code in template

@@ -129,11 +129,11 @@ def test_tailoring_version_v4_and_digest_follows(tmp_path: Path) -> None:
     """S29-06"""
     from job_automation.tailoring.domain import documents
 
-    assert TAILORING_VERSION == documents.TAILORING_VERSION == "tailoring-draft-v4"
+    assert TAILORING_VERSION == documents.TAILORING_VERSION == "tailoring-draft-v5"
     assert service_module._DIGEST_VERSION is TAILORING_VERSION
     service, _ = _service(tmp_path, _payload(_FACT))
     request, payload = service._input(build_job("job-0", _CASE["job"]))
-    assert request.job_id == "job-0" and payload.startswith("tailoring-draft-v4|")
+    assert request.job_id == "job-0" and payload.startswith("tailoring-draft-v5|")
 
 
 def test_prompts_doc_has_v4_row() -> None:

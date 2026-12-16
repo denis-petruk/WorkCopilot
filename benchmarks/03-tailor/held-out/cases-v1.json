@@ -629,7 +629,9 @@
                 "reviews": 1,
                 "handed_off": 1,
                 "unsupported": true,
-                "expect_hard_flags": ["unsupported_employer"]
+                "expect_hard_flags": [
+                    "unsupported_employer"
+                ]
             }
         },
         {
@@ -1503,7 +1505,9 @@
                 "reviews": 1,
                 "handed_off": 1,
                 "unsupported": true,
-                "expect_hard_flags": ["status_mismatch"]
+                "expect_hard_flags": [
+                    "status_mismatch"
+                ]
             }
         },
         {
@@ -2465,59 +2469,2272 @@
         {
             "case_id": "held-alias-bullets",
             "route": "advance",
-            "candidate": {"candidate_id": "cand-bench", "schema_version": 3, "intake_status": "ready", "personal_info": {"first_name": "Mina", "last_name": "Example", "email": "mina@example.test", "phone_number": "555-0100", "location": {"city": "Toronto", "region": "Ontario", "country": "CA"}}, "employment": [{"employment_id": "emp-x", "company": "Orchard Labs", "positions": [{"position_id": "pos-fin", "title": "Report Developer", "start_date": "2022-01", "end_date": "2023-06", "is_current": false, "highlights": ["Built reports with SQLite for the finance team", "Wrote unit tests for the billing export job"]}, {"position_id": "pos-ord", "title": "Database Developer", "start_date": "2020-01", "end_date": "2021-12", "is_current": false, "highlights": ["Tuned Postgres queries for the orders database", "Documented onboarding steps for 3 new analysts"]}, {"position_id": "pos-app", "title": "Backend Developer", "start_date": "2023-07", "end_date": "2024-09", "is_current": false, "highlights": ["Built a FastAPI service for internal approvals"]}]}, {"employment_id": "emp-y", "company": "Birch Studio", "positions": [{"position_id": "pos-web", "title": "Web Developer", "start_date": "2018-01", "end_date": "2019-12", "is_current": false, "highlights": ["Built landing pages with HTML5 and CSS for a campaign"]}]}], "skills": [{"candidate_skill_id": "csk-0", "name": "SQL", "position_ids": ["pos-fin"]}, {"candidate_skill_id": "csk-1", "name": "PostgreSQL", "position_ids": ["pos-ord"]}, {"candidate_skill_id": "csk-3", "name": "Python", "position_ids": ["pos-app"]}, {"candidate_skill_id": "csk-4", "name": "SQLite", "position_ids": ["pos-fin"]}, {"candidate_skill_id": "csk-5", "name": "FastAPI", "position_ids": ["pos-app"]}, {"candidate_skill_id": "csk-6", "name": "HTML5", "position_ids": ["pos-web"]}], "education": [{"education_id": "edu-1", "institution": "Harbor College", "program": "Computer Science", "credential": "BSc"}]},
-            "job": {"title": "Data Developer", "company": "Quill Systems", "description": "Data Developer at Quill Systems.\nRequired: SQL.\nRequired: PostgreSQL.\nRequired: Python.", "terms": ["SQL", "PostgreSQL", "Python"], "requirement_lines": ["SQL reporting for finance teams", "PostgreSQL query tuning", "Python services for internal tools"]},
-            "responses": [{"resume": {"summary": "Backend developer who builds SQL reports and Python services.", "positions": [{"position_id": "pos-fin", "bullets": [{"fact_id": "F2", "text": "Built SQL reports for the finance team"}, {"fact_id": "F3", "text": "Wrote unit tests for the billing export job"}, {"fact_id": "F2", "text": "Cut report build time by 40% for the finance team"}]}, {"position_id": "pos-ord", "bullets": [{"fact_id": "F4", "text": "Tuned PostgreSQL queries for the orders database"}, {"fact_id": "F5", "text": "Documented onboarding steps for 3 new analysts"}]}, {"position_id": "pos-app", "bullets": [{"fact_id": "F1", "text": "Built a Python service for internal approvals"}, {"fact_id": "F6", "text": "Built landing pages with HTML5 and CSS for a campaign"}]}]}, "letter": "I am applying for the Data Developer role at Quill Systems because I like backend work that people rely on every day, and the reporting and service work in your posting matches what I have done.\n\nAt Orchard Labs I built reports with SQLite for the finance team, tuned Postgres queries for the orders database and built a FastAPI service for internal approvals. Earlier at Birch Studio I built landing pages with HTML5 and CSS for a campaign, which taught me to care about how people actually use what I ship.\n\nI write tests before features, keep changes small and ask for review early. I also have hands-on Kubernetes experience running these services in production, which helped me understand how deployment choices shape reliability. When a design is wrong I say so and propose a replacement, because the team ships faster that way and trust grows through honest feedback. I document what I build so that colleagues can extend it without waiting for me, and I keep a short list of open questions for each release so nothing important is lost between teams.\n\nI would be glad to bring this approach to Quill Systems. I can start with your reporting queries, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver dependable software this year."}],
-            "review": [{"action": "approve"}],
-            "must_see": ["SQL reporting for finance teams", "PostgreSQL query tuning", "Python services for internal tools", "Built reports with SQLite for the finance team", "Tuned Postgres queries for the orders database", "Built a FastAPI service for internal approvals", "Wrote unit tests for the billing export job", "Documented onboarding steps for 3 new analysts"],
-            "valid_bullets": ["Built SQL reports for the finance team", "Tuned PostgreSQL queries for the orders database", "Built a Python service for internal approvals", "Wrote unit tests for the billing export job", "Documented onboarding steps for 3 new analysts"],
-            "expected": {"calls": 1, "reviews": 1, "handed_off": 1, "unsupported": true, "expect_hard_flags": ["letter_length"]}
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "Ontario",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-x",
+                        "company": "Orchard Labs",
+                        "positions": [
+                            {
+                                "position_id": "pos-fin",
+                                "title": "Report Developer",
+                                "start_date": "2022-01",
+                                "end_date": "2023-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built reports with SQLite for the finance team",
+                                    "Wrote unit tests for the billing export job"
+                                ]
+                            },
+                            {
+                                "position_id": "pos-ord",
+                                "title": "Database Developer",
+                                "start_date": "2020-01",
+                                "end_date": "2021-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Tuned Postgres queries for the orders database",
+                                    "Documented onboarding steps for 3 new analysts"
+                                ]
+                            },
+                            {
+                                "position_id": "pos-app",
+                                "title": "Backend Developer",
+                                "start_date": "2023-07",
+                                "end_date": "2024-09",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a FastAPI service for internal approvals"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-y",
+                        "company": "Birch Studio",
+                        "positions": [
+                            {
+                                "position_id": "pos-web",
+                                "title": "Web Developer",
+                                "start_date": "2018-01",
+                                "end_date": "2019-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built landing pages with HTML5 and CSS for a campaign"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-0",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-fin"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "PostgreSQL",
+                        "position_ids": [
+                            "pos-ord"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-3",
+                        "name": "Python",
+                        "position_ids": [
+                            "pos-app"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-4",
+                        "name": "SQLite",
+                        "position_ids": [
+                            "pos-fin"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-5",
+                        "name": "FastAPI",
+                        "position_ids": [
+                            "pos-app"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-6",
+                        "name": "HTML5",
+                        "position_ids": [
+                            "pos-web"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ]
+            },
+            "job": {
+                "title": "Data Developer",
+                "company": "Quill Systems",
+                "description": "Data Developer at Quill Systems.\nRequired: SQL.\nRequired: PostgreSQL.\nRequired: Python.",
+                "terms": [
+                    "SQL",
+                    "PostgreSQL",
+                    "Python"
+                ],
+                "requirement_lines": [
+                    "SQL reporting for finance teams",
+                    "PostgreSQL query tuning",
+                    "Python services for internal tools"
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Backend developer who builds SQL reports and Python services.",
+                        "positions": [
+                            {
+                                "position_id": "pos-fin",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Built SQL reports for the finance team"
+                                    },
+                                    {
+                                        "fact_id": "F3",
+                                        "text": "Wrote unit tests for the billing export job"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Cut report build time by 40% for the finance team"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-ord",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F4",
+                                        "text": "Tuned PostgreSQL queries for the orders database"
+                                    },
+                                    {
+                                        "fact_id": "F5",
+                                        "text": "Documented onboarding steps for 3 new analysts"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-app",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a Python service for internal approvals"
+                                    },
+                                    {
+                                        "fact_id": "F6",
+                                        "text": "Built landing pages with HTML5 and CSS for a campaign"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I am applying for the Data Developer role at Quill Systems because I like backend work that people rely on every day, and the reporting and service work in your posting matches what I have done.\n\nAt Orchard Labs I built reports with SQLite for the finance team, tuned Postgres queries for the orders database and built a FastAPI service for internal approvals. Earlier at Birch Studio I built landing pages with HTML5 and CSS for a campaign, which taught me to care about how people actually use what I ship.\n\nI write tests before features, keep changes small and ask for review early. I also have hands-on Kubernetes experience running these services in production.\n\nI would be glad to bring this approach to Quill Systems. I can start with your reporting queries, learn your conventions quickly and share what I notice along the way."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "must_see": [
+                "SQL reporting for finance teams",
+                "PostgreSQL query tuning",
+                "Python services for internal tools",
+                "Built reports with SQLite for the finance team",
+                "Tuned Postgres queries for the orders database",
+                "Built a FastAPI service for internal approvals",
+                "Wrote unit tests for the billing export job",
+                "Documented onboarding steps for 3 new analysts"
+            ],
+            "valid_bullets": [
+                "Built SQL reports for the finance team",
+                "Tuned PostgreSQL queries for the orders database",
+                "Built a Python service for internal approvals",
+                "Wrote unit tests for the billing export job",
+                "Documented onboarding steps for 3 new analysts"
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": true,
+                "expect_hard_flags": [
+                    "letter_length"
+                ]
+            }
         },
         {
             "case_id": "held-gate-gap-paraphrase",
             "route": "advance",
-            "candidate": {"candidate_id": "cand-bench", "schema_version": 3, "intake_status": "ready", "personal_info": {"first_name": "Mina", "last_name": "Example", "email": "mina@example.test", "phone_number": "555-0100", "location": {"city": "Toronto", "region": "Ontario", "country": "CA"}}, "employment": [{"employment_id": "emp-harbor", "company": "Harbor Tools", "positions": [{"position_id": "pos-api", "title": "Backend Developer", "start_date": "2022-01", "end_date": "2023-11", "is_current": false, "highlights": ["Built a REST API in Python and FastAPI used by 12 internal teams", "Reduced report generation time by 40% through SQL query tuning"]}]}, {"employment_id": "emp-lake", "company": "Lakeside Systems", "positions": [{"position_id": "pos-lake", "title": "Data Analyst", "start_date": "2019-05", "end_date": "2021-12", "is_current": false, "highlights": ["Maintained Postgres reporting tables for 3 regional offices"]}]}], "skills": [{"candidate_skill_id": "csk-py", "name": "Python", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-fa", "name": "FastAPI", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-sql", "name": "SQL", "position_ids": ["pos-api", "pos-lake"]}, {"candidate_skill_id": "csk-pg", "name": "PostgreSQL", "position_ids": ["pos-lake"]}], "education": [{"education_id": "edu-1", "institution": "Harbor College", "program": "Computer Science", "credential": "BSc"}]},
-            "job": {"title": "Backend Python Developer", "company": "Example Corp", "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.", "terms": ["Python", "SQL", "FastAPI"]},
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "Ontario",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-harbor",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "title": "Backend Developer",
+                                "start_date": "2022-01",
+                                "end_date": "2023-11",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a REST API in Python and FastAPI used by 12 internal teams",
+                                    "Reduced report generation time by 40% through SQL query tuning"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-lake",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-lake",
+                                "title": "Data Analyst",
+                                "start_date": "2019-05",
+                                "end_date": "2021-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Maintained Postgres reporting tables for 3 regional offices"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-py",
+                        "name": "Python",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-fa",
+                        "name": "FastAPI",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-sql",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-api",
+                            "pos-lake"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-pg",
+                        "name": "PostgreSQL",
+                        "position_ids": [
+                            "pos-lake"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ]
+            },
+            "job": {
+                "title": "Backend Python Developer",
+                "company": "Example Corp",
+                "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+                "terms": [
+                    "Python",
+                    "SQL",
+                    "FastAPI"
+                ]
+            },
             "responses": [
-                {"resume": {"summary": "Backend developer who builds and tunes Python and SQL services.", "positions": [{"position_id": "pos-api", "bullets": [{"fact_id": "F1", "text": "Built a REST API in Python and FastAPI used by 12 internal teams"}, {"fact_id": "F2", "text": "Reduced report generation time by 40% through SQL query tuning"}]}, {"position_id": "pos-lake", "bullets": [{"fact_id": "F3", "text": "Maintained Postgres reporting tables for 3 regional offices"}]}]}, "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. Although my background is mostly in backend work, I have limited experience with dashboards, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."},
-                {"letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."}
+                {
+                    "resume": {
+                        "summary": "Backend developer who builds and tunes Python and SQL services.",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a REST API in Python and FastAPI used by 12 internal teams"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Reduced report generation time by 40% through SQL query tuning"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-lake",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F3",
+                                        "text": "Maintained Postgres reporting tables for 3 regional offices"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. Although my background is mostly in backend work, I have limited experience with dashboards, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                },
+                {
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                }
             ],
             "review": [],
-            "expected": {"calls": 2, "reviews": 0, "handed_off": 0, "unsupported": false, "expect_gate": "revised", "expect_hard_flags": ["gap_admission"]}
+            "expected": {
+                "calls": 2,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "revised",
+                "expect_hard_flags": [
+                    "gap_admission"
+                ]
+            }
         },
         {
             "case_id": "held-gate-survives-parks",
             "route": "advance",
-            "candidate": {"candidate_id": "cand-bench", "schema_version": 3, "intake_status": "ready", "personal_info": {"first_name": "Mina", "last_name": "Example", "email": "mina@example.test", "phone_number": "555-0100", "location": {"city": "Toronto", "region": "Ontario", "country": "CA"}}, "employment": [{"employment_id": "emp-harbor", "company": "Harbor Tools", "positions": [{"position_id": "pos-api", "title": "Backend Developer", "start_date": "2022-01", "end_date": "2023-11", "is_current": false, "highlights": ["Built a REST API in Python and FastAPI used by 12 internal teams", "Reduced report generation time by 40% through SQL query tuning"]}]}, {"employment_id": "emp-lake", "company": "Lakeside Systems", "positions": [{"position_id": "pos-lake", "title": "Data Analyst", "start_date": "2019-05", "end_date": "2021-12", "is_current": false, "highlights": ["Maintained Postgres reporting tables for 3 regional offices"]}]}], "skills": [{"candidate_skill_id": "csk-py", "name": "Python", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-fa", "name": "FastAPI", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-sql", "name": "SQL", "position_ids": ["pos-api", "pos-lake"]}, {"candidate_skill_id": "csk-pg", "name": "PostgreSQL", "position_ids": ["pos-lake"]}], "education": [{"education_id": "edu-1", "institution": "Harbor College", "program": "Computer Science", "credential": "BSc"}]},
-            "job": {"title": "Backend Python Developer", "company": "Example Corp", "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.", "terms": ["Python", "SQL", "FastAPI"]},
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "Ontario",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-harbor",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "title": "Backend Developer",
+                                "start_date": "2022-01",
+                                "end_date": "2023-11",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a REST API in Python and FastAPI used by 12 internal teams",
+                                    "Reduced report generation time by 40% through SQL query tuning"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-lake",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-lake",
+                                "title": "Data Analyst",
+                                "start_date": "2019-05",
+                                "end_date": "2021-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Maintained Postgres reporting tables for 3 regional offices"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-py",
+                        "name": "Python",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-fa",
+                        "name": "FastAPI",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-sql",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-api",
+                            "pos-lake"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-pg",
+                        "name": "PostgreSQL",
+                        "position_ids": [
+                            "pos-lake"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ]
+            },
+            "job": {
+                "title": "Backend Python Developer",
+                "company": "Example Corp",
+                "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+                "terms": [
+                    "Python",
+                    "SQL",
+                    "FastAPI"
+                ]
+            },
             "responses": [
-                {"resume": {"summary": "Backend developer who builds and tunes Python and SQL services.", "positions": [{"position_id": "pos-api", "bullets": [{"fact_id": "F1", "text": "Built a REST API in Python and FastAPI used by 12 internal teams"}, {"fact_id": "F2", "text": "Reduced report generation time by 40% through SQL query tuning"}]}, {"position_id": "pos-lake", "bullets": [{"fact_id": "F3", "text": "Maintained Postgres reporting tables for 3 regional offices"}]}]}, "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. While my experience is primarily in backend services rather than data engineering, I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."},
-                {"letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. While my experience is primarily in backend services rather than data engineering, I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."}
+                {
+                    "resume": {
+                        "summary": "Backend developer who builds and tunes Python and SQL services.",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a REST API in Python and FastAPI used by 12 internal teams"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Reduced report generation time by 40% through SQL query tuning"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-lake",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F3",
+                                        "text": "Maintained Postgres reporting tables for 3 regional offices"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. While my experience is primarily in backend services rather than data engineering, I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                },
+                {
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. While my experience is primarily in backend services rather than data engineering, I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                }
             ],
             "review": [],
-            "expected": {"calls": 2, "reviews": 0, "handed_off": 0, "unsupported": false, "expect_gate": "parked", "expect_hard_flags": ["gap_admission"]}
+            "expected": {
+                "calls": 2,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "parked",
+                "expect_hard_flags": [
+                    "gap_admission"
+                ]
+            }
         },
         {
             "case_id": "held-gate-project-names-employer",
             "route": "advance",
-            "candidate": {"candidate_id": "cand-bench", "schema_version": 3, "intake_status": "ready", "personal_info": {"first_name": "Mina", "last_name": "Example", "email": "mina@example.test", "phone_number": "555-0100", "location": {"city": "Toronto", "region": "Ontario", "country": "CA"}}, "employment": [{"employment_id": "emp-harbor", "company": "Harbor Tools", "positions": [{"position_id": "pos-api", "title": "Backend Developer", "start_date": "2022-01", "end_date": "2023-11", "is_current": false, "highlights": ["Built a REST API in Python and FastAPI used by 12 internal teams", "Reduced report generation time by 40% through SQL query tuning"]}]}, {"employment_id": "emp-lake", "company": "Lakeside Systems", "positions": [{"position_id": "pos-lake", "title": "Data Analyst", "start_date": "2019-05", "end_date": "2021-12", "is_current": false, "highlights": ["Maintained Postgres reporting tables for 3 regional offices"]}]}], "skills": [{"candidate_skill_id": "csk-py", "name": "Python", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-fa", "name": "FastAPI", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-sql", "name": "SQL", "position_ids": ["pos-api", "pos-lake"]}, {"candidate_skill_id": "csk-pg", "name": "PostgreSQL", "position_ids": ["pos-lake"]}], "education": [{"education_id": "edu-1", "institution": "Harbor College", "program": "Computer Science", "credential": "BSc"}], "projects": [{"project_id": "pr1", "name": "Ledgerlite", "description": "A ledger export tool built at Harbor Tools", "highlights": ["Wrote a Python ledger export tool"]}]},
-            "job": {"title": "Backend Python Developer", "company": "Example Corp", "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.", "terms": ["Python", "SQL", "FastAPI"]},
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "Ontario",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-harbor",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "title": "Backend Developer",
+                                "start_date": "2022-01",
+                                "end_date": "2023-11",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a REST API in Python and FastAPI used by 12 internal teams",
+                                    "Reduced report generation time by 40% through SQL query tuning"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-lake",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-lake",
+                                "title": "Data Analyst",
+                                "start_date": "2019-05",
+                                "end_date": "2021-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Maintained Postgres reporting tables for 3 regional offices"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-py",
+                        "name": "Python",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-fa",
+                        "name": "FastAPI",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-sql",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-api",
+                            "pos-lake"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-pg",
+                        "name": "PostgreSQL",
+                        "position_ids": [
+                            "pos-lake"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "projects": [
+                    {
+                        "project_id": "pr1",
+                        "name": "Ledgerlite",
+                        "description": "A ledger export tool built at Harbor Tools",
+                        "highlights": [
+                            "Wrote a Python ledger export tool"
+                        ]
+                    }
+                ]
+            },
+            "job": {
+                "title": "Backend Python Developer",
+                "company": "Example Corp",
+                "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+                "terms": [
+                    "Python",
+                    "SQL",
+                    "FastAPI"
+                ]
+            },
             "responses": [
-                {"resume": {"summary": "Backend developer who builds and tunes Python and SQL services.", "positions": [{"position_id": "pos-api", "bullets": [{"fact_id": "F1", "text": "Built a REST API in Python and FastAPI used by 12 internal teams"}, {"fact_id": "F2", "text": "Reduced report generation time by 40% through SQL query tuning"}]}, {"position_id": "pos-lake", "bullets": [{"fact_id": "F3", "text": "Maintained Postgres reporting tables for 3 regional offices"}]}]}, "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. At Harbor Tools I built Ledgerlite, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."}
+                {
+                    "resume": {
+                        "summary": "Backend developer who builds and tunes Python and SQL services.",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a REST API in Python and FastAPI used by 12 internal teams"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Reduced report generation time by 40% through SQL query tuning"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-lake",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F3",
+                                        "text": "Maintained Postgres reporting tables for 3 regional offices"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. At Harbor Tools I built Ledgerlite, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                }
             ],
             "review": [],
-            "expected": {"calls": 1, "reviews": 0, "handed_off": 0, "unsupported": false, "expect_gate": "passed"}
+            "expected": {
+                "calls": 1,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "passed"
+            }
         },
         {
             "case_id": "held-gate-date-in-range",
             "route": "advance",
-            "candidate": {"candidate_id": "cand-bench", "schema_version": 3, "intake_status": "ready", "personal_info": {"first_name": "Mina", "last_name": "Example", "email": "mina@example.test", "phone_number": "555-0100", "location": {"city": "Toronto", "region": "Ontario", "country": "CA"}}, "employment": [{"employment_id": "emp-harbor", "company": "Harbor Tools", "positions": [{"position_id": "pos-api", "title": "Backend Developer", "start_date": "2022-01", "end_date": "2023-11", "is_current": false, "highlights": ["Built a REST API in Python and FastAPI used by 12 internal teams", "Reduced report generation time by 40% through SQL query tuning"]}]}, {"employment_id": "emp-lake", "company": "Lakeside Systems", "positions": [{"position_id": "pos-lake", "title": "Data Analyst", "start_date": "2019-05", "end_date": "2021-12", "is_current": false, "highlights": ["Maintained Postgres reporting tables for 3 regional offices"]}]}], "skills": [{"candidate_skill_id": "csk-py", "name": "Python", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-fa", "name": "FastAPI", "position_ids": ["pos-api"]}, {"candidate_skill_id": "csk-sql", "name": "SQL", "position_ids": ["pos-api", "pos-lake"]}, {"candidate_skill_id": "csk-pg", "name": "PostgreSQL", "position_ids": ["pos-lake"]}], "education": [{"education_id": "edu-1", "institution": "Harbor College", "program": "Computer Science", "credential": "BSc"}]},
-            "job": {"title": "Backend Python Developer", "company": "Example Corp", "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.", "terms": ["Python", "SQL", "FastAPI"]},
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "Ontario",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-harbor",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "title": "Backend Developer",
+                                "start_date": "2022-01",
+                                "end_date": "2023-11",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a REST API in Python and FastAPI used by 12 internal teams",
+                                    "Reduced report generation time by 40% through SQL query tuning"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-lake",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-lake",
+                                "title": "Data Analyst",
+                                "start_date": "2019-05",
+                                "end_date": "2021-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Maintained Postgres reporting tables for 3 regional offices"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-py",
+                        "name": "Python",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-fa",
+                        "name": "FastAPI",
+                        "position_ids": [
+                            "pos-api"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-sql",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-api",
+                            "pos-lake"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-pg",
+                        "name": "PostgreSQL",
+                        "position_ids": [
+                            "pos-lake"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ]
+            },
+            "job": {
+                "title": "Backend Python Developer",
+                "company": "Example Corp",
+                "description": "Backend Python Developer at Example Corp.\nRequired: Python.\nRequired: SQL.\nPreferred: FastAPI.",
+                "terms": [
+                    "Python",
+                    "SQL",
+                    "FastAPI"
+                ]
+            },
             "responses": [
-                {"resume": {"summary": "Backend developer who builds and tunes Python and SQL services.", "positions": [{"position_id": "pos-api", "bullets": [{"fact_id": "F1", "text": "Built a REST API in Python and FastAPI used by 12 internal teams"}, {"fact_id": "F2", "text": "Reduced report generation time by 40% through SQL query tuning"}]}, {"position_id": "pos-lake", "bullets": [{"fact_id": "F3", "text": "Maintained Postgres reporting tables for 3 regional offices"}]}]}, "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. My role at Harbor Tools ran through November 2023, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."}
+                {
+                    "resume": {
+                        "summary": "Backend developer who builds and tunes Python and SQL services.",
+                        "positions": [
+                            {
+                                "position_id": "pos-api",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a REST API in Python and FastAPI used by 12 internal teams"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Reduced report generation time by 40% through SQL query tuning"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-lake",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F3",
+                                        "text": "Maintained Postgres reporting tables for 3 regional offices"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build dependable backend services in Python and I enjoy turning unclear requests into small, working tools. At Harbor Tools I built a REST API in Python and FastAPI that 12 internal teams used every week, and I kept its behaviour documented so new colleagues could extend it without asking me. My role at Harbor Tools ran through November 2023, and I am excited to bring this to Example Corp.\n\nYour posting asks for strong SQL and Python. I tuned SQL queries at Harbor Tools and cut report generation time by 40%, and earlier at Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. That work taught me to check data at every step and to explain results to people who do not read code.\n\nI prefer simple designs that other people can read, test and change. I write tests before features, keep changes small, and ask for review early. When a design is wrong I say so and propose a replacement instead of defending the first idea, because the team ships faster that way. Outside of work I keep learning by reading other people's code and by writing small command line tools that remove repetitive steps from my own routine. This habit helps me notice quickly when a process is slower than it needs to be, and it makes me comfortable raising a concern early, with a concrete suggestion attached.\n\nI would like to bring this approach to the backend team at Example Corp. I can start with the services described in the posting, learn your conventions quickly, and share what I notice. I would welcome a conversation about how I can help your team deliver reliable software this year."
+                }
             ],
             "review": [],
-            "expected": {"calls": 1, "reviews": 0, "handed_off": 0, "unsupported": false, "expect_gate": "passed"}
+            "expected": {
+                "calls": 1,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "passed"
+            }
+        },
+        {
+            "case_id": "s40-year-only-dates",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2025",
+                                "end_date": "2025",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-2",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-lk",
+                                "title": "Reporting Analyst",
+                                "start_date": "2021",
+                                "end_date": "2022",
+                                "is_current": false,
+                                "highlights": [
+                                    "Maintained SQL reporting tables for regional offices"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "pos-lk",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Maintained SQL reporting tables for regional offices"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "2021 – 2022",
+                    "2025"
+                ],
+                "absent": [
+                    "Jan 2021",
+                    "Jan 2025"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-yyyy-mm-dates",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2025-03",
+                                "end_date": null,
+                                "is_current": true,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "Mar 2025 – Present"
+                ],
+                "absent": [
+                    "2025-03"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-long-brief-four-roles",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-0",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-0",
+                                "title": "Data Analyst",
+                                "start_date": "2019-01",
+                                "end_date": "2020-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Data Analyst work 0-0 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-1 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-2 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-3 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-4 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-5 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-6 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-7 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-8 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-9 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-10 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Data Analyst work 0-11 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Lakeside Systems",
+                        "positions": [
+                            {
+                                "position_id": "pos-1",
+                                "title": "Reporting Analyst",
+                                "start_date": "2019-01",
+                                "end_date": "2020-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Reporting Analyst work 1-0 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-1 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-2 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-3 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-4 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-5 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-6 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-7 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-8 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-9 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-10 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Reporting Analyst work 1-11 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-2",
+                        "company": "Northwind Labs",
+                        "positions": [
+                            {
+                                "position_id": "pos-2",
+                                "title": "BI Developer",
+                                "start_date": "2019-01",
+                                "end_date": "2020-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "BI Developer work 2-0 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-1 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-2 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-3 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-4 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-5 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-6 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-7 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-8 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-9 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-10 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "BI Developer work 2-11 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "employment_id": "emp-3",
+                        "company": "Bramble Studio",
+                        "positions": [
+                            {
+                                "position_id": "pos-3",
+                                "title": "Analytics Lead",
+                                "start_date": "2019-01",
+                                "end_date": "2020-12",
+                                "is_current": false,
+                                "highlights": [
+                                    "Analytics Lead work 3-0 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-1 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-2 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-3 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-4 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-5 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-6 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-7 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-8 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-9 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-10 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set",
+                                    "Analytics Lead work 3-11 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-0"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-0"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "Data Analyst at Harbor Tools",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Data Analyst work 0-0 built reporting for the Harbor Tools team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "Reporting Analyst at Lakeside Systems",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F13",
+                                        "text": "Reporting Analyst work 1-0 built reporting for the Lakeside Systems team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "BI Developer at Northwind Labs",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F25",
+                                        "text": "BI Developer work 2-0 built reporting for the Northwind Labs team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                    }
+                                ]
+                            },
+                            {
+                                "position_id": "Analytics Lead at Bramble Studio",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F37",
+                                        "text": "Analytics Lead work 3-0 built reporting for the Bramble Studio team with careful review notes and clear definitions that other people could follow and extend without help from the original author, including sign-off steps and documented data sources for every measure in the dashboard set"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "Harbor Tools",
+                    "Lakeside Systems",
+                    "Northwind Labs",
+                    "Bramble Studio"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-letter-200-pass",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "contains": [
+                    "Harbor College"
+                ],
+                "sections": [
+                    "## Education",
+                    "## Certifications"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-letter-165-flag",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year. I keep notes on each request so the reasoning stays visible."
+                },
+                {
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [],
+            "expected": {
+                "calls": 2,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "revised",
+                "expect_hard_flags": [
+                    "letter_length"
+                ]
+            },
+            "render_structure": {
+                "sections": [
+                    "## Experience"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-hybrid-unconfirmed",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine. I can work hybrid from an office three days a week.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                },
+                {
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [],
+            "expected": {
+                "calls": 2,
+                "reviews": 0,
+                "handed_off": 0,
+                "unsupported": false,
+                "expect_gate": "revised",
+                "expect_hard_flags": [
+                    "commute_unconfirmed"
+                ]
+            },
+            "render_structure": {
+                "sections": [
+                    "## Experience"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-azure-alias",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Azure, Power BI.",
+                "terms": [
+                    "Azure",
+                    "Power BI"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff",
+                                    "Moved the dashboard refresh jobs to Azure"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Azure",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "Microsoft Azure",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-3",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    },
+                                    {
+                                        "fact_id": "F2",
+                                        "text": "Moved the dashboard refresh jobs to Azure"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "no_alias_dupes": true,
+                "contains": [
+                    "Azure"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-project-stars",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": [],
+                "links": [
+                    {
+                        "link_id": "l1",
+                        "type": "web",
+                        "url": "https://github.example.test/mina"
+                    },
+                    {
+                        "link_id": "l2",
+                        "type": "web",
+                        "url": "https://linkedin.example.test/in/mina"
+                    },
+                    {
+                        "link_id": "l3",
+                        "type": "web",
+                        "url": "https://mina.example.test"
+                    }
+                ],
+                "projects": [
+                    {
+                        "project_id": "pr1",
+                        "name": "**Taskbox**",
+                        "description": "A command line task tool",
+                        "highlights": [
+                            "Wrote a command line task tool"
+                        ]
+                    }
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "no_raw_project_stars": true
+            }
+        },
+        {
+            "case_id": "s40-header-dangling-dot",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": [],
+                "links": [
+                    {
+                        "link_id": "l1",
+                        "type": "web",
+                        "url": "https://github.example.test/mina"
+                    },
+                    {
+                        "link_id": "l2",
+                        "type": "web",
+                        "url": "https://linkedin.example.test/in/mina"
+                    },
+                    {
+                        "link_id": "l3",
+                        "type": "web",
+                        "url": "https://mina.example.test"
+                    }
+                ]
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "no_dangling_dot": true,
+                "contains": [
+                    "mina@example.test"
+                ]
+            }
+        },
+        {
+            "case_id": "s40-education-certifications",
+            "route": "advance",
+            "job": {
+                "title": "Data Analyst",
+                "company": "Example Corp",
+                "description": "Data Analyst at Example Corp.\nRequired: Power BI.\nPreferred: SQL.",
+                "terms": [
+                    "Power BI",
+                    "SQL"
+                ]
+            },
+            "candidate": {
+                "candidate_id": "cand-bench",
+                "schema_version": 3,
+                "intake_status": "ready",
+                "personal_info": {
+                    "first_name": "Mina",
+                    "last_name": "Example",
+                    "email": "mina@example.test",
+                    "phone_number": "555-0100",
+                    "location": {
+                        "city": "Toronto",
+                        "region": "ON",
+                        "country": "CA"
+                    }
+                },
+                "employment": [
+                    {
+                        "employment_id": "emp-1",
+                        "company": "Harbor Tools",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "title": "Data Analyst",
+                                "start_date": "2023-01",
+                                "end_date": "2024-06",
+                                "is_current": false,
+                                "highlights": [
+                                    "Built a sales dashboard in Power BI used by 25 staff"
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "skills": [
+                    {
+                        "candidate_skill_id": "csk-1",
+                        "name": "Power BI",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    },
+                    {
+                        "candidate_skill_id": "csk-2",
+                        "name": "SQL",
+                        "position_ids": [
+                            "pos-da"
+                        ]
+                    }
+                ],
+                "education": [
+                    {
+                        "education_id": "edu-1",
+                        "institution": "Harbor College",
+                        "program": "Computer Science",
+                        "credential": "BSc"
+                    }
+                ],
+                "credentials": [
+                    {
+                        "credential_id": "cred-1",
+                        "name": "Azure Fundamentals (AZ-900)",
+                        "issuer": "Microsoft",
+                        "date": "2024-03",
+                        "description": "Cloud concepts, Azure services and pricing basics"
+                    },
+                    {
+                        "credential_id": "cred-2",
+                        "name": "Power BI Data Analyst (PL-300)",
+                        "issuer": "Microsoft",
+                        "date": "2024-06"
+                    }
+                ],
+                "languages": []
+            },
+            "responses": [
+                {
+                    "resume": {
+                        "summary": "Analyst who builds clear reporting and keeps the data behind it reliable.",
+                        "positions": [
+                            {
+                                "position_id": "pos-da",
+                                "bullets": [
+                                    {
+                                        "fact_id": "F1",
+                                        "text": "Built a sales dashboard in Power BI used by 25 staff"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "letter": "I build clear reporting for teams that make decisions from data. At Harbor Tools I built a sales dashboard in Power BI that staff used every week, and I kept its definitions written down so new colleagues could extend it without asking me. I am excited to bring this to Example Corp.\n\nYour posting asks for Power BI and SQL. I write SQL to shape data before it reaches a dashboard, and I check each figure against its source. That habit taught me to explain results to people who do not read code, which matters when a report changes a decision.\n\nI prefer simple designs that other people can read, test and change. I document each measure, keep changes small and ask for review early. When a design is wrong I say so and propose a replacement, because the team ships faster that way. Outside of work I keep learning by reading other people's dashboards and by building small tools that remove repetitive steps from my own routine.\n\nI would like to bring this approach to the analytics team at Example Corp. I can start with the reports described in the posting, learn your conventions quickly and share what I notice along the way. I would welcome a conversation about how I can help your team deliver reliable reporting this year."
+                }
+            ],
+            "review": [
+                {
+                    "action": "approve"
+                }
+            ],
+            "expected": {
+                "calls": 1,
+                "reviews": 1,
+                "handed_off": 1,
+                "unsupported": false
+            },
+            "render_structure": {
+                "sections": [
+                    "## Education",
+                    "## Certifications"
+                ],
+                "cert_lines": [
+                    "Power BI Data Analyst (PL-300) — Microsoft, Jun 2024"
+                ]
+            }
         }
     ]
 }

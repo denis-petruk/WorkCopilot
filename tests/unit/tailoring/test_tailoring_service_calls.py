@@ -37,7 +37,7 @@ def test_draft_exactly_one_call_and_sizes(tmp_path: Path) -> None:
     assert pair is not None and llm.dispatched_calls == 1
     request = llm.recorded_requests[0]
     system, user = (next(m.content for m in request.messages if m.role == r) for r in ("system", "user"))
-    assert len(system) <= 2_400 and "<context>" in user
+    assert len(system) <= 3_000 and "<context>" in user
     assert user.index("<untrusted_posting>") < user.index("<context>") < user.index("<facts>")
     assert request.trace_meta["system_chars"] == len(system) and request.trace_meta["user_chars"] <= 8_000
     assert all(type(v) is int for v in request.trace_meta.values())
@@ -121,14 +121,14 @@ def test_strict_vocabulary_allows_alias_or_family_of_cited_tool() -> None:
     strict = _RULES.split("Strict vocabulary:")[1].split("Bullets:")[0]
     assert "alias" in strict and "family" in strict
     assert "code-generation tools" in _RULES and "assisted tooling" not in _RULES
-    assert len(_RULES) <= 2_400
+    assert len(_RULES) <= 3_000
 
 
 def test_writer_messages_from_chat_prompt_template() -> None:
     """S29-06"""
     from job_automation.infrastructure.llm.tailoring import _REQUESTS, _RULES, _WRITER_PROMPT, TAILORING_VERSION
 
-    assert TAILORING_VERSION == "tailoring-draft-v4"
+    assert TAILORING_VERSION == "tailoring-draft-v5"
     request = _max_request()
     llm = CountingLLMPort(_Scripted(_payload(_FACT)), record_requests=True)
     asyncio.run(LLMTailoringWriter(llm).draft(request))
@@ -152,7 +152,7 @@ def _bi_candidate() -> Any:
             "positions": [{
                 "position_id": f"pos-{n}", "title": "Analyst", "start_date": f"20{15 + n}-01",
                 "end_date": f"20{15 + n}-12", "is_current": False,
-                "highlights": [f"Handled generic task number {n}{k} " + "with the wider team " * 10 for k in range(4)],
+                "highlights": [f"Handled generic task number {n}{k} " + "with the wider team " * 40 for k in range(4)],
             }],
         }
         for n in range(4)

@@ -163,10 +163,20 @@ Constant: skill_relation_proposer.SKILL_RELATION_VERSION
 
 ---
 
+## tailoring-draft-v5
+
+Version: tailoring-draft-v5
+Constant: tailoring.TAILORING_VERSION
+
+- **What it does:** Same combined draft call as v4, with short position ids (`P1..Pn`) in the brief, a 9,000-char facts cap with a 2-fact floor per position, commute claims grounded only in posting facts, no apology framing, and anchored dates.
+- **Letter gate:** 170-320 words (`LETTER_WORDS`); letter-length revisions name the current count and the delta.
+- **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` · `MODEL_WRITER`
+- **Bench suite:** `03-tailor`.
+
 ## tailoring-draft-v4
 
 Version: tailoring-draft-v4
-Constant: tailoring.TAILORING_VERSION
+(superseded by tailoring-draft-v5 above; constant now documented there)
 
 - **What it does:** Writes the tailored résumé summary, fact-cited position bullets (`3–4` per position), and a 4-paragraph cover letter in **one combined call** (or rewrites only the flagged document on a targeted revision).
 - **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` (constant defined in `tailoring/domain/documents.py` beside `RESUME_RENDERER_VERSION = "resume-render-v3"`) · `MODEL_WRITER`
