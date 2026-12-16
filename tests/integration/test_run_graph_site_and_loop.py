@@ -78,7 +78,7 @@ def test_run_report_shows_form_site_per_posting() -> None:  # S35-01 (happy)
     }
     dumped = fakes.files[("", "report.json")]
     assert {row["key"]: row["form_site"] for row in dumped["postings"]} == shown
-    assert dumped["counts"]["screened"] == 4 and dumped["loop_stop"] == "cap_reached"
+    assert dumped["counts"]["screened"] == 4 and dumped["loop_stop"] == "quota_met"
 
 
 def test_site_filter_skips_before_any_call() -> None:  # S35-01 (happy)
@@ -160,7 +160,7 @@ def test_gate_park_does_not_stop_loop() -> None:  # S35-02 (happy)
         ("applied", None),
     ]
     assert len(fakes.tailored) == 3 and len(writer) == 4  # 3 postings + 1 revision
-    assert report.loop_stop == "cap_reached"
+    assert report.loop_stop == "quota_met"
     assert (report.counts.tailored, report.counts.parked, report.counts.applied) == (3, 1, 2)
 
 
@@ -169,7 +169,7 @@ def test_loop_stop_explains_low_tailor_count() -> None:  # S35-02 (happy)
     fakes = _Fakes([posting("good"), *bad])
     report = _run(replace(_stored(fakes), run_max_postings=3, form=_form_applied()))
     assert len(fakes.tailored) == 1
-    assert report.loop_stop == "ranked_exhausted"
+    assert report.loop_stop == "no_more_results"  # S41-01: the 10-posting page is not short, page 2 is empty
     others = [r for r in report.postings if r.status != "applied"]
     assert len(others) == 9 and all(r.reason is not None for r in others)  # every other row has an explicit reason
     assert (report.counts.screened, report.counts.eligible, report.counts.tailored) == (10, 1, 1)
@@ -181,7 +181,7 @@ def test_cap_still_bounds_writer_calls(cap: int) -> None:  # S35-02 (failure): t
     report = _run(replace(_stored(fakes), run_max_postings=cap, form=_form_applied()))
     assert len(fakes.tailored) == cap
     assert [r.status for r in report.postings].count("outranked") == 6 - cap
-    assert report.loop_stop == "cap_reached"
+    assert report.loop_stop == "quota_met"
 
 
 def test_no_submit_cancels_before_reserve() -> None:  # S35-04 (failure guard): 0 reserve, 0 clicks, no persistence

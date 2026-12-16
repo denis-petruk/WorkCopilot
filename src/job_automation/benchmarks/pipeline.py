@@ -197,7 +197,7 @@ async def _drive(
         else None,
         cache=cache,
         prompt_version="bench",
-        outcomes=_ResumeStore({key: SeenRecord("skipped", case["seen_reason"], None, 0, ()) for key in seen})
+        outcomes=ResumeStore({key: SeenRecord("skipped", case["seen_reason"], None, 0, ()) for key in seen})
         if "seen_reason" in case
         else None,  # FIX-R2-05: the stored reason a duplicate row keeps
         form_sites=frozenset(case["form_sites"]) if "form_sites" in case else None,  # S35 D3: absent = no filter
@@ -294,7 +294,7 @@ class _ResumePage:
         return PageRead(status=404, final_url=url)  # never read: every resume posting carries its description
 
 
-class _ResumeResolver:
+class ResumeResolver:
     def pending(self, parked: Sequence[ParkedRecord]) -> list[ParkedItem]:
         return [
             ParkedItem(
@@ -323,7 +323,7 @@ class _ResumeLedger:
         return True
 
 
-class _ResumeStore:
+class ResumeStore:
     """An in-memory outcome store with the production read rule: the latest row wins, `applied` is sticky."""
 
     def __init__(self, seeds: dict[str, SeenRecord]) -> None:
@@ -442,7 +442,7 @@ class _ResumeCase:
         for name, seed in case.get("seeds", {}).items():
             stamp = _STAMPS[seed["stamp"]] if seed.get("stamp") else None
             seeds[posting_key(self.by_name(name))] = SeenRecord(seed["outcome"], seed.get("reason"), stamp, 0, ())
-        self.store = _ResumeStore(seeds)
+        self.store = ResumeStore(seeds)
         self.ledger = _ResumeLedger()
         self.files: dict[tuple[str, str], Any] = {}
         self.pairs: dict[str, Any] = {}  # job id -> the pair whose texts are the files written (sha256 matches, F3)
@@ -519,7 +519,7 @@ class _ResumeCase:
             run_max_postings=int(self.case.get("run_max_postings", 1)),
             checkpointer=saver,
             interrupts=handler,
-            resolver=_ResumeResolver(),
+            resolver=ResumeResolver(),
             submit_ledger=self.ledger,
             form_steps=steps,
             outcomes=self.store,

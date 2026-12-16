@@ -40,6 +40,7 @@ P2_EDGES = {
     ("__start__", "fetch_page"),
     ("fetch_page", "score_posting"),
     ("fetch_page", "report"),
+    ("fetch_page", "resolve"),  # S41 D1: a fetch that spends the pages opens the resolve phase
     ("score_posting", "score_posting"),
     ("score_posting", "fetch_page"),
     ("score_posting", "rank"),
@@ -50,6 +51,7 @@ P2_EDGES = {
     ("tailor", "report"),
     ("tailor", "record"),  # S15 (D15, D19): a gate-parked posting is recorded, then the next ranked one follows
     ("record", "tailor"),  # S15 (D19): next ranked posting while tailored_count < run_max_postings
+    ("record", "fetch_page"),  # S41 D1: the loop pages on while the quota and the request budget are open
     ("doc_review", "doc_review"),
     ("doc_review", "form_fill"),
     ("doc_review", "record"),

@@ -33,6 +33,8 @@ def form_stage(
                     return FormOutcome("parked", (delivery.status,))
                 async with open_page(job, key, delivery.pair) as (page, path, letter):
                     done = await forms.apply(job, delivery.pair, page, path, letter)
+                if done.reasons and done.reasons[0].split(":")[0] in ("cookie_blocked", "stuck_no_progress"):
+                    return FormOutcome("parked", (f"form:{done.reasons[0].split(':')[0]}",))
                 if done.status in ("applied", "parked"):
                     return FormOutcome(done.status, done.reasons)
                 if not done.reasons:

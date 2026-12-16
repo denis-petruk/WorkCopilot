@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -24,6 +24,7 @@ from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
+from job_automation.forms.application.service import form_trace as _form_trace
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.ports import FormToolLoopPort, MailPort
 from job_automation.infrastructure.browser.jd_page import ChromeJDPage, locate_jd
@@ -406,17 +407,6 @@ class FormsContainer:
     service: FormService
     gate: SubmissionGate
     repo: FileFormRepository
-
-
-def _form_trace(
-    record: Callable[[dict[str, Any]], None],
-) -> Callable[[str, Mapping[str, str]], None]:
-    """Adapt the sink's record callable to the form service's ``(event, fields)`` trace hook."""
-
-    def trace(event: str, fields: Mapping[str, str]) -> None:
-        record({"event": event, **fields})
-
-    return trace
 
 
 def _build_mail_port(settings: AppSettings, keys: KeyringStore) -> MailPort:
@@ -908,6 +898,7 @@ def build_pipeline_ports(
             SQLiteCandidateRepository(database), SkillCatalogService(SQLiteSkillRepository(database)), utc_now
         ),
         tailor=tailor,
+        trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
         write=write,
         ready=_ready(SQLiteCandidateRepository(database), SQLiteSkillRepository(database)),
         close=close,

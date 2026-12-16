@@ -216,6 +216,6 @@ def test_native_only_snapshot_makes_no_probe_calls(monkeypatch: pytest.MonkeyPat
     page = ChromePage(fake)  # type: ignore[arg-type]
     calls = _probed(monkeypatch, page)
     fields = asyncio.run(page.snapshot()).fields
-    assert calls == [] and fake.calls == []
+    assert calls == [] and all("cookie" in selector for selector in fake.calls)
     assert [f.kind for f in fields] == ["text", "text", "text", "select"]
     assert fields[3].options == ("X", "Y")

@@ -88,6 +88,9 @@ class PageSnapshot(DomainModel):
     auth_step: AuthStepKind = "none"
     auth_controls: tuple[AuthControl, ...] = ()
     has_next_button: bool = False
+    cookie_banner_survived: bool = False
+    url: str = ""
+    step_signature: str = ""
 
 
 def classify_auth_page(

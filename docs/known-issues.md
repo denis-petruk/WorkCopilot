@@ -28,9 +28,9 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **Run stops after one JobSpy page when one posting matches:** With `RUN_MAX_POSTINGS=3`, finding 1 eligible job on page 1 ends the run with `loop_stop=ranked_exhausted` instead of fetching pages 2–3 to fill the quota. | Multi-posting runs under-deliver when page 1 has few matches. |
+| **Fixed (pending live check)** | **Search paging:** A run can request additional pages until the quota or request budget is reached. | Offline cases cover sparse pages and stop reasons; live verification remains. |
 | **P1** | **Search provider is currently Indeed-only:** Discovery queries Indeed outbound links only rather than searching Greenhouse/Lever/Ashby boards directly. | Reaching specific ATS boards depends on Indeed's outbound links. |
-| **P3** | **Duplicate count omitted from summary `counts`:** `report.json` shows total `screened` without a separate `duplicates` counter, making `screened` appear larger than the printed unique posting rows. | Minor reporting confusion in terminal and JSON summaries. |
+| **Fixed (pending live check)** | **Duplicate count:** `report.json` counts duplicate occurrences separately from unique posting rows. | Offline report reconciliation passes; live verification remains. |
 
 ---
 
@@ -50,9 +50,8 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 
 | Severity | Issue | Current Impact |
 | --- | --- | --- |
-| **P1** | **Cookie banners & bare `"Save"` button loop on external ATS pages:** Blocking cookie-consent overlays leave `0` visible form fields while `_NEXT` matches `"Save"` across all `MAX_PAGES=15` iterations without a stuck-page progress guard. | External portals with cookie banners spin until page-limit park instead of dismissing or failing fast. |
-| **P1** | **Blank form trace rows & missing form park reasons in `report.json`:** `_form_trace` omits `ts`/`workflow`/`trace_meta` (printing blank rows in `traces`), and form-parked postings write `reason: None, detail: ""` into `report.json`. | Hides why a form parked during debugging. |
-| **P2** | **Double-counted `parked` metric:** A single posting that parks at the document gate, gets resolved, and later parks during form fill is counted twice in `counts.parked`. | Overstates parked count in run summaries. |
+| **Fixed (pending live check)** | **Cookie banners and stalled forms:** Common banners receive a bounded dismissal attempt, bare `"Save"` is not a next action, and two unchanged steps park with a reason. | Offline cases pass; external sites still need live verification. |
+| **Fixed (pending live check)** | **Form traces and reporting:** Events include timestamps and structural detail; parked forms retain a reason and detail and final parked postings count once. | Offline trace privacy and report checks pass; live verification remains. |
 | **P2** | **Live resume after mid-form browser crash unverified:** Account credentials save before the register click so resume should not re-register, but full live crash-and-resume verification is still pending. | Covered by offline tests only until live verification completes. |
 
 ---

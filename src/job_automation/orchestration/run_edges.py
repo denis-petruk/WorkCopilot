@@ -63,7 +63,7 @@ class OutcomeRow(TypedDict):
     form_site_landed: NotRequired[str]  # FormSite.label() of the opened page; absent = ""
 
 
-LoopStop = Literal["cap_reached", "ranked_exhausted", "requests_exhausted", "stopped"]
+LoopStop = Literal["quota_met", "requests_exhausted", "no_more_results", "error"]
 
 
 @dataclass(frozen=True)
@@ -162,29 +162,36 @@ class RunState(TypedDict):
     resolve_rounds: int  # question rounds of the posting being resolved (P3, D21); absent = 0
     form_sites: NotRequired[list[str] | None]  # S35 D1/D4: site kinds to keep; absent or None = no filter
     no_submit: NotRequired[bool]  # S35 D14: short-circuit before SubmitLedger.reserve; absent = False
+    requests_left: NotRequired[int]  # S41 D1: page requests left after the last record; absent = 0 (fail closed)
 
 
-def loop_continues(tailored_count: int, run_max_postings: int, ranked_left: int) -> bool:
-    """S35 D5: the ranked loop continues while postings remain and the tailored cap is not reached.
+def loop_continues(filled: int, cap: int, requests_left: int, eof: bool) -> bool:
+    """S41 D1: the loop pages on while the quota is open, the request budget is left and results remain.
 
-    A park still uses a slot (the record node counts it, D5), so the loop continues while slots and
-    ranked postings remain.
+    A park still uses a slot (the record node counts it, S35 D5), so ``filled`` includes parked postings.
     """
-    return ranked_left > 0 and tailored_count < run_max_postings
+    return filled < cap and requests_left > 0 and not eof
 
 
-def loop_stop_reason(tailored_count: int, run_max_postings: int, ranked_left: int, requests_left: int) -> LoopStop:
-    """S35 D6: the explicit reason the ranked loop ends, checked in the order cap, ranked, requests."""
-    if tailored_count >= run_max_postings:
-        return "cap_reached"
-    if ranked_left <= 0:
-        return "ranked_exhausted"
+def loop_stop_reason(*, filled: int, cap: int, requests_left: int, eof: bool, error: bool) -> LoopStop | None:
+    """S41 D6: the cause the ranked loop ended, checked as quota_met, requests_exhausted, no_more_results, error.
+
+    ``None`` means the loop continues.
+    """
+    if filled >= cap:
+        return "quota_met"
     if requests_left <= 0:
         return "requests_exhausted"
-    return "stopped"
+    if eof:
+        return "no_more_results"
+    if error:
+        return "error"
+    return None
 
 
-def route_after_fetch(state: RunState) -> Literal["score_posting", "report"]:
+def route_after_fetch(state: RunState) -> Literal["score_posting", "report", "resolve"]:
+    if state["stopped"] is None and state["resolve_mode"] == "select":  # S41: the pages are spent, resolve opens
+        return "resolve"
     if state["stopped"] is not None or state["batch_index"] >= len(state["batch"]):
         return "report"
     return "score_posting"
@@ -224,8 +231,10 @@ def route_after_form(state: RunState) -> Literal["report", "record"]:
     return "record"
 
 
-def route_after_record(state: RunState) -> Literal["tailor", "resolve", "report"]:
-    """Next ranked posting while the tailored count is under the cap (D19); EOF or a stop ends the run (D20).
+def route_after_record(state: RunState) -> Literal["tailor", "fetch_page", "resolve", "report"]:
+    """Next ranked posting while the tailored count is under the cap (D19); an empty ranked list pages on (S41 D1).
+
+    EOF or a stop ends the run (D20).
 
     The record node opens the resolve phase (``select``) once the ranked loop is over, and a resolved
     posting returns to ``resolve`` for the next queued one (D21).
@@ -234,10 +243,12 @@ def route_after_record(state: RunState) -> Literal["tailor", "resolve", "report"
         return "report"
     if state["resolve_mode"] in ("select", "ask_current"):
         return "resolve"
-    if state["current"] is not None and loop_continues(
-        state["tailored_count"], state.get("run_max_postings", 1), len(state["ranked"])  # current is queued
-    ):
+    # S41 D1: queued postings of the fetched pages need no request; only a further page does
+    cap, filled = state.get("run_max_postings", 1), state["tailored_count"]
+    if state["current"] is not None and filled < cap:
         return "tailor"
+    if loop_continues(filled, cap, state.get("requests_left", 0), eof=False):  # absent = 0: fail closed
+        return "fetch_page"
     return "report"
 
 

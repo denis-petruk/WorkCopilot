@@ -8,7 +8,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal, TypeGuard, get_args
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard, get_args
 from urllib.parse import urlsplit
 
 from job_automation.jobs.domain.models import (
@@ -87,7 +87,7 @@ OutcomeStatus = Literal["applied", "parked", "failed", "skipped", "cancelled", "
 class PostingOutcome(DomainModel):
     key: str
     last_step: Step
-    reason: SkipReason | None = None
+    reason: str | None = None  # parked outcomes carry structural form or document reasons too
     detail: str = ""
     coverage: float | None = None
     resume_flags: tuple[str, ...] = ()
@@ -136,6 +136,7 @@ class RunCounts(DomainModel):
     parked: int = 0
     cancelled: int = 0
     applied: int = 0
+    duplicates: int = 0  # S41 D3: screened postings skipped as a repeat of an earlier one in this run
 
 
 class RunReport(DomainModel):
@@ -314,6 +315,7 @@ class PipelinePorts:
     resolver: ResolvePort | None = None  # P3 (D21): the split resolve methods; None = no resolve after the run
     submit_ledger: SubmitLedger | None = None  # P2: reserve before the click; None = an in-memory ledger
     form_steps: FormStepPort | None = None  # P2: the step API; None keeps the legacy `form` callback
+    trace: Callable[[dict[str, Any]], None] | None = None  # S41 D8: orchestration-only trace rows; None = no trace
     revise: Callable[[Job, str], Awaitable[TailoredPosting]] | None = None  # P2: one targeted revision (D26)
     outcomes: OutcomeStore | None = None  # P3: latest outcomes; replaces seen/record in precheck and record
     versions: Callable[[], VersionStamp] | None = None  # P3: current version stamp (D18)
