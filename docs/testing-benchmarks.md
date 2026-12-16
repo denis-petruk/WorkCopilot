@@ -20,6 +20,10 @@ This guide explains how our tests and benchmark suites are structured so you kno
 | `tests/benchmarks/` | Verifies benchmark runners, scorers, CSV/chart export, and resume accounting | Keeps benchmark measurements honest and reproducible |
 | `tests/support/` | Shared synthetic builders and typed fake ports (`LLMPort`, `PagePort`, `MailPort`, `JobSearchPort`, `CredentialStore`) | Keeps tests DRY and deterministic |
 
+For checks using the same forms split and inputs, reuse one offline benchmark result for the case-level and summary assertions. Keep each assertion explicit so a failure still identifies the behavior that changed.
+
+Recorded extraction replay checks behavior against captured responses; it does not establish live model accuracy or latency. Measure those separately with a live comparison.
+
 ### Architecture Guardrails Worth Knowing Up Front
 
 Three automated tests will catch you early if you break a structural invariant:

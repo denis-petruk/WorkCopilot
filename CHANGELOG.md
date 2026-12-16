@@ -4,6 +4,12 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-16 — Test maintenance
+
+- Reused one offline forms benchmark run for related Greenhouse and metric checks, retaining their assertions.
+
+---
+
 ## 2026-12-15 — Run Accounting and Form Progress
 
 - Runs continue across search pages until the posting quota, request budget, end of results, or a search error stops them. Reports count duplicate occurrences and final parked postings, and include reasons and details for parked forms and matching skips.
