@@ -4,13 +4,24 @@ A concise chronological record of **major product decisions and outcomes**—wha
 
 ---
 
-## 2026-12-16 — Five branches merged and résumé extraction reviewed
+## 2026-12-16 — Five branches merged and résumé extraction A/B experiment evaluated
 
-PR #58 brought together search and ranking cleanup, résumé parsing, date handling and PDF layout, run reporting and form progress checks, and benchmark trends. Search now counts duplicate occurrences separately from final outcomes. A stalled form records why it stopped.
+PR #58 merged search paging and duplicate accounting, résumé truthfulness and PDF parsing, tailoring date precision and PDF layout, run reporting and form progress checks, and benchmark trends into `main`. Search now counts duplicate occurrences separately from unique postings, and stalled forms record explicit stop reasons. The Greenhouse benchmark checks now share one held-out run across route accuracy, field accuracy, and both combobox counts while keeping each assertion independent.
 
-We kept `resume-extraction-v12` as the default. The two strongest eligible alternatives each produced three clean results in five live trials, below the 90% target. Both hit the output limit on every trial. Recorded replay still passes, so we track live reliability and latency separately. The experimental settings remain outside the release.
+### Live Résumé Extraction Experiment (Round 4 on `qwen3.5:9b`)
+We ran a 45-trial live A/B matrix (`N = 5` serial runs per variant, `OLLAMA_TIMEOUT=900`) comparing baseline `v11`, current `resume-extraction-v12` control, four single-call toggles (`A` reasoning off, `B` deterministic sampling, `C` retry feedback, `D` gap-detail guard), their combined single-call bundle (`F1 = A+B+C+D`), and a 4-call section-split prototype (`E` and `F2 = A+B+C+D+E`).
 
-The Greenhouse checks now share one held-out run for route accuracy, field accuracy and both combobox counts. Each assertion still fails independently when its metric changes.
+| Variant | Clean | Attempt-1 Cap Hit | Mean Tokens | Mean Wall (s) | Reasoning Leak | Outcome |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `v11` (baseline) | `0/5` | `20%` | `7,616` | `173.2` | no | Reference baseline |
+| `v12` (control, on `main`) | `0/5` | `100%` | `16,034` | `386.5` | yes | Kept as default for now |
+| `A`–`D` (single toggles) | `0/5`–`3/5` | `100%` | `12,729`–`16,384` | `339.0`–`408.2` | mixed | Failed criteria |
+| `F1` (`A+B+C+D`, single-call) | `3/5` | `100%` | `14,817` | `409.7` | no | Failed cap & latency criteria |
+| `F2` (`A+B+C+D+E`, 4-call split) | `0/5`* | `0%` | `4,890` | `138.3` | no | Benchmark-only; over-split bug |
+
+- **Why single-call variants failed:** Every single-call `v12` trial hit the `8,192`-token completion cap on attempt 1, forcing a retry (`339–410s` wall time, `2.0x–2.4x` `v11`). Adding `retry_feedback` and `gap_detail_guard` (`F1`) eliminated reasoning leaks and improved recovery to `3/5` clean, but still missed the `>= 90%` cleanliness, `0%` cap-hit, and latency targets.
+- **Why `F2` (section-split) was not merged yet:** Across all `5/5` runs, `F2` had `0` attempt-1 failures, `0` cap hits, `0` leaks, `36%` fewer completion tokens (`4,890`), and `20%` faster wall time (`138.3s`) than `v11`. Its only failure was a deterministic prompt/merge over-splitting defect (`6` roles / `4` projects instead of `3` / `3` on every run), and it exceeds the current single-call intake budget.
+- **Decision:** Keep `resume-extraction-v12` on `main` and leave all experimental toggles out of the release until we either approve a `<= 4`-call section-split intake budget and fix the deterministic over-splitting bug, or slim `v12` to fit cleanly under `8,192` tokens in one call. Recorded offline replay passes (`16-extraction` 1.0), so live reliability and latency remain tracked separately in [known-issues.md](./known-issues.md).
 
 ## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening (`job-model-extract-v8`)
 - **Decision:** Classify Greenhouse short-links (`grnh.se`) and eight live ATS hosts cleanly, replace pessimistic lower bounds on year-only résumé timelines with midpoint-length substitutes in `total_experience_months`, and harden JD extraction (`job-model-extract-v8`) with deterministic metadata-footer stripping, verbatim skill recall, posting-country fallback, and sponsorship denial verification (`"unknown"` unless explicitly denied).

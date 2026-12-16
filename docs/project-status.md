@@ -6,15 +6,23 @@
 
 ---
 
-## What Works vs. What Needs Fixing
+## Current Snapshot: What Works vs. What Does Not Work
 
 | Area | Offline Suite | Live End-to-End Status |
 | --- | --- | --- |
-| **Privacy, Safety & Preflight** | Passing (`0` secret leaks, `0` legal overrides) | **Verified working** — JSONL traces emit zero secrets/PII, `MODEL_FORM` preflight stops misconfigured runs before search, `--no-submit` executes zero clicks, and browser failures exit cleanly into `report.json`. |
-| **1 · Résumé Intake (`load`)** | Passing (`16-extraction` 1.0 + intake suite) | **Budget & CLI verified live; truthfulness & compact extraction merged offline** — Default token estimation (`3.5` chars/token), trace error codes/tokens, code-only `load` errors, and `city`/`region` editing are verified live. Planned-skill exclusion, PDF bullet/category parsing, `Technologies:`/credential/location/issuer/`Status:`/Leadership extraction, and compact `resume-extraction-v12` passed offline tests. The live comparison yielded no qualifying replacement. Full intake validation remains open. |
-| **2 · Search & Matching (`run`)** | Passing (`02-match` 0.8132, `11-pipeline` 1.0, `16-extraction` 1.0) | **ATS, JD & years verified live; paging & counts merged offline** — `grnh.se` (`greenhouse`) and 8 ATS hosts (`ats`), year-only midpoint (`matcher-v3`) with numeric `hard_years` detail, and `job-model-extract-v8` (`verify_sponsorship`, `verbatim_keyword_recall`, `inherit_country`) are verified live. Multi-page search continuation and `counts.duplicates` are merged offline and awaiting live verification. |
-| **3 · Tailoring & PDF Output** | Passing (`03-tailor` 1.0, `tailoring-draft-v5`) | **Merged offline, live check pending** — Year-only dates render as written; the writer brief (`_FACTS_CAP = 9,000`) keeps at least two facts per role; cover letters of 170–320 words pass while blocking unconfirmed commute claims; the PDF has no raw `**`, no dangling `·`, a styled Education section, and Certifications. |
-| **4 · Browser Forms & Reports** | Passing (`04-forms` 1.0, `07-run` 1.0) | **Merged offline, live check pending** — Common cookie banners get a bounded dismissal attempt, bare `"Save"` is excluded from next-page navigation, two unchanged form steps park cleanly, and traces/reports carry timestamps, structural reasons, and deduplicated parked counts. |
+| **Privacy, Safety & Preflight** | Passing (`0` secret leaks, `0` legal overrides) | **Working (verified live)** — JSONL traces emit zero secrets/PII, `MODEL_FORM` preflight stops misconfigured runs before search, `--no-submit` executes zero clicks, and browser failures exit cleanly into `report.json`. |
+| **1 · Résumé Intake (`load`)** | Passing (`16-extraction` 1.0 + intake suite) | **Partially broken live** — Token estimation (`3.5` chars/token), trace error codes/tokens, code-only `load` errors, and `city`/`region` editing work live. Truthfulness/PDF parsing fixes are merged offline and awaiting live verification. **Does not work reliably live:** single-call `resume-extraction-v12` on `qwen3.5:9b` hits the `8,192` completion-token cap on `100%` of attempt-1 runs (`339–410s` with retry; `0/5` clean in control, max `3/5` clean with experimental single-call mitigations). A 4-call section-split prototype (`F2`) ran `20%` faster than `v11` (`138.3s`, `4,890` tokens, `0` cap hits) but had a deterministic role/project over-splitting bug and remains unmerged. |
+| **2 · Search & Matching (`run`)** | Passing (`02-match` 0.8132, `11-pipeline` 1.0, `16-extraction` 1.0) | **Core working live; paging unverified live; Indeed-only** — `grnh.se` (`greenhouse`) and 8 ATS hosts (`ats`), year-only midpoint (`matcher-v3`), and `job-model-extract-v8` work live. Multi-page continuation and `counts.duplicates` are merged on `main` but not yet verified live. **Not built yet:** direct Greenhouse/Lever/Ashby board search (discovery depends on Indeed outbound links). |
+| **3 · Tailoring & PDF Output** | Passing (`03-tailor` 1.0, `tailoring-draft-v5`) | **Merged on `main`, not yet verified live** — Year-only date preservation, `_FACTS_CAP = 9,000` writer brief, `170–320` word cover-letter gate with commute-claim blocking, and PDF layout fixes pass offline tests. Live end-to-end check and one-page fill-density / opening polish remain open. |
+| **4 · Browser Forms & Reports** | Passing (`04-forms` 1.0, `07-run` 1.0) | **Merged on `main`, not yet verified live** — Cookie banner dismissal, bare `"Save"` exclusion, two-step stuck-form guard, and deduplicated parked-form reporting pass offline tests. **Not verified / not built:** live external-ATS run, live mid-form browser crash-and-resume, and automated `BlockerPolicy` (mandatory video interview, payment, identity verification). |
+
+---
+
+## What Currently Does Not Work / Needs Decision Before Next Live Run
+
+1. **Live résumé extraction cap overflow (`P0`):** `resume-extraction-v12` consistently overflows `8,192` tokens on attempt 1 with `qwen3.5:9b` (see the 45-trial matrix in [history.md](./history.md)). Experimental toggles were excluded from `main`. Decide between: (a) approving a `<= 4`-call section-split intake budget and fixing the deterministic over-splitting bug in `F2`, or (b) slimming the `v12` schema/prompt to fit under `8,192` tokens in one call.
+2. **Unverified merged fixes on live sites:** Intake truthfulness parsing, multi-page search + duplicate counts, tailoring/PDF layout fixes, and external-ATS cookie/stuck-form guards are all green offline (`1,737` tests, `7/7` benchmarks) on `main`, but have not yet passed a live end-to-end run.
+3. **Not yet implemented:** Direct ATS board search beyond Indeed (`P1`), live crash-and-resume verification (`P2`), tailoring opening/density polish (`P2`), and automated `BlockerPolicy` for video/payment/ID-check postings.
 
 ---
 
@@ -33,12 +41,8 @@ flowchart LR
 
 ## Immediate Roadmap
 
-All open items are tracked cleanly in [known-issues.md](./known-issues.md). The five quality-recovery milestones are now implemented and merged offline, with the first and third partially verified live:
+All open items are tracked in [known-issues.md](./known-issues.md):
 
-1. **Intake reliability & CLI ergonomics (verified live):** Token estimation (`3.5` chars/token), failed-call error codes and token counts in traces, code-only `load` errors, and `region`/`city` prompts in `profile` and `gaps`.
-2. **Intake truthfulness and PDF parsing.** Keep `resume-extraction-v12` as the default. No alternative met the live reliability and latency requirements in the [December comparison](history.md). Live end-to-end validation of the merged parsing changes remains open.
-3. **Search ATS coverage, JD verification, years matching & paging (ATS/JD/years verified live; paging & counts merged offline):** Verify multi-page continuation and duplicate counts against real postings.
-4. **Tailoring grounding & PDF polish (merged offline; live check pending):** Verify year-only date precision, expanded brief fact budget (`_FACTS_CAP = 9,000`), `170–320` word cover letters with commute-claim blocking, and PDF layout for headers, Projects, Education, and Certifications.
-5. **Form cookie handling, progress guard & reporting (merged offline; live check pending):** Verify cookie dismissal, two-step progress checks, timestamped non-PII form traces, and deduplicated report reasons on external portals.
-
-The next milestone runs the combined live verification sweep (`bench all --live`, extraction reliability A/B, and full `--no-submit` runs on Greenhouse and external portals including multi-step login and MCP/IMAP email verification), followed by benchmark-relevance updates and deferred `BlockerPolicy` automation (video interview, payment, and identity-verification skips).
+1. **Fix live résumé extraction reliability (`P0`):** Resolve the attempt-1 `8,192`-token cap overflow on `qwen3.5:9b` (either fix section-split `F2` over-splitting under an approved `<= 4`-call budget, or slim `v12` for single-call headroom).
+2. **Run combined live verification on `main`:** Verify the merged offline fixes (intake truthfulness, multi-page search + duplicate counts, tailoring/PDF layout, and `--no-submit` Greenhouse/external-ATS form runs including cookie banners, stuck-form guard, and MCP/IMAP email verification).
+3. **Follow-up features:** Direct ATS board search beyond Indeed, live mid-form crash-and-resume test, tailoring density polish, and automated `BlockerPolicy`.
