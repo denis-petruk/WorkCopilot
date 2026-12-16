@@ -35,6 +35,27 @@ Each suite folder holds data only (`held-out/`, `tuning/`) plus `results.json`, 
   more runs of the suite, a block showing the change between runs.
 - `charts/overview.svg`: every suite side by side with its gate verdict.
 
+## Trends
+
+`charts/trends.svg` plots the revisions recorded in `history.csv`, one line per suite, in three panels:
+accuracy, calls/item and determinism share. The x-axis is the revision order and the chart shows the
+last 30 revisions. With no history yet it shows a placeholder. It is refreshed by `bench all --update-docs`
+and `bench charts`.
+
+## Live prompt sweep
+
+`bench all --live --save-dir DIR` (`--save-dir` optional) runs the four live suites
+(`16-extraction`, `02-match`, `03-tailor`, `04-forms`) against local Ollama, one after another.
+Before any suite runs, the model settings are checked;
+a missing setting stops the run with exit 2 (`config:model_extract_unset`, `config:model_writer_unset`,
+`config:model_form_unset`). Results go to `DIR`, which defaults to `app_data_root/bench-sweeps/<stamp>`.
+The directory must not be inside a git work tree. `--update-docs` is rejected with live runs.
+
+`live-sweep.md` has one row per suite with the columns `suite`, `prompt_version`, `model`, `accuracy`,
+`Δ acc` (against the offline baseline), `calls/item`, `Δ calls`, `p50 ms`, `prompt tok`, `completion tok`
+and `status`. Exit codes: 0 = all suites ran (gate FAIL is reported, not an error), 1 = a suite errored and
+the remaining suites were skipped, 2 = preflight or setup refused. The live sweep is manual and never in CI.
+
 ## Stage Coverage
 
 | Stage | Focus |

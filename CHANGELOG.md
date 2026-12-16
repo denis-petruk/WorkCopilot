@@ -46,6 +46,13 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-15 — Live Prompt Sweep & Benchmark Trends Chart
+
+- **Benchmark trends chart (`benchmarks/charts.py`, `benchmarks/runner.py`):** Added `benchmarks/charts/trends.svg`, plotting accuracy, calls/item, and determinism share across the last 30 revisions from `benchmarks/history.csv` (refreshed by `bench all --update-docs` and `bench charts`; fails closed on a foreign history header).
+- **Live prompt sweep (`bench all --live [--save-dir DIR]`):** Runs `16-extraction`, `02-match`, `03-tailor`, and `04-forms` in order against local Ollama through `SerializedLLMPort`, writing per-suite JSON and `live-sweep.md` (with offline baseline deltas and token totals) to a folder outside Git, with `preflight_live_bench` checking extract, writer, and form model settings up front.
+
+---
+
 ## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening
 
 - **Greenhouse short-links & live ATS host classification (`jobs/domain/sites.py`):** Mapped `grnh.se` to `"greenhouse"` and eight live ATS domains (`icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `oraclecloud.com`, `applytojobs.ca`, `recruiterbox.com`) to a new `"ats"` site kind excluded from `--form-site` filter choices.
