@@ -5,14 +5,14 @@
   "model": "recorded-fake",
   "prompt_version": "tailoring-draft-v4",
   "split": "held-out",
-  "generated_at": "2026-12-15",
+  "generated_at": "2026-12-16",
   "totals": {
     "accuracy": 1.0,
     "accuracy_metric": "evidence_coverage",
     "accuracy_threshold": null,
     "determinism_share": 0.0952,
     "calls_per_item": 1.0952,
-    "p50_ms": 12.84,
+    "p50_ms": 22.04,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 14.4,
+      "latency_ms": 19.3,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 16.04,
+      "latency_ms": 24.3,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 23.85,
+      "latency_ms": 34.27,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 12.84,
+      "latency_ms": 18.31,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 12.51,
+      "latency_ms": 28.89,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 12.52,
+      "latency_ms": 22.04,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 12.75,
+      "latency_ms": 23.63,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 14.51,
+      "latency_ms": 31.47,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 13.1,
+      "latency_ms": 23.08,
       "reason": ""
     },
     {
@@ -109,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 12.57,
+      "latency_ms": 19.54,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 10.63,
+      "latency_ms": 16.33,
       "reason": ""
     },
     {
@@ -125,7 +125,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 7.56,
+      "latency_ms": 11.89,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 8.12,
+      "latency_ms": 11.69,
       "reason": ""
     },
     {
@@ -141,7 +141,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 9.41,
+      "latency_ms": 14.06,
       "reason": ""
     },
     {
@@ -149,7 +149,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 14.82,
+      "latency_ms": 21.58,
       "reason": ""
     },
     {
@@ -157,7 +157,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 24.99,
+      "latency_ms": 43.21,
       "reason": ""
     },
     {
@@ -165,7 +165,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 24.8,
+      "latency_ms": 37.37,
       "reason": ""
     },
     {
@@ -173,7 +173,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 15.05,
+      "latency_ms": 23.66,
       "reason": ""
     },
     {
@@ -181,7 +181,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 13.29,
+      "latency_ms": 23.64,
       "reason": ""
     }
   ],
@@ -191,7 +191,7 @@
     "evidence_coverage": 1.0,
     "calls_per_posting": 1.2222,
     "deterministic_share": 0.0556,
-    "p50_ms": 20.23,
+    "p50_ms": 39.16,
     "calls_within_budget": 1.0,
     "untouched_bytes": 1.0,
     "render_checks": 1.0,
@@ -213,7 +213,7 @@
     "evidence_coverage": 1.0,
     "calls_per_posting": 1.0952,
     "deterministic_share": 0.0952,
-    "p50_ms": 12.84,
+    "p50_ms": 22.04,
     "calls_within_budget": 1.0,
     "untouched_bytes": 1.0,
     "render_checks": 1.0,

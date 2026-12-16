@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pandas as pd
 
@@ -85,6 +86,16 @@ _WIDTH, _LABEL_W, _BAR_X, _BAR_W = 920, 250, 270, 380
 # Suite SVGs: wider label column (metric labels up to ~300px at 13px bold) and canvas so right-hand value text fits.
 _SUITE_WIDTH, _SUITE_BAR_X, _SUITE_BAR_W = 1010, 330, 380
 _MAX_CASE_ROWS = 40
+TRENDS_MAX_REVISIONS: Final[int] = 30
+TRENDS_PANELS: Final[tuple[str, ...]] = ("accuracy", "calls", "det share")  # panel titles
+_TRENDS_COLUMNS: Final[Mapping[str, str]] = {
+    "accuracy": "accuracy",
+    "calls": "calls_per_item",
+    "det share": "det_share",
+}  # panel title -> history.csv column
+_TRENDS_PALETTE: Final[tuple[str, ...]] = ("#2563eb", "#0d9488", "#d97706", "#dc2626", "#7c3aed", "#16a34a")
+_TRENDS_PANEL_H = 150
+_TRENDS_LEFT, _TRENDS_PLOT_W, _TRENDS_PLOT_H = 90.0, 780.0, 90.0
 
 
 def _pct(value: float | None) -> str:
@@ -275,3 +286,116 @@ def render_result_charts(benchmarks_dir: Path, runs: Sequence[Path] = ()) -> lis
         overview.write_text(_overview_svg(docs), encoding="utf-8")
         written.append(overview)
     return written
+
+
+Revision = tuple[str, str, str]
+
+
+def _finite(raw: object) -> float | None:
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _trends_frame(
+    rows: Sequence[Mapping[str, str]],
+) -> tuple[list[Revision], dict[str, dict[int, dict[str, float]]]]:
+    """Return the last ``TRENDS_MAX_REVISIONS`` distinct revisions (first-seen order) and per-suite numeric points."""
+    keys: list[Revision] = []
+    seen: set[Revision] = set()
+    cells: dict[Revision, dict[str, dict[str, float]]] = {}
+    for row in rows:
+        key: Revision = (str(row.get("date") or ""), str(row.get("ticket") or ""), str(row.get("commit") or ""))
+        if key not in seen:
+            seen.add(key)
+            keys.append(key)
+        suite = str(row.get("suite") or "").strip()
+        if not suite:
+            continue
+        metrics = {
+            name: value for name in TRENDS_PANELS if (value := _finite(row.get(_TRENDS_COLUMNS[name]))) is not None
+        }
+        cells.setdefault(key, {}).setdefault(suite, {}).update(metrics)
+    keys = keys[-TRENDS_MAX_REVISIONS:]
+    index = {key: i for i, key in enumerate(keys)}
+    series: dict[str, dict[int, dict[str, float]]] = {}
+    for key in keys:
+        for suite, metrics in cells.get(key, {}).items():
+            series.setdefault(suite, {})[index[key]] = metrics
+    return keys, series
+
+
+def _ordered_suites(series: Mapping[str, object]) -> list[str]:
+    known = [suite for suite in SUITE_TITLES if suite in series]
+    return known + sorted(suite for suite in series if suite not in SUITE_TITLES)
+
+
+def _trends_panel_svg(
+    keys: Sequence[Revision],
+    series: Mapping[str, dict[int, dict[str, float]]],
+    suites: Sequence[str],
+    panel: str,
+    top: float,
+) -> list[str]:
+    n = len(keys)
+    values = [v[panel] for points in series.values() for v in points.values() if panel in v]
+    ymax = 1.0 if panel != "calls" else max(1.0, max(values, default=1.0))
+    plot_y = top + 24
+
+    def x_at(i: int) -> float:
+        return _TRENDS_LEFT + (_TRENDS_PLOT_W * i / (n - 1) if n > 1 else _TRENDS_PLOT_W / 2)
+
+    def y_at(value: float) -> float:
+        return plot_y + _TRENDS_PLOT_H - _TRENDS_PLOT_H * value / ymax
+
+    out = [
+        _text(28, top + 14, "h", panel),
+        _text(28, plot_y + _TRENDS_PLOT_H, "m", "0"),
+        _text(28, plot_y + 4, "m", f"{ymax:.2f}"),
+    ]
+    for i, key in enumerate(keys):
+        out.append(
+            f'<text x="{x_at(i):.1f}" y="{plot_y + _TRENDS_PLOT_H + 14:.1f}" text-anchor="middle" class="m">'
+            f"{escape(key[1] or key[2])}</text>"
+        )
+    for s, suite in enumerate(suites):
+        colour = _TRENDS_PALETTE[s % len(_TRENDS_PALETTE)]
+        pts = [(x_at(i), y_at(v[panel])) for i, v in sorted(series.get(suite, {}).items()) if panel in v]
+        if len(pts) >= 2:
+            coords = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            out.append(f'<polyline points="{coords}" fill="none" stroke="{colour}" stroke-width="2"/>')
+        out += [f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="{colour}"/>' for x, y in pts]
+    return out
+
+
+def _trends_placeholder_svg() -> str:
+    body = [
+        '<text x="28" y="34" class="t">Benchmark trends across revisions</text>',
+        _text(28, 60, "s", "no history yet: benchmarks/history.csv has no rows to plot"),
+    ]
+    return _frame(100, body)
+
+
+def _trends_svg(rows: Sequence[Mapping[str, str]]) -> str:
+    keys, series = _trends_frame(rows)
+    if not keys:
+        return _trends_placeholder_svg()
+    suites = _ordered_suites(series)
+    body = [
+        '<text x="28" y="34" class="t">Benchmark trends across revisions</text>',
+        _text(28, 54, "s", f"{len(keys)} of last {TRENDS_MAX_REVISIONS} revisions; x-axis = ticket"),
+    ]
+    for p, panel in enumerate(TRENDS_PANELS):
+        body += _trends_panel_svg(keys, series, suites, panel, 84.0 + p * _TRENDS_PANEL_H)
+    legend_y = 84.0 + len(TRENDS_PANELS) * _TRENDS_PANEL_H + 10
+    body += _legend(legend_y, [(_TRENDS_PALETTE[s % len(_TRENDS_PALETTE)], suite) for s, suite in enumerate(suites)])
+    return _frame(int(legend_y + 30), body)
+
+
+def render_trends_chart(rows: Sequence[Mapping[str, str]], out_path: Path) -> Path:
+    """Write a deterministic ``trends.svg`` from ``history.csv`` rows (placeholder when there are none)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(_trends_svg(rows), encoding="utf-8")
+    return out_path

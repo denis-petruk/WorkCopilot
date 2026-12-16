@@ -5,14 +5,14 @@
   "model": "recorded-fake",
   "prompt_version": "form-answers-v3",
   "split": "held-out",
-  "generated_at": "2026-12-15",
+  "generated_at": "2026-12-16",
   "totals": {
     "accuracy": 1.0,
     "accuracy_metric": "route_accuracy",
     "accuracy_threshold": 1.0,
     "determinism_share": 0.0909,
     "calls_per_item": 3.2273,
-    "p50_ms": 58.26,
+    "p50_ms": 162.22,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 29.63,
+      "latency_ms": 84.75,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 16.58,
+      "latency_ms": 25.92,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 28.88,
+      "latency_ms": 80.67,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 58.26,
+      "latency_ms": 109.97,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 61.93,
+      "latency_ms": 409.43,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 16.37,
+      "latency_ms": 68.45,
       "reason": ""
     },
     {
@@ -69,7 +69,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 29.57,
+      "latency_ms": 148.35,
       "reason": ""
     },
     {
@@ -77,7 +77,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 60.49,
+      "latency_ms": 561.43,
       "reason": ""
     },
     {
@@ -85,7 +85,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 58.64,
+      "latency_ms": 285.39,
       "reason": ""
     },
     {
@@ -93,7 +93,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 54.35,
+      "latency_ms": 162.22,
       "reason": ""
     },
     {
@@ -101,7 +101,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 4,
-      "latency_ms": 105.86,
+      "latency_ms": 585.28,
       "reason": ""
     },
     {
@@ -109,7 +109,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 3,
-      "latency_ms": 64.47,
+      "latency_ms": 284.89,
       "reason": ""
     },
     {
@@ -117,7 +117,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 56.72,
+      "latency_ms": 198.99,
       "reason": ""
     },
     {
@@ -125,7 +125,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 5,
-      "latency_ms": 150.11,
+      "latency_ms": 548.91,
       "reason": ""
     },
     {
@@ -133,7 +133,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 62.61,
+      "latency_ms": 168.51,
       "reason": ""
     },
     {
@@ -141,7 +141,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 2,
-      "latency_ms": 53.76,
+      "latency_ms": 109.57,
       "reason": ""
     },
     {
@@ -149,7 +149,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 10,
-      "latency_ms": 71.21,
+      "latency_ms": 262.76,
       "reason": ""
     },
     {
@@ -157,7 +157,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 10,
-      "latency_ms": 70.75,
+      "latency_ms": 145.09,
       "reason": ""
     },
     {
@@ -165,7 +165,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 54.4,
+      "latency_ms": 128.4,
       "reason": ""
     }
   ],
@@ -185,7 +185,7 @@
     "calls_per_posting": 3.6471,
     "calls_per_item": 3.6471,
     "deterministic_share": 0.0588,
-    "p50_ms": 57.12
+    "p50_ms": 111.68
   },
   "held_out": {
     "reach_form": 7.0,
@@ -203,6 +203,6 @@
     "calls_per_posting": 3.2273,
     "calls_per_item": 3.2273,
     "deterministic_share": 0.0909,
-    "p50_ms": 58.26
+    "p50_ms": 162.22
   }
 }

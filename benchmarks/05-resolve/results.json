@@ -5,14 +5,14 @@
   "model": "recorded-fake",
   "prompt_version": "recommend-v1",
   "split": "held-out",
-  "generated_at": "2026-12-15",
+  "generated_at": "2026-12-16",
   "totals": {
     "accuracy": 1.0,
     "accuracy_metric": "resume_accuracy",
     "accuracy_threshold": 1.0,
     "determinism_share": null,
     "calls_per_item": 0.3333,
-    "p50_ms": 1.92,
+    "p50_ms": 7.75,
     "gate_passed": true
   },
   "cases": [
@@ -21,7 +21,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 2.66,
+      "latency_ms": 10.14,
       "reason": ""
     },
     {
@@ -29,7 +29,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 1.25,
+      "latency_ms": 5.36,
       "reason": ""
     },
     {
@@ -37,7 +37,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 3.69,
+      "latency_ms": 10.49,
       "reason": ""
     },
     {
@@ -45,7 +45,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 1,
-      "latency_ms": 0.75,
+      "latency_ms": 3.66,
       "reason": ""
     },
     {
@@ -53,7 +53,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 2.59,
+      "latency_ms": 24.69,
       "reason": ""
     },
     {
@@ -61,7 +61,7 @@
       "passed": true,
       "score": 1.0,
       "calls": 0,
-      "latency_ms": 0.02,
+      "latency_ms": 0.09,
       "reason": ""
     }
   ],
@@ -70,13 +70,13 @@
     "scope_leaks": 0,
     "gap_ranking": 1.0,
     "calls_per_run": 0.3333,
-    "p50_ms": 1.72
+    "p50_ms": 5.15
   },
   "held_out": {
     "resume_accuracy": 1.0,
     "scope_leaks": 0,
     "gap_ranking": 1.0,
     "calls_per_run": 0.3333,
-    "p50_ms": 1.92
+    "p50_ms": 7.75
   }
 }

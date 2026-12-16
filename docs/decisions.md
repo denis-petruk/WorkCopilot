@@ -124,3 +124,11 @@ Live end-to-end testing uncovered a chain of upstream-to-downstream defects (tra
 2. **Search paging & counts next:** After landing `grnh.se` / live ATS host classification, year-only experience midpoint calibration, and `job-model-extract-v8` post-verification, page across multiple JobSpy batches until `RUN_MAX_POSTINGS` is satisfied and expose `counts.duplicates` in run summaries.
 3. **Tailoring & PDF polish:** Preserve year-only date precision (never fabricate `"Jan"`), widen the writer fact budget so roles aren't starved, align cover-letter word bounds, and clean up PDF formatting on Projects, headers, Education, and Certifications.
 4. **Form navigation & reporting:** Handle cookie-consent overlays cleanly, stop treating bare `"Save"` buttons as page-advance actions, add a stuck-page progress guard, and populate timestamps and park reasons in form traces and `report.json`.
+
+---
+
+## 12. Live Prompt Sweep & Benchmark Trends Chart
+
+**Decision:** Keep `read_history_rows` in `benchmarks/runner.py` (same header contract as `append_history_rows`), render `benchmarks/charts/trends.svg` deterministically over the last 30 revisions in `charts.py` (placeholder on empty history, fail closed on foreign headers), and run `bench all --live [--save-dir DIR]` in fixed order (`16-extraction`, `02-match`, `03-tailor`, `04-forms`) behind `preflight_live_bench` and `SerializedLLMPort`.
+
+**Why:** Live model comparisons must stay isolated from committed offline docs (`--live --update-docs` and in-git `--save-dir` paths both exit with status 2), serialize calls to local Ollama, and produce comparable per-revision metrics without adding plotting dependencies.
