@@ -91,17 +91,16 @@ def test_greenhouse_cases_pass_offline() -> None:
     assert summary["unique_id_rate"] == 1.0
     assert summary["empty_label_count"] == 0.0
     assert summary["dropdown_option_accuracy"] >= 0.95
+    assert summary["route_accuracy"] == 1.0
+    assert summary["field_accuracy"] == 1.0
+    react_select = {r.case_id: r for r in raw}["gh-react-select"]
+    assert react_select.combobox_total == 6
+    assert react_select.combobox_correct == 6
 
 
 def _held_out_case(case_id: str) -> dict[str, object]:
     doc = json.loads(_SPLIT_FILES["held-out"].read_text(encoding="utf-8"))
     return next(case for case in doc["cases"] if case["case_id"] == case_id)
-
-
-def test_react_select_row_measures_six_comboboxes() -> None:
-    rows = {r.case_id: r for r in forms.run_benchmark("held-out", None)}
-    assert rows["gh-react-select"].combobox_total == 6
-    assert rows["gh-react-select"].combobox_correct == 6
 
 
 def test_dynamic_intl_tel_final_snapshot_contains_inserted_widget() -> None:
@@ -125,12 +124,6 @@ def test_aria_labelledby_case_requests_label_check(tmp_path: Path) -> None:
     (target / "cases-v1.json").write_text(json.dumps(doc), encoding="utf-8")
     rows = {r.case_id: r for r in forms.run_benchmark("held-out", tmp_path)}
     assert rows["gh-aria-labelledby"].empty_labels > 0
-
-
-def test_existing_forms_cases_unchanged_metrics() -> None:
-    summary = forms.summarize(forms.run_benchmark("held-out", None))
-    assert summary["route_accuracy"] == 1.0
-    assert summary["field_accuracy"] == 1.0
 
 
 def test_gh_full_form_fills_every_field_with_no_missing() -> None:  # S35-03/S35-04 (D11): fill accuracy 1.0, 0 missing
