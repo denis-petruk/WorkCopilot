@@ -61,7 +61,7 @@ src/job_automation/
 ├── infrastructure/
 │   ├── llm/                 # ChatOllama adapter, token budget helper, versioned prompts
 │   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0006), atomic file repos
-│   ├── documents/           # PDF/DOCX/TXT/MD decoder & deterministic 1-page ReportLab PDF writer
+│   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
 │   ├── browser/             # Patchright JD reader & windowed Chrome form controller
 │   ├── search/              # Process-isolated JobSpy runner + employer text fetch
 │   ├── mail/                # MCP mail adapter (stdio/HTTP JSON-RPC 2.0) + IMAP fallback

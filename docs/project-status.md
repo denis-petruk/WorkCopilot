@@ -36,7 +36,7 @@ flowchart LR
 All open items are tracked cleanly in [known-issues.md](./known-issues.md). Fixes are sequenced in five focused milestones:
 
 1. **Intake reliability & CLI ergonomics:** Calibrate token estimation so multi-page résumés load cleanly with default settings, preserve failed-call error codes and token counts in traces, handle `load` errors without tracebacks, and add `region`/`city` prompts to `profile` and `gaps`.
-2. **Intake truthfulness & PDF parsing:** Keep planned/study items out of confirmed skills, strip PDF bullet control chars and wrapped-line fragments, parse skill categories and project tech stacks accurately, and retain education credentials, role locations, issuers, status caveats, and leadership sections.
+2. **Intake truthfulness & PDF parsing (implemented; pending live check on a real master CV):** Keep planned/study items out of confirmed skills, strip PDF bullet control chars and wrapped-line fragments, parse skill categories and project tech stacks accurately, and retain education credentials, role locations, issuers, status caveats, and leadership sections.
 3. **Search ATS coverage, paging, JD verification & years matching (implemented offline):** Verify multi-page continuation, duplicate counts, ATS classification, and matching against real postings.
 4. **Tailoring grounding & PDF polish:** Preserve year-only date precision, expand the writer fact budget with per-position floors, relax the cover-letter word floor while blocking unconfirmed commute claims, and clean up PDF typography for headers, Projects, Education, and Certifications.
 5. **Form cookie handling, progress guard & reporting (implemented offline):** Verify cookie dismissal, two-step progress checks, and report reasons on external portals.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Mapping
 from hashlib import sha256
@@ -29,6 +30,14 @@ from job_automation.shared.errors import (
 
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
+_PDF_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
+
+
+def _strip_pdf_control_glyphs(text: str) -> str:
+    """Strip DEL, C0 controls (except \\n and \\t), and PUA glyphs; collapse run-on spaces per line."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = _PDF_CONTROL_OR_PUA.sub("", normalized)
+    return "\n".join(re.sub(r" {2,}", " ", line) for line in cleaned.split("\n"))
 
 _MEDIA_TYPES = {
     "txt": "text/plain",
@@ -137,7 +146,7 @@ class LocalDocumentDecoder:
                 uris: list[str] = []
                 seen_uris: set[str] = set()
                 for page in reader.pages:
-                    page_text = page.extract_text() or ""
+                    page_text = _strip_pdf_control_glyphs(page.extract_text() or "")
                     page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
                     if not page_text.strip() and not page_has_uri and len(page.images):
                         raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")

@@ -167,6 +167,7 @@ class CandidateIntakeService:
                 incoming, position_ids, local_gaps = map_extracted_resume_indexed(
                     normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
                     names=names, tech_stacks=project_tech_stacks(document.text),
+                    source_text=document.text,
                 )
                 incoming = fill_missing_name(incoming, document.text)
                 merged = merge_candidate(
@@ -184,7 +185,7 @@ class CandidateIntakeService:
                 section = {match_text(n): (n, c) for n, c in section_skills(document.text, names)}
                 cleaned = clean_candidate_skills(
                     merged.candidate.skills, names=names, confirmed=merged.candidate.confirmed_fields,
-                    section=section,
+                    section=section, source_text=document.text,
                 )
                 final = merged.candidate.model_copy(update={"skills": cleaned})
                 review = remap_review_skill_ids(
