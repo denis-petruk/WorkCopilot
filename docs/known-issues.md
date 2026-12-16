@@ -19,7 +19,7 @@ See [project-status.md](./project-status.md) for how these items fit into the fi
 | **Fixed (pending live check)** | **Leadership/community sections omitted:** dedicated `TECHNICAL LEADERSHIP & COMMUNITY INVOLVEMENT` sections and study lines are handled deterministically in code. | Offline tests pass; live master-CV check pending. |
 | **Fixed (verified live)** | **Header location and region:** `profile` asks for region (state/province), and `gaps` lists both city and region as non-blocking. | Verified live; profile fills state/province for ATS forms. |
 | **Fixed (verified live)** | **Error codes and token counts on failed LLM calls:** specific failure codes are kept, failed trace rows carry token counts when Ollama reports them, and schema failures record field names and error types without values. | Verified live; intake failures are diagnosable directly from `traces`. |
-| **Fixed (pending live A/B check)** | **Verbose extraction schema slows `load`:** `resume-extraction-v12` omits null optional keys and reduces skill duplication in the wire schema. | Offline parity passes; live latency and accuracy A/B comparison against `v11` pending. |
+| **Open** | **Résumé extraction reliability and latency** — The compact `v12` schema reduces duplication, but long outputs can still reach the token limit. | Keep `v12` while investigating incomplete responses. Neither of the two leading eligible alternatives exceeded three clean runs out of five. |
 | **Fixed (verified live)** | **Direct `load` command printed a raw traceback:** `load` prints the error code only and exits with status 1. | Verified live; failures show one line instead of a stack trace. |
 
 ---

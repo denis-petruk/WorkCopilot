@@ -4,6 +4,14 @@ A concise chronological record of **major product decisions and outcomes**—wha
 
 ---
 
+## 2026-12-16 — Five branches merged and résumé extraction reviewed
+
+PR #58 brought together search and ranking cleanup, résumé parsing, date handling and PDF layout, run reporting and form progress checks, and benchmark trends. Search now counts duplicate occurrences separately from final outcomes. A stalled form records why it stopped.
+
+We kept `resume-extraction-v12` as the default. The two strongest eligible alternatives each produced three clean results in five live trials, below the 90% target. Both hit the output limit on every trial. Recorded replay still passes, so we track live reliability and latency separately. The experimental settings remain outside the release.
+
+The Greenhouse checks now share one held-out run for route accuracy, field accuracy and both combobox counts. Each assertion still fails independently when its metric changes.
+
 ## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening (`job-model-extract-v8`)
 - **Decision:** Classify Greenhouse short-links (`grnh.se`) and eight live ATS hosts cleanly, replace pessimistic lower bounds on year-only résumé timelines with midpoint-length substitutes in `total_experience_months`, and harden JD extraction (`job-model-extract-v8`) with deterministic metadata-footer stripping, verbatim skill recall, posting-country fallback, and sponsorship denial verification (`"unknown"` unless explicitly denied).
 - **Outcome:** Offline tests reached `1,590` passing across `7/7` passing benchmark suites (`02-match` 0.8132, `16-extraction` 1.0, `11-pipeline` 1.0), eliminating unverified `sponsorship: "not_offered"` skips and year-only `hard_years` false skips at zero extra LLM calls.
