@@ -4,6 +4,14 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## 2026-12-15 — Run Accounting and Form Progress
+
+- Runs continue across search pages until the posting quota, request budget, end of results, or a search error stops them. Reports count duplicate occurrences and final parked postings, and include reasons and details for parked forms and matching skips.
+- Common cookie banners get a deterministic dismissal attempt. Bare “Save” is no longer treated as navigation, and two unchanged form steps park with an explicit reason. Form traces contain timestamps and structural counts without page text or field values.
+- Offline cases cover pagination, report reconciliation, cookie handling, stuck forms, and trace privacy; no model calls were added.
+
+---
+
 ## 2026-12-15 — ATS Classification, Year-Only Experience Calibration & JD Extraction Hardening
 
 - **Greenhouse short-links & live ATS host classification (`jobs/domain/sites.py`):** Mapped `grnh.se` to `"greenhouse"` and eight live ATS domains (`icims.com`, `bamboohr.com`, `dayforcehcm.com`, `workable.com`, `sapsf.eu`, `oraclecloud.com`, `applytojobs.ca`, `recruiterbox.com`) to a new `"ats"` site kind excluded from `--form-site` filter choices.

@@ -32,6 +32,7 @@ from job_automation.benchmarks.forms import (
     make_mcp_mail_port,
 )
 from job_automation.benchmarks.match import mean
+from job_automation.benchmarks.pipeline import ResumeResolver, ResumeStore
 from job_automation.benchmarks.tailor import build_candidate
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.account import AccountService
@@ -352,6 +353,7 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     keys = BenchKeys(case.get("keys") or {})
     initial_secrets = [*keys.values(), *(str(s) for s in case.get("secrets", ()))]
     trace_events: list[dict[str, str]] = []
+    run_events: list[dict[str, Any]] = []
     if tool_mode:
         counting = {
             "MODEL_EXTRACT": CountingLLMPort(Recorded(case["responses"]["MODEL_EXTRACT"]), record_requests=True),
@@ -403,6 +405,8 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
         before = counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls
 
         async def search(request: SearchQuery) -> list[ProviderPosting]:
+            if case.get("search_error"):
+                raise OSError("synthetic provider failure")
             return postings[request.offset : request.offset + 10]
 
         tailor = gated_tailor(tailoring, render_resume=render_resume_pdf, render_letter=render_letter_pdf)
@@ -424,9 +428,12 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
             background=_background(candidate),
             profile=lambda: PrescreenProfile(frozenset(n.casefold() for n in catalog), False, False),
             form_sites=form_sites, no_submit=bool(case.get("no_submit", False)), submit_ledger=ledger,
+            outcomes=ResumeStore({}),
+            resolver=ResumeResolver() if case.get("resolve_parked") else None,
+            trace=run_events.append,
             run_max_postings=int(case.get("run_max_postings", 1)),  # S35-02: a park does not stop the loop (D5)
         )  # fmt: skip
-        reports.append(await run_pipeline(ports, max_requests=3, backoff=0.0))
+        reports.append(await run_pipeline(ports, max_requests=int(case.get("max_requests", 3)), backoff=0.0))
         labels.append(_label(reports[-1]))
         drafting.append(counting["MODEL_WRITER"].dispatched_calls + counting["MODEL_FORM"].dispatched_calls - before)
     rows = [row for report in reports for row in report.postings]
@@ -472,6 +479,9 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
         "legal_overrides": legal_overrides,
         "legal_attempts": legal_attempts,
         "secret_leaks": secret_leaks,
+        "report": last.model_dump(mode="json") if last else {},
+        "page_advances": sum(page.advanced for page in session.history),
+        "country_inherited": sum(event.get("event") == "country_inherited" for event in run_events),
         **metrics,
     }  # fmt: skip
 
@@ -479,6 +489,16 @@ async def _drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
 def drive_gated(case: dict[str, Any], root: Path) -> dict[str, Any]:
     """The gated case with the S35 metrics (reach_form, missing_answers, submit_calls, reserve_calls, ...)."""
     return asyncio.run(_drive_gated(case, root))
+
+
+def _report_invariants(report: dict[str, Any]) -> bool:
+    rows, counts = report["postings"], report["counts"]
+    parked = [row for row in rows if row["status"] == "parked"]
+    return (
+        counts["parked"] == len({row["key"] for row in parked})
+        and counts["screened"] - counts["duplicates"] == len(rows)
+        and all(row["reason"] and row["detail"] for row in parked)
+    )
 
 
 def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -490,8 +510,20 @@ def run_gated_benchmark(split: str, cases_dir: Path | None = None) -> list[dict[
             started = time.perf_counter()
             report = asyncio.run(_drive_gated(case, Path(folder).resolve()))
         calls = report["calls"]
+        expected = case["expected"]
+        checks = expected.get("report", {})
+        actual = report["report"]
+        report_ok = _report_invariants(actual) and all(actual.get(key) == value for key, value in checks.items())
+        if "parked_reason" in expected:
+            parked = [row for row in actual["postings"] if row["status"] == "parked"]
+            report_ok &= (
+                len(parked) == actual["counts"]["parked"] == 1
+                and parked[0]["reason"] == expected["parked_reason"]
+                and bool(parked[0]["detail"])
+                and report["page_advances"] <= 2
+            )
         rows.append({
-            "case_id": case["case_id"], "route_ok": report["outcomes"] == case["expected"]["outcomes"],
+            "case_id": case["case_id"], "route_ok": report["outcomes"] == expected["outcomes"] and report_ok,
             "budget_ok": sum(calls.values()) <= case["expected"]["max_calls"], "postings": len(report["outcomes"]),
             "calls": sum(calls.values()), "ms": (time.perf_counter() - started) * 1000.0,
             "drafting_free": report["drafting"].count(0),

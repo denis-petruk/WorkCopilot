@@ -9,7 +9,9 @@ from typing import Any
 from job_automation.benchmarks import run as suite
 from job_automation.benchmarks.forms import gh_full_form
 
-_TEMPLATE = json.loads((suite.CASES_ROOT / "tuning" / "gated-v1.json").read_text(encoding="utf-8"))["cases"][0]
+_TEMPLATE = next(case for case in json.loads(
+    (suite.CASES_ROOT / "tuning" / "gated-v1.json").read_text(encoding="utf-8")
+)["cases"] if case["postings"])
 
 
 def _case(page: str, form_responses: list[dict[str, Any]] | None = None, outcome: str = "") -> dict[str, Any]:

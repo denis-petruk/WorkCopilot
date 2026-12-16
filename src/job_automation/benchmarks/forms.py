@@ -26,7 +26,7 @@ from job_automation.benchmarks.match import mean
 from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.account import AccountService
-from job_automation.forms.application.service import ApplyResult, FillStep, FormService
+from job_automation.forms.application.service import ApplyResult, FillStep, FormService, form_trace
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.domain.page import (
     AuthControl,
@@ -81,7 +81,7 @@ _CODE_BTN = re.compile(r"\b(verify|confirm code|submit code|verify email)\b", re
 _REG_BTN = re.compile(r"\b(create\s+(?:an?\s+)?account|register|sign\s*up)\b", re.IGNORECASE)
 _SIGN_BTN = re.compile(r"\b(sign\s*in|log\s*in|login)\b", re.IGNORECASE)
 _CONT_BTN = re.compile(r"^(?:\s*(?:continue|next)\s*)$|\bcontinue\b", re.IGNORECASE)
-_NEXT_BTN = re.compile(r"next|continue|save", re.IGNORECASE)
+_NEXT_BTN = re.compile(r"next|continue", re.IGNORECASE)
 
 
 def _clean(text: str) -> str:
@@ -374,6 +374,10 @@ class HtmlPage:
     clicked_auth: list[str] = field(default_factory=list)
     auth_filled: list[tuple[str, str]] = field(default_factory=list)
     settles: int = 0
+    cookie_banner: str = ""
+    cookie_survives: bool = False
+    cookie_dismissals: int = 0
+    navigation_guard: bool = False
     _snaps: dict[int, int] = field(default_factory=dict)
     _ids: dict[str, str] = field(default_factory=dict)  # element key -> f<seq> id (id-less elements)
     _seq: int = 0
@@ -410,6 +414,10 @@ class HtmlPage:
         self._ids, self._rows = {}, {}
 
     async def snapshot(self) -> PageSnapshot:
+        if self.cookie_banner and not self.cookie_survives:
+            if self.cookie_banner.lower() in ("accept all", "got it"):
+                self.cookie_banner = ""
+                self.cookie_dismissals += 1
         dom = self._dom()
         rows = self._index(dom)
         self.unlabeled = {i for i, f in rows if not f["label"]}
@@ -424,6 +432,7 @@ class HtmlPage:
         return PageSnapshot(
             fields=fields, frames=tuple(dom.frames), markers=tuple(dom.markers), final=dom.final, auth=dom.auth,
             auth_step=dom.auth_step, auth_controls=tuple(dom.auth_controls), has_next_button=dom.has_next_button,
+            cookie_banner_survived=bool(self.cookie_banner),
         )
 
     async def fill(self, field_id: str, value: str) -> None:
@@ -444,6 +453,8 @@ class HtmlPage:
         self.values.update(self.autofill)
 
     async def advance(self) -> None:
+        if self.navigation_guard and not self._dom(count=False).has_next_button:
+            return
         self.advanced += 1
         self._next()
 
@@ -681,6 +692,53 @@ async def _run_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
     return _result(case, counting, final, route_ok, found, resume_ok, elapsed_ms, extra=_checks(entries, page, snap))
 
 
+async def _run_guard_case(case: dict[str, Any], candidate: Candidate) -> CaseResult:
+    """Exercise the structural guard with an offline, stationary page."""
+
+    expected = case["expected"]
+    page = HtmlPage([case["html"]], cookie_banner=case.get("cookie_banner", ""),
+                    cookie_survives=case.get("cookie_survives", False),
+                    navigation_guard=case.get("test_navigation", False))
+    job = build_job(
+        case["case_id"], {"title": "Engineer", "company": "Example", "description": "x", "terms": ["Python"]}
+    )
+    traces: list[dict[str, Any]] = []
+    counting = CountingLLMPort(Recorded(()), record_requests=True)
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory() as folder:
+        repository = FileFormRepository(Path(folder).resolve() / "data")
+
+        async def pause(_: str) -> bool:
+            return False
+
+        async def review(_: Any) -> Literal["submit", "changes"]:
+            return "submit"
+
+        service = FormService(port=LLMFormAnswerer(counting), candidate=lambda: candidate,
+                              repository=repository, gate=SubmissionGate(repository), pause=pause,
+                              review=review, trace=form_trace(traces.append))
+        snap = await page.snapshot()
+        if case.get("test_navigation"):
+            await page.advance()
+        result = None
+        if "status" in expected:
+            result = await service.fill(page, job, make_pair(job.job_id), None, resume_path="resume.pdf")
+        ok = snap.has_next_button == expected["has_next"]
+        ok &= page.cookie_dismissals == expected.get("dismissals", 0)
+        ok &= snap.cookie_banner_survived == expected.get("survived", False)
+        ok &= page.advanced == expected.get("advanced", page.advanced)
+        if result is not None:
+            ok &= result.status == expected["status"] and list(result.reasons) == expected.get("reasons", [])
+        leaks = count_secret_leaks(case.get("secrets", ()), prompts=(), traces=traces, accounts={})
+        ok &= leaks == 0 and counting.dispatched_calls == 0
+        if expected.get("trace"):
+            ok &= bool(traces) and all(t.get("ts") and t.get("workflow") == "form" and
+                set(t.get("detail", {})) == {"page", "fields_count", "action", "reason"} for t in traces)
+    return CaseResult(case_id=case["case_id"], calls=counting.dispatched_calls, field_hits=0, field_total=0,
+                      route_ok=bool(ok), captcha_expected=False, captcha_found=False, resume_ok=None,
+                      elapsed_ms=(time.perf_counter() - started) * 1000, prompts=(), secret_leaks=leaks)
+
+
 def _result(
     case: dict[str, Any], counting: CountingLLMPort, final: dict[str, str], route_ok: bool, found: bool,
     resume_ok: bool | None, elapsed_ms: float, *, secret_ok: bool = True, extra: dict[str, Any] | None = None,
@@ -916,6 +974,8 @@ async def _run_tool_case(case: dict[str, Any], candidate: Candidate) -> CaseResu
         fill_error=case.get("fill_error", ""),
         resnapshots={i: e["resnapshot_html"] for i, e in enumerate(entries) if "resnapshot_html" in e},
         auth_clicks=[e.get("on_click", {}) for e in entries],
+        cookie_banner=case.get("cookie_banner", ""),
+        cookie_survives=case.get("cookie_survives", False),
     )
     site = str(case.get("site", "jobs.example.test"))
     posting_cfg = case.get("posting", {})
@@ -956,6 +1016,12 @@ async def _run_tool_case(case: dict[str, Any], candidate: Candidate) -> CaseResu
     tool_counting = CountingLLMPort(tool_inner, record_requests=True)
     writer_counting = CountingLLMPort(writer_inner, record_requests=True)
     trace_events: list[dict[str, str]] = []
+    structured_traces: list[dict[str, Any]] = []
+    adapter = form_trace(structured_traces.append)
+
+    def record_trace(ev: str, fields: Mapping[str, str]) -> None:
+        trace_events.append({"event": ev, **fields})
+        adapter(ev, fields)
     writer_temp = float(case.get("writer_temperature", 0.3))
 
     with tempfile.TemporaryDirectory() as folder:
@@ -969,7 +1035,7 @@ async def _run_tool_case(case: dict[str, Any], candidate: Candidate) -> CaseResu
             pause=pause,
             review=review,
             account=account_svc,
-            trace=lambda ev, fields: trace_events.append({"event": ev, **fields}),
+            trace=record_trace,
             tool_loop=LangGraphFormToolLoop(tool_counting),
             open_writer=FormOpenWriter(writer_counting, writer_temperature=writer_temp),
         )
@@ -1000,7 +1066,7 @@ async def _run_tool_case(case: dict[str, Any], candidate: Candidate) -> CaseResu
     leaks = count_secret_leaks(
         all_secrets,
         prompts=prompts,
-        traces=trace_events,
+        traces=[*trace_events, *structured_traces],
         accounts=accounts.saved,
         extra_texts=[*error_texts, *(step.reasons if step else ())],
     )
@@ -1085,7 +1151,9 @@ def run_benchmark(split: str, cases_dir: Path | None = None) -> list[CaseResult]
         # FIX-R2-06: a case may drop confirmed personal facts (e.g. date_of_birth) so the hard_pii path is exercised
         info = {k: v for k, v in data["candidate"]["personal_info"].items() if k not in case.get("candidate_drop", ())}
         raw = {**data["candidate"], "personal_info": info}
-        if case.get("tool_loop"):
+        if case.get("guard_case"):
+            results.append(asyncio.run(_run_guard_case(case, build_candidate(raw))))
+        elif case.get("tool_loop"):
             results.append(asyncio.run(_run_tool_case(case, build_candidate(_patched(raw, case)))))
         elif "expect" in case:  # S34 whole-page cases: profile patch, posting, scripted user and model output
             results.append(asyncio.run(_run_whole_page(case, build_candidate(_patched(raw, case)))))

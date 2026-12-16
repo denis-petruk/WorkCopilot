@@ -55,7 +55,7 @@ All runtime data stays outside Git inside your private `<app_data_root>` (defaul
   - `match.json` — deterministic match breakdown carrying `matched`, `missing` (labeled groups with `importance`), `years` (`required`, `candidate`, `status`), and `degree` (`required`, `status`), with no `unchecked` key
   - `writer_raw.json` — unmodified model draft, any gate revision, and dropped-bullet count
   - `resume.txt`, `letter.txt`, `resume.pdf`, `letter.pdf` — tailored documents (note that `resume.pdf` may omit lowest-priority bullets trimmed by 1-page auto-fit that remain in `resume.txt`)
-  - `report.json` (at the run folder root) — single deduplicated summary row per posting with `form_site`, `form_site_landed`, outcomes, `counts`, and `loop_stop`
+  - `report.json` (at the run folder root) — single deduplicated summary row per posting with `form_site`, `form_site_landed`, outcomes, `counts`, and `loop_stop`; `counts.duplicates` counts duplicate occurrences and `counts.parked` reflects distinct final parked postings
 
 ---
 
