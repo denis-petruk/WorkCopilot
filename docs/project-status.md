@@ -1,8 +1,8 @@
 # Project Status
 
-> **Last updated:** 2026-12-15
-> **Offline health:** Green — `1,635` offline tests passing, `7/7` benchmark suites PASS, `ruff` and strict `mypy` clean.
-> **Live end-to-end health:** Safety controls pass live; intake, search/matching, tailoring/PDF layout, and external-ATS form navigation have active bugs currently being fixed in upstream-to-downstream order.
+> **Last updated:** 2026-12-16
+> **Offline health:** Green — `1,724` offline tests passing (`15` skipped), `7/7` benchmark suites PASS, `ruff` and strict `mypy` clean.
+> **Live end-to-end health:** Safety controls, intake budget/CLI ergonomics, ATS classification, JD verification, and years-matching midpoint are verified live; remaining intake truthfulness/compact extraction, search paging, tailoring/PDF layout, and external-ATS form navigation fixes are merged offline and awaiting live end-to-end verification.
 
 ---
 
@@ -11,10 +11,10 @@
 | Area | Offline Suite | Live End-to-End Status |
 | --- | --- | --- |
 | **Privacy, Safety & Preflight** | Passing (`0` secret leaks, `0` legal overrides) | **Verified working** — JSONL traces emit zero secrets/PII, `MODEL_FORM` preflight stops misconfigured runs before search, `--no-submit` executes zero clicks, and browser failures exit cleanly into `report.json`. |
-| **1 · Résumé Intake (`load`)** | Passing on synthetic fixtures | **Needs fixes** — Default prompt token estimation is overly conservative and can truncate long 3–4 page PDFs; extraction promotes "planned/unverified" study lines into confirmed skills, drops some skill categories/sections, and misses `region` editing in `profile`/`gaps`. |
-| **2 · Search & Matching (`run`)** | Passing (`02-match`, `07-run`, `16-extraction`) | **ATS classification, year-only midpoint, JD verification, paging, and accounting implemented offline; awaiting live verification** — `grnh.se` classifies as `greenhouse` (with 8 live ATS hosts classified as `ats`), `total_experience_months` calibrates year-only spans at their midpoint (`matcher-v3`), `job-model-extract-v8` verifies sponsorship and recalls verbatim skills, and runs continue across search pages within the request budget while reporting duplicate occurrences separately. |
-| **3 · Tailoring & PDF Output** | Passing (`03-tailor`) | **Fixed in code, live check pending** — Year-only dates render as written; the writer brief keeps at least two facts per role; cover letters of 170–320 words pass; the PDF has no raw `**`, no dangling `·`, a styled Education section and Certifications. |
-| **4 · Browser Forms & Reports** | Passing (`04-forms`, `07-run`) | **Guard and reporting implemented offline; awaiting live verification** — Common cookie banners get a bounded dismissal attempt, unchanged form steps park, and traces and reports carry structural reasons. |
+| **1 · Résumé Intake (`load`)** | Passing (`16-extraction` 1.0 + intake suite) | **Budget & CLI verified live; truthfulness & compact extraction merged offline** — Default token estimation (`3.5` chars/token), trace error codes/tokens, code-only `load` errors, and `city`/`region` editing are verified live. Planned-skill exclusion, PDF bullet/category parsing, `Technologies:`/credential/location/issuer/`Status:`/Leadership extraction, and compact `resume-extraction-v12` are merged offline and awaiting live master-CV A/B verification. |
+| **2 · Search & Matching (`run`)** | Passing (`02-match` 0.8132, `11-pipeline` 1.0, `16-extraction` 1.0) | **ATS, JD & years verified live; paging & counts merged offline** — `grnh.se` (`greenhouse`) and 8 ATS hosts (`ats`), year-only midpoint (`matcher-v3`) with numeric `hard_years` detail, and `job-model-extract-v8` (`verify_sponsorship`, `verbatim_keyword_recall`, `inherit_country`) are verified live. Multi-page search continuation and `counts.duplicates` are merged offline and awaiting live verification. |
+| **3 · Tailoring & PDF Output** | Passing (`03-tailor` 1.0, `tailoring-draft-v5`) | **Merged offline, live check pending** — Year-only dates render as written; the writer brief (`_FACTS_CAP = 9,000`) keeps at least two facts per role; cover letters of 170–320 words pass while blocking unconfirmed commute claims; the PDF has no raw `**`, no dangling `·`, a styled Education section, and Certifications. |
+| **4 · Browser Forms & Reports** | Passing (`04-forms` 1.0, `07-run` 1.0) | **Merged offline, live check pending** — Common cookie banners get a bounded dismissal attempt, bare `"Save"` is excluded from next-page navigation, two unchanged form steps park cleanly, and traces/reports carry timestamps, structural reasons, and deduplicated parked counts. |
 
 ---
 
@@ -33,12 +33,12 @@ flowchart LR
 
 ## Immediate Roadmap
 
-All open items are tracked cleanly in [known-issues.md](./known-issues.md). Fixes are sequenced in five focused milestones:
+All open items are tracked cleanly in [known-issues.md](./known-issues.md). The five quality-recovery milestones are now implemented and merged offline, with the first and third partially verified live:
 
-1. **Intake reliability & CLI ergonomics:** Calibrate token estimation so multi-page résumés load cleanly with default settings, preserve failed-call error codes and token counts in traces, handle `load` errors without tracebacks, and add `region`/`city` prompts to `profile` and `gaps`.
-2. **Intake truthfulness & PDF parsing (implemented; pending live check on a real master CV):** Keep planned/study items out of confirmed skills, strip PDF bullet control chars and wrapped-line fragments, parse skill categories and project tech stacks accurately, and retain education credentials, role locations, issuers, status caveats, and leadership sections.
-3. **Search ATS coverage, paging, JD verification & years matching (implemented offline):** Verify multi-page continuation, duplicate counts, ATS classification, and matching against real postings.
-4. **Tailoring grounding & PDF polish:** Preserve year-only date precision, expand the writer fact budget with per-position floors, relax the cover-letter word floor while blocking unconfirmed commute claims, and clean up PDF typography for headers, Projects, Education, and Certifications.
-5. **Form cookie handling, progress guard & reporting (implemented offline):** Verify cookie dismissal, two-step progress checks, and report reasons on external portals.
+1. **Intake reliability & CLI ergonomics (verified live):** Token estimation (`3.5` chars/token), failed-call error codes and token counts in traces, code-only `load` errors, and `region`/`city` prompts in `profile` and `gaps`.
+2. **Intake truthfulness & PDF parsing (merged offline; live master-CV A/B pending):** Planned/study exclusion from confirmed skills, PDF bullet/category cleanup, project `Technologies:` extraction, credential/location/issuer/`Status:`/Leadership retention, and compact `resume-extraction-v12` (with live reliability A/B verification; section-split extraction remains benchmark-only).
+3. **Search ATS coverage, JD verification, years matching & paging (ATS/JD/years verified live; paging & counts merged offline):** Verify multi-page continuation and duplicate counts against real postings.
+4. **Tailoring grounding & PDF polish (merged offline; live check pending):** Verify year-only date precision, expanded brief fact budget (`_FACTS_CAP = 9,000`), `170–320` word cover letters with commute-claim blocking, and PDF layout for headers, Projects, Education, and Certifications.
+5. **Form cookie handling, progress guard & reporting (merged offline; live check pending):** Verify cookie dismissal, two-step progress checks, timestamped non-PII form traces, and deduplicated report reasons on external portals.
 
-Once those five milestones land, the next live milestone verifies full end-to-end `--no-submit` runs on Greenhouse and external portals (including multi-step login and MCP/IMAP email verification), followed by deferred `BlockerPolicy` automation (video interview, payment, and identity-verification skips).
+The next milestone runs the combined live verification sweep (`bench all --live`, extraction reliability A/B, and full `--no-submit` runs on Greenhouse and external portals including multi-step login and MCP/IMAP email verification), followed by benchmark-relevance updates and deferred `BlockerPolicy` automation (video interview, payment, and identity-verification skips).

@@ -85,9 +85,9 @@ This document summarizes the key active product and architectural decisions behi
 ## 8. Fact-Cited Tailoring, Document Gate & Deterministic 1-Page PDFs
 
 **Decision:**
-- Generate the résumé summary, fact-cited bullets, and cover letter in one writer call (`tailoring-draft-v4`), while Python renders contacts, employers, titles, dates, education, certifications, and languages from confirmed profile facts.
-- Enforce a deterministic **Document Gate** between tailoring and the browser: hard flags (`letter_length`, `gap_admission`, `project_attribution`, `date_mismatch`, `unsupported_employer`, `status_mismatch`) get at most one automatic targeted revision and otherwise park the posting before the browser opens. Soft flags warn the user without blocking.
-- Auto-fit résumés to one Letter page deterministically in `pdf_writer.py` (gentle font scaling down to 9 pt, then dropping lowest-ranked bullets by tier) and stamp `RESUME_RENDERER_VERSION` into the draft cache digest.
+- Generate the résumé summary, fact-cited bullets, and cover letter in one writer call (`tailoring-draft-v5`) with an expanded fact budget (`_FACTS_CAP = 9,000`) and a per-position fact floor, while Python renders contacts, employers, titles, verbatim date precision (year-only stays year-only), education, certifications, and languages from confirmed profile facts.
+- Enforce a deterministic **Document Gate** between tailoring and the browser: hard flags (`letter_length` outside `170–320` words, `commute_unconfirmed`, `gap_admission`, `project_attribution`, `date_mismatch`, `unsupported_employer`, `status_mismatch`) get at most one automatic targeted revision (including exact word-count delta guidance) and otherwise park the posting before the browser opens. Soft flags warn the user without blocking.
+- Auto-fit résumés to one Letter page deterministically in `pdf_writer.py` (gentle font scaling down to 9 pt, then dropping lowest-ranked bullets by tier, with clean inline bold handling, two-column Education/Certifications rows, and non-dangling header separators) and stamp `RESUME_RENDERER_VERSION` into the draft cache digest.
 
 **Why:** Separating prose generation from factual layout guarantees the model can never corrupt dates, employer names, or contact info. Stamping the renderer version into the cache key ensures formatting fixes immediately regenerate stale drafts without needing a prompt bump.
 
@@ -118,12 +118,12 @@ This document summarizes the key active product and architectural decisions behi
 
 ## 11. Active Quality-Recovery Priorities
 
-Live end-to-end testing uncovered a chain of upstream-to-downstream defects (tracked in [known-issues.md](./known-issues.md) and summarized in [project-status.md](./project-status.md)). We are fixing them strictly in **upstream-to-downstream order**:
+Live end-to-end testing uncovered a chain of upstream-to-downstream defects (tracked in [known-issues.md](./known-issues.md) and summarized in [project-status.md](./project-status.md)). All four recovery tracks are now **implemented and merged offline** in upstream-to-downstream order, with live verification split as follows:
 
-1. **Intake reliability & truthfulness first:** Calibrate the prompt token estimator (`budget.py`), stop planned/unverified résumé items from entering confirmed skills, fix PDF bullet/category extraction, and expose city/region editing cleanly.
-2. **Search paging & counts:** Runs continue across JobSpy batches within the request budget and expose duplicate occurrences in run summaries; the behavior awaits live verification.
-3. **Tailoring & PDF polish:** Preserve year-only date precision (never fabricate `"Jan"`), widen the writer fact budget so roles aren't starved, align cover-letter word bounds, and clean up PDF formatting on Projects, headers, Education, and Certifications.
-4. **Form navigation & reporting:** Common cookie overlays receive a bounded dismissal attempt, bare `"Save"` is not a page-advance action, and a progress guard parks stuck forms with trace and report reasons. Live verification remains.
+1. **Intake reliability & truthfulness:** Token estimation (`budget.py`), trace codes/tokens, code-only `load` errors, and `city`/`region` editing are verified live. Planned-skill exclusion, PDF bullet/category cleanup, `Technologies:`/credential/location/issuer/`Status:`/Leadership extraction, and compact `resume-extraction-v12` are merged offline and await live master-CV A/B verification (section-split extraction remains benchmark-only and default-off).
+2. **Search ATS, JD verification, years matching, paging & counts:** ATS classification (`grnh.se` + 8 ATS hosts), JD post-verification (`job-model-extract-v8`), and year-only midpoint matching (`matcher-v3`) are verified live; multi-page continuation and duplicate counts are merged offline and await live verification.
+3. **Tailoring & PDF polish:** Year-only date precision, expanded writer fact budget (`_FACTS_CAP = 9,000`), `170–320` word cover-letter bounds with `commute_unconfirmed` blocking (`tailoring-draft-v5`), and PDF typography fixes for Projects, headers, Education, and Certifications are merged offline and await live verification.
+4. **Form navigation & reporting:** Bounded cookie-banner dismissal, exclusion of bare `"Save"` from next-page navigation, two-step stuck-page guarding, timestamped non-PII form traces, and deduplicated report reasons are merged offline and await live verification.
 
 ---
 
