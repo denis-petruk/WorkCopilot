@@ -1,7 +1,12 @@
 """Regression cases from local intake applied to synthetic résumé excerpts."""
 
-from job_automation.candidate.domain.extraction import project_tech_stacks, validate_and_normalize_extraction
+from job_automation.candidate.domain.extraction import (
+    partition_planned_lines,
+    project_tech_stacks,
+    validate_and_normalize_extraction,
+)
 from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.role_evidence import anchored_role_evidence
 
 
 def test_heading_and_attached_bullets_repair_incomplete_output_without_inventing_terms() -> None:
@@ -260,3 +265,66 @@ Current study: Stream processing
 
     assert [p.name for p in result.projects or []] == ["Tide Board"]
     assert [c.name for c in result.credentials or []] == ["Machine Learning Foundations", "Study Skills Certificate"]
+
+
+# PDF-shaped text: bullet glyphs stripped, body lines wrapped, a one-part leadership heading.
+_UNMARKED_SOURCE = """Experience
+Data Developer — Harbor Mills
+Lakeview, ON | 2022 – Present
+Built nightly ingestion jobs for the harbor ledger and
+tuned the batch windows.
+Skills
+RAG — planned portfolio: Harbor Oracle
+Projects
+Tide Board
+Charted harbor tides from public gauge feeds, reconciled
+rows, and flagged unverified totals before review.
+Dock Ledger
+Tracked berth bookings in a small web app.
+Technical Leadership & Community Involvement
+Circle Facilitator
+Riverton, ON | 2022 – Present
+Hosted fortnightly study circles for new analysts and
+paired them with reviewers.
+Education
+North Lake College
+"""
+
+
+def test_one_part_leadership_heading_is_recovered_once_as_a_project_never_a_role() -> None:  # fix A
+    payload = ExtractedResume.model_validate({"experience": [
+        {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
+    ]})
+
+    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+
+    assert [(r.title, r.company) for r in result.experience or []] == [("Data Developer", "Harbor Mills")]
+    assert [(p.name, p.description) for p in result.projects or [] if p.name == "Circle Facilitator"] == [
+        ("Circle Facilitator", "Riverton, ON · 2022 – Present"),
+    ]
+    assert "Circle Facilitator" not in [r.title for r in anchored_role_evidence(_UNMARKED_SOURCE)]
+
+
+def test_one_part_leadership_heading_returned_by_the_model_is_not_duplicated() -> None:  # fix A
+    payload = ExtractedResume.model_validate({
+        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
+        "projects": [{"name": "Circle Facilitator", "highlights": ["Hosted study circles."]}],
+    })
+
+    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+
+    assert [p.name for p in result.projects or []].count("Circle Facilitator") == 1
+
+
+def test_wrapped_project_line_mentioning_unverified_does_not_drop_the_next_project() -> None:  # fix B
+    payload = ExtractedResume.model_validate({
+        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
+        "projects": [{"name": "Tide Board"}, {"name": "Dock Ledger"}, {"name": "Harbor Oracle"}],
+    })
+
+    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+    verified, planned = partition_planned_lines(_UNMARKED_SOURCE, explicit_only=True)
+
+    assert [p.name for p in result.projects or [] if p.name != "Circle Facilitator"] == ["Tide Board", "Dock Ledger"]
+    assert "Dock Ledger" in verified and "Dock Ledger" not in planned
+    assert planned == ("RAG — planned portfolio: Harbor Oracle",)
