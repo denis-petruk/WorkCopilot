@@ -578,6 +578,12 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
             return 2
     if action == "load":
         settings = _settings_with_provider(provider)
+        if settings.llm_provider != "ollama":
+            try:  # a missing cloud key or model is a config error, not an unavailable model
+                settings.for_public_start()
+            except ValueError as exc:
+                print(_load_error_code(exc), file=sys.stderr)
+                return 2
         path = _clean_path(args.resume_file)
         if not path.is_file():
             print(f"File not found: {path}", file=sys.stderr)
