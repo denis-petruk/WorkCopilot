@@ -353,3 +353,35 @@ Tide Board
     assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)
     assert [p.name for p in result.projects or []] == ["Tide Board", "Dock Ledger"]
     assert result.credentials == []
+
+
+def test_leadership_bullet_mentioning_unverified_does_not_drop_later_leadership_entries() -> None:  # review R1
+    source = """Experience
+Data Developer — Harbor Mills | 2022 – Present
+Technical Leadership & Community Involvement
+Survey Lead — Riverton Rowing Club
+Riverton, ON | 2019 – 2021
+• Reviewed unverified race times with the board before each season.
+Workshop Mentor — Lakeview Code Club
+Lakeview, ON | 2023 – Present
+• Ran monthly sessions.
+Education
+North Lake College
+"""
+    payload = ExtractedResume.model_validate({"experience": [{"title": "Data Developer", "company": "Harbor Mills"}]})
+
+    result = validate_and_normalize_extraction(payload, source_text=source).payload
+
+    assert [p.name for p in result.projects or []] == ["Survey Lead", "Workshop Mentor"]
+
+
+def test_bullet_starting_with_a_planned_phrase_but_no_label_stays_verified() -> None:  # review R3
+    source = """Projects
+Tide Board
+• Planned development of a tide API with harbor partners.
+• RAG — planned portfolio: Harbor Oracle
+"""
+    for explicit_only in (True, False):
+        verified, planned = partition_planned_lines(source, explicit_only=explicit_only)
+        assert "• Planned development of a tide API with harbor partners." in verified
+        assert planned == ("• RAG — planned portfolio: Harbor Oracle",)

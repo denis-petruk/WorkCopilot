@@ -93,6 +93,23 @@ def _opens_planned_block(text: str) -> bool:
     return not prefix or (len(prefix) <= 40 and prefix.endswith(("—", "–", "-", ":", "(", "|")))
 
 
+def _planned_label(text: str) -> bool:
+    """A bullet is planned only when it is labelled ('RAG — planned portfolio: …', 'Planned projects:'),
+    not when it merely starts with a planned phrase ('Planned development of a tide API')."""
+    if not _opens_planned_block(text):
+        return False
+    match = _PLANNED_HEADING_RE.search(text)
+    assert match is not None
+    rest = text[match.end():].lstrip()
+    return bool(text[:match.start()].strip()) or not rest or rest.startswith(("—", "–", ":", "(", "|"))
+
+
+def _is_planned_label_line(cleaned: str, bare: str) -> bool:
+    """A planned label line: any planned label on a plain line, a labelled one on a bullet line."""
+    is_bullet = cleaned.lstrip().startswith(("-", "•", "*"))
+    return _planned_label(bare) if is_bullet else _opens_planned_block(bare)
+
+
 _PLANNED_LINE_RE = re.compile(
     r"(?:^\s*(?:current(?:ly)?|active|ongoing|in[- ]progress|planned|future|self)[- ]*"
     r"(?:study|studying|learning|exploring|preparing)\s*[:\-–—]|"
@@ -621,7 +638,7 @@ def partition_planned_lines(
             in_planned_block = True
             in_cpd_block = False
             unverified.append(cleaned)
-        elif _opens_planned_block(bare):  # a bulleted planned label is planned itself but opens no block
+        elif _is_planned_label_line(cleaned, bare):  # a bulleted planned label is planned but opens no block
             unverified.append(cleaned)
         elif (hm := resume_heading(bare)) is not None:
             label_low = hm["label"].lower()
@@ -1102,9 +1119,11 @@ def _recover_leadership_entries(data: dict[str, object], source_text: str) -> No
     lines: list[str] = []
     for raw in strip_control_glyphs(source_text).splitlines():
         line = raw.strip().replace("**", "").strip()
+        bare = re.sub(r"`", "", line.lstrip("-•*#").strip()).strip()
         if heading := resume_heading(line):
             in_leadership = HEADING_KEYS.get(heading["label"].lower()) == "leadership"
-        elif _opens_planned_block(line) or _PLANNED_LINE_RE.search(line):
+        elif _is_planned_label_line(line, bare) or _PLANNED_LINE_RE.match(bare):
+            # Only a planned label ends the section; a duty that mentions 'unverified' does not.
             in_leadership = False
         # Keep adjacency intact; do not attach dates across an excluded block.
         lines.append(line if in_leadership else "")
