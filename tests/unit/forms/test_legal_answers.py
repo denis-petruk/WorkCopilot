@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from job_automation.candidate.domain.models import ApplicationProfile
 from job_automation.forms.domain.profile_answers import PostingContext
 from tests.support.forms_rig import _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
-from tests.unit.forms.test_whole_page_answers import _select, _values
 
 _YN = ("Yes", "No")
 _DESC = ("I will require sponsorship now or in the future", "I will not require sponsorship")
+
+
+def _select(field_id: str, label: str, options: Sequence[str], *, req: bool = True) -> str:
+    opts = "".join(f'<option value="{o}">{o}</option>' for o in options)
+    return f'<label for="{field_id}">{label}</label><select id="{field_id}"{" required" if req else ""}>{opts}</select>'
+
+
+async def _values(page: HtmlPage) -> dict[str, str]:
+    return {f.id: f.value for f in (await page.snapshot()).fields}
 
 
 def _posting(country: str) -> PostingContext:
