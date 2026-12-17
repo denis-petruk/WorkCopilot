@@ -336,3 +336,21 @@ def test_nvidia_structured_payload_disables_reasoning_but_groq_payload_is_unchan
 
     assert [b["chat_template_kwargs"] for b in bodies["nvidia"]] == [{"enable_thinking": False}] * 2
     assert all("chat_template_kwargs" not in b for b in bodies["groq"]) and len(bodies["groq"]) == 2
+
+
+def test_strict_schema_keeps_a_field_named_title_and_drops_title_annotations(tmp_path: Path) -> None:
+    captured: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
+
+    adapter = NvidiaLLMAdapter(
+        _settings(tmp_path, llm_provider="nvidia"), "MODEL_EXTRACT", async_transport=httpx.MockTransport(handler),
+    )
+    asyncio.run(adapter.invoke(_request(), _SampleOut))
+    schema = captured[0]["response_format"]["json_schema"]["schema"]
+
+    assert schema["required"] == ["company", "title"]
+    assert schema["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
+    assert "title" not in schema

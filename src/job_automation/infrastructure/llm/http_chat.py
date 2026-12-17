@@ -66,7 +66,10 @@ def _strict_schema(node: object) -> Any:
         return [_strict_schema(item) for item in node]
     if not isinstance(node, dict):
         return node
-    out: dict[str, Any] = {key: _strict_schema(val) for key, val in node.items() if key != "title"}
+    # A "title" annotation is a string; a field named "title" under properties is a schema dict and stays.
+    out: dict[str, Any] = {
+        key: _strict_schema(val) for key, val in node.items() if not (key == "title" and isinstance(val, str))
+    }
     if out.get("type") == "object" or "properties" in out:
         props = out.get("properties")
         if isinstance(props, dict):
