@@ -33,6 +33,7 @@ from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
+from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
@@ -165,13 +166,21 @@ def _ollama(settings: AppSettings, role: ModelRole) -> OllamaLLMAdapter:
     return OllamaLLMAdapter(settings, role)
 
 
+def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
+    if settings.llm_provider == "nvidia":
+        return NvidiaLLMAdapter(settings, role)
+    if settings.llm_provider == "groq":
+        return GroqLLMAdapter(settings, role)
+    return _ollama(settings, role)
+
+
 def _shared_extraction_port(
     settings: AppSettings, *, llm_port: LLMPort | None, lock: AdvisoryLock
 ) -> LLMPort:
     """Share one inference slot across intake, skills and jobs for this data root."""
     if llm_port is not None:
         return llm_port
-    return SerializedLLMPort(_ollama(settings, "MODEL_EXTRACT"), lock)
+    return SerializedLLMPort(_llm_adapter(settings, "MODEL_EXTRACT"), lock)
 
 
 def default_trace_publisher(settings: AppSettings) -> TracePublisher | None:
@@ -194,14 +203,14 @@ def build_extraction_pipeline(
 ) -> LLMResumeParser:
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     return LLMResumeParser(
-        llm_port if llm_port is not None else _ollama(settings, "MODEL_EXTRACT"),
+        llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT"),
         max_chars=settings.max_extract_chars,
         max_tokens=settings.ollama_num_predict,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
         trace_publisher=publisher,
-        model_name=settings.model_extract.strip() or "local-extract",
+        model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
     )
 
 
@@ -215,7 +224,7 @@ def build_intake_container(
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
-    model_name = settings.model_extract.strip() or "local-extract"
+    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
@@ -363,7 +372,7 @@ def build_job_search_container(
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     search_lock, inference_lock = job_locks(settings.app_data_root)
-    model_name = settings.model_extract.strip() or "local-extract"
+    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     search: JobSearchPort
@@ -452,16 +461,18 @@ def build_forms_container(
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
     base_llm = llm_port or _counted(
-        SerializedLLMPort(_ollama(settings, "MODEL_FORM"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_FORM"), inference_lock), counters
     )
     llm = _traced_llm(
-        settings, base_llm, workflow="forms", role="MODEL_FORM", model=settings.model_form or "local-form"
+        settings, base_llm, workflow="forms", role="MODEL_FORM",
+        model=settings.effective_model_name("MODEL_FORM") or "local-form",
     )
     base_writer = llm_port or _counted(
-        SerializedLLMPort(_ollama(settings, "MODEL_WRITER"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
     )
     writer_llm = _traced_llm(
-        settings, base_writer, workflow="forms", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+        settings, base_writer, workflow="forms", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )
     repo = FileFormRepository(settings.app_data_root)
     gate = SubmissionGate(repo)
@@ -546,10 +557,11 @@ def build_tailoring_container(
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
     base_llm = llm_port or _counted(
-        SerializedLLMPort(_ollama(settings, "MODEL_WRITER"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
     )
     llm = _traced_llm(
-        settings, base_llm, workflow="tailoring", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+        settings, base_llm, workflow="tailoring", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )
     repo = FileDocumentRepository(settings.app_data_root)
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
@@ -739,8 +751,9 @@ def build_resolve_service(
     _, inference_lock = job_locks(settings.app_data_root)
     writer = _traced_llm(
         settings,
-        _counted(SerializedLLMPort(_ollama(settings, "MODEL_WRITER"), inference_lock), counters),
-        workflow="resolve", role="MODEL_WRITER", model=settings.model_writer or "local-writer",
+        _counted(SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters),
+        workflow="resolve", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )  # fmt: skip
     candidates = SQLiteCandidateRepository(database)
 
@@ -773,9 +786,13 @@ def _stored_query(root: Path) -> SearchQuery | None:
 def _job_model_cache_namespace(settings: AppSettings) -> str:
     """Isolate old raw-JD rows and models extracted under different runtime settings."""
     options = (
-        settings.model_extract.strip(), settings.ollama_host, settings.public_start,
-        settings.llm_num_ctx, settings.job_extraction_max_tokens, settings.ollama_num_predict,
-        settings.ollama_temperature, settings.ollama_reasoning, settings.llm_timeout_s, settings.ollama_keep_alive,
+        settings.llm_provider, settings.effective_model_name("MODEL_EXTRACT"),
+        settings.ollama_host if settings.llm_provider == "ollama" else (
+            settings.nvidia_base_url if settings.llm_provider == "nvidia" else settings.groq_base_url
+        ),
+        settings.public_start, settings.llm_num_ctx, settings.job_extraction_max_tokens,
+        settings.ollama_num_predict, settings.ollama_temperature, settings.ollama_reasoning,
+        settings.llm_timeout_s, settings.ollama_keep_alive,
     )
     signature = hashlib.sha256(json.dumps(options).encode()).hexdigest()
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{signature}"
@@ -946,7 +963,7 @@ def build_pipeline_ports(
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
             trace_publisher=default_trace_publisher(settings),
-            model_name=settings.model_extract.strip() or "local-extract",
+            model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
         ),
         evidence=_candidate_evidence(
             candidates, SkillCatalogService(SQLiteSkillRepository(database)), utc_now

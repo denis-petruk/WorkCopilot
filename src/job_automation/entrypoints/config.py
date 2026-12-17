@@ -1,4 +1,4 @@
-"""Validated application settings for local Ollama résumé extraction."""
+"""Validated application settings for Ollama, NVIDIA, and Groq résumé processing."""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ import stat
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, PrivateAttr, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
 from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT
 from job_automation.infrastructure.mail.mcp_mail import McpMailError, validate_mcp_command, validate_mcp_url
 from job_automation.jobs.ports import GreenhouseBoards
+from job_automation.shared.llm import ModelRole
 
+LLMProvider = Literal["ollama", "nvidia", "groq"]
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
@@ -39,7 +41,7 @@ class PreflightError(Exception):
 
 
 class AppSettings(BaseSettings):
-    """Central configuration for local Ollama models and extraction."""
+    """Central configuration for Ollama, NVIDIA, and Groq models and extraction."""
 
     _public_start: bool = PrivateAttr(default=False)
     _expected_candidate: tuple[str, int] | None = PrivateAttr(default=None)
@@ -58,8 +60,36 @@ class AppSettings(BaseSettings):
         """Set only by the one-PDF command, never by environment or saved preferences."""
         return self._public_start
 
+    def effective_model_name(self, role: ModelRole) -> str:
+        """Resolved model identifier for ``role`` under the active ``llm_provider``."""
+        if self.llm_provider == "nvidia":
+            return self.nvidia_model.strip()
+        if self.llm_provider == "groq":
+            return self.groq_model.strip()
+        if role == "MODEL_EXTRACT":
+            return self.model_extract.strip()
+        if role == "MODEL_WRITER":
+            return self.model_writer.strip()
+        return self.model_form.strip()
+
     def for_public_start(self) -> AppSettings:
-        """Restrict all three roles before processing a file, without changing saved settings."""
+        """Validate the active provider before processing a file, without changing saved settings."""
+        if self.llm_provider == "nvidia":
+            if not self.nvidia_api_key.get_secret_value().strip():
+                raise ConfigurationError("config:nvidia_api_key_required")
+            if not self.nvidia_model.strip():
+                raise ConfigurationError("config:nvidia_model_required")
+            settings = self.model_copy()
+            settings._public_start = True
+            return settings
+        if self.llm_provider == "groq":
+            if not self.groq_api_key.get_secret_value().strip():
+                raise ConfigurationError("config:groq_api_key_required")
+            if not self.groq_model.strip():
+                raise ConfigurationError("config:groq_model_required")
+            settings = self.model_copy()
+            settings._public_start = True
+            return settings
         host = self.ollama_host.strip().lower()
         local = re.fullmatch(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/?", host)
         if not local or not 1 <= int(local[2] or 11434) <= 65535:
@@ -101,6 +131,34 @@ class AppSettings(BaseSettings):
     jobspy_backoff_seconds: float = Field(default=2.0, ge=0)
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
+    llm_provider: LLMProvider = Field(
+        default="ollama",
+        validation_alias=AliasChoices("JOB_AGENT_LLM_PROVIDER", "LLM_PROVIDER"),
+    )
+    nvidia_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_API_KEY", "NVIDIA_API_KEY"),
+    )
+    nvidia_base_url: str = Field(
+        default="https://integrate.api.nvidia.com/v1",
+        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_BASE_URL", "NVIDIA_BASE_URL"),
+    )
+    nvidia_model: str = Field(
+        default="nvidia/nemotron-3.5-lightning-30b-a3b",
+        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_MODEL", "NVIDIA_MODEL"),
+    )
+    groq_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("JOB_AGENT_GROQ_API_KEY", "GROQ_API_KEY"),
+    )
+    groq_base_url: str = Field(
+        default="https://api.groq.com/openai/v1",
+        validation_alias=AliasChoices("JOB_AGENT_GROQ_BASE_URL", "GROQ_BASE_URL"),
+    )
+    groq_model: str = Field(
+        default="llama-3.3-70b-versatile",
+        validation_alias=AliasChoices("JOB_AGENT_GROQ_MODEL", "GROQ_MODEL"),
+    )
     llm_num_ctx: int = Field(
         default=DEFAULT_LLM_NUM_CTX,
         ge=1,
@@ -318,18 +376,18 @@ class AppSettings(BaseSettings):
 
 
 def require_form_model(settings: AppSettings, *, forms_enabled: bool) -> None:
-    """Pure config check: a forms-on run needs ``MODEL_FORM``; no network probe (D5)."""
-    if forms_enabled and not settings.model_form.strip():
+    """Pure config check: a forms-on run needs a form model; no network probe (D5)."""
+    if forms_enabled and not settings.effective_model_name("MODEL_FORM"):
         raise PreflightError("config:model_form_unset")
 
 
 def preflight_live_bench(settings: AppSettings) -> None:
     """Pure config check for live bench: extract, writer, then form must be set (D6, D7); no probe."""
-    if not settings.model_extract.strip():
+    if not settings.effective_model_name("MODEL_EXTRACT"):
         raise PreflightError("config:model_extract_unset")
-    if not settings.model_writer.strip():
+    if not settings.effective_model_name("MODEL_WRITER"):
         raise PreflightError("config:model_writer_unset")
-    if not settings.model_form.strip():
+    if not settings.effective_model_name("MODEL_FORM"):
         raise PreflightError("config:model_form_unset")
 
 

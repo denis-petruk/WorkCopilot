@@ -4,6 +4,10 @@
 
 Read the entries below for the decisions behind the code. [Project status](project-status.md) tracks what is ready today; the [changelog](../CHANGELOG.md) lists individual changes.
 
+## December 17, 2026 · Unified 3-provider inference (Ollama, NVIDIA Build, Groq)
+
+Wired all three working inference providers behind `LLMPort` / `LLMToolPort` with zero extra SDK dependencies: local **Ollama** remains the default, while **NVIDIA Build** and **Groq** run via `HttpChatLLMAdapter` over `httpx` (strict `json_schema` with `json_object` fallback, tool calling, usage/cache telemetry, and secret-redacted errors). All three are selectable via `LLM_PROVIDER=ollama|nvidia|groq` or `--provider ollama|nvidia|groq` on `app`, `load`, `start`, and `run`, with provider-scoped `job_model_cache` namespaces.
+
 ## December 16, 2026 · Choosing NVIDIA for inference
 
 The same approved sanitized résumé fixture was used for both attempts. NVIDIA completed in **43.27 s** across **5 calls**, recovered **8 of 9** expected roles, and returned **no unmatched role rows**. The Ollama attempt timed out at **74.85 s**. The private original was not sent. This measures one intake comparison on sanitized input, not a production workflow or perfect extraction.

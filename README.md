@@ -1,8 +1,12 @@
 # WorkCopilot (`job_automation`)
 
-WorkCopilot turns a résumé and a job posting into a match assessment, a tailored résumé and a cover letter. The terminal app keeps storage, eligibility, ranking, PDF rendering and form controls local. Live inference is moving to NVIDIA through LangChain's `ChatNVIDIA`.
+WorkCopilot turns a résumé and a job posting into a match assessment, a tailored résumé, and a cover letter. The terminal app keeps storage, eligibility, ranking, PDF rendering, and form controls local, and supports **three working LLM providers** behind `LLMPort` / `LLMToolPort`:
 
-**Development status:** The [v1.0 target](docs/project-status.md) is one reliable route through Greenhouse, ending before final submission. Offline tests cover specific contracts, not the complete live workflow. A [sanitized NVIDIA trial](docs/history.md#december-16-2026--choosing-nvidia-for-inference) recovered 8 of 9 expected roles. It did not establish production readiness.
+- **Ollama** (default, local at `http://127.0.0.1:11434`)
+- **NVIDIA Build** (`--provider nvidia` / `LLM_PROVIDER=nvidia`, chat-completions HTTPS via `httpx`)
+- **Groq** (`--provider groq` / `LLM_PROVIDER=groq`, chat-completions HTTPS via `httpx`)
+
+**Development status:** The [v1.0 target](docs/project-status.md) is one reliable route through Greenhouse, ending before final submission. Offline contract tests cover all three provider adapters, storage, matching, tailoring, and form controls; live end-to-end verification across real postings is tracked in [project status](docs/project-status.md).
 
 **Choose how far to go.** Use `--no-form` to stop after document generation. A form-enabled run stops before final submission by default, but a site may receive uploaded files or save answers earlier. Neither mode disables network access.
 
@@ -10,6 +14,7 @@ WorkCopilot turns a résumé and a job posting into a match assessment, a tailor
 
 | Capability | How It Works |
 | --- | --- |
+| **3-Provider LLM Layer** | Unified `LLMPort` + `LLMToolPort` supporting local **Ollama** (default), **NVIDIA Build**, and **Groq** (`LLM_PROVIDER` or `--provider`), with strict JSON-schema structured output, `json_object` fallback, tool calling, and provider-scoped job-model caches. |
 | **Privacy-First Résumé Intake** | Parses PDF, DOCX, TXT, or Markdown; scrubs contacts & hard PII locally before structured extraction; merges re-imports safely with optimistic locking (`revision`) and `v1 → v2 → v3` upgrades in SQLite WAL. |
 | **Skill Catalog & Pure Resolver** | Industry-neutral skill DAG (`equivalent_to`, `implies`, `related_to`, cycle-validated) with a pure, zero-I/O experience interval resolver. |
 | **Context-Engineered Job Extraction** | Direct Greenhouse board lookup or process-isolated JobSpy search, `OD-25` deduplication, deterministic section chunker (`chunk_jd` with metadata-footer stripping), zero-token prescreen, JD-hash caching, and single-call verbatim-grounded extraction (`job-model-extract-v8`) with deterministic sponsorship verification, verbatim skill recall, and posting-country fallback. |
@@ -22,52 +27,54 @@ WorkCopilot turns a résumé and a job posting into a match assessment, a tailor
 
 ## Quick Start
 
-Requires **Python 3.11+** (tested on **3.13**) and [uv](https://docs.astral.sh/uv/). Google Chrome is only needed for permitted browser checks. Use the existing `.venv` for offline verification on this working checkout; the NVIDIA migration and its dependency lock are not activated here.
+Requires **Python 3.11+** (tested on **3.13**) and [uv](https://docs.astral.sh/uv/). Google Chrome is only needed for browser form filling.
 
-### NVIDIA trial check
+1. Copy `.env.example` to `.env` (git-ignored).
+2. Configure at least one provider:
+   - **Ollama (default):** run Ollama locally (`OLLAMA_HOST=http://127.0.0.1:11434`, `MODEL_EXTRACT=qwen3.5:9b`, plus `MODEL_WRITER` and `MODEL_FORM` for `run`).
+   - **NVIDIA:** set `NVIDIA_API_KEY=...` (default model `nvidia/nemotron-3.5-lightning-30b-a3b`, configurable via `NVIDIA_MODEL`).
+   - **Groq:** set `GROQ_API_KEY=...` (default model `llama-3.3-70b-versatile`, configurable via `GROQ_MODEL`).
 
-On a build with the NVIDIA client installed, set `NVIDIA_API_KEY` privately, without putting its value in shell history, screenshots or Git. The check sends a fixed synthetic payload and may use provider credits. It takes no résumé or job data. `--help` needs no client credential.
-
-```bash
-.venv/bin/python -m job_automation nvidia-check --help
-# Run the fixed synthetic check only if you intend to use provider credits:
-.venv/bin/python -m job_automation nvidia-check
-```
-
-The [NVIDIA trial terms](docs/security.md#2-hard-pii-and-model-data) do not authorize real résumés. Do not provide one to any live model command until an independently approved endpoint and a fail-closed data-use guard are in place.
-
-### One résumé, one command (v1.0 target)
-
-These commands describe the intended workflow, not an available production route through the NVIDIA trial. Even on an approved deployment, a live form can receive files or save answers before final submission. Use the document-only path if you do not intend to fill a form.
+### Process a résumé with any of the 3 providers
 
 ```bash
-.venv/bin/python -m job_automation start /path/to/resume.pdf
-```
-
-Alternatively, run `.venv/bin/python -m job_automation` and drop the résumé path into the first menu. No second search command is needed. The app imports the résumé, searches the configured public Greenhouse boards, ranks matches and prepares at most one application. This route checks documents automatically and does not log in or create accounts.
-
-**On first use:** If work authorization or sponsorship is unconfirmed, only provisional local drafts are possible. No form opens. Confirm your own country-specific facts under **2. View / edit profile** before trying the form path. Denied or expired authorization stops the run.
-
-Handle CAPTCHA prompts in Chrome yourself, then press Enter in the terminal to continue the same run. At the final handoff, review the filled form in Chrome. Press Enter in the terminal to release the browser without submitting. See [search settings and stop conditions](docs/runbook.md#one-command-application).
-
-### Optional: check documents without filling forms
-
-On a verified deployment, use a synthetic résumé and an isolated data directory for testing. Replace the example path and `TOKEN` (the public board slug, not a URL or credential). Check the extracted roles, projects, dates and skills before moving on. Run with no arguments to review or edit the active profile in the interactive menu.
-
-```bash
+# 1. Local Ollama (default)
 .venv/bin/python -m job_automation load /path/to/resume.pdf
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --no-form
+
+# 2. NVIDIA Build
+.venv/bin/python -m job_automation load /path/to/resume.pdf --provider nvidia
+
+# 3. Groq
+.venv/bin/python -m job_automation load /path/to/resume.pdf --provider groq
 ```
 
-### Optional: target a specific board with an existing profile
+You can also set `LLM_PROVIDER=ollama|nvidia|groq` in `.env` so every command (`app`, `load`, `start`, `run`) uses that provider automatically.
 
-On a verified deployment, use only a site and data you have permission to test. `--greenhouse-board TOKEN` selects a public board; `--form-site greenhouse` only filters the destination of application links. `--no-submit` makes the default stop explicit. If no matching posting reaches the form, that run has not tested form filling.
+### One résumé, one command (`start`)
 
 ```bash
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit
+.venv/bin/python -m job_automation start /path/to/resume.pdf --provider ollama
+.venv/bin/python -m job_automation start /path/to/resume.pdf --provider nvidia
+.venv/bin/python -m job_automation start /path/to/resume.pdf --provider groq
 ```
 
-Check the per-posting result and the report path printed by `run`. The [source inventory](docs/runbook.md#check-which-sources-are-wired-in) distinguishes available discovery routes from upstream site names. See the [runbook](docs/runbook.md) for preflight, retries and safe handling of blocked forms.
+Alternatively, run `.venv/bin/python -m job_automation` (or `--provider nvidia` / `--provider groq`) and drop the résumé path into the first menu. The app imports the résumé, searches the configured public Greenhouse boards, ranks matches, and prepares at most one application without clicking Submit.
+
+**On first use:** If work authorization or sponsorship is unconfirmed, only provisional local drafts are generated and no form opens. Confirm your country-specific facts under **2. View / edit profile** before trying the form path. Denied or expired authorization stops the run.
+
+Handle CAPTCHA prompts in Chrome yourself, then press Enter in the terminal to continue the same run. At the final handoff, review the filled form in Chrome and press Enter in the terminal to release the browser without submitting. See [search settings and stop conditions](docs/runbook.md#one-command-application).
+
+### Optional: separate document-only or form-filling runs
+
+```bash
+# Tailored PDFs only (no browser form)
+.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --no-form --provider groq
+
+# Fill a Greenhouse form and stop before Submit
+.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --provider nvidia
+```
+
+Check the per-posting result and the report path printed by `run`. The [source inventory](docs/runbook.md#check-which-sources-are-wired-in) distinguishes available discovery routes from upstream site names. See the [runbook](docs/runbook.md) for preflight, retries, and safe handling of blocked forms.
 
 ## Offline Verification
 

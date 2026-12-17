@@ -6,13 +6,13 @@ This document summarizes the key active product and architectural decisions behi
 
 ---
 
-## 1. Local Terminal App, NVIDIA Inference
+## 1. Local Terminal App With 3 Pluggable LLM Providers
 
-**Decision (December 16, 2026):** Drop Ollama as an inference provider and fallback. Use NVIDIA through LangChain's `ChatNVIDIA`. Keep the single-user terminal app, SQLite, PDFs, ranking, form controls and private files local. No new web or desktop shell.
+**Decision (December 17, 2026):** Support three working inference providers behind the single `LLMPort` / `LLMToolPort` boundary—**Ollama** (default, local), **NVIDIA Build**, and **Groq**—selectable via `LLM_PROVIDER` or `--provider ollama|nvidia|groq`. Keep the single-user terminal app, SQLite, PDFs, ranking, form controls, and private files local. No new web or desktop shell.
 
-**Why:** In a bounded [sanitized comparison](history.md#december-16-2026--choosing-nvidia-for-inference), NVIDIA completed and the earlier local route timed out. This supports the provider direction, not a claim that all candidates or forms work.
+**Why:** Local Ollama (`qwen3.5:9b`) keeps data on localhost with zero API cost, while NVIDIA Build and Groq provide fast hosted chat-completions inference over `httpx` with zero extra SDK dependencies when local latency or token ceilings get in the way.
 
-**Boundary:** The WorkCopilot catalog check permits only its fixed synthetic fixture. Before accepting actual candidate data, verify a separate deployment and its data-use permissions and enforce a deny-by-default data guard. See [security](security.md#2-hard-pii-and-model-data).
+**Boundary:** Hard-PII scrubbing, the 3-level form field policy, OS Keychain / `SecretVault`, and manual submission gates are enforced in Python identically across all three providers. See [security](security.md#2-hard-pii-and-model-data).
 
 ---
 
@@ -38,7 +38,7 @@ This document summarizes the key active product and architectural decisions behi
 
 ## 4. LangGraph for Durable `run` Orchestration—and No Checkpointer for Forms
 
-**Decision:** Adopt LangChain/LangGraph primitives incrementally where they beat hand-written glue (`ChatNVIDIA` at the inference boundary, `ChatPromptTemplate`, `StateGraph`, `ToolNode`). Specifically:
+**Decision:** Adopt LangChain/LangGraph primitives incrementally where they beat hand-written glue (`ChatOllama` for local Ollama, plain `httpx` chat-completions adapters for NVIDIA and Groq, plus `StateGraph` and `ToolNode` for orchestration). Specifically:
 - `orchestration/run_graph.py` runs the full `run` pipeline as one LangGraph state graph with native `interrupt` points (CAPTCHA, document review, final review, resolve) and a `SqliteSaver` checkpointer in private `run-state.db`.
 - `orchestration/form_graph.py` (`LangGraphFormToolLoop`) compiles **without** a checkpointer.
 

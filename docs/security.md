@@ -18,9 +18,11 @@ Prompt instructions can drift or be attacked by untrusted text inside a job desc
 
 ## 2. Hard PII and Model Data
 
-- **Approved inference only:** The NVIDIA-only design uses LangChain's [`ChatNVIDIA` integration](https://docs.langchain.com/oss/python/integrations/chat/nvidia_ai_endpoints) behind `LLMPort`. Model prompts leave the Mac when using a hosted endpoint. Storage, deterministic decisions and rendering remain local.
-- **Catalog trial boundary:** The [NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) and [catalog notices](https://build.nvidia.com/nvidia/nemoguard-jailbreak-detect) describe recording and restrictions on personal or confidential data. Use only synthetic or explicitly approved de-identified evaluation material. The shipped check is narrower: it sends only its fixed synthetic fixture and accepts no user document.
-- **No real-data production claim:** Contact scrubbing does not anonymize employment history or work-authorization facts. Real candidate data requires independent verification of the deployment and its data-use terms plus an enforced application guard. A trial key, configuration value, or no-submit mode is not that approval.
+- **Three selectable providers behind `LLMPort`:**
+  - **Ollama (default):** Local-only inference on `http://127.0.0.1:11434`. Prompts never leave the machine.
+  - **NVIDIA Build (`--provider nvidia` / `LLM_PROVIDER=nvidia`):** chat-completions HTTPS via `httpx` using `NVIDIA_API_KEY`. Scrubbed prompts are sent to NVIDIA's endpoint when explicitly selected.
+  - **Groq (`--provider groq` / `LLM_PROVIDER=groq`):** chat-completions HTTPS via `httpx` using `GROQ_API_KEY`. Scrubbed prompts are sent to Groq's endpoint when explicitly selected.
+  - Across all three providers, storage, eligibility matching, PDF rendering, Keychain secrets, and form submission controls remain strictly local, and API keys are held in `SecretStr` and never logged or echoed in error messages.
 - **Pre-LLM scrubbing:** `candidate/domain/privacy.py` (`extract_and_scrub_local_pii` and `redact_hard_pii`) strips contact details and sensitive identifiers—SSN/SIN, date of birth, passport or government IDs, criminal history, credit checks, drug tests, and security clearances—before text reaches any prompt.
 - **Zero-call form bypass:** On application forms, `hard_pii` fields are detected deterministically in Python (`forms/domain/fill.py`). They are filled privately from confirmed facts or parked for the user (`0` LLM calls). `LLMFormAnswerer` raises `HardPiiBlocked` if a hard-PII field is ever passed to it.
 - **Private storage permissions:** Local databases, tailored PDFs, browser profiles, and JSONL traces live outside Git under `<app_data_root>` with user-only permissions (`0700` dirs, `0600` files) and atomic symlink-safe writes.

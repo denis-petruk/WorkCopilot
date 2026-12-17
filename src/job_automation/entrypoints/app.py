@@ -175,8 +175,8 @@ def _start_pdf(settings: AppSettings, path: Path) -> int:
     """Load one PDF and pass its search to the normal bounded run, never to a submission command."""
     try:
         settings = settings.for_public_start()
-    except ValueError:
-        print("config:local_ollama_required", file=sys.stderr)
+    except ValueError as exc:
+        print(_load_error_code(exc), file=sys.stderr)
         return 2
     try:
         if path.suffix.lower() != ".pdf" or not path.is_file():
@@ -402,8 +402,10 @@ def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = 
     docs = build_tailoring_container(settings, db)
     print("\n--- Settings & Maintenance ---")
     print(f"  Data root:       {settings.app_data_root}")
-    print(f"  Models:          extract={settings.model_extract} | writer={settings.model_writer or '(unset)'} "
-          f"| form={settings.model_form or '(unset)'}")
+    print(f"  Provider:        {settings.llm_provider}")
+    print(f"  Models:          extract={settings.effective_model_name('MODEL_EXTRACT') or '(unset)'} "
+          f"| writer={settings.effective_model_name('MODEL_WRITER') or '(unset)'} "
+          f"| form={settings.effective_model_name('MODEL_FORM') or '(unset)'}")
     print(f"  Document review: {'on' if docs.repo.document_review() else 'off'}")
     print("  Submission:      manual only")
     print(f"  LLM tracing:     {'on' if settings.trace_enabled else 'off'} ({settings.app_data_root / 'traces'})")
@@ -440,8 +442,9 @@ def run_terminal_app(
         print("\n==========================================")
         print("  Job Automation")
         print("==========================================")
-        print(f"  Profile: {name}")
-        print(f"  Model:   {cfg.model_extract} | Trace: {'on' if cfg.trace_enabled else 'off'}")
+        print(f"  Profile:  {name}")
+        print(f"  Provider: {cfg.llm_provider} ({cfg.effective_model_name('MODEL_EXTRACT') or '(unset)'}) "
+              f"| Trace: {'on' if cfg.trace_enabled else 'off'}")
         print("------------------------------------------")
         print("  Drop a résumé PDF here to start. Live form filling may share data before you click Submit.")
         print("  1. Load / replace résumé")
@@ -517,6 +520,22 @@ class _PrivateInputParser(argparse.ArgumentParser):
         self.exit(2, f"{self._label}: invalid_arguments\n")
 
 
+def _settings_with_provider(provider: str | None) -> AppSettings:
+    settings = AppSettings()
+    if provider is not None:
+        return settings.model_copy(update={"llm_provider": provider})
+    return settings
+
+
+def _add_provider_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--provider",
+        choices=("ollama", "nvidia", "groq"),
+        default=None,
+        help="LLM provider for résumé processing and pipeline calls (default: LLM_PROVIDER or ollama).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _PrivateInputParser(
         prog="python -m job_automation",
@@ -524,14 +543,17 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
+    app_cmd = actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
+    _add_provider_flag(app_cmd)
     load = actions.add_parser("load", allow_abbrev=False, help="Load a résumé file and show the profile summary.")
     load.add_argument("resume_file")
+    _add_provider_flag(load)
     start = actions.add_parser(
         "start", allow_abbrev=False,
         help="Load a PDF and prepare one Greenhouse application. Filling may share data before manual Submit.",
     )
     start.add_argument("resume_file")
+    _add_provider_flag(start)
     nvidia = actions.add_parser(
         "nvidia-check", allow_abbrev=False,
         help="Test NVIDIA with a fixed synthetic fixture. May use provider credits; sends no résumé data.",
@@ -543,6 +565,9 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("--yes", action="store_true", help="Do not ask for confirmation.")
     _intake.add_commands(actions)
     _job_search.add_commands(actions)
+    run_cmd = actions.choices.get("run")
+    if run_cmd is not None:
+        _add_provider_flag(run_cmd)
     return parser
 
 
@@ -553,8 +578,9 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         return run_terminal_app()
     args = build_parser().parse_args(raw)
     action: str = args.action
+    provider: str | None = getattr(args, "provider", None)
     if action == "app":
-        return run_terminal_app()
+        return run_terminal_app(_settings_with_provider(provider))
     if action == "nvidia-check":
         return _nvidia_check.run(after_local=args.after_local)
     if action == "start":
@@ -562,12 +588,12 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
             print("start:offline_unsupported", file=sys.stderr)
             return 2
         try:
-            return _start_pdf(AppSettings(), _clean_path(args.resume_file))
+            return _start_pdf(_settings_with_provider(provider), _clean_path(args.resume_file))
         except (OSError, RuntimeError, ValueError):
             print("start:invalid_input", file=sys.stderr)
             return 2
     if action == "load":
-        settings = AppSettings()
+        settings = _settings_with_provider(provider)
         path = _clean_path(args.resume_file)
         if not path.is_file():
             print(f"File not found: {path}", file=sys.stderr)
@@ -595,9 +621,11 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     if action in _INTAKE_ACTIONS:
         return _intake.run(args)
     if action == "run" and ports is None:  # run and `run --resume`: fail before search/graph/model (D5)
+        settings = _settings_with_provider(provider)
         try:
-            require_form_model(AppSettings(), forms_enabled=not args.no_form)
+            require_form_model(settings, forms_enabled=not args.no_form)
         except PreflightError as exc:
             print(exc.code, file=sys.stderr)
             return 2
+        return _job_search.run(args, ports=ports, start_settings=settings if provider is not None else None)
     return _job_search.run(args, ports=ports)

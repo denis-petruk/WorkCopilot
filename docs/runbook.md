@@ -6,26 +6,32 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 
 ## Before You Start (Preflight Checklist)
 
-1. **NVIDIA trial is synthetic only.** `nvidia-check` accepts no document input. Set `NVIDIA_API_KEY` privately, never print it, and only run the check if you intend to use provider credits. `nvidia-check --help` is offline. A live synthetic probe needs the optional NVIDIA client; the current environment and checked-in lock do not yet include it. The active checkout still exposes `--after-local`, a legacy flag superseded by the NVIDIA-only decision. Do not use it to test the new design.
-2. **Private data stays out of the trial.** Real-data model commands require a separately verified NVIDIA deployment, applicable data-use terms, and an enforced guard. A key, redaction, or `--no-form` does not unlock a real résumé route. See [model data policy](security.md#2-hard-pii-and-model-data).
+1. **Choose your LLM provider (`LLM_PROVIDER` or `--provider`):**
+   - **Ollama (default, local):** ensure Ollama is running at `http://127.0.0.1:11434` with `MODEL_EXTRACT` pulled (and `MODEL_WRITER` / `MODEL_FORM` configured when running `run`).
+   - **NVIDIA Build:** set `NVIDIA_API_KEY` in `.env` (or shell export) and pass `--provider nvidia` (or set `LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
+   - **Groq:** set `GROQ_API_KEY` in `.env` (or shell export) and pass `--provider groq` (or set `LLM_PROVIDER=groq`). Default model: `llama-3.3-70b-versatile` (`GROQ_MODEL`).
+2. **Optional NVIDIA synthetic probe:** `.venv/bin/python -m job_automation nvidia-check` tests connectivity with a fixed synthetic payload (no résumé content).
 3. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
-4. **Isolate testing:** Start with synthetic data in a fresh local data directory. Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout for the entire session. Do not overwrite an existing profile or resume an unrelated checkpoint.
+4. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
 ### One-command application
 
-**Workflow target:** These examples document the model-dependent route after a verified endpoint is wired. The catalog probe does not enable `start`, `load`, or a live `run`.
-
 ```bash
+# Default local Ollama
 .venv/bin/python -m job_automation start /path/to/resume.pdf
+
+# Or explicitly pick NVIDIA / Groq
+.venv/bin/python -m job_automation start /path/to/resume.pdf --provider nvidia
+.venv/bin/python -m job_automation start /path/to/resume.pdf --provider groq
 ```
 
-Use this only when you intend to interact with an external site. A live form can store answers or receive files before submission. For a document-only check, use the separate `load` and `run --no-form` commands below.
+Use `start` when you want the full bounded Greenhouse route. A live form can store answers or receive files before submission. For a document-only check, use `load` + `run --no-form` below.
 
 - **Search terms:** `JOB_AGENT_RUN_TITLE` takes precedence. Otherwise use the most recent position without leading seniority, falling back to no title filter. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country. The fallback is `CA` for remote search. A search location is never evidence of work authorization.
-- **Sources:** `JOB_AGENT_GREENHOUSE_BOARDS` can override the default list with 1–5 comma-separated public board slugs, with no spaces. The default is `affirm,tailscale,thanx`. The app prepares at most one posting from a bounded set, not the best match across every available listing. Partial coverage can produce a warning even if another board returns usable jobs.
-- **Inference:** WorkCopilot's direction is NVIDIA only via LangChain. Verify the endpoint's data use and the fail-closed guard before using any candidate data. Do not use older builds or a fallback model to bypass that check.
-- **Eligibility:** If work authorization or sponsorship for the chosen country is unconfirmed, only provisional drafts are possible. No form opens. Use **2. View / edit profile** to confirm both answers accurately; never infer them from the résumé. Denied or expired authorization stops the run.
-- **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. An unresolved legal answer or failed check can prevent completion. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
+- **Sources:** `JOB_AGENT_GREENHOUSE_BOARDS` can override the default list with 1–5 comma-separated public board slugs, with no spaces. The default is `affirm,tailscale,thanx`. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
+- **Inference:** Uses the selected provider (`ollama`, `nvidia`, or `groq`) behind `LLMPort` / `LLMToolPort`. Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
+- **Eligibility:** If work authorization or sponsorship for the chosen country is unconfirmed, only provisional drafts are generated and no form opens. Use **2. View / edit profile** to confirm both answers accurately; never infer them from the résumé. Denied or expired authorization stops the run.
+- **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
 
 ### Check which sources are wired in
 

@@ -30,7 +30,7 @@ flowchart LR
     RUN --> DB[("SQLite application.db<br/>& run-state.db")]
     RUN --> FS["Private Files<br/>(tailored PDFs, traces, locks)"]
     RUN --> KC["OS Keychain<br/>(KeyringStore)"]
-    RUN --> LLM["Verified NVIDIA deployment<br/>(LangChain ChatNVIDIA via LLMPort)"]
+    RUN --> LLM["LLM Providers via LLMPort<br/>(Ollama local | NVIDIA Build | Groq)"]
     RUN --> JS["Job Boards<br/>(Greenhouse API or JobSpy)"]
     RUN --> BR["Chrome via Patchright<br/>(infrastructure/browser/)"]
     RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP fallback)"]
@@ -129,7 +129,7 @@ Keep these practical conventions in mind whenever you write or review code here:
 - **Runtime and layout:** Python 3.13 inside `.venv`. `src/job_automation/` root holds only `__init__.py` and `__main__.py`. There is one CLI parser in `entrypoints/app.py`, one composition root in `entrypoints/bootstrap.py`, and one settings model in `entrypoints/config.py`.
 - **Strict import direction:** `domain/` imports no `application`, `infrastructure`, `entrypoints`, `sqlite3`, `langchain*`, `langgraph`, or browser libraries. `langgraph` is imported *only* by `orchestration/run_graph.py`, `orchestration/form_graph.py`, and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` uses stdlib and `jobs.application` DTOs only.
 - **Composition without magic:** Concrete adapters are constructed in `entrypoints/bootstrap.py` and passed via constructors. No generic `BaseRepository`, no service locator, no DI container framework, and no catch-all `utils.py`.
-- **LangChain / LangGraph first:** Where a LangChain or LangGraph primitive fits cleanly (`ChatNVIDIA`, `ChatPromptTemplate`, `FewShotChatMessagePromptTemplate`, `StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`), prefer it over hand-rolled glue.
+- **LangChain / LangGraph + lean HTTP adapters:** Use `ChatOllama` for local Ollama, `HttpChatLLMAdapter` over `httpx` for NVIDIA Build and Groq, and LangGraph (`StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`) for durable orchestration.
 - **Least code, root-cause fixes:** Reuse stdlib or installed dependencies before adding new abstractions. Keep functions readable and low-complexity; avoid speculative options or unused wrappers.
 - **Strict typing & clean lint:** Annotate every function. `ruff check src tests` (120-char line length) and strict `mypy --no-incremental src tests` (with the Pydantic plugin) must pass with zero warnings. Avoid bare `Any`; input DTOs use `extra="forbid", strict=True`; patch semantics check `model_fields_set` instead of truthiness (`x or current`).
 - **Typed, value-free errors:** Never swallow exceptions silently, and never catch `asyncio.CancelledError`. Translate third-party library errors (browser, HTTP, model SDK) into typed `DomainError`, `LLMError`, or `PageError` carrying sanitized reason codes—never raw vendor text that might echo typed form values or personal data.
