@@ -234,14 +234,6 @@ def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:
     return frozenset(names)
 
 
-def owned_keys(catalog: SkillCatalog, names: Iterable[str]) -> frozenset[str]:
-    """Union of the closures of the owned skill names."""
-    keys: set[str] = set()
-    for name in names:
-        keys |= skill_closure(catalog, name)
-    return frozenset(keys)
-
-
 def expand_terms(catalog: SkillCatalog, terms: Sequence[str], owned: Sequence[str]) -> tuple[str, ...]:
     """Terms first, then owned names whose closure contains a normalised term; stable and deduplicated."""
     wanted = {normalize_skill_name(term) for term in terms}

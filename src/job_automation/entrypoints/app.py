@@ -29,7 +29,7 @@ import pycountry
 
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
-from job_automation.entrypoints import _intake, _job_search, _nvidia_check
+from job_automation.entrypoints import _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
     build_intake_container,
     build_pipeline_ports,
@@ -554,11 +554,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     start.add_argument("resume_file")
     _add_provider_flag(start)
-    nvidia = actions.add_parser(
-        "nvidia-check", allow_abbrev=False,
-        help="Test NVIDIA with a fixed synthetic fixture. May use provider credits; sends no résumé data.",
-    )
-    nvidia.add_argument("--after-local", action="store_true", help="Use NVIDIA only if the local probe times out.")
+
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
     traces.add_argument("limit", nargs="?", default="")
     reset = actions.add_parser("reset", allow_abbrev=False, help="Archive the database and start fresh.")
@@ -581,8 +577,7 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     provider: str | None = getattr(args, "provider", None)
     if action == "app":
         return run_terminal_app(_settings_with_provider(provider))
-    if action == "nvidia-check":
-        return _nvidia_check.run(after_local=args.after_local)
+
     if action == "start":
         if ports is not None:
             print("start:offline_unsupported", file=sys.stderr)

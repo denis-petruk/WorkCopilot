@@ -381,16 +381,6 @@ def require_form_model(settings: AppSettings, *, forms_enabled: bool) -> None:
         raise PreflightError("config:model_form_unset")
 
 
-def preflight_live_bench(settings: AppSettings) -> None:
-    """Pure config check for live bench: extract, writer, then form must be set (D6, D7); no probe."""
-    if not settings.effective_model_name("MODEL_EXTRACT"):
-        raise PreflightError("config:model_extract_unset")
-    if not settings.effective_model_name("MODEL_WRITER"):
-        raise PreflightError("config:model_writer_unset")
-    if not settings.effective_model_name("MODEL_FORM"):
-        raise PreflightError("config:model_form_unset")
-
-
 def load_env_files() -> None:
     """Fill unset settings from ``./.env`` and the project's own ``.env`` (any working folder); shell exports win."""
     from dotenv import load_dotenv

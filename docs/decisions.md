@@ -116,7 +116,7 @@ This document summarizes the key active product and architectural decisions behi
 
 ## 11. Verify upstream facts before downstream output
 
-**Decision:** Check the imported profile against a known source before evaluating job matching, documents or forms. Keep a single [release roadmap](project-status.md).
+**Decision:** Check the imported profile against a known source before evaluating job matching, documents or forms.
 
 **Why:** A duplicate role can change eligibility and produce an inaccurate résumé even when each later stage behaves as designed.
 
@@ -124,6 +124,6 @@ This document summarizes the key active product and architectural decisions behi
 
 ## 12. Separate contract tests from live evidence
 
-**Decision:** Retire the seven synthetic replay suites, generated charts and CSV trend reports. Keep small, deterministic tests for safety, storage, domain contracts and reproduced regressions. Evaluate intake, matching, tailoring and forms separately against [explicit acceptance criteria](testing-benchmarks.md).
+**Decision:** Retire the seven synthetic replay suites, generated charts and CSV trend reports. Keep small, deterministic tests for safety, storage, domain contracts and reproduced regressions, and evaluate intake, matching, tailoring, and forms separately on live runs.
 
 **Why:** Replaying a valid response could produce a perfect score while the local model hit its completion limit on the real task. Record the model settings, elapsed time, actual output checks and limitations. A captured page is useful for repeatability but cannot confirm a live site works.

@@ -10,9 +10,8 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
    - **Ollama (default, local):** ensure Ollama is running at `http://127.0.0.1:11434` with `MODEL_EXTRACT` pulled (and `MODEL_WRITER` / `MODEL_FORM` configured when running `run`).
    - **NVIDIA Build:** set `NVIDIA_API_KEY` in `.env` (or shell export) and pass `--provider nvidia` (or set `LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
    - **Groq:** set `GROQ_API_KEY` in `.env` (or shell export) and pass `--provider groq` (or set `LLM_PROVIDER=groq`). Default model: `llama-3.3-70b-versatile` (`GROQ_MODEL`).
-2. **Optional NVIDIA synthetic probe:** `.venv/bin/python -m job_automation nvidia-check` tests connectivity with a fixed synthetic payload (no résumé content).
-3. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
-4. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
+2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
+3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
 ### One-command application
 

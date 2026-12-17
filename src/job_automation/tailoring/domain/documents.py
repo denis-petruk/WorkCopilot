@@ -608,14 +608,6 @@ def relevance_words(reqs: JobRequirements) -> frozenset[str]:
     return frozenset(set().union(*(_words(t) for t in (*requirement_terms(reqs), *quotes))))
 
 
-def month_label(d: date | None, current: bool) -> str:
-    if current:
-        return "Present"
-    if d is None:
-        return ""
-    return f"{_MONTHS[d.month - 1]} {d.year}"
-
-
 def date_label(raw: str, current: bool) -> str:
     """Résumé date as stored: "Mar 2025" for year-month, the bare year for year-only, "Present" when current."""
     if current:

@@ -1220,16 +1220,6 @@ def _compile(
     return builder.compile(checkpointer=checkpointer or InMemorySaver()), run
 
 
-def build_run_graph(
-    ports: PipelinePorts,
-    *,
-    max_requests: int,
-    backoff: float,
-    checkpointer: BaseCheckpointSaver[Any] | None = None,
-) -> CompiledStateGraph[Any, Any, Any, Any]:
-    return _compile(ports, max_requests, backoff, checkpointer)[0]
-
-
 def _undecided(state: RunState) -> FormOutcome:
     """The posting's outcome when an interrupt ended it without a form result (cancel, EOF, caps, deadline)."""
     decision, cursor = state["last_decision"], state["cursor"]

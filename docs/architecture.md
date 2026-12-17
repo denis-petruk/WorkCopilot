@@ -21,7 +21,7 @@ These boundaries let tests exercise business rules without running a live model 
 
 ## High-Level System View
 
-The diagram shows the target boundary. A real-data NVIDIA endpoint is not established; the catalog check is synthetic only. See [model data policy](security.md#2-hard-pii-and-model-data).
+See [model data policy](security.md#2-hard-pii-and-model-data) for how résumé and job data flow across local Ollama and cloud NVIDIA/Groq providers.
 
 ```mermaid
 flowchart LR
@@ -76,7 +76,7 @@ src/job_automation/
 
 ### Extension points
 
-`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It retrieves a board snapshot, filters title and location locally and returns pages as `BoardSearchResult`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers; see [project status](project-status.md) for release scope. An application URL filter does not control which provider returns postings.
+`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It retrieves a board snapshot, filters title and location locally and returns pages as `BoardSearchResult`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
 
 Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
 
@@ -116,7 +116,7 @@ Raw job postings create four problems regardless of provider:
 ### Inference Boundary
 
 - **Explicit input and output budgets:** Bound requests before dispatch. Oversized prompts fail rather than truncating silently.
-- **Structured responses:** Check schema and tool support for the exact NVIDIA model and endpoint. Validate results with Pydantic and deterministic grounding. A fixed synthetic `nvidia-check` does not exercise the production roles.
+- **Structured responses:** `HttpChatLLMAdapter` sends strict `json_schema` payloads with automatic `json_object` fallback on 400 errors; every provider response is validated with Pydantic and deterministic grounding.
 - **Local orchestration:** Keep model calls behind `LLMPort`; the project does not need a model to rank jobs, render PDFs, gate legal or personal fields, or approve the final submission.
 - **Metadata-only tracing:** Every call logs model, prompt version, token counts, latency, and error code to user-only JSONL traces—never raw prompts or personal data.
 
