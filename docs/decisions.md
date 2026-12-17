@@ -127,3 +127,11 @@ This document summarizes the key active product and architectural decisions behi
 **Decision:** Retire the seven synthetic replay suites, generated charts and CSV trend reports. Keep small, deterministic tests for safety, storage, domain contracts and reproduced regressions, and evaluate intake, matching, tailoring, and forms separately on live runs.
 
 **Why:** Replaying a valid response could produce a perfect score while the local model hit its completion limit on the real task. Record the model settings, elapsed time, actual output checks and limitations. A captured page is useful for repeatability but cannot confirm a live site works.
+
+---
+
+## 13. Sectioned `load` budget and leadership entries as projects
+
+**Decision:** `load` makes at most four model calls per résumé, retries included. Entries under a leadership or community heading are stored as projects, never as roles. Their organization, location and date range go into the project description, because projects carry no date fields. A project named inside a leadership entry, or returned by two section calls, is stored once.
+
+**Why:** A volunteer or leadership entry recorded as a role changes eligibility and tailoring. A duplicated or split row then flows into ranking, documents and form answers. Four calls is one per section (profile, skills, experience, projects); retries count against it, so a slow or failing section falls back to deterministic recovery instead of adding calls. Each provider is compared on the same counts: roles, projects, education, credentials, duplicate rows, calls and cap hits.

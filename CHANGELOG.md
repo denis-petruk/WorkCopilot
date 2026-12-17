@@ -6,7 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
-- NVIDIA via LangChain `ChatNVIDIA` is the selected inference direction; Ollama and model fallback are being removed. The fixed catalog probe is synthetic only, and real-data inference is not yet verified.
+- Ollama, NVIDIA (via LangChain `ChatNVIDIA`) and Groq all stay selectable; `load` quality is compared across them. The fixed catalog probe is synthetic only. On a full multi-page résumé, `load` passes on NVIDIA; Groq and Ollama have known limits (see the [runbook](docs/runbook.md)).
+- `load` extracts each résumé entry once: leadership and community entries are stored as projects, and duplicate and split rows merge, still within four model calls including retries. The Ollama runnable cache is keyed by schema class, so two schemas with one class name never share a runnable.
 
 - `start` accepts one résumé path and combines intake, public Greenhouse search, ranking, PDF generation and form preparation without a second command.
 - `load` uses section-aware extraction for documents with recognized experience and project sections. The four-call limit includes retries.

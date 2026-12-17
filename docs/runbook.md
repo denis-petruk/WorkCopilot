@@ -10,6 +10,9 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
    - **Ollama (default, local):** ensure Ollama is running at `http://127.0.0.1:11434` with `MODEL_EXTRACT` pulled (and `MODEL_WRITER` / `MODEL_FORM` configured when running `run`).
    - **NVIDIA Build:** set `NVIDIA_API_KEY` in `.env` (or shell export) and pass `--provider nvidia` (or set `LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
    - **Groq:** set `GROQ_API_KEY` in `.env` (or shell export) and pass `--provider groq` (or set `LLM_PROVIDER=groq`). Default model: `llama-3.3-70b-versatile` (`GROQ_MODEL`).
+   - **Known limits for `load` (2026-12-17):**
+     - **Groq free tier:** the key allows 8,000 tokens per minute for each model. A full multi-page résumé needs about 9,600 tokens in its first two section calls, so the third call can get HTTP 429, reported as `resume:transport`; rerunning hits the same limit. Use a higher Groq tier or another provider for `load`. A 429-aware retry is planned separately.
+     - **Ollama `qwen3.5:9b`:** `load` returns no education or credentials from the profile section, so the profile can be incomplete. NVIDIA returned both on the same résumé.
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
