@@ -229,3 +229,34 @@ def test_leadership_entry_returned_with_a_subtitle_is_not_duplicated() -> None: 
     assert [(p.name, p.description, p.highlights) for p in result.projects] == [
         ("Workshop Mentor", "Lakeview Code Club", ["Ran monthly sessions."]),
     ]
+
+
+def test_only_explicitly_planned_entries_are_dropped_not_completed_study_named_ones() -> None:  # FLS-01
+    source = """Experience
+Data Developer — Harbor Mills | 2022 – Present
+Projects
+Tide Board (in progress)
+- Charted harbor tides.
+Planned Portfolio Development (Not Yet Verified)
+Harbor Search — retrieval over harbor logs
+Education
+North Lake College
+CPD
+Machine Learning Foundations — Example Institute (2023)
+Study Skills Certificate — Example Institute (2022)
+Current study: Stream processing
+"""
+    payload = ExtractedResume.model_validate({
+        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
+        "projects": [{"name": "Tide Board"}, {"name": "Harbor Search — retrieval over harbor logs"}],
+        "credentials": [
+            {"name": "Machine Learning Foundations", "issuer": "Example Institute", "date": "2023"},
+            {"name": "Study Skills Certificate"},
+            {"name": "Stream processing"},
+        ],
+    })
+
+    result = validate_and_normalize_extraction(payload, source_text=source).payload
+
+    assert [p.name for p in result.projects or []] == ["Tide Board"]
+    assert [c.name for c in result.credentials or []] == ["Machine Learning Foundations", "Study Skills Certificate"]

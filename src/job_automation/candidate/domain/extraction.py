@@ -587,8 +587,14 @@ def _extract_status_caveats(source_text: str) -> dict[str, str]:
     return caveats
 
 
-def partition_planned_lines(source_text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Partition résumé lines into (verified_lines, unverified_lines) deterministically."""
+def partition_planned_lines(
+    source_text: str, *, explicit_only: bool = False,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Partition résumé lines into (verified_lines, unverified_lines) deterministically.
+
+    ``explicit_only`` counts as unverified only planned blocks and lines that open with a planned or
+    current-study label, not completed CPD lines or entries that merely mention study or progress.
+    """
     verified: list[str] = []
     unverified: list[str] = []
     in_planned_block = False
@@ -612,7 +618,9 @@ def partition_planned_lines(source_text: str) -> tuple[tuple[str, ...], tuple[st
                 unverified.append(cleaned)
             else:
                 verified.append(cleaned)
-        elif in_planned_block or _PLANNED_LINE_RE.search(bare) or (in_cpd_block and _CPD_STUDY_LINE_RE.search(bare)):
+        elif in_planned_block or (_PLANNED_LINE_RE.match(bare) if explicit_only else (
+            _PLANNED_LINE_RE.search(bare) or (in_cpd_block and _CPD_STUDY_LINE_RE.search(bare))
+        )):
             unverified.append(cleaned)
         else:
             verified.append(cleaned)
@@ -1132,13 +1140,10 @@ def _merge_projects(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return merged
 
 
-def _is_planned_entry(entry: Mapping[str, object], verified: tuple[str, ...], unverified: tuple[str, ...]) -> bool:
-    """An entry named only in planned/current-study text, or describing itself as planned."""
+def _is_planned_entry(entry: Mapping[str, object], verified: tuple[str, ...], planned: tuple[str, ...]) -> bool:
+    """An entry named only in a planned block or on a line labelled as planned or current study."""
     name = _text(entry.get("name"))
-    return name is not None and is_planned_skill(
-        name, None, verified_lines=verified, unverified_lines=unverified,
-        from_planned_entry=_is_planned_entry_dict(entry),
-    )
+    return name is not None and is_planned_skill(name, None, verified_lines=verified, unverified_lines=planned)
 
 
 def _filter_entry_skills(
@@ -1214,15 +1219,16 @@ def validate_and_normalize_extraction(
             if not any(caveat.casefold() in h.casefold() for h in highlights):
                 entry["highlights"] = [*highlights, caveat]
         _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
+    _, planned_lines = partition_planned_lines(source_text, explicit_only=True)
     if "projects" in data:
         data["projects"] = _merge_projects([
             entry for entry in _rows(data.get("projects"))
-            if not _is_planned_entry(entry, verified_lines, unverified_lines)
+            if not _is_planned_entry(entry, verified_lines, planned_lines)
         ])
     if "credentials" in data:
         data["credentials"] = [
             entry for entry in _rows(data.get("credentials"))
-            if not _is_planned_entry(entry, verified_lines, unverified_lines)
+            if not _is_planned_entry(entry, verified_lines, planned_lines)
         ]
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
