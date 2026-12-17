@@ -621,6 +621,8 @@ def partition_planned_lines(
             in_planned_block = True
             in_cpd_block = False
             unverified.append(cleaned)
+        elif _opens_planned_block(bare):  # a bulleted planned label is planned itself but opens no block
+            unverified.append(cleaned)
         elif (hm := resume_heading(bare)) is not None:
             label_low = hm["label"].lower()
             in_planned_block = False

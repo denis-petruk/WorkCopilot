@@ -328,3 +328,28 @@ def test_wrapped_project_line_mentioning_unverified_does_not_drop_the_next_proje
     assert [p.name for p in result.projects or [] if p.name != "Circle Facilitator"] == ["Tide Board", "Dock Ledger"]
     assert "Dock Ledger" in verified and "Dock Ledger" not in planned
     assert planned == ("RAG — planned portfolio: Harbor Oracle",)
+
+
+def test_bulleted_planned_portfolio_label_still_drops_its_items_but_not_the_next_bullet() -> None:
+    source = """Experience
+Data Developer — Harbor Mills | 2022 – Present
+Skills
+• Languages: Python, SQL
+• RAG — planned portfolio: Harbor Oracle, Tide Index
+• Data: Dock Ledger
+Projects
+Tide Board
+• Charted harbor tides.
+"""
+    payload = ExtractedResume.model_validate({
+        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
+        "projects": [{"name": "Tide Board"}, {"name": "Harbor Oracle"}, {"name": "Dock Ledger"}],
+        "credentials": [{"name": "Tide Index"}],
+    })
+
+    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    _, planned = partition_planned_lines(source, explicit_only=True)
+
+    assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)
+    assert [p.name for p in result.projects or []] == ["Tide Board", "Dock Ledger"]
+    assert result.credentials == []
