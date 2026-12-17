@@ -7,7 +7,8 @@ import asyncio
 import pytest
 from pydantic import BaseModel
 
-from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
+from job_automation.candidate.domain.extraction import validate_and_normalize_extraction
+from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION, LLMResumeParser
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, LLMTimeout, UsageSnapshot
 
 _SOURCE = """Alex Example
@@ -153,3 +154,137 @@ def test_hard_wall_deadline_raises_without_repeating_inference() -> None:
     port = _SlowPort()
     with pytest.raises(LLMTimeout, match="resume:timeout"):
         asyncio.run(LLMResumeParser(port, timeout_s=0.01).extract(_SOURCE))
+
+
+# FLS-01: invented names only, in the shape of a full master résumé.
+_MASTER_SHAPE = """Jordan Sample
+jordan@example.invalid
+Summary
+Backend developer who builds small data tools.
+Skills
+Languages: Python, SQL
+Planned learning: GraphRAG, vector search
+Experience
+Data Developer — Harbor Mills
+Lakeview, ON | 2022 – Present
+- Built ingestion jobs.
+Junior Developer — Harbor Mills
+Lakeview, ON | 2020 – 2022
+- Wrote report scripts.
+Support Analyst — Pine Clinic
+Rivertown, ON | 2018 – 2020
+- Triaged data tickets.
+Projects
+Trail Notes — Offline field journal
+- Synced notes without a network.
+Tide Board
+- Charted harbor tides.
+Quarry Map
+- Mapped survey points.
+Technical Leadership & Community Involvement
+Workshop Mentor — Lakeview Code Club
+Lakeview, ON | 2023 – Present
+- Ran monthly sessions built around Trail Notes.
+Education
+North Lake College
+Diploma, Computer Programming (2016 – 2018)
+East Valley Institute
+Certificate, Data Analysis (2015 – 2016)
+CPD
+Cloud Basics Certificate — Sky Academy (2023)
+Current study: Stream processing
+"""
+_JOBS = {
+    "Data Developer — Harbor Mills": {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022",
+                                      "end_date": "Present", "highlights": ["Built ingestion jobs."]},
+    "Junior Developer — Harbor Mills": {"title": "Junior Developer", "company": "Harbor Mills", "start_date": "2020",
+                                        "end_date": "2022", "highlights": ["Wrote report scripts."]},
+    "Support Analyst — Pine Clinic": {"title": "Support Analyst", "company": "Pine Clinic", "start_date": "2018",
+                                      "end_date": "2020", "highlights": ["Triaged data tickets."]},
+}
+_PROJECT_ROWS: dict[str, list[dict[str, object]]] = {
+    # The cross-referenced project comes back twice: plain, and as an em-dash subtitle variant.
+    "Trail Notes": [{"name": "Trail Notes", "highlights": ["Synced notes without a network."]},
+                    {"name": "Trail Notes — Offline field journal"}],
+    "Tide Board": [{"name": "Tide Board", "highlights": ["Charted harbor tides."]}],
+    "Quarry Map": [{"name": "Quarry Map", "highlights": ["Mapped survey points."]}],
+    "Workshop Mentor": [{"name": "Workshop Mentor", "description": "Lakeview Code Club, Lakeview, ON (2023 – Present)",
+                         "highlights": ["Ran monthly sessions built around Trail Notes."]}],
+    "Planned learning": [{"name": "GraphRAG", "description": "Planned learning"}],
+}
+_PROFILE_ROWS: dict[str, dict[str, object]] = {
+    "Jordan Sample": {"first_name": "Jordan", "last_name": "Sample"},
+    "North Lake College": {"education": [{
+        "institution": "North Lake College", "credential": "Diploma", "program": "Computer Programming",
+        "start_date": "2016", "end_date": "2018",
+    }]},
+    "East Valley Institute": {"education": [{
+        "institution": "East Valley Institute", "credential": "Certificate", "program": "Data Analysis",
+        "start_date": "2015", "end_date": "2016",
+    }]},
+    "Cloud Basics Certificate": {"credentials": [{"name": "Cloud Basics Certificate", "issuer": "Sky Academy"}]},
+    "Current study": {"credentials": [{"name": "Stream processing"}]},
+    "Languages: Python": {"skills": [{"name": "Python"}, {"name": "SQL"}, {"name": "GraphRAG"}]},
+}
+
+
+class _MasterShape:
+    """Answers from each chunk's own lines, as a faithful but over-eager model would."""
+
+    def __init__(self) -> None:
+        self.chunks: dict[str, list[str]] = {"experience": [], "projects": [], "profile": []}
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        chunk = request.messages[-1].content
+        fields = schema.model_json_schema()["properties"]
+        payload: dict[str, object] = {"complete": True}
+        if "experience" in fields:
+            self.chunks["experience"].append(chunk)
+            payload["experience"] = [row for header, row in _JOBS.items() if header in chunk]
+        elif "projects" in fields:
+            self.chunks["projects"].append(chunk)
+            payload["projects"] = [row for key, rows in _PROJECT_ROWS.items() if key in chunk for row in rows]
+        else:
+            self.chunks["profile"].append(chunk)
+            for key, part in _PROFILE_ROWS.items():
+                if key in chunk:
+                    for field, value in part.items():
+                        prior = payload.get(field)
+                        if isinstance(prior, list) and isinstance(value, list):
+                            payload[field] = [*prior, *value]
+                        else:
+                            payload[field] = value
+        return LLMResult(
+            request_id=request.request_id,
+            parsed=schema.model_validate(payload),
+            model_name="synthetic",
+            usage=UsageSnapshot(calls=1, prompt_tokens=100, completion_tokens=100),
+        )
+
+
+def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> None:  # FLS-01, FLS-04
+    port = _MasterShape()
+    extracted = asyncio.run(LLMResumeParser(port).extract(_MASTER_SHAPE))
+    result = validate_and_normalize_extraction(extracted, source_text=_MASTER_SHAPE).payload
+
+    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v14"
+    assert sum(map(len, port.chunks.values())) <= 4
+    assert any("Workshop Mentor" in chunk for chunk in port.chunks["projects"])
+    assert not any("Workshop Mentor" in chunk for chunk in port.chunks["experience"])
+    assert result.experience is not None
+    assert [(r.title, r.company, r.start_date, r.end_date) for r in result.experience] == [
+        ("Data Developer", "Harbor Mills", "2022", "Present"),
+        ("Junior Developer", "Harbor Mills", "2020", "2022"),
+        ("Support Analyst", "Pine Clinic", "2018", "2020"),
+    ]
+    assert result.projects is not None
+    assert [p.name for p in result.projects] == ["Trail Notes", "Tide Board", "Quarry Map", "Workshop Mentor"]
+    assert result.projects[0].description == "Offline field journal"
+    assert result.projects[0].highlights == ["Synced notes without a network."]
+    assert result.education is not None and len(result.education) == 2
+    assert result.credentials is not None
+    assert [c.name for c in result.credentials] == ["Cloud Basics Certificate"]
+    leaked = {"graphrag", "stream processing"}
+    names = [p.name for p in result.projects] + [c.name for c in result.credentials]
+    names += [s.name for s in result.skills or []]
+    assert not leaked & {name.casefold() for name in names}

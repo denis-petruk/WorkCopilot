@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 
 from pydantic import ValidationError
 
 from job_automation.candidate.domain.dates import format_partial_date, parse_partial_date
-from job_automation.candidate.domain.intake import ExtractedExperience
+from job_automation.candidate.domain.intake import ExtractedExperience, ExtractedProject
 from job_automation.candidate.domain.privacy import HEADING_KEYS, resume_heading, sanitize_redacted_values
 from job_automation.candidate.domain.skill_names import match_text, strip_control_glyphs
 from job_automation.shared.errors import CandidateInvariantError
@@ -33,6 +35,7 @@ _UNVERIFIED = re.compile(
     r"^(?:planned|future|upcoming|unverified|not yet verified|current study|career goals?|roadmap)\b",
     re.IGNORECASE,
 )
+_ROLE_SECTIONS = frozenset({"experience", "leadership"})
 
 
 def role_metadata_dates(line: str) -> re.Match[str] | None:
@@ -61,15 +64,29 @@ def _identity(raw: str) -> tuple[str, str] | None:
     return (title, company) if title and company else None
 
 
-def anchored_role_evidence(source: str) -> tuple[ExtractedExperience, ...]:
-    """Return only evidence in explicit experience/leadership sections; absence is not proof of no role."""
+@dataclass(frozen=True)
+class _Anchor:
+    title: str
+    company: str
+    start: str
+    end: str
+    dates: str  # the date range as stated in the source
+    location: str | None
+    bullets: tuple[str, ...]
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (match_text(self.title), match_text(self.company), self.start, self.end)
+
+
+def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
+    """Yield each dated 'title — organization' entry under the given section keys, with its bullets."""
     lines = strip_control_glyphs(source).splitlines()
-    roles: dict[tuple[str, str, str, str], ExtractedExperience] = {}
     in_roles = False
     for index, raw in enumerate(lines):
         line = raw.strip()
         if heading := resume_heading(line):
-            in_roles = HEADING_KEYS.get(heading["label"].lower()) in {"experience", "leadership"}
+            in_roles = HEADING_KEYS.get(heading["label"].lower()) in sections
             continue
         if _UNVERIFIED.match(line) and not line.startswith(ROLE_BULLETS):
             in_roles = False
@@ -92,17 +109,50 @@ def anchored_role_evidence(source: str) -> tuple[ExtractedExperience, ...]:
         end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
         if end_text is None:
             continue
-        title, company = identity
-        key = (match_text(title), match_text(company), start_text, end_text)
-        highlights = list(roles[key].highlights or []) if key in roles else []
+        location = None
+        if metadata_index != index:
+            prefix = lines[metadata_index].strip()[:date.start()].strip().rstrip("(|·;").strip()
+            location = sanitize_redacted_values(prefix) or None
+        bullets: list[str] = []
         for raw_bullet in lines[metadata_index + 1:]:
             bullet = raw_bullet.strip()
             if not bullet.startswith(ROLE_BULLETS):
                 break
-            if (fact := sanitize_redacted_values(bullet[2:])) and fact not in highlights:
-                highlights.append(fact)
-        roles[key] = ExtractedExperience(
-            company=company, title=title, start_date=start_text, end_date=end_text,
+            if fact := sanitize_redacted_values(bullet[2:]):
+                bullets.append(fact)
+        yield _Anchor(*identity, start_text, end_text, date[0], location, tuple(bullets))
+
+
+def _merged_bullets(previous: list[str] | None, anchor: _Anchor) -> list[str]:
+    highlights = list(previous or [])
+    for fact in anchor.bullets:
+        if fact not in highlights:
+            highlights.append(fact)
+    return highlights
+
+
+def anchored_role_evidence(
+    source: str, *, sections: frozenset[str] = _ROLE_SECTIONS,
+) -> tuple[ExtractedExperience, ...]:
+    """Return only evidence in explicit experience/leadership sections; absence is not proof of no role."""
+    roles: dict[tuple[str, str, str, str], ExtractedExperience] = {}
+    for anchor in _anchors(source, sections):
+        highlights = _merged_bullets(roles[anchor.key].highlights if anchor.key in roles else None, anchor)
+        roles[anchor.key] = ExtractedExperience(
+            company=anchor.company, title=anchor.title, start_date=anchor.start, end_date=anchor.end,
             highlights=highlights or None,
         )
     return tuple(roles.values())
+
+
+def anchored_leadership_projects(source: str) -> tuple[tuple[str, ExtractedProject], ...]:
+    """Dated leadership/community entries as (organization, project); organization, place and dates stay as stated."""
+    found: dict[tuple[str, str, str, str], tuple[str, ExtractedProject]] = {}
+    for anchor in _anchors(source, frozenset({"leadership"})):
+        previous = found[anchor.key][1].highlights if anchor.key in found else None
+        highlights = _merged_bullets(previous, anchor)
+        description = " · ".join(part for part in (anchor.company, anchor.location, anchor.dates) if part)
+        found[anchor.key] = (anchor.company, ExtractedProject(
+            name=anchor.title, description=description, highlights=highlights or None,
+        ))
+    return tuple(found.values())

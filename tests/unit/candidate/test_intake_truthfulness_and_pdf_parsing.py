@@ -402,11 +402,14 @@ def test_project_tech_stack_fields_status_caveat_and_leadership() -> None:  # S3
     assert candidate.education[0].program == "Computer Science"
     assert candidate.employment[0].positions[0].location == Location(city="Toronto", region="ON", country="Canada")
     assert candidate.credentials[0].issuer == "Microsoft"
+    # Leadership/community entries are projects, never positions (owner decision, resume-extraction-v14).
     assert any(
-        pos.title == "Open Source Maintainer" and emp.company == "LocalTools"
-        for emp in candidate.employment
-        for pos in emp.positions
+        project.name == "Open Source Maintainer"
+        and project.description == "LocalTools · 2023 – Present"
+        and project.highlights == ["Reviewed community pull requests"]
+        for project in candidate.projects
     )
+    assert not any(pos.title == "Open Source Maintainer" for emp in candidate.employment for pos in emp.positions)
     assert "GraphRAG" not in {sk.name for sk in candidate.skills}
 
     # Hybrid and 3-part location normalization
@@ -434,16 +437,17 @@ def test_leadership_recovery_stops_at_planned_sections() -> None:  # F1
     payload = ExtractedResume.model_validate({"first_name": "Pat", "last_name": "Doe", "experience": [], "skills": []})
     normalized = validate_and_normalize_extraction(payload, source_text=source)
     candidate, _, _ = map_extracted_resume_indexed(normalized.payload, id_factory=_ids())
-    position_text = [
-        f"{emp.company} {pos.title}" for emp in candidate.employment for pos in emp.positions
+    assert not candidate.employment  # leadership entries are projects, never positions
+    project_text = [
+        f"{project.name} {project.description} {' '.join(project.highlights)}" for project in candidate.projects
     ]
-    assert any("Open Source Maintainer" in text and "LocalTools" in text for text in position_text)
-    for text in position_text:
+    assert any("Open Source Maintainer" in text and "LocalTools" in text for text in project_text)
+    for text in project_text:
         assert "Planned" not in text
         assert "GraphRAG" not in text
         assert "Current study" not in text
         assert "Community Involvement Planned" not in text
-    assert not any("Planned Portfolio" in text or "Current study" in text for text in position_text)
+    assert not any("Planned Portfolio" in text or "Current study" in text for text in project_text)
 
 
 def test_long_form_degree_credentials_split_without_greedy_program() -> None:  # F3

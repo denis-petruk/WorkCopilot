@@ -112,7 +112,12 @@ Toronto, Canada | 2020 – 2021
     result = validate_and_normalize_extraction(extracted, source_text=source).payload
     assert result.experience
     assert [(r.title, r.start_date, r.end_date) for r in result.experience] == [
-        ("Platform Developer, Backend Systems", "2021", "2022"), ("Maintainer", "2020", "2021")
+        ("Platform Developer, Backend Systems", "2021", "2022")
+    ]
+    # Leadership/community entries are projects, never roles (owner decision, resume-extraction-v14).
+    assert result.projects
+    assert [(p.name, p.description) for p in result.projects] == [
+        ("Maintainer", "Valley Software · Toronto, Canada · 2020 – 2021")
     ]
 
 
@@ -135,12 +140,16 @@ Example College
         {"title": "Program Mentor", "company": "Lantern Club", "start_date": "2021", "end_date": "Present"},
     ]})
 
-    roles = validate_and_normalize_extraction(payload, source_text=source).payload.experience
+    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    roles, projects = result.experience, result.projects
 
     assert roles is not None
     assert [(r.title, r.company, r.start_date, r.end_date) for r in roles] == [
         ("Developer", "Forest Labs", "2018", "2020"),
-        ("Program Mentor", "Lantern Club", "2021", "Present"),
+    ]
+    assert projects is not None
+    assert [(p.name, p.description, p.highlights) for p in projects] == [
+        ("Program Mentor", "Lantern Club · 2021 – Present", None),
     ]
 
 
@@ -159,11 +168,64 @@ Program Mentor — Another Club | 2024 – Present
         {"title": "Library Helper", "company": "Local Library", "highlights": ["Catalogued books."]},
     ]})
 
-    roles = validate_and_normalize_extraction(payload, source_text=source).payload.experience
+    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    roles, projects = result.experience, result.projects
 
     assert roles is not None
     assert [(r.title, r.company, r.start_date, r.end_date, r.highlights) for r in roles] == [
         ("Library Helper", "Local Library", None, None, ["Catalogued books."]),
-        ("Volunteer Coordinator", "Garden Club", "2016", "2018", ["Organized volunteer signups."]),
-        ("Volunteer Coordinator", "Garden Club", "2021", "2023", ["Scheduled the garden crew."]),
+    ]
+    assert projects is not None
+    assert [(p.name, p.description, p.highlights) for p in projects] == [
+        ("Volunteer Coordinator", "Garden Club · 2016 – 2018", ["Organized volunteer signups."]),
+        ("Volunteer Coordinator", "Garden Club · North Town · 2021 – 2023", ["Scheduled the garden crew."]),
+    ]
+
+
+_LEADERSHIP_SOURCE = """Experience
+Data Developer — Harbor Mills
+Lakeview, ON | 2022 – Present
+- Built ingestion jobs.
+Technical Leadership & Community Involvement
+Workshop Mentor — Lakeview Code Club
+Lakeview, ON | 2023 – Present
+- Ran monthly sessions built around Trail Notes.
+Education
+North Lake College
+"""
+
+
+def test_omitted_leadership_entry_is_recovered_as_a_project_never_a_role() -> None:  # FLS-02
+    payload = ExtractedResume.model_validate({"experience": [
+        {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
+    ]})
+
+    result = validate_and_normalize_extraction(payload, source_text=_LEADERSHIP_SOURCE).payload
+
+    assert result.experience is not None
+    assert [(r.title, r.company) for r in result.experience] == [("Data Developer", "Harbor Mills")]
+    assert result.projects is not None
+    assert [(p.name, p.description, p.highlights) for p in result.projects] == [(
+        "Workshop Mentor",
+        "Lakeview Code Club · Lakeview, ON · 2023 – Present",
+        ["Ran monthly sessions built around Trail Notes."],
+    )]
+
+
+def test_leadership_entry_returned_with_a_subtitle_is_not_duplicated() -> None:  # FLS-02
+    payload = ExtractedResume.model_validate({
+        "experience": [
+            {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
+        ],
+        "projects": [
+            {"name": "Workshop Mentor — Lakeview Code Club", "highlights": ["Ran monthly sessions."]},
+        ],
+    })
+
+    result = validate_and_normalize_extraction(payload, source_text=_LEADERSHIP_SOURCE).payload
+
+    assert result.experience is not None and len(result.experience) == 1
+    assert result.projects is not None
+    assert [(p.name, p.description, p.highlights) for p in result.projects] == [
+        ("Workshop Mentor", "Lakeview Code Club", ["Ran monthly sessions."]),
     ]

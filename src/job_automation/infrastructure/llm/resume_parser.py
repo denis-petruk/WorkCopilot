@@ -48,7 +48,7 @@ from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_i
 
 DEFAULT_LLM_NUM_CTX: Final = 16_384
 DEFAULT_OLLAMA_NUM_PREDICT: Final = 8_192
-RESUME_EXTRACTION_VERSION = "resume-extraction-v13"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v14"
 _MAX_CALLS: Final = 4
 _LARGE_SKILLS_SECTION: Final = 2_000
 _SKILLS_RULES = """Copy only the distinct technical skills actually listed in this section into skills.
@@ -75,10 +75,13 @@ demographics, date of birth, work authorization, compensation, government IDs, c
 tests and security clearance.
 Never extract skills, projects, or goals from planned, unverified, roadmap, or current-study/self-study sections
 (e.g. "Planned Portfolio Development (Not Yet Verified)", "Current study:", CPD study tracks).
-Extract every role (including technical leadership and community involvement roles) and every completed or prototype
-project separately, preserving original titles, position location (city, region/country, or "Remote") when stated,
-and stated date precision on experience and education. Write dates as YYYY, YYYY-MM or YYYY-MM-DD, and write
-"Present" as the end date of a current role. Never invent or extend a date and never output is_current.
+Each entry under a technical leadership or community involvement heading is one projects item, never an experience
+item: name is the entry's role heading, its organization, location and date range go into description as stated, and
+its bullets go into highlights; a project the entry only mentions by name is not a new item.
+Extract every role and every completed or prototype project separately, preserving original titles, position location
+(city, region/country, or "Remote") when stated, and stated date precision on experience and education.
+Write dates as YYYY, YYYY-MM or YYYY-MM-DD, and write "Present" as the end date of a current role. Never invent or
+extend a date and never output is_current.
 For projects, keep name concise and split any subtitle or summary after an em dash, en dash, or colon into
 description. Put each entry's ordered bullet points in highlights, keeping the action, outcome and measurements
 together, and preserve any "Status:" caveat line (such as "Status: Early-stage prototype") in highlights.
@@ -201,9 +204,9 @@ def _sections(safe: str, *, separate_skills: bool = False) -> list[tuple[type[Re
                 in_skills = True
             elif key not in {None, "languages"} or not heading["inline"]:
                 in_skills = False
-            if key in {"experience", "leadership"} or label in {"volunteering", "volunteer experience"}:
+            if key == "experience" or label in {"volunteering", "volunteer experience"}:
                 group = _Experience
-            elif key == "projects":
+            elif key in {"projects", "leadership"}:  # leadership entries are extracted as projects
                 group = _Projects
             elif key or label not in {"achievements", "awards", "programming languages"}:
                 group = _Profile

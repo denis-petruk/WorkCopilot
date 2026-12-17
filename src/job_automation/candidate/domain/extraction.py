@@ -50,6 +50,7 @@ from job_automation.candidate.domain.privacy import (
 from job_automation.candidate.domain.role_evidence import (
     ROLE_BULLETS,
     ROLE_DATES,
+    anchored_leadership_projects,
     anchored_role_evidence,
     role_metadata_dates,
 )
@@ -1052,8 +1053,30 @@ def _backfill_credential_issuer(entry: dict[str, object], source_text: str) -> N
             return
 
 
+def _stated_range(text: str | None) -> tuple[str, str] | None:
+    """The first literal date range in ``text``, normalized, so spellings of one range compare equal."""
+    if not text or (found := ROLE_DATES.search(text)) is None:
+        return None
+    try:
+        start, end = parse_partial_date(found[1]), parse_partial_date(found[2])
+    except (ValidationError, CandidateInvariantError):
+        return None
+    return format_partial_date(start) or found[1], format_partial_date(end) or found[2]
+
+
+def _represents(row: Mapping[str, object], title: str, organization: str, dates: tuple[str, str] | None) -> bool:
+    name, description = _text(row.get("name")) or "", _text(row.get("description"))
+    stated = _stated_range(description)
+    if stated and dates and stated != dates:  # a different stint of the same title
+        return False
+    mentions = _role_identity(f"{name} {description or ''}")
+    return match_text(split_project_name(name, None)[0]) == match_text(title) or all(
+        _mentions_role_identity(mentions, _role_identity(part)) for part in (title, organization)
+    )
+
+
 def _recover_leadership_entries(data: dict[str, object], source_text: str) -> None:
-    # Add only dated source anchors, never prose or an invented organization.
+    # Leadership/community entries are projects, never roles. Add only dated source anchors.
     in_leadership = False
     lines: list[str] = []
     for raw in strip_control_glyphs(source_text).splitlines():
@@ -1065,22 +1088,57 @@ def _recover_leadership_entries(data: dict[str, object], source_text: str) -> No
         # Keep adjacency intact; do not attach dates across an excluded block.
         lines.append(line if in_leadership else "")
 
-    recovered = anchored_role_evidence("\n".join(lines))
-    if not recovered:
+    anchors = anchored_leadership_projects("\n".join(lines))
+    if not anchors:
         return
-    existing = _rows(data.get("experience"))
-    extracted_identities = {
-        (_role_identity(_text(row.get("title")) or ""), _role_identity(_text(row.get("company")) or ""))
-        for row in existing
+    leadership = {(_role_identity(project.name), _role_identity(org)) for org, project in anchors}
+    work = {
+        (_role_identity(role.title), _role_identity(role.company))
+        for role in anchored_role_evidence(source_text, sections=frozenset({"experience"}))
     }
-    # Existing model roles keep their own dates and contents. The source scanner already
-    # deduplicates exact date ranges, so separate stints of a missing identity survive.
-    existing.extend(
-        role.model_dump(exclude_none=True)
-        for role in recovered
-        if (_role_identity(role.title), _role_identity(role.company)) not in extracted_identities
+    if "experience" in data:  # a leadership entry returned as a role moves to its project row
+        data["experience"] = [
+            row for row in _rows(data.get("experience"))
+            if (identity := (
+                _role_identity(_text(row.get("title")) or ""), _role_identity(_text(row.get("company")) or ""),
+            )) not in leadership or identity in work
+        ]
+    projects = _rows(data.get("projects"))
+    for organization, project in anchors:
+        dates = _stated_range(project.description)
+        if not any(_represents(row, project.name, organization, dates) for row in projects):
+            projects.append(project.model_dump(exclude_none=True))
+    data["projects"] = projects
+
+
+def _merge_projects(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """One row per project name; rows with different stated date ranges stay separate stints."""
+    merged: list[dict[str, object]] = []
+    for row in rows:
+        key, dates = match_text(_text(row.get("name")) or ""), _stated_range(_text(row.get("description")))
+        for prior in merged:
+            other = _stated_range(_text(prior.get("description")))
+            if match_text(_text(prior.get("name")) or "") != key or (dates and other and dates != other):
+                continue
+            for field, value in row.items():
+                current = prior.get(field)
+                if isinstance(current, list) and isinstance(value, list):
+                    current.extend(item for item in cast(list[object], value) if item not in current)
+                elif not current:
+                    prior[field] = value
+            break
+        else:
+            merged.append(row)
+    return merged
+
+
+def _is_planned_entry(entry: Mapping[str, object], verified: tuple[str, ...], unverified: tuple[str, ...]) -> bool:
+    """An entry named only in planned/current-study text, or describing itself as planned."""
+    name = _text(entry.get("name"))
+    return name is not None and is_planned_skill(
+        name, None, verified_lines=verified, unverified_lines=unverified,
+        from_planned_entry=_is_planned_entry_dict(entry),
     )
-    data["experience"] = existing
 
 
 def _filter_entry_skills(
@@ -1156,6 +1214,16 @@ def validate_and_normalize_extraction(
             if not any(caveat.casefold() in h.casefold() for h in highlights):
                 entry["highlights"] = [*highlights, caveat]
         _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
+    if "projects" in data:
+        data["projects"] = _merge_projects([
+            entry for entry in _rows(data.get("projects"))
+            if not _is_planned_entry(entry, verified_lines, unverified_lines)
+        ])
+    if "credentials" in data:
+        data["credentials"] = [
+            entry for entry in _rows(data.get("credentials"))
+            if not _is_planned_entry(entry, verified_lines, unverified_lines)
+        ]
     for index, entry in enumerate(_rows(data.get("education"))):
         _normalize_education_dates(entry, index, notices)
         _split_education_credential(entry, source_text)
