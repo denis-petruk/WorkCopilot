@@ -11,6 +11,7 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 - `start` accepts one résumé path and combines intake, public Greenhouse search, ranking, PDF generation and form preparation without a second command.
 - `load` uses section-aware extraction for documents with recognized experience and project sections. The four-call limit includes retries.
 - `run --greenhouse-board TOKEN` selects public Greenhouse job listings and prepares at most one eligible posting. The form-site option remains a destination filter.
+- PDF résumés whose bullets use the WinAnsi `0x7f` glyph keep their bullets and wrapped bullet lines instead of leaking the control glyph.
 - Terminal runs stop before final submission and leave the filled form available for manual review. Use `--no-form` for document-only checks. See [project status](docs/project-status.md) for validation gaps.
 
 ---
