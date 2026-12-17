@@ -145,8 +145,8 @@ def test_owner_revise_builds_feedback_from_flags_only() -> None:
     """S31-03 (D26, A2): flags give one revise call "Fix these issues: ..."; gate revised; no owner free text."""
     from types import SimpleNamespace  # noqa: PLC0415
 
-    from job_automation.benchmarks.forms import make_pair  # noqa: PLC0415
     from job_automation.orchestration.run_graph import owner_revise  # noqa: PLC0415
+    from tests.support.sample_data import make_pair
 
     calls: list[tuple[str, str]] = []
 

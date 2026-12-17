@@ -13,7 +13,6 @@ from typing import Any, Literal, cast
 import pytest
 from patchright.async_api import Error as BrowserError
 
-from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.entrypoints import _job_search, app
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import ApplyResult, FormError
@@ -25,7 +24,9 @@ from job_automation.jobs.application.pipeline import PipelinePorts, RunReport, r
 from job_automation.tailoring.application.service import Delivery
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 from tests.support.pipeline_fakes import _Fakes, posting
+from tests.support.sample_data import make_pair
 
 SETTINGS = AppSettings(app_data_root=Path(tempfile.gettempdir()).resolve() / "app-data-for-form-stage-tests")
 

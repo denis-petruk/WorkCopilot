@@ -9,7 +9,6 @@ from typing import Any, Literal, cast
 
 import pytest
 
-from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.forms.application.service import FillStep, FormCursor, FormService, SubmitStep
 from job_automation.forms.domain.page import AuthControl, AuthStepKind, FormField, PageSnapshot
 from job_automation.forms.ports import (
@@ -27,7 +26,9 @@ from job_automation.jobs.domain.models import Job, JobFingerprint, JobLocation
 from job_automation.shared.llm import LLMChatMessage, LLMError, LLMToolRequest, LLMToolResponse, ToolCallItem
 from job_automation.shared.llm_counting import CountingLLMPort
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 from tests.support.offline import ScriptedLLM
+from tests.support.sample_data import make_pair
 
 _RC = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
 

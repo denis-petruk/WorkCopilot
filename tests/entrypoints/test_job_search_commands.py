@@ -648,7 +648,6 @@ def test_resume_file_creates_its_folder(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("argv", "label"),
     [
-        (["bench", "--bogus"], "bench"),
         (["load", "a", "b"], "load"),
         (["traces", "1", "2"], "traces"),
         (["reset", "--bogus"], "reset"),

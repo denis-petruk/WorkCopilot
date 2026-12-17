@@ -34,8 +34,8 @@ def test_page_error_is_plain_exception() -> None:
 
 
 def _dob_page(*, with_open: bool = True) -> object:
-    from job_automation.benchmarks.forms import HtmlPage
     from tests.support.forms_rig import _KNOWN, _field, _form
+    from tests.support.html_page import HtmlPage
 
     open_q = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
     parts = (*_KNOWN[1:], _field("f_dob", "Date of birth"), *((open_q,) if with_open else ()))
@@ -81,8 +81,8 @@ def test_evidence_redacts_hard_pii(tmp_path: object) -> None:
 
 
 def test_hard_pii_only_form_zero_calls(tmp_path: object) -> None:
-    from job_automation.benchmarks.forms import HtmlPage
     from tests.support.forms_rig import _field, _form, _Rig, _sync
+    from tests.support.html_page import HtmlPage
 
     @_sync
     async def run() -> None:
@@ -98,10 +98,10 @@ def test_hard_pii_only_form_zero_calls(tmp_path: object) -> None:
 def test_answerer_refuses_hard_pii_field() -> None:
     import asyncio
 
-    from job_automation.benchmarks.forms import Recorded
     from job_automation.forms.ports import AskField, FormRequest
     from job_automation.infrastructure.llm.form_answers import HardPiiBlocked, LLMFormAnswerer
     from job_automation.shared.llm_counting import CountingLLMPort
+    from tests.support.sample_data import Recorded
 
     llm = CountingLLMPort(Recorded([]), record_requests=True)
     request = FormRequest(

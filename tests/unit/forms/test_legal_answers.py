@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from job_automation.benchmarks.forms import HtmlPage
 from job_automation.candidate.domain.models import ApplicationProfile
 from job_automation.forms.domain.profile_answers import PostingContext
 from tests.support.forms_rig import _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 from tests.unit.forms.test_whole_page_answers import _select, _values
 
 _YN = ("Yes", "No")

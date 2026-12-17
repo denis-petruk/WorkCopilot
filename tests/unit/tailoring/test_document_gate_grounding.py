@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import date
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -25,8 +23,7 @@ from job_automation.tailoring.domain.documents import (
     check,
     grounding_entities,
 )
-
-ROOT = Path(__file__).resolve().parents[3]
+from tests.support.sample_data import sample_tailor_case
 
 COOP = DatedEntity(
     "Software Engineer Co-op", "Acme Corp", ("co-op",), date(2026, 5, 1), date(2026, 8, 1)
@@ -222,8 +219,8 @@ def test_tailor_calls_unchanged(stubs: None) -> None:
 
 
 def test_grounding_entities_from_candidate() -> None:
-    data = json.loads((ROOT / "benchmarks/03-tailor/tuning/cases-v1.json").read_text())
-    employers, positions, projects = grounding_entities(Candidate.model_validate(data["cases"][0]["candidate"]))
+    case = sample_tailor_case()
+    employers, positions, projects = grounding_entities(Candidate.model_validate(case["candidate"]))
     assert "Harbor Tools" in employers
     assert any(p.org == "Harbor Tools" and p.start == date(2022, 1, 1) for p in positions)
     assert all(isinstance(p, ProjectFact) for p in projects)

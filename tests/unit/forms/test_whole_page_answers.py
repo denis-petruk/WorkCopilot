@@ -7,12 +7,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.forms import HtmlPage
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.forms.domain.profile_answers import PostingContext
 from job_automation.infrastructure.llm.form_answers import FORM_VERSION, LLMFormAnswerer, PromptCaps
 from job_automation.shared.llm import LLMError, LLMSchemaError
 from tests.support.forms_rig import _DATA, _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
+from tests.support.sample_data import build_candidate
 
 _POSTING = PostingContext(employer="Acme", title="Engineer", country="US", source="Indeed", summary="Build things.")
 _YN = ("Yes", "No")

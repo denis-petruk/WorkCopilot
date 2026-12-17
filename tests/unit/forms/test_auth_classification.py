@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from job_automation.benchmarks.forms import CASES_ROOT
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.domain.fill import is_non_legal_model_target
 from job_automation.forms.domain.page import (
@@ -41,8 +37,9 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_counting import CountingLLMPort
 from tests.support.forms_rig import _Mail
 from tests.support.offline import ScriptedLLM
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
-_CANDIDATE_DATA = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+_CANDIDATE_DATA = sample_forms_candidate()
 
 
 def _candidate() -> Candidate:

@@ -10,7 +10,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.entrypoints.bootstrap import _write_private, gated_tailor
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
@@ -30,6 +29,7 @@ from tests.support.gate_fakes import (
     long_letter_draft,
 )
 from tests.support.pipeline_fakes import _Fakes, posting
+from tests.support.sample_data import build_candidate
 from tests.support.tailoring_fakes import _CASE, _job
 
 

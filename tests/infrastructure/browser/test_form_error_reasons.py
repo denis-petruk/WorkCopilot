@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.benchmarks.forms import HtmlPage, make_pair
 from job_automation.forms.domain.fill import route_page
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 from tests.support.resolve_rig import _Rig as _ResolveRig
+from tests.support.sample_data import make_pair
 
 _PHONE = (
     '<label for="ph">Phone</label><input id="ph" type="text" required aria-invalid="true" aria-errormessage="ph-e">'

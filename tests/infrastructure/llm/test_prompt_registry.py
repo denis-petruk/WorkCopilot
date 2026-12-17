@@ -1,8 +1,8 @@
 """Prompt registry guard (S24-03, design D4/D6).
 
 Every module-level ``*_VERSION = "<str>"`` under ``infrastructure/llm/`` plus
-``SCORER_VERSION`` in ``benchmarks/facts.py`` must have a matching section in
-``docs/prompts.md``. Source is read by AST only; no LLM module is imported.
+``TAILORING_VERSION`` must have a matching section in ``docs/prompts.md``.
+Source is read by AST only; no LLM module is imported.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 LLM_DIR = ROOT / "src" / "job_automation" / "infrastructure" / "llm"
-SCORER_FILE = ROOT / "src" / "job_automation" / "benchmarks" / "facts.py"
 TAILORING_FILE = ROOT / "src" / "job_automation" / "tailoring" / "domain" / "documents.py"
 PROMPTS_MD = ROOT / "docs" / "prompts.md"
 
@@ -90,9 +89,9 @@ def check_registry(constants: Constants, registry: dict[str, str]) -> list[str]:
 
 
 def test_registry_matches_current_code() -> None:
-    constants = collect_version_constants(LLM_DIR, SCORER_FILE, TAILORING_FILE)
+    constants = collect_version_constants(LLM_DIR, tailoring_file=TAILORING_FILE)
     registry = parse_prompt_registry(PROMPTS_MD.read_text(encoding="utf-8"))
-    assert len(constants) == 8, sorted(constants)
+    assert len(constants) == 7, sorted(constants)
     assert check_registry(constants, registry) == []
 
 

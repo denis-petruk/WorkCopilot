@@ -4,9 +4,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.forms import HtmlPage
 from job_automation.forms.application.service import form_trace
 from tests.support.forms_rig import _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 
 
 @_sync

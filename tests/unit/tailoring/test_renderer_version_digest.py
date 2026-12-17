@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.benchmarks.tailor import build_job
 from job_automation.tailoring.application import service as service_module
+from tests.support.sample_data import build_job
 from tests.support.tailoring_fakes import _CASE, _payload, _service
 
 

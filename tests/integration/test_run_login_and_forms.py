@@ -14,8 +14,6 @@ from typing import Any, Literal, cast
 
 import pytest
 
-from job_automation.benchmarks.forms import CASES_ROOT
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.entrypoints import _job_search
 from job_automation.entrypoints import bootstrap as bootstrap_mod
 from job_automation.entrypoints._run_driver import BrowserRunSession
@@ -54,6 +52,7 @@ from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.application.service import TailoringService
 from tests.support.offline import ScriptedLLM, seed_candidate
 from tests.support.run_graph_fakes import FakeOutcomes, FakeSubmitLedger, ScriptedHandler
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 
 class _NoPage:
@@ -233,7 +232,7 @@ def test_run_pipeline_login_to_filled_form_no_submit(tmp_path: Path) -> None:  #
         encoding="utf-8",
     )
 
-    raw_cand = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw_cand = sample_forms_candidate()
     candidate = build_candidate(raw_cand)
 
     # Multi-step Greenhouse-style page: email_first -> sign_in -> code_entry -> application form
@@ -654,7 +653,7 @@ def test_drive_preserves_browser_session_across_auth_captcha_and_parks_terminal_
     database.apply_migrations()
     doc_repo = FileDocumentRepository(app_root)
     form_repo = FileFormRepository(app_root)
-    raw_cand = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw_cand = sample_forms_candidate()
     candidate = build_candidate(raw_cand)
 
     # Part 1: _drive keeps BrowserRunSession across multi-step auth + captcha, passes redacted resume_context

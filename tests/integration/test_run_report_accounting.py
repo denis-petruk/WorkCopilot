@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
-from job_automation.benchmarks.forms import make_pair
 from job_automation.jobs.application.pipeline import (
     PipelinePorts,
     PostingOutcome,
@@ -25,6 +24,7 @@ from job_automation.orchestration.run_graph import _compile
 from tests.integration.test_run_graph_same_run_park import _ClickThenRaise, _ports, _store
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.run_graph_fakes import ScriptedHandler
+from tests.support.sample_data import make_pair
 
 
 def _run(ports: PipelinePorts, max_requests: int = 1) -> RunReport:

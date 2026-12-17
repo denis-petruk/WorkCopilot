@@ -7,7 +7,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.forms import make_pair
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints._run_driver import BrowserRunSession, PairBox, TerminalInterruptHandler
 from job_automation.jobs.application.pipeline import posting_key, resume_pipeline
@@ -18,6 +17,7 @@ from job_automation.tailoring.domain.documents import DocumentPair
 from tests.integration.test_run_graph_resume import _paused_run, _ports
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.run_graph_fakes import FakeSession, ScriptedHandler, ScriptedSteps
+from tests.support.sample_data import make_pair
 
 
 async def _pause(reason: str) -> bool:

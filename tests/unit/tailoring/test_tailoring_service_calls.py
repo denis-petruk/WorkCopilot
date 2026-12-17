@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 
-from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.shared.llm import LLMError
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.application.service import TailoringService
+from tests.support.sample_data import build_candidate, build_job
 from tests.support.tailoring_fakes import _CASE, _FACT, _job, _payload, _Scripted, _service, _with_letter
 
 

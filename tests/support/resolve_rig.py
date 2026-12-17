@@ -7,8 +7,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.forms import HtmlPage, Recorded, make_pair
-from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.forms.application.service import FormService
 from job_automation.forms.application.submit import SubmissionGate
@@ -22,6 +20,8 @@ from job_automation.resolve.domain.models import Parked, Question
 from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
 from job_automation.shared.llm_counting import CountingLLMPort
 from tests.support.forms_rig import _DATA
+from tests.support.html_page import HtmlPage
+from tests.support.sample_data import Recorded, build_candidate, build_job, make_pair
 
 
 class _Recommender:

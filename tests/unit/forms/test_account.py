@@ -7,10 +7,10 @@ from typing import Literal, cast
 
 import pytest
 
-from job_automation.benchmarks.forms import HtmlPage
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.domain.page import AuthControl, AuthStepKind, PageSnapshot
 from job_automation.forms.ports import PageError, PagePort, Purpose
+from tests.support.html_page import HtmlPage
 
 
 class _Accounts:

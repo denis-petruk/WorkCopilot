@@ -156,9 +156,9 @@ def test_bootstrap_related_only_skill_stays_missing(tmp_path: Path) -> None:
 
 def test_tailoring_service_selects_evidence_for_raw_alias(tmp_path: Path) -> None:
     """Bootstrap-built TailoringService: posting names MSSQL, candidate owns SQL Server (S26-06)."""
-    from job_automation.benchmarks.tailor import build_job
     from job_automation.entrypoints.bootstrap import build_intake_container, build_tailoring_container
     from job_automation.shared.llm_counting import CountingLLMPort
+    from tests.support.sample_data import build_job
     from tests.support.tailoring_fakes import _CASE, _FACT, _payload, _Scripted
 
     settings = _ingest_candidate(tmp_path, *(f"Filler{i:02d}" for i in range(30)), "SQL Server", "xUnit")
@@ -197,10 +197,10 @@ def test_form_answerer_receives_alias_evidence(tmp_path: Path) -> None:
     """Bootstrap FormService: posting names MSSQL, candidate owns SQL Server; answerer gets it (S26-06)."""
     from typing import cast
 
-    from job_automation.benchmarks.tailor import build_job
     from job_automation.entrypoints.bootstrap import build_forms_container, build_intake_container
     from job_automation.forms.ports import PagePort
     from job_automation.shared.llm_counting import CountingLLMPort
+    from tests.support.sample_data import build_job
     from tests.support.tailoring_fakes import _Scripted
 
     settings = _ingest_candidate(tmp_path, *(f"Filler{i:02d}" for i in range(30)), "SQL Server", "xUnit")

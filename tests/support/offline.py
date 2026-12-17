@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel
 
-from job_automation.benchmarks.forms import CASES_ROOT as FORM_CASES
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
@@ -21,6 +18,7 @@ from job_automation.shared.llm import (
     LLMToolResponse,
     UsageSnapshot,
 )
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _SCRIPT: dict[str, dict[str, object]] = {
     "JobModel": {"required_skills": [{"name": "Python"}]},
@@ -92,7 +90,7 @@ class FakeJobSearch:
         return BoardSearchResult(postings=(posting,), coverage=coverage)
 
 
-_CANDIDATE = json.loads((FORM_CASES / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+_CANDIDATE = sample_forms_candidate()
 
 
 def seed_candidate(db: SQLiteDatabase, case: dict[str, Any] | None = None) -> None:

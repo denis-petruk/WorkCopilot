@@ -11,14 +11,6 @@ from typing import Any
 
 import pytest
 
-from job_automation.benchmarks.tailor import (
-    CASES_ROOT,
-    _Recorded,
-    build_candidate,
-    build_job,
-    run_benchmark,
-    summarize,
-)
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import _job_search, app
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
@@ -27,8 +19,10 @@ from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.application.service import MAX_REVISIONS, Decision, TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair, TailoringError
+from tests.support.sample_data import Recorded as _Recorded
+from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
 
-_FIRST: dict[str, Any] = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["cases"][0]
+_FIRST: dict[str, Any] = sample_tailor_case()
 _DRAFT: dict[str, Any] = _FIRST["responses"][0]
 _LETTER_ONLY = {"letter": _DRAFT["letter"].replace("I would welcome", "I would value")}
 _RESUME_ONLY = {**_DRAFT["resume"], "summary": "Backend developer focused on reliable services."}
@@ -195,27 +189,6 @@ async def test_unready_candidate_cannot_be_tailored(rig: _Rig) -> None:
         await rig.service.tailor(rig.jobs[0], "advance")
     assert rig.llm.dispatched_calls == 0
 
-
-def test_benchmark_reports_metrics_and_counts_an_invented_metric_as_an_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """S03-09"""
-    metrics = summarize(run_benchmark("tuning"))
-    assert metrics["invented_detected"] == 1.0 and metrics["unsupported_claim_rate"] == 0.0
-    assert 0.0 <= metrics["evidence_coverage"] <= 1.0 and metrics["calls_per_posting"] > 0
-    assert app.main(["bench", "03-tailor", "--save-dir", str(tmp_path / "out")]) == 0
-    shown = capsys.readouterr().out
-    assert "unsupported-claim rate" in shown and "PASS" in shown
-    saved = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
-    assert saved["held_out"]["invented_detected"] == 1.0 and len(saved["commit_sha"]) == 40
-
-
-def test_held_out_has_zero_unsupported_claims_and_exact_budget() -> None:
-    """S03-08"""
-    results = run_benchmark("held-out")
-    assert len(results) >= 8 and sum(r.invented for r in results) >= 3
-    assert [r.case_id for r in results if not (r.calls_ok and r.handoff_ok and r.untouched_ok)] == []
-    assert summarize(results)["unsupported_claim_rate"] == 0.0
 
 
 def test_cli_shows_and_persists_the_document_review_setting(

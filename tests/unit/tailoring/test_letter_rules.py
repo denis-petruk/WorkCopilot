@@ -7,9 +7,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from job_automation.benchmarks.tailor import build_job
 from job_automation.infrastructure.llm.tailoring import TAILORING_VERSION
 from job_automation.tailoring.application import service as service_module
+from tests.support.sample_data import build_job
 from tests.support.tailoring_fakes import _CASE, _DAY, _FACT, _LETTER, _job, _payload, _service, _with_letter
 
 
@@ -78,11 +78,11 @@ def _five_position_service(tmp_path: Path, letter: str) -> Any:
     """Profile with five positions: the oldest (HTML5 and Docker) is outside the four selected ones."""
     import json
 
-    from job_automation.benchmarks.tailor import build_candidate
     from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
     from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
     from job_automation.shared.llm_counting import CountingLLMPort
     from job_automation.tailoring.application.service import TailoringService
+    from tests.support.sample_data import build_candidate
     from tests.support.tailoring_fakes import _Scripted
 
     data = json.loads(json.dumps(_CASE["candidate"]))

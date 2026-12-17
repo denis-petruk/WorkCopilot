@@ -5,7 +5,6 @@ or use direct one-step commands:
   - ``python -m job_automation load /path/to/resume.pdf``
   - ``python -m job_automation run --title "Junior AI Developer" --location CA [--no-form]``
   - ``python -m job_automation traces [N]``
-  - ``python -m job_automation bench [all|<stage>] [--live] [--update-docs]``
   - ``python -m job_automation reset [--yes]``
 """
 
@@ -28,7 +27,6 @@ from typing import Any, NoReturn
 
 import pycountry
 
-from job_automation.benchmarks import runner as bench
 from job_automation.candidate.domain.intake import UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
 from job_automation.entrypoints import _intake, _job_search
@@ -39,7 +37,7 @@ from job_automation.entrypoints.bootstrap import (
     build_run_form_stage,
     build_tailoring_container,
 )
-from job_automation.entrypoints.config import AppSettings, PreflightError, preflight_live_bench, require_form_model
+from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
@@ -337,16 +335,6 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         print(f"Next:               {report.next_step}")
 
 
-def _benchmarks_interactive(reader: Callable[[str], str] = input) -> None:
-    stages = ", ".join(bench.STAGES)
-    print(f"\n--- Benchmarks ---\nAvailable stages: all, {stages}")
-    stage = _ask("Stage [all]: ", reader) or "all"
-    live = _ask("Use live local Ollama? [y/N]: ", reader).lower() in ("y", "yes")
-    argv = ["bench", stage, "--update-docs"]
-    if live:
-        argv.append("--live")
-    main(argv)
-
 
 def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
     db = SQLiteDatabase(settings.app_data_root / "application.db")
@@ -403,12 +391,11 @@ def run_terminal_app(
         print("  1. Load / replace résumé")
         print("  2. View / edit profile")
         print("  3. Run job search & tailoring")
-        print("  4. Run benchmarks (updates docs)")
-        print("  5. View recent LLM traces")
-        print("  6. Settings & reset DB")
+        print("  4. View recent LLM traces")
+        print("  5. Settings & reset DB")
         print("  q. Quit")
         try:
-            choice = reader("\nSelect [1-6, q]: ").strip().lower()
+            choice = reader("\nSelect [1-5, q]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -437,14 +424,12 @@ def run_terminal_app(
             elif choice == "3":
                 _run_pipeline_interactive(cfg, reader)
             elif choice == "4":
-                _benchmarks_interactive(reader)
-            elif choice == "5":
                 print()
                 print_traces(cfg, limit=25)
-            elif choice == "6":
+            elif choice == "5":
                 _settings_interactive(cfg, reader)
             else:
-                print("Choose 1-6 or q.")
+                print("Choose 1-5 or q.")
         except (DomainError, OSError, ValueError) as exc:
             print(f"Error: {type(exc).__name__}: {exc}", file=sys.stderr)
 
@@ -487,20 +472,9 @@ def build_parser() -> argparse.ArgumentParser:
     traces.add_argument("limit", nargs="?", default="")
     reset = actions.add_parser("reset", allow_abbrev=False, help="Archive the database and start fresh.")
     reset.add_argument("--yes", action="store_true", help="Do not ask for confirmation.")
-    bench_parser = actions.add_parser("bench", allow_abbrev=False, help="Run the benchmark suites.")
-    bench.add_arguments(bench_parser)
     _intake.add_commands(actions)
     _job_search.add_commands(actions)
     return parser
-
-
-def _live_bench_preflight(settings: AppSettings) -> str | None:
-    """D6: the bench-live gate, returned as a code so the benchmarks package never imports entrypoints."""
-    try:
-        preflight_live_bench(settings)
-    except PreflightError as exc:
-        return exc.code
-    return None
 
 
 def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | None = None) -> int:
@@ -538,8 +512,6 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         backup = archive_database(settings)
         print(f"Archived database to: {backup}" if backup else "No database file found — already clean.")
         return 0
-    if action == "bench":
-        return bench.run_benchmarks(args, live_settings=AppSettings, live_preflight=_live_bench_preflight)
     if action in _INTAKE_ACTIONS:
         return _intake.run(args)
     if action == "run" and ports is None:  # run and `run --resume`: fail before search/graph/model (D5)

@@ -12,8 +12,6 @@ import ollama
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from job_automation.benchmarks.forms import CASES_ROOT
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest, PagePort
@@ -35,6 +33,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_counting import CountingLLMPort
 from tests.support.offline import ScriptedLLM
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 
 @dataclass
@@ -257,7 +256,7 @@ def test_form_open_writer_uses_writer_temperature_and_redacts_hard_pii() -> None
     assert counting.dispatched_calls == 1
 
     # Also works cleanly when invoked from inside an active asyncio event loop (FormToolbox.draft_open_response)
-    raw_cand = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw_cand = sample_forms_candidate()
 
     class _OpenFieldPage:
         def __init__(self) -> None:

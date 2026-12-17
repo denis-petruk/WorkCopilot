@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from job_automation.benchmarks.forms import make_pair
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints._run_driver import PairBox, TerminalInterruptHandler
 from job_automation.entrypoints.config import AppSettings
@@ -38,6 +37,7 @@ from tests.support.run_graph_fakes import (
     interactive_ports,
     synthetic_pair,
 )
+from tests.support.sample_data import make_pair
 
 
 def _run(ports: PipelinePorts) -> RunReport:

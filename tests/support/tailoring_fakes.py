@@ -9,14 +9,14 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from job_automation.benchmarks.tailor import CASES_ROOT, build_candidate, build_job
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.tailoring.application.service import TailoringService
+from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
 
-_CASE: dict[str, Any] = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["cases"][0]
+_CASE: dict[str, Any] = sample_tailor_case()
 
 
 _LETTER = "Paragraph one.\n\nParagraph two.\n\nParagraph three.\n\nParagraph four."

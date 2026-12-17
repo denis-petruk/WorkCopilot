@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from job_automation.benchmarks.forms import make_pair
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, SQLiteSubmitLedger
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import (
@@ -32,6 +31,7 @@ from tests.support.run_graph_fakes import (
     ScriptedSteps,
     interactive_ports,
 )
+from tests.support.sample_data import make_pair
 
 RUN = "run-same"
 

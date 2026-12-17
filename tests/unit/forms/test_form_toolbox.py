@@ -10,8 +10,6 @@ from typing import Any, Literal, cast
 
 import pytest
 
-from job_automation.benchmarks.forms import CASES_ROOT
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.toolbox import FormToolbox, SecretVault
 from job_automation.forms.domain.page import AuthControl, AuthStepKind, FormField, PageSnapshot
@@ -24,12 +22,12 @@ from job_automation.forms.ports import (
     PagePort,
     Purpose,
 )
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 
 def _candidate() -> Candidate:
-    import json
 
-    raw = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw = sample_forms_candidate()
     return build_candidate(raw)
 
 

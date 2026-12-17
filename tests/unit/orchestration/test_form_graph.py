@@ -9,8 +9,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
-from job_automation.benchmarks.forms import CASES_ROOT, make_pair
-from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
@@ -33,10 +31,11 @@ from job_automation.orchestration.form_graph import LangGraphFormToolLoop
 from job_automation.shared.llm import LLMRequest, LLMToolResponse, ToolCallItem
 from job_automation.shared.llm_counting import CountingLLMPort
 from tests.support.offline import ScriptedLLM
+from tests.support.sample_data import build_candidate, build_job, make_pair, sample_forms_candidate
 
 
 def _candidate() -> Candidate:
-    raw = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw = sample_forms_candidate()
     return build_candidate(raw)
 
 

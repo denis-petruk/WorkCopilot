@@ -7,7 +7,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
-from job_automation.benchmarks.forms import make_pair
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
 from job_automation.forms.domain.page import PageSnapshot
@@ -18,6 +17,7 @@ from job_automation.jobs.ports import JobChunks, PostingScratch
 from job_automation.orchestration.run_edges import OutcomeRecord, ParkedRecord, SeenRecord, VersionStamp
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 from tests.support.pipeline_fakes import _Fakes, posting
+from tests.support.sample_data import make_pair
 
 __all__ = [
     "VERSIONS",

@@ -12,14 +12,13 @@ from typing import cast
 
 import pytest
 
-from job_automation.benchmarks.forms import CASES_ROOT
-from job_automation.benchmarks.tailor import build_candidate
 from job_automation.entrypoints.config import AppSettings, ConfigurationError
 from job_automation.forms.application.toolbox import FormToolbox, SecretVault
 from job_automation.forms.domain.page import AuthControl, FormField, PageSnapshot
 from job_automation.forms.ports import MailNotAuthorized, PagePort, Purpose
 from job_automation.infrastructure.mail import imap
 from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter, McpMailError
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _STDIO_SERVER_SCRIPT = """
 import json
@@ -299,7 +298,7 @@ def test_mcp_mail_adapter_fetches_site_scoped_code_and_falls_back_to_imap(tmp_pa
         asyncio.run(unauth_port.message("unrelated.test", "verification"))
 
     # 4. Opaque OTP handle through FormToolbox: purged after apply, zero raw OTPs stored
-    raw_cand = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["candidate"]
+    raw_cand = sample_forms_candidate()
     vault = SecretVault()
     page = _FakeAuthPage()
     toolbox = FormToolbox(

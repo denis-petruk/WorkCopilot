@@ -112,6 +112,3 @@ warn_required_dynamic_aliases = true
 module = "pandas"
 ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-module = ["job_automation.benchmarks.charts"]
-disallow_any_unimported = false

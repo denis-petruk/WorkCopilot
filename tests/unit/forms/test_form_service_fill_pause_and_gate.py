@@ -7,13 +7,12 @@ from typing import Any
 
 import pytest
 
-from job_automation.benchmarks.forms import HtmlPage, Recorded, make_pair, run_benchmark, summarize
-from job_automation.benchmarks.tailor import build_job
-from job_automation.entrypoints import app
 from job_automation.forms.domain.page import PageSnapshot, detect_challenge
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
+from tests.support.sample_data import Recorded, build_job, make_pair
 
 _RC = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
 
@@ -296,13 +295,6 @@ async def test_automatic_mode_submits_without_review_and_unconfirmed_is_not_coun
     assert result.status == "unconfirmed" and rig.gate.applied("job-0") is False and rig.reviews == ["submit"]
     assert rig.gate.dispatch("job-0") is False  # never replayed
 
-
-def test_benchmark_meets_the_stage_thresholds_offline(capsys: pytest.CaptureFixture[str]) -> None:
-    """S04-13"""
-    held = summarize(run_benchmark("held-out"))
-    assert held["route_accuracy"] == 1.0 and held["field_accuracy"] == 1.0
-    assert held["captcha_recall"] == 1.0 and held["captcha_precision"] >= 0.95 and held["resume_correct"] == 1.0
-    assert app.main(["bench", "04-forms"]) == 0 and "PASS" in capsys.readouterr().out
 
 
 def test_apply_page_prefers_apply_key_url_else_alias() -> None:

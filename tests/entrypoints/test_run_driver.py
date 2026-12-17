@@ -58,7 +58,7 @@ def _handler(prompts: _Prompts, box: PairBox) -> TerminalInterruptHandler:
 
 def test_terminal_handler_maps_payloads() -> None:
     """S31-03: captcha -> pause, final_review -> rows, doc_review -> review of the run's pair; unknown fails closed."""
-    from job_automation.benchmarks.forms import make_pair  # noqa: PLC0415
+    from tests.support.sample_data import make_pair
 
     prompts, box = _Prompts(), PairBox()
     box.pair = make_pair("k1")
