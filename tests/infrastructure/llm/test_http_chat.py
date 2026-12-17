@@ -311,3 +311,28 @@ def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
     assert parser.parse_args(["load", "cv.pdf", "--provider", "nvidia"]).provider == "nvidia"
     assert parser.parse_args(["start", "cv.pdf", "--provider", "groq"]).provider == "groq"
     assert parser.parse_args(["run", "--title", "Dev", "--location", "CA", "--provider", "ollama"]).provider == "ollama"
+
+
+def test_nvidia_structured_payload_disables_reasoning_but_groq_payload_is_unchanged(tmp_path: Path) -> None:
+    # A reasoning model otherwise spends the whole output budget on reasoning (finish=length, empty content).
+    bodies: dict[str, list[dict[str, Any]]] = {"nvidia": [], "groq": []}
+
+    def handler_for(provider: str) -> Any:
+        def handler(req: httpx.Request) -> httpx.Response:
+            body = json.loads(req.content)
+            bodies[provider].append(body)
+            if body["response_format"]["type"] == "json_schema":
+                return httpx.Response(400, json={"error": {"message": "response_format json_schema unsupported"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
+        return handler
+
+    for provider, adapter_cls in (("nvidia", NvidiaLLMAdapter), ("groq", GroqLLMAdapter)):
+        adapter = adapter_cls(
+            _settings(tmp_path, llm_provider=provider),
+            "MODEL_EXTRACT",
+            async_transport=httpx.MockTransport(handler_for(provider)),
+        )
+        asyncio.run(adapter.invoke(_request(), _SampleOut))
+
+    assert [b["chat_template_kwargs"] for b in bodies["nvidia"]] == [{"enable_thinking": False}] * 2
+    assert all("chat_template_kwargs" not in b for b in bodies["groq"]) and len(bodies["groq"]) == 2

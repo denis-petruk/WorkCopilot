@@ -251,6 +251,9 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         }
         if request.seed is not None:
             payload["seed"] = request.seed
+        if self._provider == "nvidia":
+            # NVIDIA reasoning models otherwise spend max_tokens on reasoning and return empty content.
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if use_strict_schema:
             payload["response_format"] = {
                 "type": "json_schema",
