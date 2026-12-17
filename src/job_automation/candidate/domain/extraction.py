@@ -82,6 +82,17 @@ _PLANNED_HEADING_RE = re.compile(
     r"upcoming\s+(?:projects?|skills?))\b",
     re.IGNORECASE,
 )
+
+
+def _opens_planned_block(text: str) -> bool:
+    """A planned label ('Planned projects', 'RAG — planned portfolio:') opens a block; a wrapped
+    sentence that merely mentions 'unverified' does not."""
+    if (match := _PLANNED_HEADING_RE.search(text)) is None:
+        return False
+    prefix = text[:match.start()].rstrip()
+    return not prefix or (len(prefix) <= 40 and prefix.endswith(("—", "–", "-", ":", "(", "|")))
+
+
 _PLANNED_LINE_RE = re.compile(
     r"(?:^\s*(?:current(?:ly)?|active|ongoing|in[- ]progress|planned|future|self)[- ]*"
     r"(?:study|studying|learning|exploring|preparing)\s*[:\-–—]|"
@@ -606,7 +617,7 @@ def partition_planned_lines(
         bare = re.sub(r"\*+|`", "", cleaned.lstrip("-•*#").strip()).strip()
         if _PROTOTYPE_STATUS_RE.match(bare):
             verified.append(cleaned)
-        elif not cleaned.lstrip().startswith(("-", "•", "*")) and _PLANNED_HEADING_RE.search(bare):
+        elif not cleaned.lstrip().startswith(("-", "•", "*")) and _opens_planned_block(bare):
             in_planned_block = True
             in_cpd_block = False
             unverified.append(cleaned)
@@ -1091,7 +1102,7 @@ def _recover_leadership_entries(data: dict[str, object], source_text: str) -> No
         line = raw.strip().replace("**", "").strip()
         if heading := resume_heading(line):
             in_leadership = HEADING_KEYS.get(heading["label"].lower()) == "leadership"
-        elif _PLANNED_HEADING_RE.search(line) or _PLANNED_LINE_RE.search(line):
+        elif _opens_planned_block(line) or _PLANNED_LINE_RE.search(line):
             in_leadership = False
         # Keep adjacency intact; do not attach dates across an excluded block.
         lines.append(line if in_leadership else "")

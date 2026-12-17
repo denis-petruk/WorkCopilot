@@ -64,6 +64,15 @@ def _identity(raw: str) -> tuple[str, str] | None:
     return (title, company) if title and company else None
 
 
+def _single_identity(raw: str) -> tuple[str, str] | None:
+    """A one-part leadership heading with no organization on its line, e.g. 'Community Lead & Mentor'."""
+    text = raw.strip().rstrip("(|·; ")
+    if not text or len(text) > 100 or _ROLE_SEPARATORS.search(text) or text.endswith((".", ",")):
+        return None
+    title = sanitize_redacted_values(text)
+    return (title, "") if title else None
+
+
 @dataclass(frozen=True)
 class _Anchor:
     title: str
@@ -83,10 +92,12 @@ def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
     """Yield each dated 'title — organization' entry under the given section keys, with its bullets."""
     lines = strip_control_glyphs(source).splitlines()
     in_roles = False
+    section: str | None = None
     for index, raw in enumerate(lines):
         line = raw.strip()
         if heading := resume_heading(line):
-            in_roles = HEADING_KEYS.get(heading["label"].lower()) in sections
+            section = HEADING_KEYS.get(heading["label"].lower())
+            in_roles = section in sections
             continue
         if _UNVERIFIED.match(line) and not line.startswith(ROLE_BULLETS):
             in_roles = False
@@ -98,7 +109,12 @@ def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
         if date is None and index + 1 < len(lines):
             date = role_metadata_dates(lines[index + 1].strip())
             metadata_index += 1
-        if date is None or (identity := _identity(header)) is None:
+        if date is None:
+            continue
+        identity = _identity(header)
+        if identity is None and section == "leadership" and metadata_index != index:
+            identity = _single_identity(header)  # heading line, then a 'place | dates' metadata line
+        if identity is None:
             continue
         try:
             start, end = parse_partial_date(date[1]), parse_partial_date(date[2])
@@ -137,6 +153,8 @@ def anchored_role_evidence(
     """Return only evidence in explicit experience/leadership sections; absence is not proof of no role."""
     roles: dict[tuple[str, str, str, str], ExtractedExperience] = {}
     for anchor in _anchors(source, sections):
+        if not anchor.company:  # a one-part leadership heading is never a role
+            continue
         highlights = _merged_bullets(roles[anchor.key].highlights if anchor.key in roles else None, anchor)
         roles[anchor.key] = ExtractedExperience(
             company=anchor.company, title=anchor.title, start_date=anchor.start, end_date=anchor.end,
