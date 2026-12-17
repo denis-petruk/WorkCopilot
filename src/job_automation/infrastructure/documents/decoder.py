@@ -15,7 +15,7 @@ from docx import Document
 from docx.document import Document as DocumentObject
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.intake import DecodedDocument
@@ -38,6 +38,63 @@ def _strip_pdf_control_glyphs(text: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     cleaned = _PDF_CONTROL_OR_PUA.sub("", normalized)
     return "\n".join(re.sub(r" {2,}", " ", line) for line in cleaned.split("\n"))
+
+
+def _restore_winansi_bullets(raw: str, layout: str) -> str:
+    """Join only WinAnsi list lines whose ordered words and hanging indent agree in both PDF views."""
+    plain = raw.split("\n")
+    laid_out = layout.split("\n")
+    plain_rows = [(i, line) for i, line in enumerate(plain) if line.strip()]
+    layout_rows = [(i, line) for i, line in enumerate(laid_out) if line.strip()]
+    if [" ".join(line.split()) for _, line in plain_rows] != [" ".join(line.split()) for _, line in layout_rows]:
+        return raw
+    merged: set[int] = set()
+    for row, ((index, text), (layout_index, line)) in enumerate(zip(plain_rows, layout_rows, strict=True)):
+        body = text.lstrip()
+        if not body.startswith("\x7f "):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        next_indent = None
+        parts = [body[2:].strip()]
+        for next_row in range(row + 1, len(plain_rows)):
+            following_index, following = plain_rows[next_row]
+            next_layout_index, next_line = layout_rows[next_row]
+            depth = len(next_line) - len(next_line.lstrip(" "))
+            if (
+                next_layout_index != layout_index + 1 or not 2 <= depth - indent <= 4
+                or next_indent is not None and depth != next_indent
+                or following.lstrip().startswith("\x7f")
+            ):
+                break
+            parts.append(following.strip())
+            merged.add(following_index)
+            layout_index, next_indent = next_layout_index, depth
+        plain[index] = "• " + " ".join(parts)
+    return "\n".join(line for i, line in enumerate(plain) if i not in merged)
+
+
+def _extract_pdf_text(page: PageObject) -> str:
+    verified_del_count = 0
+
+    def count_winansi(text: str, _cm: list[float], _tm: list[float], font: Any, _size: float) -> None:
+        nonlocal verified_del_count
+        if (
+            isinstance(font, Mapping)
+            and font.get("/Subtype") == "/Type1"
+            and font.get("/Encoding") == "/WinAnsiEncoding"
+            and font.get("/ToUnicode") is None
+        ):
+            # PDF 32000-1 Annex D maps otherwise-unused WinAnsi slots to /bullet, including 0x7f.
+            verified_del_count += text.count("\x7f")
+
+    raw = page.extract_text(visitor_text=count_winansi) or ""
+    if verified_del_count and verified_del_count == raw.count("\x7f"):
+        try:
+            raw = _restore_winansi_bullets(raw, page.extract_text(extraction_mode="layout") or "")
+        except (PdfReadError, KeyError, TypeError, ValueError):
+            pass  # Optional geometry must not make otherwise readable plain text fail.
+    return _strip_pdf_control_glyphs(raw)
+
 
 _MEDIA_TYPES = {
     "txt": "text/plain",
@@ -146,7 +203,7 @@ class LocalDocumentDecoder:
                 uris: list[str] = []
                 seen_uris: set[str] = set()
                 for page in reader.pages:
-                    page_text = _strip_pdf_control_glyphs(page.extract_text() or "")
+                    page_text = _extract_pdf_text(page)
                     page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
                     if not page_text.strip() and not page_has_uri and len(page.images):
                         raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")

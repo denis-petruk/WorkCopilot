@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import zlib
+from io import BytesIO
 
+from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
+
+from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
+from job_automation.candidate.domain.role_evidence import anchored_role_evidence
 from job_automation.candidate.domain.skill_names import match_text
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 
@@ -59,6 +64,69 @@ def test_pdf_decoder_strips_del_c0_and_pua_glyphs_and_collapses_spaces() -> None
     decoded = decoder.decode(raw_pdf, filename="resume.pdf")
     assert "\x7f" not in decoded.text
     assert "\x00" not in decoded.text
+    assert "•" not in decoded.text  # The input font declares no WinAnsi bullet mapping.
     assert "  " not in decoded.text
     assert "Backend & APIs: ASP.NET Core, Entity Framework" in decoded.text
     assert match_text("\x7f\ue001ASP.NET Core\ue002") == "asp.net core"
+
+
+def test_winansi_bullet_layout_keeps_wrapped_evidence_attached_across_four_page_resume() -> None:
+    out = BytesIO()
+    pdf = Canvas(out)
+
+    def page(rows: list[tuple[int, str]]) -> None:
+        pdf.setFont("Helvetica", 10)
+        for i, (indent, text) in enumerate(rows):
+            x, y = 62 + indent, 725 - 13 * i
+            if text.startswith("\177 "):
+                # Emit glyph code 0177 explicitly; Unicode text APIs may encode the equivalent as 0225.
+                pdf.addLiteral(f"BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET")
+            else:
+                pdf.drawString(x, y, text)
+        pdf.showPage()
+
+    page([
+        (0, "Alex Fixture"),
+        (0, "Professional Experience"),
+        (0, "Developer — Valley Toy Studio"),
+        (0, "2020 to 2022"),
+        (0, "\177 Wrote a guide for a"),
+        (12, "fictional weather tracker."),
+        (0, "\177 Tested its sample data."),
+        (0, "Separate unmarked prose."),
+    ])
+    page([
+        (0, "Projects"),
+        (0, "Practice Garden"),
+        (0, "\177 Documented a fictional project."),
+    ])
+    page([
+        (0, "Professional Experience"),
+        (0, "Researcher — Paper Inventors"),
+        (0, "2023 to 2024"),
+        (0, "\177 Compared a fictional set"),
+        (12, "of paper prototypes."),
+        (0, "Untethered description."),
+    ])
+    page([
+        (0, "Technical Leadership"),
+        (0, "Community Coordinator"),
+        (0, "A small town | 2022 to 2024"),
+        (0, "\177 Organized an imaginary event."),
+        (0, "Education"),
+        (0, "Example College"),
+    ])
+    pdf.save()
+    decoded = LocalDocumentDecoder(max_bytes=1_000_000, max_pages=5).decode(out.getvalue(), filename="fictional.pdf")
+    llm_safe = extract_and_scrub_local_pii(decoded.text).llm_safe_text
+    roles = anchored_role_evidence(llm_safe)
+    assert [(r.title, r.start_date, r.end_date) for r in roles] == [
+        ("Developer", "2020", "2022"), ("Researcher", "2023", "2024"),
+    ]
+    assert [r.highlights for r in roles] == [
+        ["Wrote a guide for a fictional weather tracker.", "Tested its sample data."],
+        ["Compared a fictional set of paper prototypes."],
+    ]
+    assert "• Documented a fictional project." in decoded.text
+    assert "• Organized an imaginary event." in decoded.text
+    assert "\x7f" not in decoded.text
