@@ -10,7 +10,7 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
@@ -49,9 +49,7 @@ from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.search.jobspy_adapter import discovery_inventory
 from job_automation.infrastructure.secrets.credentials import KeyringStore
-from job_automation.jobs.application.form_stage import form_stage
 from job_automation.jobs.application.pipeline import (
-    FormOutcome,
     PipelinePorts,
     RunReport,
     resume_pipeline,
@@ -72,7 +70,6 @@ from job_automation.orchestration.run_graph import latest_unfinished
 from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
-from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
 
@@ -336,34 +333,19 @@ def _run_counters(ports: PipelinePorts) -> AbstractContextManager[None]:
     return counters.collecting() if isinstance(counters, RunCounters) else nullcontext()
 
 
-def _pipeline_form(
-    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
-    open_page: Any = _browser,
-) -> Callable[[Job, str], Awaitable[FormOutcome]]:
-    """The ``run`` form stage on a real browser: review in the terminal, then the files the run just wrote."""
-    from patchright.async_api import Error as BrowserError  # noqa: PLC0415
-
-    @asynccontextmanager
-    async def opened(job: Job, key: str, pair: DocumentPair) -> AsyncIterator[tuple[PagePort, str, str | None]]:
-        made = document_files(
-            pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None
+def attach_form_stage(
+    settings: AppSettings,
+    pipeline: PipelinePorts,
+    *,
+    pronouns: Callable[[tuple[str, ...]], str | None] | None,
+) -> tuple[PipelinePorts, BrowserRunSession]:
+    """Wire the browser form stage and interrupt handler onto a pipeline."""
+    pause = partial(_terminal_pause, user=settings.mail_user)
+    with _run_counters(pipeline):  # the form stage's model ports count toward this run only
+        forms, documents = build_run_form_stage(
+            settings, pause=pause, review=_terminal_final_review, pronouns=pronouns
         )
-        for name, data in made.items():  # a revised pair replaces the first draft on disk
-            ports.write(key, name, data)
-        folder = settings.app_data_root / "output" / ports.run_id / key
-        code: str | None = None
-        try:
-            async with open_page(settings, job, pair.resume.text, resume_pdf=folder / "resume.pdf") as (page, path):
-                yield page, path, str(folder / "letter.pdf")
-        except BrowserError as exc:
-            code = type(exc).__name__
-        if code is not None:  # raised outside the handler: no vendor text, no __cause__, no __context__
-            raise FormError(f"form:browser:{code}")
-
-    return form_stage(
-        tailoring=documents.service, forms=forms.service, review=_terminal_review,
-        handoff=lambda pair: print(_handoff_line(pair)), open_page=opened,
-    )
+    return _with_interrupts(settings, pipeline, forms=forms, documents=documents)
 
 
 def _unfinished_run(settings: AppSettings) -> str | None:
@@ -644,14 +626,9 @@ def run(
                 # Never create a durable checkpoint that a later interactive run could resume into a live form.
                 pipeline = replace(pipeline, provisional=True, checkpointer=None, resolver=None, no_submit=True)
             if not args.no_form:
-                pause = partial(_terminal_pause, user=settings.mail_user)
-                with _run_counters(pipeline):  # the form stage's model ports count toward this run only
-                    forms, documents = build_run_form_stage(
-                        settings, pause=pause, review=_terminal_final_review,
-                        pronouns=None if settings.public_start else _terminal_pronouns,
-                    )
-                pipeline = replace(pipeline, form=_pipeline_form(settings, pipeline, forms=forms, documents=documents))
-                pipeline, session = _with_interrupts(settings, pipeline, forms=forms, documents=documents)
+                pipeline, session = attach_form_stage(
+                    settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
+                )
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
             report = asyncio.run(
                 _drive(

@@ -19,9 +19,7 @@ import shlex
 import shutil
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -33,7 +31,6 @@ from job_automation.entrypoints import _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
     build_intake_container,
     build_pipeline_ports,
-    build_run_form_stage,
     build_tailoring_container,
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
@@ -362,17 +359,9 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     )
     session = None
     if use_form:
-        pause = partial(_job_search._terminal_pause, user=settings.mail_user)
-        with _job_search._run_counters(pipeline):
-            forms, documents = build_run_form_stage(
-                settings, pause=pause, review=_job_search._terminal_final_review,
-                pronouns=_job_search._terminal_pronouns,
-            )
-        pipeline = replace(
-            pipeline,
-            form=_job_search._pipeline_form(settings, pipeline, forms=forms, documents=documents),
+        pipeline, session = _job_search.attach_form_stage(
+            settings, pipeline, pronouns=_job_search._terminal_pronouns,
         )
-        pipeline, session = _job_search._with_interrupts(settings, pipeline, forms=forms, documents=documents)
     report = asyncio.run(
         _job_search._drive(
             pipeline,
