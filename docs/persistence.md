@@ -61,7 +61,7 @@ All runtime data stays outside Git inside your private `<app_data_root>` (defaul
 
 ## Concurrency, Migrations & Safe Deletion Rules
 
-1. **Short transactions only:** Every repository opens a brief explicit `sqlite3` transaction and commits immediately. **Never** hold a database transaction or lock across an Ollama call, Patchright browser wait, or human pause.
+1. **Short transactions only:** Every repository opens a brief explicit `sqlite3` transaction and commits immediately. **Never** hold a database transaction or lock across a model call, Patchright browser wait, or human pause.
 2. **Optimistic locking (CAS):** Updating a `Candidate` or `JobPreferences` record uses `WHERE id = ? AND revision = ?`. If another write bumped `revision` first, the update affects zero rows and raises `StaleRevisionError` instead of silently overwriting newer facts.
 3. **Atomic private writes & path safety:** Private files are written via `mkstemp` + `fsync` + `os.replace` (`0600`). Path resolution rejects directory traversal and symlinks (`O_NOFOLLOW`).
 4. **Forward-only migrations & safe rollbacks:** Migrations run only while the app is stopped. To roll back a schema or payload upgrade (for example `v3` back to `v2`), restore a pre-upgrade backup while stopped—never overwrite newer terminal `APPLIED`/`SKIPPED` records with stale files.

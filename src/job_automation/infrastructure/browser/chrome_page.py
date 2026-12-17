@@ -8,9 +8,10 @@ import time
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, Literal, TypeVar
+from urllib.parse import urlsplit
 
 from patchright.async_api import Error as BrowserError
-from patchright.async_api import Locator, Page
+from patchright.async_api import Locator, Page, Response
 from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
@@ -24,7 +25,22 @@ from job_automation.forms.domain.page import (
 )
 from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 
+_GREENHOUSE_HOST = re.compile(r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io")
+_GREENHOUSE_JOB_PATH = re.compile(r"/[A-Za-z0-9_-]+/jobs/[0-9]+")
 _MAX_TEXT = 200
+_NEXT_CONTROL = 'button[type="button" i],input[type="button" i],button:not([type]):not([form]):not(form button)'
+_CHALLENGE_SIGNALS = """() => {
+  const shown = e => {
+    const box = e.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(e).visibility === 'visible';
+  };
+  const markers = [...document.querySelectorAll('[id],[class]')]
+    .filter(shown)
+    .flatMap(e => [e.id, ...e.classList])
+    .filter(t => /captcha|challenge|turnstile|cf-/i.test(t));
+  const frames = [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src);
+  return { markers, frames };
+}"""
 _SNAPSHOT = """() => {
   const out = [];
   const authControls = [];
@@ -183,11 +199,11 @@ _SNAPSHOT = """() => {
     });
   }
 
-  const marks = [...document.querySelectorAll('[id],[class]')].flatMap(e => [e.id, ...e.classList])
-    .filter(t => /captcha|challenge|turnstile|cf-/i.test(t));
-  const buttons = [...document.querySelectorAll('button,input[type=submit]')]
-    .filter(isVisible)
-    .map(b => (b.innerText || b.value || '').trim());
+  const signals = (__CHALLENGE_SIGNALS__)();
+  const buttonText = b => clean(named(b) || b.getAttribute('aria-label') || b.innerText || b.value);
+  const buttons = [...document.querySelectorAll('button,input[type=submit],[role=button]')]
+    .filter(isVisible).map(buttonText);
+  const nextButtons = [...document.querySelectorAll('__NEXT_CONTROL__')].filter(isVisible).map(buttonText);
   const cues = [...document.querySelectorAll('h1,h2,h3,legend,[role=heading],[aria-current="step"]')]
     .filter(isVisible)
     .map(h => clean(h.innerText))
@@ -195,12 +211,12 @@ _SNAPSHOT = """() => {
   const stepSignature = cues.join(' ');
   if (bodyText) cues.push(bodyText);
   return {
-    fields: out, markers: marks, frames: [...document.querySelectorAll('iframe')].map(f => f.src),
-    buttons, auth: hasVisiblePw, auth_controls: authControls, cues,
+    fields: out, ...signals, buttons, nextButtons, auth: hasVisiblePw, auth_controls: authControls, cues,
     url: window.location?.href || '', step_signature: stepSignature,
-    has_next_button: buttons.some(b => /next|continue/i.test(b)),
   };
-}""".replace("__MAX_TEXT__", str(_MAX_TEXT))
+}""".replace("__MAX_TEXT__", str(_MAX_TEXT)).replace(
+    "__NEXT_CONTROL__", _NEXT_CONTROL,
+).replace("__CHALLENGE_SIGNALS__", _CHALLENGE_SIGNALS)
 _READ_OPTIONS = """(e, [max, cap, cache]) => {
   const id = e.getAttribute('aria-controls') || e.getAttribute('aria-owns');
   const scope = (id && document.getElementById(id)) || document;
@@ -216,8 +232,10 @@ _MAX_PROBES = 30
 _SELECT_TIMEOUT_MS = 3000
 _SELECT_RETRIES = 1
 _MAX_OPTIONS = 500
-_FINAL = re.compile(r"submit|apply", re.IGNORECASE)
-_NEXT = re.compile(r"next|continue", re.IGNORECASE)
+_SUBMIT = re.compile(r"\bsubmit\b", re.IGNORECASE)
+_APPLY = re.compile(r"^apply(?: now| for (?:this|the) (?:job|position))?$", re.IGNORECASE)
+_FINAL = re.compile(r"\bsubmit\b|^apply(?: now| for (?:this|the) (?:job|position))?$", re.IGNORECASE)
+_NEXT = re.compile(r"^(?:next(?: step)?|continue|save (?:&|and) continue)$", re.IGNORECASE)
 _COOKIE_BANNER = (
     '[id*="cookie" i]:has(button), [class*="cookie" i]:has(button), '
     '[role="dialog"]:has-text("cookie"):has(button)'
@@ -253,6 +271,32 @@ _ADAPTER_KEYS = ("widget", "cached_options")
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _greenhouse_destination(url: str) -> tuple[str, str] | None:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if (
+        parts.scheme != "https"
+        or not _GREENHOUSE_HOST.fullmatch(parts.netloc)
+        or not _GREENHOUSE_JOB_PATH.fullmatch(parts.path)
+    ):
+        return None
+    return parts.netloc, parts.path
+
+
+def _is_final(raw: dict[str, Any]) -> bool:
+    buttons = raw["buttons"]
+    # A job-description CTA labeled Apply is not a filled application.
+    return any(_SUBMIT.search(b) for b in buttons) or (
+        bool(raw["fields"]) and any(_APPLY.fullmatch(b) for b in buttons)
+    )
+
+
+def _signals(raw: dict[str, Any]) -> PageSnapshot:
+    return PageSnapshot(frames=tuple(raw["frames"]), markers=tuple(raw["markers"]))
 
 
 def _form_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -317,8 +361,27 @@ async def _click_visible_auth_button(page: Page, action: str, step: PageStep) ->
 
 
 class ChromePage:
-    def __init__(self, page: Page) -> None:
+    def __init__(self, page: Page, *, expected_greenhouse_url: str | None = None) -> None:
         self.page = page
+        self._expected = _greenhouse_destination(expected_greenhouse_url) if expected_greenhouse_url else None
+        self._rejected_navigation = False
+        if expected_greenhouse_url is not None:
+            if self._expected is None:
+                raise PageError("unexpected_destination", "navigate")
+            page.on("response", self._record_main_response)
+
+    def _record_main_response(self, response: Response) -> None:
+        request = response.request
+        if request.is_navigation_request() and request.frame == self.page.main_frame:
+            self._rejected_navigation = response.status >= 400
+
+    def _check_destination(self, step: PageStep) -> None:
+        if self._expected is None:
+            return
+        if _greenhouse_destination(self.page.url) != self._expected:
+            raise PageError("unexpected_destination", step)
+        if self._rejected_navigation:
+            raise PageError("navigation_rejected", step)
 
     async def _cookie_banners(self) -> list[Locator]:
         try:
@@ -334,8 +397,11 @@ class ChromePage:
                 buttons = await banner.get_by_role("button", name=_COOKIE_ACCEPT).all()
                 for button in buttons[:20]:
                     if await button.is_visible():
+                        self._check_destination("click")
                         await button.click(timeout=1500)
                         return True
+        except PageError:
+            raise
         except Exception:
             return False
         return False
@@ -343,6 +409,10 @@ class ChromePage:
     @classmethod
     async def launch(cls, url: str, profile: Path) -> tuple[ChromePage, Any]:
         """A visible Chrome window with a private profile so the human can take over the live tab."""
+        host = urlsplit(url).hostname or ""
+        is_greenhouse = host == "greenhouse.io" or host.endswith(".greenhouse.io") or host == "grnh.se"
+        if is_greenhouse and _greenhouse_destination(url) is None:
+            raise PageError("unexpected_destination", "navigate")
         runtime = await start_runtime().start()
         context = None
         try:
@@ -350,62 +420,70 @@ class ChromePage:
                 str(profile), channel="chrome", headless=False, no_viewport=True
             )
             page = context.pages[0] if context.pages else await context.new_page()
-            await _guard(page.goto(url, wait_until="domcontentloaded", timeout=30_000), "navigate")
+            adapter = cls(page, expected_greenhouse_url=url if is_greenhouse else None)
+            response = await _guard(page.goto(url, wait_until="domcontentloaded", timeout=30_000), "navigate")
+            adapter._check_destination("navigate")
+            if is_greenhouse and (response is None or not 200 <= response.status < 300):
+                raise PageError("navigation_rejected", "navigate")
         except BaseException:
             if context is not None:
                 await context.close()
             await runtime.stop()
             raise
-        return cls(page), runtime
+        return adapter, runtime
 
-    async def snapshot(self) -> PageSnapshot:
+    async def _read_dom(self, script: str) -> dict[str, Any]:
         failure: PageError | None = None
-        await self._dismiss_cookie_banner()
-        cookie_banner_survived = bool(await self._cookie_banners())
         for attempt in range(4):
-            destroyed = False
+            self._check_destination("snapshot")
             try:
-                raw = await self.page.evaluate(_SNAPSHOT)
+                raw: dict[str, Any] = await self.page.evaluate(script)
+                self._check_destination("snapshot")
+                return raw
             except BrowserError as exc:
                 if "Execution context was destroyed" not in str(exc):
                     failure = _page_error(exc, "snapshot")
                     break
-                destroyed = True
-            if destroyed:  # waited outside the handler so a PageError keeps no context
-                if attempt < 3:
-                    try:
-                        await _settle(self.page, "snapshot", "load")
-                    except PageError as err:
-                        failure = err
-                        break
-                continue
-            buttons: list[str] = raw["buttons"]
-            final = any(_FINAL.search(b) for b in buttons) and not any(_NEXT.search(b) for b in buttons)
-            has_next_button = bool(raw.get("has_next_button", any(_NEXT.search(b) for b in buttons)))
-            raw_controls = raw.get("auth_controls") or ()
-            auth_controls = tuple(AuthControl(**c) for c in raw_controls)
-            cues = tuple(str(c) for c in (raw.get("cues") or ()))
-            auth_step: AuthStepKind = (
-                classify_auth_page(auth_controls, cues)
-                if (auth_controls or cues)
-                else ("sign_in" if raw.get("auth") else "none")
-            )
-            auth = (auth_step != "none") if (auth_controls or cues) else bool(raw.get("auth"))
-            rows = await self._with_options(raw["fields"])
-            return PageSnapshot(
-                fields=tuple(FormField(**{**_form_row(f), "options": tuple(f["options"])}) for f in rows),
-                frames=tuple(raw["frames"]),
-                markers=tuple(raw["markers"]),
-                final=final,
-                auth=auth,
-                auth_step=auth_step,
-                auth_controls=auth_controls,
-                has_next_button=has_next_button,
-                cookie_banner_survived=cookie_banner_survived,
-                url=str(raw.get("url") or ""),
-                step_signature=str(raw.get("step_signature") or ""),
-            )  # fmt: skip
+            if attempt < 3:
+                await _settle(self.page, "snapshot", "load")
         raise failure or PageError("browser_error", "snapshot")
+
+    async def snapshot(self) -> PageSnapshot:
+        raw = await self._read_dom(_SNAPSHOT)
+        signals = _signals(raw)
+        if detect_challenge(signals):
+            return signals  # Do not click a banner or probe fields while the human owns the page.
+        banner = bool(await self._cookie_banners())
+        if banner and await self._dismiss_cookie_banner():
+            raw = await self._read_dom(_SNAPSHOT)
+            signals = _signals(raw)
+            if detect_challenge(signals):
+                return signals
+            banner = bool(await self._cookie_banners())
+        raw_controls = raw.get("auth_controls") or ()
+        auth_controls = tuple(AuthControl(**c) for c in raw_controls)
+        cues = tuple(str(c) for c in (raw.get("cues") or ()))
+        auth_step: AuthStepKind = (
+            classify_auth_page(auth_controls, cues)
+            if (auth_controls or cues)
+            else ("sign_in" if raw.get("auth") else "none")
+        )
+        auth = (auth_step != "none") if (auth_controls or cues) else bool(raw.get("auth"))
+        rows = await self._with_options(raw["fields"])
+        final = _is_final(raw)
+        return PageSnapshot(
+            fields=tuple(FormField(**{**_form_row(f), "options": tuple(f["options"])}) for f in rows),
+            frames=signals.frames,
+            markers=signals.markers,
+            final=final,
+            auth=auth,
+            auth_step=auth_step,
+            auth_controls=auth_controls,
+            has_next_button=not final and any(_NEXT.fullmatch(b) for b in raw.get("nextButtons", ())),
+            cookie_banner_survived=banner,
+            url=str(raw.get("url") or ""),
+            step_signature=str(raw.get("step_signature") or ""),
+        )
 
     async def _with_options(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Comboboxes with 1..``_MAX_OPTIONS`` options become selects; probing is capped by count and time."""
@@ -425,6 +503,7 @@ class ChromePage:
 
     async def _escape(self) -> None:
         try:
+            self._check_destination("snapshot")
             await self.page.keyboard.press("Escape")
         except BrowserError:
             return
@@ -486,8 +565,10 @@ class ChromePage:
         failure: PageError | None = None
         editable = await _guard(target.evaluate("e => !e.readOnly"), "fill", field_id)
         for _ in range(1 + _SELECT_RETRIES):
+            self._check_destination("fill")
             await _guard(target.click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
             if editable:
+                self._check_destination("fill")
                 await _guard(target.fill(value), "fill", field_id)
             texts = await self._read_options(target, field_id, _SELECT_TIMEOUT_MS, False)
             normed = [_norm(t) for t in texts]
@@ -498,18 +579,22 @@ class ChromePage:
                 failure = PageError("option_not_found", "fill", field_id)
                 break
             selector = await self._options_selector(target, field_id)
+            self._check_destination("fill")
             await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
             if await self._shown(target, field_id) == normed[hit]:
                 return
             failure = PageError("option_not_selected", "fill", field_id)
         if editable:
+            self._check_destination("fill")
             await _guard(target.fill(""), "fill", field_id)
         await self._escape()
         raise failure  # type: ignore[misc]
 
     async def _locate(self, field_id: str, step: PageStep) -> Locator:
         """The one node carrying this id; zero or several is a typed, value-free error (never ``.first``)."""
+        self._check_destination(step)
         matches = await _guard(self.page.locator(f'[data-ja-id="{field_id}"]').all(), step, field_id)
+        self._check_destination(step)
         if len(matches) != 1:
             raise PageError("field_missing" if not matches else "field_ambiguous", step, field_id)
         return matches[0]
@@ -524,6 +609,7 @@ class ChromePage:
             ),
             "fill", field_id,
         )  # fmt: skip
+        self._check_destination("fill")
         if kind == "combobox":
             await self._select_combobox(target, field_id, value)
         elif kind == "checkbox":
@@ -535,14 +621,24 @@ class ChromePage:
 
     async def upload(self, field_id: str, path: str) -> None:
         target = await self._locate(field_id, "upload")
+        self._check_destination("upload")
         await _guard(target.set_input_files(path), "upload", field_id)
         await _settle(self.page, "upload")
 
     async def _click(self, pattern: re.Pattern[str]) -> None:
+        self._check_destination("click")
         await _guard(self.page.get_by_role("button", name=pattern).first.click(), "click")
 
     async def advance(self) -> None:
-        await self._click(_NEXT)
+        raw = await self._read_dom(_SNAPSHOT)
+        if detect_challenge(_signals(raw)) or _is_final(raw):
+            raise PageError("field_missing", "click")
+        candidates = self.page.locator(_NEXT_CONTROL).and_(self.page.get_by_role("button", name=_NEXT))
+        visible, _ = await _visible_all(candidates, "click")
+        if len(visible) != 1:
+            raise PageError("field_ambiguous" if visible else "field_missing", "click")
+        self._check_destination("click")
+        await _guard(visible[0].click(), "click")
         await _settle(self.page, "click")
 
     async def submit(self) -> None:
@@ -562,10 +658,12 @@ class ChromePage:
 
     async def captcha_status(self) -> Literal["success", "unclear"]:
         """Success only when no challenge signal remains on the live page; anything else stays paused."""
-        return "unclear" if detect_challenge(await self.snapshot()) else "success"
+        signals = _signals(await self._read_dom(_CHALLENGE_SIGNALS))
+        return "unclear" if detect_challenge(signals) else "success"
 
     async def _locate_auth(self, control_id: str, step: PageStep) -> Locator:
         """The one visible auth control carrying ``control_id``; hidden controls fail closed."""
+        self._check_destination(step)
         matches = await _guard(self.page.locator(f'[data-ja-auth-id="{control_id}"]').all(), step, control_id)
         if len(matches) != 1:
             raise PageError("field_missing" if not matches else "field_ambiguous", step, control_id)
@@ -576,10 +674,12 @@ class ChromePage:
 
     async def click_auth(self, control_id: str) -> None:
         target = await self._locate_auth(control_id, "click")
+        self._check_destination("click")
         await _guard(target.click(), "click", control_id)
 
     async def fill_auth_control(self, control_id: str, value: str) -> None:
         target = await self._locate_auth(control_id, "login")
+        self._check_destination("login")
         await _guard(target.fill(value), "login", control_id)
 
     async def wait_settle(self, timeout_ms: int = 4000) -> None:
@@ -588,6 +688,7 @@ class ChromePage:
     async def auth(
         self, step: Literal["login", "register", "reset_request", "reset"], email: str, secret: str = "", code: str = ""
     ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]:
+        self._check_destination("login")
         page = self.page
         if email and step != "reset":
             vis_mails, _ = await _visible_all(
@@ -625,6 +726,7 @@ class ChromePage:
         return "rejected" if still_asking else "ok"
 
     async def enter_code(self, code: str) -> bool:
+        self._check_destination("code_entry")
         code_selector = "input[name*=code i],input[name*=token i],input[autocomplete=one-time-code],input[type=text]"
         vis_boxes, total_boxes = await _visible_all(self.page.locator(code_selector), "code_entry")
         if not vis_boxes:

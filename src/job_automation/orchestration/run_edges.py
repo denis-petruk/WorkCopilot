@@ -89,7 +89,10 @@ class SeenRecord:
 
 # Skip reasons that depend on versions (D17); JD-availability skips never re-evaluate.
 REEVALUABLE: Final[frozenset[str]] = frozenset(
-    {"extraction_invalid", "hard_country", "hard_visa", "hard_clearance", "hard_years", "skills_below_60"}
+    {
+        "extraction_invalid", "hard_country", "hard_visa", "hard_clearance",
+        "hard_years", "hard_degree", "skills_below_60",
+    }
 )
 
 
@@ -261,9 +264,9 @@ def route_after_resolve(state: RunState) -> Literal["doc_review", "form_fill", "
     return "doc_review" if state["gate"] == "parked" else "form_fill"
 
 
-def recursion_limit(max_requests: int, run_max_postings: int) -> int:
-    """D11: 4 + max_requests*11 + run_max_postings*(4 + 2*3 + 3) + 10 resolve steps."""
-    return 4 + max_requests * 11 + run_max_postings * (4 + 2 * 3 + 3) + 10
+def recursion_limit(max_requests: int, run_max_postings: int, *, batch_size: int = 10) -> int:
+    """D11: one fetch and one score per posting in each batch, plus review and resolve steps."""
+    return 4 + max_requests * (batch_size + 1) + run_max_postings * (4 + 2 * 3 + 3) + 10
 
 
 def route_after_doc_review(state: RunState) -> Literal["doc_review", "form_fill", "record"]:

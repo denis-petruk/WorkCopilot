@@ -50,6 +50,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+nvidia-benchmark = ["langchain-nvidia-ai-endpoints==1.5.0"]
 test = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",

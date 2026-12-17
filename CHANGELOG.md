@@ -4,6 +4,24 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## Unreleased
+
+- NVIDIA via LangChain `ChatNVIDIA` is the selected inference direction; Ollama and model fallback are being removed. The fixed catalog probe is synthetic only, and real-data inference is not yet verified.
+
+- `start` accepts one résumé path and combines intake, public Greenhouse search, ranking, PDF generation and form preparation without a second command.
+- `load` uses section-aware extraction for documents with recognized experience and project sections. The four-call limit includes retries.
+- `run --greenhouse-board TOKEN` selects public Greenhouse job listings and prepares at most one eligible posting. The form-site option remains a destination filter.
+- Terminal runs stop before final submission and leave the filled form available for manual review. Use `--no-form` for document-only checks. See [project status](docs/project-status.md) for validation gaps.
+
+---
+
+## 2026-12-16 — Retire offline replay reports
+
+- Removed the seven replay suites, reporting command, generated charts and duplicate mock-heavy checks. Kept focused contract tests and moved the live verification plan to the [testing guide](docs/testing-benchmarks.md).
+- Updated the [runbook](docs/runbook.md) to distinguish a document-only run from filling an application without submitting. Older entries refer to the behavior and commands available at the time.
+
+---
+
 ## 2026-12-16 — Test maintenance
 
 - Reused one offline forms benchmark run for related Greenhouse and metric checks, retaining their assertions.

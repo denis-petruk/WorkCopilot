@@ -1,70 +1,42 @@
-# Project Status
+# Project status
 
-> **Last updated:** 2026-12-16
-> **Offline health** — `1,737` tests passed locally. All seven offline benchmark suites passed, and Ruff and strict mypy reported no errors.
-> **Live end-to-end health:** Safety controls, intake budget/CLI ergonomics, ATS classification, JD verification, and years-matching midpoint are verified live; remaining intake truthfulness/compact extraction, search paging, tailoring/PDF layout, and external-ATS form navigation fixes are merged offline and awaiting live end-to-end verification.
+**v1.0 is not yet verified end to end.** The target is one `start` invocation with a résumé: automatic Greenhouse discovery, matching, tailored PDFs and a filled form with no final submission. This page tracks release scope. See [known issues](known-issues.md) for failure details and the [development diary](history.md) for the experiments behind these decisions.
 
----
+**Inference decision:** NVIDIA only, through LangChain `ChatNVIDIA`. Drop Ollama and fallback; retain the deterministic pipeline locally. The removal is being prepared separately, not enabled in this checkout. Older builds still expose `--after-local`; it is superseded, not a supported migration path. The fixed catalog check does not enable real-data runs. A verified deployment and actual guarded end-to-end evidence are release blockers.
 
-## Current Snapshot: What Works vs. What Does Not Work
+## What works and what is still unproven
 
-| Area | Offline Suite | Live End-to-End Status |
+| Stage | Available evidence | Missing evidence |
 | --- | --- | --- |
-| **Privacy, Safety & Preflight** | Passing (`0` secret leaks, `0` legal overrides) | **Working (verified live)** — JSONL traces emit zero secrets/PII, `MODEL_FORM` preflight stops misconfigured runs before search, `--no-submit` executes zero clicks, and browser failures exit cleanly into `report.json`. |
-| **1 · Résumé Intake (`load`)** | Passing (`16-extraction` 1.0 + intake suite) | **Partially broken live** — Token estimation (`3.5` chars/token), trace error codes/tokens, code-only `load` errors, and `city`/`region` editing work live. Truthfulness/PDF parsing fixes are merged offline and awaiting live verification. **Does not work reliably live:** single-call `resume-extraction-v12` on `qwen3.5:9b` hits the `8,192` completion-token cap on `100%` of attempt-1 runs (`339–410s` with retry; `0/5` clean in control, max `3/5` clean with experimental single-call mitigations). A 4-call section-split prototype (`F2`) ran `20%` faster than `v11` (`138.3s`, `4,890` tokens, `0` cap hits) but had a deterministic role/project over-splitting bug and remains unmerged. |
-| **2 · Search & Matching (`run`)** | Passing (`02-match` 0.8132, `11-pipeline` 1.0, `16-extraction` 1.0) | **Core working live; paging unverified live; Indeed-only** — `grnh.se` (`greenhouse`) and 8 ATS hosts (`ats`), year-only midpoint (`matcher-v3`), and `job-model-extract-v8` work live. Multi-page continuation and `counts.duplicates` are merged on `main` but not yet verified live. **Not built yet:** direct Greenhouse/Lever/Ashby board search (discovery depends on Indeed outbound links). |
-| **3 · Tailoring & PDF Output** | Passing (`03-tailor` 1.0, `tailoring-draft-v5`) | **Merged on `main`, not yet verified live** — Year-only date preservation, `_FACTS_CAP = 9,000` writer brief, `170–320` word cover-letter gate with commute-claim blocking, and PDF layout fixes pass offline tests. Live end-to-end check and one-page fill-density / opening polish remain open. |
-| **4 · Browser Forms & Reports** | Passing (`04-forms` 1.0, `07-run` 1.0) | **Merged on `main`, not yet verified live** — Cookie banner dismissal, bare `"Save"` exclusion, two-step stuck-form guard, and deduplicated parked-form reporting pass offline tests. **Not verified / not built:** live external-ATS run, live mid-form browser crash-and-resume, and automated `BlockerPolicy` (mandatory video interview, payment, identity verification). |
+| Intake | A [historical synthetic import and later sanitized NVIDIA comparison](history.md) established partial intake evidence. NVIDIA recovered 8 of 9 expected roles on the comparison fixture. | Verify all source roles, dates, skills and caveats on the target layouts and endpoint; a completed model call is not an intake pass. |
+| Discovery and matching | `--greenhouse-board TOKEN` selects the direct JSON provider. A simulated three-board CLI test selected a posting beyond the first ten and prepared one set of documents. | Verify the direct route against authorized live listings. A filtered search returning no jobs is not a pass. |
+| Tailoring | The document gate checks claims against candidate facts. ReportLab generates PDFs. | Inspect the rendered résumé and letter, including text extraction, date precision and page fit, on the target postings. |
+| Forms | The terminal pauses for human verification and stops before submission by default. | Confirm the expected fields were filled and the stop was reached. A parked, skipped or failed posting does not qualify. |
 
----
+## December 16: integrated synthetic evidence
 
-## What Currently Does Not Work / Needs Decision Before Next Live Run
+One detached, guarded NVIDIA candidate passed a fully local rehearsal: an explicitly reviewed fictional applicant and one generated PDF, two in-memory Greenhouse listings, one eligible selection, two grounded one-page PDFs, and an isolated Chrome form. A simulated human-verification stop resumed in the same session, then the app handed off before Submit. No submit clicks, events, reservations, or applications. **Model outputs were test doubles; this was not real inference, live board validation, or a live employer form.** The detached checks passed 487 tests, Ruff and strict mypy. This test is not active in this checkout.
 
-1. **Live résumé extraction cap overflow (`P0`):** `resume-extraction-v12` consistently overflows `8,192` tokens on attempt 1 with `qwen3.5:9b` (see the 45-trial matrix in [history.md](./history.md)). Experimental toggles were excluded from `main`. Decide between: (a) approving a `<= 4`-call section-split intake budget and fixing the deterministic over-splitting bug in `F2`, or (b) slimming the `v12` schema/prompt to fit under `8,192` tokens in one call.
-2. **Unverified merged fixes on live sites:** Intake truthfulness parsing, multi-page search + duplicate counts, tailoring/PDF layout fixes, and external-ATS cookie/stuck-form guards are all green offline (`1,737` tests, `7/7` benchmarks) on `main`, but have not yet passed a live end-to-end run.
-3. **Not yet implemented:** Direct ATS board search beyond Indeed (`P1`), live crash-and-resume verification (`P2`), tailoring opening/density polish (`P2`), and automated `BlockerPolicy` for video/payment/ID-check postings.
+**First-use blocker:** A new PDF leaves the candidate `in_review`. The current `start` path can rank before tailoring rejects the unconfirmed candidate. The successful rehearsal explicitly confirmed the synthetic profile and work authorization using the normal local review flow, then used `start` with that same PDF. A first-use review step or an early actionable stop is still needed; never infer work authorization or auto-confirm on the user’s behalf.
 
----
+**Discovery boundary:** The verified automatic route is the public Greenhouse jobs API for selected employer boards. JobSpy’s installed ten-source catalog does not authorize or demonstrate live search. Indeed is a legacy route with official partner restrictions; LinkedIn is adapter-only; the other eight are not integrated. The offline inventory neither searches those sites nor establishes support for their application forms. The separate Groq fixture preview is not a production provider or proof of a live run.
 
-## Why We Fix Upstream First
+## Now: v1.0
 
-Live testing showed that errors cascade down the pipeline: a noisy or inaccurate résumé profile corrupts matching, tailoring, and form filling downstream, while site-filter and years-matching issues starve live form testing of real postings.
+1. **Verify the inference boundary and intake.** Verify the endpoint and data-use guard first, then test a synthetic 3–4 page document with an answer key. Require correct grouping, no cap errors or invented facts, and record calls and time against the agreed budgets.
+2. **Verify direct Greenhouse discovery.** Fetch public board listings, retain usable application links, and check deduplication and matching against the original job descriptions.
+3. **Check the entire path.** Use the [evaluation plan](testing-benchmarks.md) and [runbook](runbook.md). Verify the content of the files and form fields, not just the process exit code.
 
-```mermaid
-flowchart LR
-    I["1. Intake Parsing & Budget"] --> M["2. Search, JD Extract & Matching"]
-    M --> T["3. Tailoring Brief & PDF Layout"]
-    T --> F["4. Browser Forms & Reports"]
-```
+**Release criterion:** Complete 3–5 consecutive eligible Greenhouse postings, from a single résumé invocation per case through readable, grounded PDFs to the manual stop before submission. Count distinct jobs across separate direct board runs, since each prepares at most one. Record failures as well as successes. Require zero final submissions and no sensitive data in traces. Use an authorized test environment for interaction; saved forms alone do not establish live compatibility. Never send test applications to employers.
 
----
+## Next: v1.1
 
-## Immediate Roadmap
+- Extend direct board discovery to Lever and Ashby after the first provider works reliably.
+- Check recovery after a browser interruption and add explicit handling for mandatory video, payment and identity checks.
+- Refine page density and cover-letter openings. Track remaining maintenance in [known issues](known-issues.md).
 
-All open items are tracked in [known-issues.md](./known-issues.md):
+## Future: v2 research
 
-1. **Fix live résumé extraction reliability (`P0`):** Resolve the attempt-1 `8,192`-token cap overflow on `qwen3.5:9b` (either fix section-split `F2` over-splitting under an approved `<= 4`-call budget, or slim `v12` for single-call headroom).
-2. **Run combined live verification on `main`:** Verify the merged offline fixes (intake truthfulness, multi-page search + duplicate counts, tailoring/PDF layout, and `--no-submit` Greenhouse/external-ATS form runs including cookie banners, stuck-form guard, and MCP/IMAP email verification).
-3. **Follow-up features:** Direct ATS board search beyond Indeed, live mid-form crash-and-resume test, tailoring density polish, and automated `BlockerPolicy`.
+### OS-level GUI automation as an alternative browser driver
 
----
-
-## Future Architectural Directions
-
-These options are **not scheduled yet** and require explicit design review before implementation. All of them preserve existing safety invariants (fail-closed `SubmissionGate`, human CAPTCHA pause, local-only privacy boundaries, and LinkedIn exclusion).
-
-### OS-Level GUI Automation ("Computer Use") as an Alternative Browser Driver
-
-Current form automation uses Patchright over Chrome DevTools Protocol (CDP). While DOM inspection is fast and reliable for structured ATS forms (`react-select` comboboxes, validation messages, file inputs), strict anti-bot layers (such as aggressive Cloudflare configurations) can still detect CDP instrumentation and synthetic browser events at the protocol level.
-
-Because browser control already sits behind hexagonal port boundaries (`FormPort`), an OS-level driver driving a standard, uninstrumented Chrome window is a viable future direction:
-
-1. **Path A — Local OCR + OS Input (lightweight, zero extra LLM calls):** Capture the active browser window, locate visible labels and buttons using macOS native Apple Vision OCR, and dispatch real OS-level pointer/keyboard events (`Quartz` / `CGEvent`).
-2. **Path B — Accessibility Tree + OCR Fallback:** Inspect structured browser UI elements through the macOS Accessibility API where exposed, falling back to Apple Vision OCR for custom controls.
-3. **Path C — Hybrid Driver Routing:** Keep Patchright/DOM as the primary driver for standard ATS portals (Greenhouse, Lever, Ashby) and switch to the OS-level driver only on strict anti-bot portals or when CDP encounters a protocol block.
-4. **Path D — Isolated Virtual Display / VM Execution:** Run OS-level input inside a secondary virtual display or lightweight VM so cursor and keyboard automation does not interfere with the user's active desktop session.
-
-**Trade-offs to weigh before adopting:**
-- **Focus contention:** OS-level input hijacks the desktop cursor and keyboard unless isolated (Path D).
-- **Form fragility:** Complex multi-step ATS forms (dynamic validation errors, scrollable comboboxes, hidden fields) are harder and slower to drive reliably from pixels/OCR than from DOM structure.
-- **Behavioral limits still apply:** Eliminating CDP detection does not bypass rate limits, session-pattern checks, or account-level anti-automation policies (LinkedIn remains excluded regardless of driver).
+Explore an accessibility-based driver behind the browser interface for **authorized** workflows where controls do not expose usable page structure. Evaluate local text recognition, focus isolation and the risk of sending input to the wrong window. This is a design option, not a shipped feature. A denied session remains a stop condition; keep human verification and submission controls in place regardless of driver.

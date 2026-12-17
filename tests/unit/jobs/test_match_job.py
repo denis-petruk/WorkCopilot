@@ -10,7 +10,7 @@ import pytest
 
 from job_automation.candidate.domain.models import WorkAuthorization
 from job_automation.jobs.domain.models import JobModel, MatchResult, NonSkillRequirement, SkillReq
-from job_automation.jobs.domain.policies import CandidateBackground, Qualification, match_job
+from job_automation.jobs.domain.policies import RANK_SCHEMES, CandidateBackground, Qualification, match_job, rank_key
 
 
 def _Auth(country_code: str, authorized: bool = True, requires_sponsorship: bool | None = None) -> WorkAuthorization:  # noqa: N802
@@ -63,7 +63,7 @@ def test_sixty_percent_boundary_proceeds() -> None:  # S11-08
 
 def test_no_required_skills_and_general_years_proceed_unchecked() -> None:  # S11-08
     result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")), CandidateBackground(84, ()))
-    assert (result.route, result.coverage, result.years.status) == ("proceed", 1.0, "met")
+    assert (result.route, result.coverage, result.years.status) == ("proceed", 0.0, "met")
     bare = match_job(JobModel(required_skills=skills("Python")), evidence())
     assert bare.route == "proceed"
 
@@ -167,7 +167,7 @@ def test_degree_alternative_met_by_years() -> None:  # S28-03
     assert (result.route, result.degree.status) == ("proceed", "met_by_alternative")
 
 
-def test_degree_missing_never_skips() -> None:  # S28-03
+def test_inferred_degree_missing_is_informational() -> None:  # S28-03
     model = JobModel(degree="Bachelor's degree", required_skills=skills("Python"))
     result = match_job(model, _held("Python"), CandidateBackground(6, ()))
     assert (result.route, result.coverage, result.degree.status) == ("proceed", 1.0, "missing")
@@ -240,3 +240,70 @@ def test_match_job_sponsorship_none_unchanged(needs: bool | None) -> None:
     model = JobModel(countries=("CA",), sponsorship="not_offered")
     result = match_job(model, evidence(_Auth("CA", requires_sponsorship=needs)))
     assert (result.route, result.reason) == ("proceed", None)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Bachelor's degree required.",
+        "You must possess a Bachelor's degree.",
+        "Minimum qualifications: Bachelor's degree",
+    ],
+)
+def test_stated_degree_requirement_blocks_missing_unconfirmed_and_in_progress(source: str) -> None:
+    model = JobModel(degree="Bachelor's degree", requirements=(source,), required_skills=skills("Python"))
+    for background in (None, CandidateBackground(12, ()), CandidateBackground(12, (("bachelor", True),))):
+        result = match_job(model, _held("Python"), background)
+        assert (result.route, result.reason) == ("skip", "hard_degree")
+    passed = match_job(model, _held("Python"), CandidateBackground(12, (("master", False),)))
+    assert (passed.route, passed.degree.status) == ("proceed", "met")
+
+
+@pytest.mark.parametrize("source", [
+    "Bachelor's degree preferred; Python experience required.",
+    "A Bachelor's degree is not required.",
+    "No Bachelor's degree required.",
+    "Bachelor's degree in a relevant field.",
+])
+def test_preferred_or_ambiguous_degree_stays_informational(source: str) -> None:
+    model = JobModel(degree="Bachelor's degree", requirements=(source,), required_skills=skills("Python"))
+    result = match_job(model, _held("Python"), CandidateBackground(12, ()))
+    assert result.route == "proceed"
+
+
+def test_degree_alternative_must_be_in_the_same_source_clause() -> None:
+    cohort = CandidateBackground(36, ())
+    model = JobModel(
+        degree="Bachelor's degree",
+        requirements=("Bachelor's degree or three years of experience required.",),
+    )
+    alternative = match_job(model, _held(), cohort)
+    assert (alternative.route, alternative.degree.status) == ("proceed", "met_by_alternative")
+    unrelated = model.model_copy(update={"requirements": (
+        "Bachelor's degree required.", "Three years of experience or a portfolio.",
+    )})
+    assert match_job(unrelated, _held(), cohort).reason == "hard_degree"
+    unconfirmed = model.model_copy(update={"requirements": ("Bachelor's degree or equivalent experience required.",)})
+    needs_check = match_job(unconfirmed, _held(), cohort)
+    assert (needs_check.route, needs_check.degree.status) == ("skip", "unknown")
+
+
+def test_unknown_zero_required_groups_do_not_outrank_verified_match() -> None:
+    unknown = match_job(JobModel(preferred_skills=("Python",)), _held("Python"))
+    checked = match_job(JobModel(required_skills=skills("Python", "SQL", "Go")), _held("Python", "SQL"))
+    assert (unknown.route, unknown.coverage, checked.route) == ("proceed", 0.0, "proceed")
+    assert all(rank_key(checked, scheme) > rank_key(unknown, scheme) for scheme in RANK_SCHEMES.values())
+    empty_but_known = match_job(JobModel(requirements=("No specific technical skills are required.",)), _held())
+    assert (empty_but_known.route, empty_but_known.coverage) == ("proceed", 1.0)
+
+
+def test_credential_alternatives_do_not_relax_a_combined_degree_requirement() -> None:
+    background = CandidateBackground(12, (("bachelor", False),))
+    combined = JobModel(requirements=("A bachelor's and master's degree are required.",))
+    assert match_job(combined, _held(), background).reason == "hard_degree"
+
+    choice = JobModel(non_skill_requirements=(
+        NonSkillRequirement(kind="degree", line="A bachelor's or master's degree is required."),
+    ))
+    result = match_job(choice, _held(), background)
+    assert (result.route, result.degree.status) == ("proceed", "met")

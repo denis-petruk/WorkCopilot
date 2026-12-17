@@ -8,12 +8,13 @@ import stat
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
 from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT
 from job_automation.infrastructure.mail.mcp_mail import McpMailError, validate_mcp_command, validate_mcp_url
+from job_automation.jobs.ports import GreenhouseBoards
 
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
@@ -39,6 +40,43 @@ class PreflightError(Exception):
 
 class AppSettings(BaseSettings):
     """Central configuration for local Ollama models and extraction."""
+
+    _public_start: bool = PrivateAttr(default=False)
+    _expected_candidate: tuple[str, int] | None = PrivateAttr(default=None)
+
+    @property
+    def expected_candidate(self) -> tuple[str, int] | None:
+        return self._expected_candidate
+
+    def pin_candidate(self, candidate_id: str, revision: int) -> None:
+        if not self._public_start or self._expected_candidate is not None:
+            raise ConfigurationError("config:unexpected_candidate")
+        self._expected_candidate = candidate_id, revision
+
+    @property
+    def public_start(self) -> bool:
+        """Set only by the one-PDF command, never by environment or saved preferences."""
+        return self._public_start
+
+    def for_public_start(self) -> AppSettings:
+        """Restrict all three roles before processing a file, without changing saved settings."""
+        host = self.ollama_host.strip().lower()
+        local = re.fullmatch(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/?", host)
+        if not local or not 1 <= int(local[2] or 11434) <= 65535:
+            raise ConfigurationError("config:local_ollama_required")
+        extract = self.model_extract.strip()
+        roles = {
+            "model_extract": extract,
+            "model_writer": self.model_writer.strip() or extract,
+            "model_form": self.model_form.strip() or extract,
+        }
+        for name in roles.values():
+            if not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?(?::[\w.-]+)?", name, re.ASCII) or "cloud" in name.lower():
+                raise ConfigurationError("config:local_ollama_required")
+        local_host = host.rstrip("/").replace("localhost", "127.0.0.1")
+        settings = self.model_copy(update={**roles, "ollama_host": local_host})
+        settings._public_start = True
+        return settings
 
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
@@ -156,6 +194,7 @@ class AppSettings(BaseSettings):
         default="",
         validation_alias=AliasChoices("JOB_AGENT_MODEL_FORM", "MODEL_FORM"),
     )
+    greenhouse_boards: GreenhouseBoards = "affirm,tailscale,thanx"
     run_title: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_TITLE", "RUN_TITLE"))
     run_location: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_LOCATION", "RUN_LOCATION"))
     run_max_postings: int | None = Field(

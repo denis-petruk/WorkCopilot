@@ -103,7 +103,7 @@ class JobPreferences(DomainModel):
 
 
 class JobSourceKey(DomainModel):
-    provider: Literal["indeed", "linkedin"]
+    provider: Literal["indeed", "linkedin", "greenhouse"]
     provider_job_id: str = Field(min_length=1)
 
     @field_validator("provider_job_id")
@@ -128,6 +128,14 @@ class JobAlias(DomainModel):
         except ValueError:
             raise ValueError("invalid_board_url") from None
         host = url.hostname
+        if self.source.provider == "greenhouse":
+            # Only hosted postings for the selected board, not arbitrary employer URLs or redirects.
+            match = re.fullmatch(
+                r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
+            )
+            if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
+                raise ValueError("invalid_board_url")
+            return self
         domain = f"{self.source.provider}.com"
         if (
             url.scheme != "https"
@@ -237,6 +245,8 @@ class ProviderPosting(DomainModel):
 
     @model_validator(mode="after")
     def validate_description(self) -> Self:
+        if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
+            raise ValueError("invalid_greenhouse_apply_url")
         if (self.description is None) == (self.description_issue is None):
             raise ValueError("invalid_description_state")
         if self.description is not None and (
@@ -375,6 +385,8 @@ class Job(DomainModel):
     @property
     def apply_page(self) -> str:
         """The employer apply URL kept in the apply key, else the board page."""
+        if self.canonical_source.provider == "greenhouse":
+            return next(alias.url for alias in self.aliases if alias.source == self.canonical_source)
         key = self.fingerprint.company if self.fingerprint and self.fingerprint.title == "apply-key" else ""
         return employer_apply_url(key) or self.aliases[0].url
 
@@ -411,6 +423,7 @@ SkipReason = Literal[
     "hard_visa",
     "hard_clearance",
     "hard_years",
+    "hard_degree",
     "skills_below_60",
     "outranked",
     "site_filtered",

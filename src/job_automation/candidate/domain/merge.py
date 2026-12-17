@@ -10,7 +10,12 @@ from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.dates import PartialDate
 from job_automation.candidate.domain.extraction import match_text
-from job_automation.candidate.domain.intake import IntakeReviewState, MergeResult, ReviewPatchCommand
+from job_automation.candidate.domain.intake import (
+    ROLE_EVIDENCE_REVIEW,
+    IntakeReviewState,
+    MergeResult,
+    ReviewPatchCommand,
+)
 from job_automation.candidate.domain.models import (
     ENTITY_COLLECTIONS,
     ENTITY_ID_FIELDS,
@@ -41,6 +46,7 @@ from job_automation.skills.domain.models import CandidateSkill
 
 _Model = TypeVar("_Model", bound=BaseModel)
 _PRESERVED_GAP_REASONS = frozenset({
+    ROLE_EVIDENCE_REVIEW,
     "misplaced_prose_recovered",
     "date_consistency_requires_review",
     "unsupported_url_dropped",

@@ -13,7 +13,7 @@ from job_automation.jobs.domain.models import DomainModel
 PageErrorCode = Literal[
     "browser_error", "browser_timeout", "target_closed",
     "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
-    "hidden_input",
+    "hidden_input", "unexpected_destination", "navigation_rejected",
 ]  # fmt: skip
 PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry", "navigate"]
 

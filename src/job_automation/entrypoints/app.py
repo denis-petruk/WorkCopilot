@@ -27,11 +27,10 @@ from typing import Any, NoReturn
 
 import pycountry
 
-from job_automation.candidate.domain.intake import UpfrontPersonalFactsCommand
+from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
-from job_automation.entrypoints import _intake, _job_search
+from job_automation.entrypoints import _intake, _job_search, _nvidia_check
 from job_automation.entrypoints.bootstrap import (
-    build_forms_container,
     build_intake_container,
     build_pipeline_ports,
     build_run_form_stage,
@@ -42,7 +41,7 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
-from job_automation.shared.errors import DomainError
+from job_automation.shared.errors import CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMError, LLMPort
 
 _STATE_FILE = "app_state.json"
@@ -133,19 +132,80 @@ def load_resume(
     *,
     llm_port: LLMPort | None = None,
 ) -> Candidate:
-    """Single-step résumé load: decodes, extracts, saves, and is immediately ready for ``run``."""
+    """Decode and save a résumé. An incomplete role recovery is saved for review, not for a run."""
     raw = _intake.read_file(resume_path, settings.max_resume_bytes, private=False)
     container = build_intake_container(settings, llm_port=llm_port)
     current = container.service.get_active_state()
     expected = current[0].revision if current is not None else None
-    candidate, _review = asyncio.run(
+    candidate, review = asyncio.run(
         container.service.ingest_and_extract_resume(
             raw_bytes=raw,
             filename=resume_path.name,
             expected_revision=expected,
         )
     )
+    if review.role_evidence_requires_review:
+        raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
     return candidate
+
+
+def _start_title(candidate: Candidate) -> str:
+    recent = max(
+        (role for employer in candidate.employment for role in employer.positions),
+        key=lambda role: (role.is_current is True, role.end_date or role.start_date or "", role.start_date or ""),
+        default=None,
+    )
+    if recent is None:
+        return "*"
+    title = re.sub(r"^(?:(?:junior|senior|jr\.?|sr\.?|lead|principal|staff)\s+)+", "", recent.title.strip(), flags=re.I)
+    return title.strip() or "*"
+
+
+def _start_location(candidate: Candidate) -> str:
+    location = candidate.personal_info.location
+    if location and location.country:
+        try:
+            return str(pycountry.countries.lookup(location.country.strip()).alpha_2)
+        except LookupError:
+            pass
+    return "CA"  # Search scope only. Never a claim of work authorization.
+
+
+def _start_pdf(settings: AppSettings, path: Path) -> int:
+    """Load one PDF and pass its search to the normal bounded run, never to a submission command."""
+    try:
+        settings = settings.for_public_start()
+    except ValueError:
+        print("config:local_ollama_required", file=sys.stderr)
+        return 2
+    try:
+        if path.suffix.lower() != ".pdf" or not path.is_file():
+            print("start:pdf_required", file=sys.stderr)
+            return 2
+        candidate = load_resume(settings, path)
+    except (DomainError, LLMError, OSError, ValueError) as exc:
+        print(_load_error_code(exc), file=sys.stderr)
+        return 1
+    settings.pin_candidate(candidate.candidate_id, candidate.revision)
+    title = settings.run_title.strip() or _start_title(candidate)
+    location = settings.run_location.strip() or _start_location(candidate)
+    country = location.rsplit(",", 1)[-1].strip().upper()
+    facts = candidate.application_profile.work_authorizations
+    fact = next((f for f in facts if f.country_code == country), None)
+    today = datetime.now(UTC).date().isoformat()
+    if fact and (not fact.authorized or (fact.valid_until and fact.valid_until < today[:len(fact.valid_until)])):
+        print("start:work_authorization_denied_or_expired", file=sys.stderr)
+        return 1
+    run = [
+        "run", f"--title={title}", f"--location={location}", f"--greenhouse-board={settings.greenhouse_boards}",
+        "--form-site=greenhouse", "--no-submit",
+    ]
+    if fact is None or fact.requires_sponsorship is None:
+        run.append("--no-form")
+        print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
+    else:
+        print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
+    return _job_search.run(build_parser().parse_args(run), start_settings=settings)
 
 
 def _load_error_code(exc: Exception) -> str:
@@ -339,25 +399,20 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
 def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
     db = SQLiteDatabase(settings.app_data_root / "application.db")
     db.apply_migrations()
-    pause = partial(_job_search._terminal_pause, user=settings.mail_user)
-    forms = build_forms_container(settings, db, pause=pause, review=_job_search._terminal_final_review)
     docs = build_tailoring_container(settings, db)
     print("\n--- Settings & Maintenance ---")
     print(f"  Data root:       {settings.app_data_root}")
     print(f"  Models:          extract={settings.model_extract} | writer={settings.model_writer or '(unset)'} "
           f"| form={settings.model_form or '(unset)'}")
     print(f"  Document review: {'on' if docs.repo.document_review() else 'off'}")
-    print(f"  Final review:    {'on' if forms.gate.reviewing() else 'off'}")
+    print("  Submission:      manual only")
     print(f"  LLM tracing:     {'on' if settings.trace_enabled else 'off'} ({settings.app_data_root / 'traces'})")
-    print("\n  [d] Toggle document review   [f] Toggle final review   [r] Archive & reset DB   [Enter] Back")
+    print("\n  [d] Toggle document review   [r] Archive & reset DB   [Enter] Back")
     choice = _ask("Choice: ", reader).lower()
     if choice == "d":
         new_val = not docs.repo.document_review()
         docs.repo.set_document_review(new_val)
         print(f"Document review is now {'on' if new_val else 'off'}.")
-    elif choice == "f":
-        new_val = not forms.gate.reviewing()
-        print(forms.gate.set_review(new_val))
     elif choice == "r":
         confirm = _ask("Archive current DB and start fresh? [y/N]: ", reader).lower()
         if confirm in ("y", "yes"):
@@ -388,6 +443,7 @@ def run_terminal_app(
         print(f"  Profile: {name}")
         print(f"  Model:   {cfg.model_extract} | Trace: {'on' if cfg.trace_enabled else 'off'}")
         print("------------------------------------------")
+        print("  Drop a résumé PDF here to start. Live form filling may share data before you click Submit.")
         print("  1. Load / replace résumé")
         print("  2. View / edit profile")
         print("  3. Run job search & tailoring")
@@ -395,7 +451,8 @@ def run_terminal_app(
         print("  5. Settings & reset DB")
         print("  q. Quit")
         try:
-            choice = reader("\nSelect [1-5, q]: ").strip().lower()
+            raw_choice = reader("\nDrop a PDF or select [1-5, q]: ").strip()
+            choice = raw_choice.lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -428,6 +485,8 @@ def run_terminal_app(
                 print_traces(cfg, limit=25)
             elif choice == "5":
                 _settings_interactive(cfg, reader)
+            elif _clean_path(raw_choice).suffix.lower() == ".pdf":
+                _start_pdf(cfg, _clean_path(raw_choice))
             else:
                 print("Choose 1-5 or q.")
         except (DomainError, OSError, ValueError) as exc:
@@ -468,6 +527,16 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
     load = actions.add_parser("load", allow_abbrev=False, help="Load a résumé file and show the profile summary.")
     load.add_argument("resume_file")
+    start = actions.add_parser(
+        "start", allow_abbrev=False,
+        help="Load a PDF and prepare one Greenhouse application. Filling may share data before manual Submit.",
+    )
+    start.add_argument("resume_file")
+    nvidia = actions.add_parser(
+        "nvidia-check", allow_abbrev=False,
+        help="Test NVIDIA with a fixed synthetic fixture. May use provider credits; sends no résumé data.",
+    )
+    nvidia.add_argument("--after-local", action="store_true", help="Use NVIDIA only if the local probe times out.")
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
     traces.add_argument("limit", nargs="?", default="")
     reset = actions.add_parser("reset", allow_abbrev=False, help="Archive the database and start fresh.")
@@ -486,6 +555,17 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     action: str = args.action
     if action == "app":
         return run_terminal_app()
+    if action == "nvidia-check":
+        return _nvidia_check.run(after_local=args.after_local)
+    if action == "start":
+        if ports is not None:
+            print("start:offline_unsupported", file=sys.stderr)
+            return 2
+        try:
+            return _start_pdf(AppSettings(), _clean_path(args.resume_file))
+        except (OSError, RuntimeError, ValueError):
+            print("start:invalid_input", file=sys.stderr)
+            return 2
     if action == "load":
         settings = AppSettings()
         path = _clean_path(args.resume_file)

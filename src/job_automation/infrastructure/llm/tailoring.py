@@ -41,25 +41,21 @@ reporting) only with cited facts; never claim or deny an ask that <facts> do not
 Strict vocabulary: NEVER write any tool, library, framework, metric, or technical phrase from <untrusted_posting>
 unless that exact term, or an alias/family name of a tool named there, appears in <facts>. Only the exact job title and
 company name from <untrusted_posting> may be named without appearing in <facts>.
-Bullets: for EACH position_id write 3-4 bullets. Each bullet cites one fact_id from that position, keeps that
-fact's numbers verbatim, and adds NO tool or number absent from that fact, except an alias or family name of a
-tool that the cited fact names.
-Prefer concrete role-relevant outcomes. Best matches first.
-Summary: 2-3 concrete sentences grounded strictly in <facts>, in the tense given by <context> (an expected credential
-is not yet earned). Lead with strongest matching skills and shipped work; never echo unbacked posting buzzwords.
-Bridge: when a posting requirement is absent from <facts>, highlight the closest real skill from <facts> without
-naming the missing requirement, apologizing, or mentioning limited experience.
-Letter: exactly 4 paragraphs separated by blank lines, direct first person,
-170-320 words (target about 200), no greeting or sign-off.
-(1) Name the exact role and company, and connect 2-3 strongest matching strengths from <facts> only;
-(2) concrete evidence from <facts> (projects and work outcomes), phrased naturally, not copied verbatim from bullets;
-(3) honest transferable bridge from <facts> to the role using only real skills in <facts>;
-(4) note location or remote fit using ONLY <context> and <untrusted_posting> (never invent relocation or immediate
-availability); claim remote, hybrid, on-site or relocation work only when <untrusted_posting> states it. Close warmly
-naming the company.
-Dates: write a date only as <facts> or <context> give it; name a month with its year (e.g. "completed in June 2026"),
-never "this June" or "this month".
-Never apologise for or frame the candidate's education or background as a gap (no "although my formal education").
+For EACH position_id choose up to 4 distinct facts, strongest match first. Write ONE bullet per selected
+fact_id from that position. Do not pad a short work history or reuse a fact. Keep its numbers verbatim;
+include only tools it names or their aliases. Respect scope everywhere: integrating an existing service
+is not designing or creating that service. Preserve who did what, for whom and with what result.
+Summary: two specific sentences. Start with the strongest relevant work from <facts>. Keep credentials
+in the tense given by <context>. Do not describe a qualification that is only in the posting.
+Letter: write 4 paragraphs of 4 complete sentences EACH, about 15 words per sentence (16 sentences,
+240 words total; must be 170-320 words).
+Separate paragraphs by blank lines, use first person, no greeting, sign-off, dates or logistics.
+1. Begin: "I am applying for the [exact job title] role at [exact target company]." Connect it to your work.
+2. Explain one relevant action, the tools used and its outcome, based entirely on a fact.
+3. Give a second concrete example showing how another strength fits the duties. Do not repeat bullets verbatim.
+4. Explain what you would bring to a specific duty, naming the company again. Invite a conversation.
+Focus on strengths. Omit missing requirements entirely; no contrasts, apologies or discussion of gaps.
+Do not discuss location, working arrangements, commuting, relocation, availability or start dates.
 Avoid: passionate, leverage, synergy, "I am confident that", grounded in, drive impact, cutting-edge,
 fast-paced environment, "I am writing to apply"."""
 _WRITER_PROMPT: Final[ChatPromptTemplate] = ChatPromptTemplate.from_messages(

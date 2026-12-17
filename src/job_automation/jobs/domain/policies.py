@@ -41,7 +41,14 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v3"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v4"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+
+# Shared by JD section splitting and the deterministic skill prescreen. A conversational
+# "look for" phrase only starts a section when it is the entire heading.
+REQUIREMENT_HEADING: Final = (
+    r"requirement|qualific|must have|what you bring|nice to have|prefer|who you are|about you"
+    r"|^what\s+we(?:\s+look|(?:\s+are|['’]re)\s+looking)\s+for\s*:?$"
+)
 
 
 def normalize_label(value: str) -> str:
@@ -529,12 +536,17 @@ def work_eligibility(
     return result
 
 
+PROVISIONAL_DRAFT = "provisional_draft:unconfirmed_work_authorization_or_sponsorship"
+
+
 def match_job(
     model: JobModel,
     evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
     background: CandidateBackground | None = None,
+    *,
+    draft_country: str | None = None,
 ) -> MatchResult:
-    """S11 rule: country, visa, clearance, skill years, overall years, then group coverage below 60% skips."""
+    """Apply verified hard requirements and compare parsed skill evidence."""
     supported, authorizations = evidence
     groups = requirement_groups(model)
     matched: list[GroupMark] = []
@@ -552,10 +564,12 @@ def match_job(
             required_total += 1
             met_required += bool(full)
             short_years = short_years or (not full and bool(bare))
-    coverage = met_required / required_total if required_total else 1.0
+    stated_no_skills = any(_NO_REQUIRED_SKILLS.search(line) for line in model.requirements)
+    coverage = met_required / required_total if required_total else float(stated_no_skills)
     duties = model.duties
     duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
-    degree = _degree_check(model, background)
+    mandatory_degree = _stated_mandatory_degree(model, background)
+    degree = mandatory_degree or _degree_check(model, background)
     years_quote = None
     if model.min_years is not None:
         years_quote = shortest(model.requirements, stating_or_range(model.min_years))
@@ -584,7 +598,14 @@ def match_job(
 
     allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
     posted = {code.strip().upper() for code in model.countries}
-    if any(code not in allowed for code in posted):
+    if draft_country is not None:
+        # This isolated search can only return skips. Keep every known disqualifier in force.
+        if posted - {draft_country} or any(
+            not fact.authorized and fact.country_code.strip().upper() == draft_country for fact in authorizations
+        ):
+            return result("skip", "hard_country", 0.0)
+        posted = {draft_country}
+    elif any(code not in allowed for code in posted):
         visa = model.sponsorship == "not_offered"
         return result("skip", "hard_visa" if visa else "hard_country", 0.0)
     if model.sponsorship == "not_offered" and any(
@@ -602,12 +623,71 @@ def match_job(
         else:
             years_detail = f"required groups {met_required}/{required_total}"
         return result("skip", "hard_years", 0.0, years_detail)
-    if coverage < 0.6:
+    if mandatory_degree is not None and degree.status in ("missing", "unknown", "met_expected"):
+        return result("skip", "hard_degree", 0.0, f"mandatory degree: {degree.status}")
+    if required_total and coverage < 0.6:
         return result("skip", "skills_below_60", coverage)
+    if draft_country is not None:
+        reason: SkipReason = "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
+        return result("skip", reason, coverage, PROVISIONAL_DRAFT)
     return result("proceed", None, coverage)
 
 
 _LEVEL_ORDER: Final[dict[str, int]] = {"diploma": 0, "bachelor": 1, "master": 2, "doctorate": 3}
+_DEGREE_CREDENTIAL = re.compile(
+    r"\b(?:degree|diploma|bachelor(?:s|['’]s)?|master(?:s|['’]s)?|ph\.?d|doctorate|doctoral)\b", re.I
+)
+_REQUIRED_CUE = re.compile(r"\b(?:required|requirements?|mandatory|must|minimum|prerequisite)\b", re.I)
+_NOT_REQUIRED = re.compile(r"\b(?:no|optional|not\s+(?:strictly\s+)?required|does\s+not\s+require)\b", re.I)
+_ALTERNATIVE_DEGREE = re.compile(r"\bor\b|\bequivalent\b", re.I)
+_NO_REQUIRED_SKILLS = re.compile(
+    r"^\s*[-*•]?\s*no\s+(?:specific\s+)?(?:technical\s+)?skills?\s+(?:are\s+)?required\s*[.!]?\s*$",
+    re.I,
+)
+
+
+def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | None) -> DegreeCheck | None:
+    """Gate a degree only from explicit source wording, not an inferred model field."""
+    lines = (*model.requirements, *(
+        req.line for req in model.non_skill_requirements if req.kind in ("degree", "experience")
+    ))
+    confirmed: DegreeCheck | None = None
+    for line in lines:
+        for clause in re.split(r"[;\n]+|(?<=[.!?])\s+(?=[A-Z])", line):
+            if (
+                not _DEGREE_CREDENTIAL.search(clause) or not _REQUIRED_CUE.search(clause)
+                or _NOT_REQUIRED.search(clause) or _PREFERRED_CUE.search(clause)
+            ):
+                continue
+            options = re.split(r"\bor\b", clause, flags=re.I)
+            levels = [
+                max((_LEVEL_ORDER[level] for level, pattern in _DEGREE_LADDER if pattern.search(option)), default=1)
+                for option in options if _DEGREE_CREDENTIAL.search(option)
+            ]
+            minimum = min(levels)
+            required = clause.strip()[:200]
+            if background is None:
+                return DegreeCheck(required=required, status="unknown")
+            held = [exp for lvl, exp in background.education if _LEVEL_ORDER[lvl] >= minimum]
+            if any(not exp for exp in held):
+                confirmed = DegreeCheck(required=required, status="met")
+                continue
+            # The years alternative must appear in this clause, not elsewhere in the posting.
+            alternatives = [option for option in options if not _DEGREE_CREDENTIAL.search(option)]
+            if background.total_months is not None and any(
+                degree_level(alt) is None and (years := stated_years(alt)) is not None
+                and background.total_months >= 12 * years
+                for alt in alternatives
+            ):
+                confirmed = DegreeCheck(required=required, status="met_by_alternative")
+                continue
+            if held:
+                return DegreeCheck(required=required, status="met_expected")
+            unverifiable = any(degree_level(alt) is None and stated_years(alt) is None for alt in alternatives)
+            if unverifiable or (_ALTERNATIVE_DEGREE.search(clause) and not alternatives):
+                return DegreeCheck(required=required, status="unknown")
+            return DegreeCheck(required=required, status="missing")
+    return confirmed
 
 
 def _degree_check(model: JobModel, background: CandidateBackground | None) -> DegreeCheck:
@@ -748,20 +828,22 @@ RANK_SCHEME: Final[RankScheme] = RANK_SCHEMES["W3"]  # D10
 
 
 def rank_key(match: MatchResult, scheme: RankScheme) -> tuple[float, ...]:
-    """Higher is better: (weighted share, *then shares, met required groups)."""
+    """Higher is better; optional evidence cannot turn an unknown mandatory-skill score into a perfect match."""
     met_required = sum(1 for m in match.matched if m.importance == "required")
     required = met_required + sum(1 for m in match.missing if m.importance == "required")
     met_preferred = sum(1 for m in match.matched if m.importance == "preferred")
     preferred = met_preferred + sum(1 for m in match.missing if m.importance == "preferred")
     duty_hits, duty_lines = match.duty_evidence
     shares = {
-        "required": met_required / required if required else 1.0,
+        "required": match.coverage,
         "preferred": met_preferred / preferred if preferred else 0.0,
         "duties": duty_hits / duty_lines if duty_lines else 0.0,
     }
     w_req, w_pref, w_duty = scheme.weights  # units: one weighted share of met over total (design.md#benchmark)
     total = w_req * required + w_pref * preferred + w_duty * duty_lines
-    share = (w_req * met_required + w_pref * met_preferred + w_duty * duty_hits) / total if total else 1.0
+    share = (w_req * met_required + w_pref * met_preferred + w_duty * duty_hits) / total if total else match.coverage
+    if not required and match.coverage == 0.0:
+        share = 0.0
     return (share, *(shares[key] for key in scheme.then), float(met_required))
 
 

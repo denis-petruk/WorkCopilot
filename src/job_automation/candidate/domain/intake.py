@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, model_validator
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import (
@@ -23,6 +23,9 @@ from job_automation.candidate.domain.models import (
     PersonalInfo,
     hide_unknown_fields,
 )
+
+ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"
+ROLE_EVIDENCE_REVIEW_CODE = "candidate:role_review_required"
 
 
 class _ExtractionDTO(BaseModel):
@@ -92,6 +95,15 @@ class ExtractedLanguage(_ExtractionDTO):
 
 
 class ExtractedResume(_ExtractionDTO):
+    _role_evidence_only: bool = PrivateAttr(default=False)
+
+    @property
+    def role_evidence_only(self) -> bool:
+        return self._role_evidence_only
+
+    def mark_role_evidence_only(self) -> None:
+        self._role_evidence_only = True
+
     first_name: str | None = None
     middle_name: str | None = None
     last_name: str | None = None
@@ -164,6 +176,10 @@ class IntakeReviewState(CandidateModel):
     gaps: tuple[IntakeGap, ...] = ()
     ambiguities: tuple[MergeAmbiguity, ...] = ()
     conflicts: tuple[MergeConflict, ...] = ()
+
+    @property
+    def role_evidence_requires_review(self) -> bool:
+        return any(gap.reason == ROLE_EVIDENCE_REVIEW and gap.blocking for gap in self.gaps)
 
     @property
     def has_pending_items(self) -> bool:

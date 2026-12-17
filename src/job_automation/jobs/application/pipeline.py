@@ -30,6 +30,7 @@ from job_automation.jobs.domain.models import (
 from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
     RANK_SCHEME,
+    REQUIREMENT_HEADING,
     AuthorizationFact,
     CandidateBackground,
     Qualification,
@@ -74,6 +75,7 @@ if TYPE_CHECKING:
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
 PAGE_SIZE = 10
+GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
 _CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 
 
@@ -204,6 +206,8 @@ class Batches:
 
     async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
         offset = self._query.offset
+        if self._query.greenhouse_board and offset:
+            return  # a resumed run has already saved its one bounded board pool
         while True:
             if self.requests >= self._max:
                 self.capped = True
@@ -213,7 +217,8 @@ class Batches:
             batch = await self._search(self._query.model_copy(update={"offset": offset}))
             self.requests += 1
             yield tuple(batch)
-            if len(batch) < PAGE_SIZE:  # a short page means the provider has no more
+            if self._query.greenhouse_board or len(batch) < PAGE_SIZE:
+                # A public board run scores one bounded cross-board pool; other sources paginate.
                 return
             offset += PAGE_SIZE
 
@@ -274,6 +279,10 @@ async def resolve_jd(
     posting: ProviderPosting, page: JDPage, locate: Callable[[PageRead], str | SkipReason]
 ) -> str | SkipReason:
     """The JobSpy description when complete, else the located JD (or a skip reason) from ``job_url_direct``."""
+    if posting.alias.source.provider == "greenhouse":  # content=true is the full post, not a search snippet
+        if posting.description_issue in ("needs_human", "oversize"):
+            return "jd_blocked"
+        return posting.description or "jd_not_found"
     if not truncated(posting.description):
         return str(posting.description)
     if posting.description_issue in ("needs_human", "oversize"):  # withheld by the sanitizer: never re-read
@@ -330,6 +339,16 @@ class PipelinePorts:
     dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
     form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
     no_submit: bool = False  # S35 D13: stop as a cancel before SubmitLedger.reserve
+    on_form_ready: Callable[[], None] | None = None  # manual handoff while the browser session is still open
+    provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
+    cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
+
+    def __post_init__(self) -> None:
+        if not self.provisional:
+            return
+        live = (self.form, self.form_steps, self.interrupts, self.resolver, self.checkpointer, self.on_form_ready)
+        if not self.query.greenhouse_board or not self.no_submit or any(port is not None for port in live):
+            raise ValueError("run:unsafe_draft_ports")
 
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
@@ -346,6 +365,7 @@ NEXT_STEPS = {
     "after_form:parked": (
         "Parked: finish this application yourself. The reasons are in report.json; files: output/{run}/{key}/."
     ),
+    "after_form:no_submit": "Stopped before Submit. No automatic submission was made.",
     "after_form:cancelled": (
         "You cancelled at the review, so nothing was submitted and the posting is not recorded;"
         " the next run offers it again."
@@ -374,7 +394,7 @@ _CLEARANCE = re.compile(
     r"(?-i:\b(?:TS/SCI|DV|SC)\b)|security clearance|must be an? (?:\w+ )?citizen|citizenship (?:is )?required",
     re.IGNORECASE,
 )
-_HEADING = re.compile(r"requirement|qualific|must have|what you bring|nice to have|prefer|who you are|about you", re.I)
+_HEADING = re.compile(REQUIREMENT_HEADING, re.I)
 _PREFERRED = re.compile(r"nice to have|preferred|bonus|a plus", re.IGNORECASE)
 _RELIEF = re.compile(r"\b(?:no|not|without)\b|" + _PREFERRED.pattern, re.IGNORECASE)
 

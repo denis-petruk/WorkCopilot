@@ -36,7 +36,9 @@ from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.application.service import FormCursor
 from job_automation.forms.ports import PageError
 from job_automation.jobs.application.pipeline import (
+    GREENHOUSE_CANDIDATE_LIMIT,
     NEXT_STEPS,
+    PAGE_SIZE,
     Batches,
     FormOutcome,
     OutcomeStatus,
@@ -60,7 +62,7 @@ from job_automation.jobs.application.pipeline import (
     with_posting_facts,
 )
 from job_automation.jobs.domain.models import Job, JobModel, MatchResult, ProviderPosting
-from job_automation.jobs.domain.policies import match_job
+from job_automation.jobs.domain.policies import PROVISIONAL_DRAFT, match_job
 from job_automation.jobs.domain.sites import form_site
 from job_automation.jobs.ports import InterruptHandler, PostingScratch, RunSession
 from job_automation.orchestration.run_edges import (
@@ -360,7 +362,7 @@ class _Run:
     def fail(self, exc: BaseException) -> None:
         """A typed error while a tailored posting was in progress: record it failed, or parked after the cap (D13)."""
         item, store = self.active, self.ports.outcomes
-        if item is None or store is None:
+        if item is None or store is None or self.ports.provisional:
             return
         code = str(getattr(exc, "code", "") or type(exc).__name__)
         known = store.latest().get(item.identity)
@@ -495,6 +497,8 @@ class _Run:
 
     def report(self, requests: int) -> RunReport:
         next_key = f"after_form:{self.form.status}" if self.stopped == "after_form" else self.stopped
+        if self.stopped == "after_form" and "NO_SUBMIT" in self.form.reasons:
+            next_key = "after_form:no_submit"
         postings = dedupe_postings((*self.outcomes, *self.outranked()))
         return RunReport(
             run_id=self.ports.run_id,
@@ -588,6 +592,16 @@ def _compile(
     batches = Batches(ports.search, ports.query, max_requests=max_requests, backoff=backoff, sleep=ports.sleep)
     run = _Run(ports, batches, session, max_requests)
     run.base_calls = ports.dispatched_calls() if ports.dispatched_calls else 0
+
+    def no_submit(state: RunState) -> bool:
+        # A resumed run may tighten a saved policy, never relax it.
+        return ports.no_submit or state.get("no_submit", False)
+
+    def handoff() -> dict[str, Any]:
+        run.form, run.stopped = FormOutcome("cancelled", ("NO_SUBMIT",)), "after_form"
+        if ports.on_form_ready is not None:
+            ports.on_form_ready()
+        return {"last_decision": "cancel"}
 
     def resolve_opens(state: RunState) -> bool:
         """The resolve phase opens once the ranked loop is over (S35 D21); the same gate as the record node."""
@@ -691,14 +705,20 @@ def _compile(
             run.step = "extract"
             reason = prescreen(chunks, run.profile) if run.profile else None
             screened = reason is not None
-            digest = hashlib.sha256(jd.encode()).hexdigest()
-            cached = ports.cache.get(digest, ports.prompt_version) if ports.cache and reason is None else None
+            cache = ports.cache if reason is None else None
+            digest = ""
+            if cache is not None:
+                digest = ports.cache_input_digest(chunks) if ports.cache_input_digest else (
+                    hashlib.sha256(jd.encode()).hexdigest()
+                )
+            cached = cache.get(digest, ports.prompt_version) if cache is not None else None
             if reason is None and cached is None:
                 run.calls += 1
                 try:
                     model = run.call(lambda: ports.extractor.extract(chunks))
-                    if ports.cache:
-                        ports.cache.put(digest, ports.prompt_version, model)
+                    # Cache extraction only, before binding each posting's facts or candidate authorization.
+                    if cache is not None:
+                        cache.put(digest, ports.prompt_version, model)
                 except ExtractionInvalid as exc:
                     reason, detail = "extraction_invalid", exc.code
                     if exc.raw:
@@ -726,18 +746,24 @@ def _compile(
             ports.write(key, "job.json", job_file)
             artifacts["job.json"] = _json_ref("job.json", job_file)
             run.step, run.evidence = "match", run.evidence or ports.evidence()
-            match = match_job(model, run.evidence, run.background)
+            if ports.provisional:
+                match = match_job(model, run.evidence, run.background, draft_country=ports.query.country_code)
+            else:
+                match = match_job(model, run.evidence, run.background)
             match_file = match.model_dump(mode="json")
             ports.write(key, "match.json", match_file)
             artifacts["match.json"] = _json_ref("match.json", match_file)
             reason = match.reason
         update: dict[str, Any] = {"batch_index": index + 1, "calls": run.calls}
-        if reason is None and model is not None and match is not None:
-            run.eligible += 1
+        draft = ports.provisional and match is not None and match.detail == PROVISIONAL_DRAFT
+        if (draft or reason is None) and model is not None and match is not None:
+            if not draft:
+                run.eligible += 1
             session.keep(key, PostingScratch(index, posting, identity, jd, model, match))
             update["ranked"] = [*state["ranked"], key]
             if ports.read is not None:
-                entry = _posting_state(key, identity, posting.facts.company, "proceed")
+                route = match.reason if draft and match.reason is not None else "proceed"
+                entry = _posting_state(key, identity, posting.facts.company, route)
                 entry["artifacts"] = artifacts
                 update["postings"] = {**state["postings"], key: entry}
             return update
@@ -754,6 +780,8 @@ def _compile(
                 prescreen=screened,
             )
         )
+        if ports.provisional:
+            return update  # No candidate history, resolve queue, or replayable state for a provisional search.
         if store is not None:
             store.record(
                 ports.run_id, identity, OutcomeRecord("skipped", reason, detail or None, stamp, (), key)
@@ -798,7 +826,8 @@ def _compile(
         run.files, run.pair = dict(files), gated.pair if gated else None
         run.parked = gated is not None and gated.gate == "parked"
         run.step, run.stopped = "tailored", "after_tailoring"
-        route = "proceed"
+        # A provisional draft goes straight to record, never through a form or document interrupt.
+        route = "parked" if ports.provisional else "proceed"
         if gated is not None and run.parked:  # D15: no browser, no record for a parked posting
             run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
             run.step, run.stopped = "form", "after_form"
@@ -826,7 +855,10 @@ def _compile(
             return {"last_decision": None}
         run.step = "form"
         form_port, job, key = ports.form, run.job, run.key
-        run.form = run.call(lambda: form_port(job, key))
+        if no_submit(state):  # the legacy callback cannot separate filling from submission
+            run.form = FormOutcome("cancelled", ("NO_SUBMIT",))
+        else:
+            run.form = run.call(lambda: form_port(job, key))
         run.stopped = "after_form"
         if run.form.status == "cancelled":  # a cancelled posting is offered again on the next run
             run.count("cancelled")
@@ -947,9 +979,8 @@ def _compile(
 
     def final_review(state: RunState) -> dict[str, Any]:
         cursor = state["cursor"]
-        if state.get("no_submit", False):  # S35 D13: a cancel before any prompt or SubmitLedger.reserve; not persisted
-            run.form, run.stopped = FormOutcome("cancelled", ("NO_SUBMIT",)), "after_form"
-            return {"last_decision": "cancel"}
+        if no_submit(state):  # cancel before prompting for submission
+            return handoff()
         decision = interrupt(
             {
                 "kind": "final_review",
@@ -969,9 +1000,8 @@ def _compile(
         if steps is None or cursor is None or page is None:
             raise ValueError("submit needs an open form page")
         run.stopped = "after_form"
-        if state.get("no_submit", False):  # S35 D13: auto_submit and resumed threads stop here too, before reserve
-            run.form = FormOutcome("cancelled", ("NO_SUBMIT",))
-            return {"last_decision": "cancel"}
+        if no_submit(state):  # automatic mode must stop before reserving a submission too
+            return handoff()
         if state["last_decision"] != "submit" and cursor.phase != "submitting":  # defence in depth
             run.form = FormOutcome("parked", ("NOT_AUTHORIZED",))
             return {"last_decision": "blocked"}
@@ -1002,9 +1032,14 @@ def _compile(
         resolving = state["resolve_mode"] == "ask_current"  # a parked posting being resolved: the loop is over (D21)
         update: dict[str, Any] = {} if resolving else {"tailored_count": state["tailored_count"] + 1}
         store = ports.outcomes
-        if store is not None and status == "parked" and run.job is not None:
+        if not ports.provisional and store is not None and status == "parked" and run.job is not None:
             run.kept[item.identity] = (item, run.job, run.pair, dict(run.files), dict(run.revisions))
-        if store is None:  # legacy path (R6): a cancelled or gate-parked posting is not recorded
+        if ports.provisional:
+            run.next_step = "Provisional draft only. Confirm work authorization and sponsorship before any form."
+            if run.parked:
+                run.next_step += " Document checks also require review."
+            run.settle("skipped", detail=PROVISIONAL_DRAFT)
+        elif store is None:  # legacy path (R6): a cancelled or gate-parked posting is not recorded
             run.settle(None)
             if run.form.status != "cancelled" and not run.parked:
                 ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
@@ -1234,6 +1269,9 @@ def _drain(
         form_sites=run.ports.form_sites,
         no_submit=run.ports.no_submit,
     )
+    if resuming and run.ports.no_submit:
+        # Keep the tighter policy in the checkpoint if this run is interrupted again.
+        work = Command(update={"no_submit": True})
     while True:
         for _ in graph.stream(work, config, stream_mode="values", durability="sync"):
             pass
@@ -1521,9 +1559,18 @@ async def _execute(
         ports.close()
         if ports.session is None:
             run.session.close()
+    if run.stopped == "paused" and ports.checkpointer is None:
+        run.next_step = "Session closed without a saved checkpoint. Start again to continue."
     report = run.report(run.batches.requests)
     ports.write("", "report.json", report.model_dump(mode="json"))
     return report
+
+
+def _step_limit(ports: PipelinePorts, max_requests: int) -> int:
+    # The public board provider scores its entire bounded pool in a single request.
+    if ports.query.greenhouse_board:
+        return recursion_limit(1, ports.run_max_postings, batch_size=GREENHOUSE_CANDIDATE_LIMIT)
+    return recursion_limit(max_requests, ports.run_max_postings, batch_size=PAGE_SIZE)
 
 
 async def run_graph_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
@@ -1539,7 +1586,7 @@ async def run_graph_pipeline(ports: PipelinePorts, *, max_requests: int, backoff
         graph, run = _compile(ports, max_requests, backoff, ports.checkpointer)  # type: ignore[arg-type]
         config: Any = {
             "configurable": {"thread_id": ports.run_id},
-            "recursion_limit": recursion_limit(max_requests, ports.run_max_postings),
+            "recursion_limit": _step_limit(ports, max_requests),
         }
         return await _execute(ports, graph, run, config, resuming=False)
     finally:
@@ -1563,7 +1610,7 @@ async def resume_graph_pipeline(
         graph, run = _compile(ports, max_requests, backoff, saver)
         config: Any = {
             "configurable": {"thread_id": target},
-            "recursion_limit": recursion_limit(max_requests, ports.run_max_postings),
+            "recursion_limit": _step_limit(ports, max_requests),
         }
         snapshot = graph.get_state(config)
         if not snapshot.values:

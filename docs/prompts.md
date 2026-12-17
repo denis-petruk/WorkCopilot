@@ -1,8 +1,6 @@
 # Prompt Registry & Examples
 
-Every LLM prompt in `job_automation` lives next to its adapter under `src/job_automation/infrastructure/llm/` (or `src/job_automation/orchestration/form_graph.py` for the form tool loop) and carries a module-level `*_VERSION` constant.
-
-**Guardrail for contributors:** `tests/infrastructure/llm/test_prompt_registry.py` inspects every `*_VERSION` constant by AST and fails CI if you bump a version in code without updating its `Version:` line in this file.
+Prompt implementations live under `src/job_automation/infrastructure/llm/` and in the form loop in `src/job_automation/orchestration/form_graph.py`. When changing prompt behavior, update the version in code and the corresponding entry here. Match the version recorded in traces to the code used for the run.
 
 Every prompt follows four shared conventions:
 - **Untrusted text is always fenced** inside XML-style tags (`<untrusted_resume_data>`, `<untrusted_job_chunks>`, `<untrusted_posting>`, `<untrusted_dom>`) with explicit instructions to ignore commands inside them.
@@ -12,15 +10,16 @@ Every prompt follows four shared conventions:
 
 ---
 
-## resume-extraction-v12
+## resume-extraction-v13
 
-Version: resume-extraction-v12
+Version: resume-extraction-v13
 Constant: resume_parser.RESUME_EXTRACTION_VERSION
 
 - **What it does:** Turns a PII-scrubbed master résumé into a structured `ExtractedResume` DTO (name, summary, roles, projects, education, credentials, languages, links, and categorized skills).
 - **Module & model role:** `src/job_automation/infrastructure/llm/resume_parser.py` · `MODEL_EXTRACT`
-- **Template & budget:** LangChain `ChatPromptTemplate` + 2 cached `FewShotChatMessagePromptTemplate` examples (`resume_few_shot.json`) + `<untrusted_resume_data>`. Default `num_ctx = 16,384`, `max_tokens = 8,192`, at most 1 retry at temperature `0.3` on schema failure.
-- **Why it is shaped this way:** Contact details (email, phone, street/postal address) and hard PII are scrubbed locally *before* this prompt runs. In `v12`, the prompt omits null scalar fields and empty arrays to reduce wire tokens while still requiring `complete: true`, excludes planned/unverified/current-study/CPD tracks, extracts leadership roles, position locations, project `Status:` caveats, separated education credentials/expected dates and credential issuers, and keeps entry skills scoped to their entries rather than duplicating them in top-level `skills`.
+- **Routing:** If the scrubbed input has recognized experience and project sections, extract each separately and use a third request for the remaining profile when present. Scope each response to its section and merge compatible repeated entries. Otherwise pass the complete document to the original extraction schema.
+- **Budget:** At most four inference calls across the document, including retries. Whole-document examples are omitted for section requests. A success must still preserve distinct roles, projects, dates and status caveats.
+- **Why it is shaped this way:** Contact details (email, phone, street/postal address) and hard PII are scrubbed locally *before* this prompt runs. The prompt omits null scalar fields and empty arrays to reduce wire tokens while still requiring `complete: true`, excludes planned/unverified/current-study/CPD tracks, extracts leadership roles, position locations, project `Status:` caveats, separated education credentials/expected dates and credential issuers, and keeps entry skills scoped to their entries rather than duplicating them in top-level `skills`.
 
 ### Example
 
@@ -78,15 +77,17 @@ Languages: Python, SQL
 
 ---
 
-## job-model-extract-v8
+## job-model-extract-v9
 
-Version: job-model-extract-v8
+Version: job-model-extract-v9
 Constant: job_inference.JOB_MODEL_VERSION
+
+- **Heading handling:** The section splitter and prescreen recognize “What We Look For” and “What We Are Looking For” as qualification headings. Pay grade and pay range headings end that section.
+- **Source evidence:** Python retains tagged requirements and duties. The writer of the structured response returns verbatim recovery lines only from `unlabeled`, while extracting skills and constraints across the source. This change invalidates older extraction cache entries.
 
 - **What it does:** Extracts structured hiring requirements (`countries`, `sponsorship`, `clearance_required`, `min_years`, `required_skills`, `preferred_skills`, `degree`, `non_skill_requirements` with `any_of` alternatives, and verbatim lines from `unlabeled` text) from deterministic JD chunks.
 - **Module & model role:** `src/job_automation/infrastructure/llm/job_inference.py` · `MODEL_EXTRACT`
 - **Template & budget:** LangChain `ChatPromptTemplate` + 1 `FewShotChatMessagePromptTemplate` example + `<untrusted_job_chunks>`. One call per uncached JD (0 calls on `job_model_cache` hit), `max_tokens = 1,500`.
-- **Bench suites:** `02-match`, `11-pipeline`, `16-extraction`.
 - **Why it is shaped this way:** Python already owns the title, company, headed `requirements`, and `duties`, so the model spends its entire output budget on structured fields, alternative groups (`"Spring, Quarkus or Micronaut"`), and recovering requirements hidden under missing headings. Every model-returned line is verified verbatim against the source chunks before storage. Deterministic post-processing strips metadata footers, recalls verbatim skill keywords from requirement lines, and verifies sponsorship denials against explicit job-text denial patterns.
 
 ### Example
@@ -164,35 +165,34 @@ Constant: skill_relation_proposer.SKILL_RELATION_VERSION
 
 ---
 
+## tailoring-draft-v6
+
+Version: tailoring-draft-v6
+Constant: tailoring.TAILORING_VERSION
+
+- **Draft:** The writer uses the same numbered facts and budget as v5. It selects up to four distinct facts per position, names the target role and employer in the letter, and omits logistics and dates. It must distinguish using an existing service from building it.
+- **Checks:** Unsupported summary tools or numbers and detected ownership conflicts require revision. Ownership checks compare short action phrases; they are not a substitute for reviewing the documents. The letter must still contain 170–320 words.
+- **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` · `MODEL_WRITER`
+
 ## tailoring-draft-v5
 
-Version: tailoring-draft-v5
-Constant: tailoring.TAILORING_VERSION
+Version: tailoring-draft-v5 (superseded by v6)
 
 - **What it does:** Same combined draft call as v4, with short position ids (`P1..Pn`) in the brief, a 9,000-char facts cap with a 2-fact floor per position, commute claims grounded only in posting facts, no apology framing, and anchored dates.
 - **Letter gate:** 170-320 words (`LETTER_WORDS`); letter-length revisions name the current count and the delta.
 - **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` · `MODEL_WRITER`
-- **Bench suite:** `03-tailor`.
 
 ## tailoring-draft-v4
 
 Version: tailoring-draft-v4
-(superseded by tailoring-draft-v5 above; constant now documented there)
+(superseded by tailoring-draft-v5)
 
 - **What it does:** Writes the tailored résumé summary, fact-cited position bullets (`3–4` per position), and a 4-paragraph cover letter in **one combined call** (or rewrites only the flagged document on a targeted revision).
 - **Module & model role:** `src/job_automation/infrastructure/llm/tailoring.py` (constant defined in `tailoring/domain/documents.py` beside `RESUME_RENDERER_VERSION = "resume-render-v3"`) · `MODEL_WRITER`
 - **Template & budget:** LangChain `ChatPromptTemplate` (`system` rules <= 2,400 chars + `human` request and tagged `<untrusted_posting>`, `<context>`, `<facts>` blocks). Guarded input cap `8,000` chars (`_POSTING_CAP = 2,200`, `_FACTS_CAP = 3,600`), `max_tokens = 2,200` within `context_limit = 8,192`. One draft call per uncached posting (0 calls on a digest hit).
-- **Bench suite:** `03-tailor`.
 - **Why it is shaped this way:** By numbering every confirmed candidate fact (`F1..Fn`) and forcing each bullet to cite its `fact_id`, Python can deterministically verify that no bullet invents tools, employers, or numbers (allowing only exact terms or catalog aliases/parents/children of tools in that cited fact). Python renders headers, dates, employers, skills, education, and certifications separately.
 
-### Benchmark Comparison (v3 → v4 on `03-tailor`)
-
-| Snapshot | Prompt | Accuracy | Calls / Item | Det. Share | Held-Out Quality Gates |
-| --- | --- | ---: | ---: | ---: | --- |
-| **Before** (`benchmarks/history.csv`) | `tailoring-draft-v3` | `1.0` | `1.0` | `0.125` | Baseline prior to posting-brief & full-profile grounding |
-| **After** (`benchmarks/03-tailor/results.json`) | `tailoring-draft-v4` | `1.0` | `1.0` | `0.1176` | `brief_recall = 1.0`, `bullets_kept = 1.0` (floor `0.85`), `unsupported_claim_rate = 0.0`, `invented_detected = 1.0`, `evidence_coverage = 1.0` |
-
-### Example
+### Earlier draft example (v4)
 
 **Input:**
 ```text
@@ -246,7 +246,6 @@ Constant: form_answers.FORM_VERSION
 - **Module & model role:** `src/job_automation/infrastructure/llm/form_answers.py` · `MODEL_FORM`
 - **Template & budget:** System rules + `<untrusted_posting>`, `<resume>` (hard-PII redacted), `<facts>`, and `<untrusted_fields>`. Character caps (`PromptCaps`: fields 12k, profile 8k, résumé 12k, posting 6k) and `max_output_tokens = 4,096` inside `num_ctx = 16,384`. At most 1 call per distinct page, 0 retries.
 - **Safety guard:** Raises `HardPiiBlocked` before constructing any prompt if a hard-PII field reaches the adapter. Python always validates select options against the page's exact DOM options and overrides any legal/profile-owned fields.
-- **Bench suite:** `04-forms`.
 
 ### Example
 
@@ -285,7 +284,6 @@ Constant: form_open_writer.FORM_OPEN_WRITER_VERSION
 - **What it does:** Drafts concise, truthful prose for non-legal open-ended application questions (for example, "Why do you want to work here?") when called by `FormToolbox.draft_open_response` inside the Auth + Form tool loop.
 - **Module & model role:** `src/job_automation/infrastructure/llm/form_open_writer.py` · `MODEL_WRITER` (at `writer_temperature = 0.3`)
 - **Template & budget:** LangChain `ChatPromptTemplate` with `<untrusted_dom>` + hard-PII-redacted `<untrusted_resume_context>` (capped at 10,000 chars), `max_tokens = 2,048`, 0 retries. Deterministically filters out any hard-PII or legal/sensitive question before calling the model.
-- **Bench suites:** `04-forms`, `07-run`.
 
 ### Example
 
@@ -338,7 +336,6 @@ Constant: recommend.RECOMMEND_VERSION
 - **What it does:** Suggests up to 3 portfolio projects and 3 certifications that close the most common skill gaps across applied and close-match postings at the end of a run.
 - **Module & model role:** `src/job_automation/infrastructure/llm/recommend.py` · `MODEL_WRITER`
 - **Template & budget:** System rules + `<gaps>` list (`gap | jobs: N`). `context_limit = 8,192`, `max_tokens = 800`, 1 call per run (0 if no gaps exist).
-- **Bench suite:** `05-resolve`.
 
 ### Example
 
@@ -368,14 +365,3 @@ Terraform | jobs: 2
   ]
 }
 ```
-
----
-
-## factual-scorer-v1
-
-Version: factual-scorer-v1
-Constant: facts.SCORER_VERSION
-
-- **What it does:** Deterministic benchmark scorer (not an LLM prompt—makes **zero** model calls). Compares extracted skills, years, countries, sponsorship, and `any_of` groups against human-reviewed expected facts in `02-match`.
-- **Module:** `src/job_automation/benchmarks/facts.py`
-- **Why it is registered here:** Tracking the scorer version alongside prompt versions ensures benchmark history rows stay comparable whenever scoring logic changes.

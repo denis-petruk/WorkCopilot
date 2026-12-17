@@ -13,15 +13,21 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.tailoring.application import service as svc
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import (
+    BriefFact,
     DatedEntity,
     Document,
     DocumentPair,
     Draft,
+    FactBullet,
     Grounding,
     ProjectFact,
     ResumeParts,
+    TailoringFacts,
+    bullet_supported,
     check,
+    ground_bullets,
     grounding_entities,
+    hard_flags,
 )
 from tests.support.sample_data import sample_tailor_case
 
@@ -98,6 +104,34 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _service(port: _Port, repo: _Repo) -> TailoringService:
     return TailoringService(port=cast(Any, port), repository=cast(Any, repo), candidate=lambda: None)
+
+
+def test_consuming_a_service_is_not_authorship() -> None:
+    fact = BriefFact(fact_id="F1", position_id="P1", text="Integrated external reporting APIs with Python.")
+    grounding = Grounding(allowed=fact.text, terms=frozenset(), exempt=(), expected=(), company="Example")
+    false_claim = FactBullet(fact_id=fact.fact_id, text="Built reporting APIs with Python.")
+    true_claim = FactBullet(fact_id=fact.fact_id, text="Integrated reporting APIs using Python.")
+    assert not bullet_supported(false_claim, fact, True, grounding)
+    assert bullet_supported(true_claim, fact, True, grounding)
+    assert "ownership_mismatch" in hard_flags(check(false_claim.text, kind="resume", grounding=grounding))
+    assert "ownership_mismatch" in hard_flags(check("I designed the API.", kind="letter", grounding=grounding))
+    assert "ownership_mismatch" not in check("I built API integrations.", kind="letter", grounding=grounding)
+    # A separate confirmed creation may support the summary, but never the wrong bullet citation.
+    grounded = Grounding(
+        allowed=fact.text + "\nBuilt an API for the team.", terms=frozenset(), exempt=(), expected=(), company="Example"
+    )
+    assert "ownership_mismatch" not in check("I designed an API.", kind="letter", grounding=grounded)
+    assert not bullet_supported(false_claim, fact, True, grounded)
+
+
+def test_summary_cannot_add_posting_tools_or_metrics() -> None:
+    grounding = Grounding(allowed="Used Python.", terms=frozenset({"ToolX"}), exempt=(), expected=(), company="")
+    evidence = TailoringFacts(header=(), education=(), positions=(), skills=())
+    for text in ("Used ToolX.", "Reduced latency by 75%."):
+        _, flags = ground_bullets(_parts(text), None, evidence, grounding)
+        assert "unsupported_summary" in hard_flags(flags)
+    _, flags = ground_bullets(_parts("Used Python."), None, evidence, grounding)
+    assert not hard_flags(flags)
 
 
 def test_grounding_fills_employers_positions_projects(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -54,17 +54,17 @@ class FakePage:
         return {"buttons": [], "fields": [], "frames": [], "markers": []}
 
 
-def test_cookie_banner_dismissed_before_snapshot() -> None:
+def test_cookie_banner_dismissed_after_read_only_snapshot() -> None:
     page = FakePage("Accept all")
     snap = asyncio.run(ChromePage(cast(Page, page)).snapshot())
-    assert page.events == ["click", "snapshot"]
+    assert page.events == ["snapshot", "click", "snapshot"]
     assert not snap.cookie_banner_survived
 
 
 def test_cookie_got_it_dismissed() -> None:
     page = FakePage("Got it")
     assert not asyncio.run(ChromePage(cast(Page, page)).snapshot()).cookie_banner_survived
-    assert page.events == ["click", "snapshot"]
+    assert page.events == ["snapshot", "click", "snapshot"]
 
 
 def test_cookie_no_banner_noop() -> None:
@@ -76,4 +76,4 @@ def test_cookie_no_banner_noop() -> None:
 def test_surviving_banner_sets_cookie_banner_survived() -> None:
     page = FakePage("Accept", survives=True)
     assert asyncio.run(ChromePage(cast(Page, page)).snapshot()).cookie_banner_survived
-    assert page.events == ["click", "snapshot"]
+    assert page.events == ["snapshot", "click", "snapshot"]

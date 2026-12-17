@@ -48,6 +48,35 @@ async def test_upload_autofill_conflict_is_corrected_and_the_actual_value_read_b
 
 
 @_sync
+async def test_resume_is_not_uploaded_to_a_cover_letter_field(rig: _Rig) -> None:
+    page = HtmlPage([_form(_field("letter", "Cover letter", typ="file", req=False), *_KNOWN, final=True)])
+    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    assert not step.cursor.uploaded and (await _values(page))["letter"] == "" and page.clicks == 0
+
+
+@_sync
+async def test_challenge_appearing_during_fill_returns_pause_without_advancing(rig: _Rig) -> None:
+    class LateChallenge(HtmlPage):
+        shown: bool = False
+
+        async def fill(self, field_id: str, value: str) -> None:
+            await super().fill(field_id, value)
+            self.shown = True
+
+        async def snapshot(self) -> PageSnapshot:
+            snapshot = await super().snapshot()
+            return snapshot.model_copy(update={"markers": ("captcha-challenge",)}) if self.shown else snapshot
+
+    page = LateChallenge([_form(*_KNOWN, final=True)])
+    pair = make_pair("job-0")
+    paused = await rig.service.fill(page, rig.job, pair, None, resume_path="resume.pdf")
+    assert paused.status == "captcha" and paused.cursor.page_index == 0 and page.advanced == page.clicks == 0
+    page.shown = False
+    ready = await rig.service.fill(page, rig.job, pair, paused.cursor, resume_path="resume.pdf")
+    assert ready.status == "review" and ready.cursor.page_index == 0 and page.advanced == page.clicks == 0
+
+
+@_sync
 async def test_unresolved_eligible_fields_go_in_one_call_and_invalid_choices_are_discarded(tmp_path: Path) -> None:
     """S04-07"""
     rig = _Rig(tmp_path, [{"answers": [{"id": "why", "value": "I enjoy backend work."}, {"id": "yo", "value": "10"}]}])

@@ -47,6 +47,12 @@ from job_automation.candidate.domain.privacy import (
     trim_url_punctuation,
     url_spans,
 )
+from job_automation.candidate.domain.role_evidence import (
+    ROLE_BULLETS,
+    ROLE_DATES,
+    anchored_role_evidence,
+    role_metadata_dates,
+)
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, strip_control_glyphs
 from job_automation.candidate.domain.skill_names import match_text as match_text
 from job_automation.shared.errors import CandidateInvariantError
@@ -94,6 +100,7 @@ _CPD_HEADING_NAMES = frozenset({
     "cpd",
     "continuing education",
     "continuing professional development",
+    "continuous professional development",
     "continuing professional development (cpd)",
     "professional development",
 })
@@ -181,6 +188,99 @@ def _supported_url(url: object, source_text: str) -> bool:
     except ValueError:
         return False
     return False
+
+
+_MODEL_NOTE = re.compile(r"^\s*(?:reasoning|thinking|analysis|chain[- ]of[- ]thought)\s*:", re.IGNORECASE)
+
+
+def _role_identity(text: str) -> str:
+    return " ".join(re.findall(r"\w+", match_text(text)))
+
+
+def _mentions_role_identity(line: str, identity: str) -> bool:
+    return bool(identity) and f" {identity} " in f" {_role_identity(line)} "
+
+
+def _structural_role_echo(entry: dict[str, object], headings: set[str], verified: tuple[str, ...]) -> bool:
+    for field in ("title", "company"):
+        name = _role_identity(_text(entry.get(field)) or "")
+        if name in headings and not any(
+            _mentions_role_identity(line, name) and not (
+                (heading := resume_heading(line)) and not heading["inline"]
+            )
+            for line in verified
+        ):
+            return True
+    return False
+
+
+def _role_heading_parts(line: str) -> set[str]:
+    return {
+        match_text(re.sub(r"\s+\([^()]+\)\s*$", "", part.strip()))
+        for part in re.split(r"[,|·–—]|\s+at\s+", line, flags=re.I)
+    }
+
+
+def _restore_position_evidence(entry: dict[str, object], lines: tuple[str, ...]) -> None:
+    """Restore a unique range from the exact role header or its adjacent metadata."""
+    title, company = match_text(_text(entry.get("title")) or ""), match_text(_text(entry.get("company")) or "")
+    if not title or not company:  # redaction may have removed a required field before validation
+        return
+    matches: dict[tuple[str, str], list[str]] = {}
+    for i, line in enumerate(lines):
+        inline = ROLE_DATES.search(line)
+        if line.startswith(ROLE_BULLETS) or resume_heading(line):
+            continue
+        header = line[:inline.start()].rstrip(" (") if inline else line
+        parts = _role_heading_parts(header)
+        meta_i = i
+        if not (
+            {title, company} <= parts
+            or (
+                len(header) <= 120 and len(parts) > 1
+                and _mentions_role_identity(header, _role_identity(title))
+                and _mentions_role_identity(header, _role_identity(company))
+            )
+        ):
+            # Some layouts put the title and company on their own adjacent lines.
+            if len(line) > 100 or title not in parts or i + 1 >= len(lines):
+                continue
+            following = lines[i + 1]
+            if len(following) > 100 or resume_heading(following) or following.startswith(ROLE_BULLETS):
+                continue
+            if company not in _role_heading_parts(following):
+                continue
+            inline = role_metadata_dates(following)
+            meta_i += 1
+        if inline is None and meta_i + 1 < len(lines):
+            inline = role_metadata_dates(lines[meta_i + 1])
+            if inline:
+                meta_i += 1
+        if inline is None:
+            continue
+        try:
+            start = parse_partial_date(inline[1])
+            end = parse_partial_date(inline[2])
+        except (ValidationError, CandidateInvariantError):
+            continue
+        if not start.year or end.kind == "unknown" or not start.precedes_or_equals(end):
+            continue
+        start_text = format_partial_date(start)
+        end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
+        if start_text is None or end_text is None:
+            continue
+        bullets = matches.setdefault((start_text, end_text), [])
+        for following in lines[meta_i + 1:]:
+            if not following.startswith(ROLE_BULLETS):
+                break
+            if (bullet := sanitize_redacted_values(following[2:].strip())) and bullet not in bullets:
+                bullets.append(bullet)
+    if len(matches) != 1:
+        return
+    (start_text, end_text), bullets = next(iter(matches.items()))
+    entry.update(start_date=start_text, end_date=end_text)
+    if not entry.get("highlights") and bullets:
+        entry["highlights"] = bullets
 
 
 def _recover_employment_type(
@@ -312,7 +412,7 @@ def split_project_name(name: str, description: str | None) -> tuple[str, str | N
     """Conservatively split 'Name — Subtitle' into (name, description) when description is empty."""
     if description is not None and description.strip():
         return name, description
-    for sep in (" — ", " – ", ": "):
+    for sep in (" — ", " – ", ": ", " - "):
         if sep in name:
             left, right = name.split(sep, 1)
             left, right = left.strip(), right.strip()
@@ -906,6 +1006,25 @@ def _plausible_issuer(val: str) -> bool:
     return any(ch.isalpha() for ch in cleaned)
 
 
+def _restore_credential_year(entry: dict[str, object], lines: tuple[str, ...]) -> None:
+    """Only a unique 'Name — Issuer, YYYY' in a credential section is sufficient evidence."""
+    name, issuer = _text(entry.get("name")), _text(entry.get("issuer"))
+    if not name or not issuer or _text(entry.get("date")):
+        return
+    pattern = re.compile(
+        rf"{re.escape(name)}\s+(?:[-—–|·])\s+{re.escape(issuer)},\s*((?:19|20)\d{{2}})", re.IGNORECASE
+    )
+    in_credentials = False
+    years = set()
+    for line in lines:
+        if heading := resume_heading(line):
+            in_credentials = HEADING_KEYS.get(heading["label"].lower()) == "credentials"
+        elif in_credentials and (match := pattern.fullmatch(line)):
+            years.add(match[1])
+    if len(years) == 1:
+        entry["date"] = years.pop()
+
+
 def _backfill_credential_issuer(entry: dict[str, object], source_text: str) -> None:
     if _text(entry.get("issuer")) is not None:
         return
@@ -933,88 +1052,35 @@ def _backfill_credential_issuer(entry: dict[str, object], source_text: str) -> N
             return
 
 
-_LEADERSHIP_DATE_TAIL = re.compile(
-    r"(?:\s*\((?P<pdate>[^()]*\d{4}[^()]*)\)|\s*[|·•]\s*(?P<sdate>[^|·•]*\d{4}[^|·•]*))$",
-)
-
-
-def _parse_leadership_header(line: str) -> dict[str, object]:
-    work = line.strip()
-    start_date: str | None = None
-    end_date: str | None = None
-    if dm := _LEADERSHIP_DATE_TAIL.search(work):
-        date_text = (dm["pdate"] or dm["sdate"] or "").strip()
-        work = work[: dm.start()].strip()
-        parts = re.split(r"\s*[-–—]\s*", date_text, maxsplit=1)
-        if parts:
-            start_date = parts[0].strip() or None
-            if len(parts) == 2:
-                end_date = parts[1].strip() or None
-    title = work
-    company = "Community Involvement"
-    for sep in (" — ", " – ", " | ", " at ", ", "):
-        if sep in work:
-            left, right = work.split(sep, 1)
-            if left.strip() and right.strip():
-                title, company = left.strip(), right.strip()
-                break
-    return {
-        "company": company,
-        "title": title,
-        "start_date": start_date,
-        "end_date": end_date,
-        "highlights": [],
-    }
-
-
 def _recover_leadership_entries(data: dict[str, object], source_text: str) -> None:
+    # Add only dated source anchors, never prose or an invented organization.
     in_leadership = False
-    recovered: list[dict[str, object]] = []
-    current: dict[str, object] | None = None
-    for raw in source_text.splitlines():
-        clean = strip_control_glyphs(raw).strip().replace("**", "").strip()
-        if not clean:
-            continue
-        bare = clean.lstrip("-•*#").strip()
-        if (hm := resume_heading(bare)) is not None:
-            in_leadership = HEADING_KEYS.get(hm["label"].lower()) == "leadership"
-            current = None
-            continue
-        if _PLANNED_HEADING_RE.search(bare) or _PLANNED_LINE_RE.search(bare):
+    lines: list[str] = []
+    for raw in strip_control_glyphs(source_text).splitlines():
+        line = raw.strip().replace("**", "").strip()
+        if heading := resume_heading(line):
+            in_leadership = HEADING_KEYS.get(heading["label"].lower()) == "leadership"
+        elif _PLANNED_HEADING_RE.search(line) or _PLANNED_LINE_RE.search(line):
             in_leadership = False
-            current = None
-            continue
-        if not in_leadership:
-            continue
-        is_bullet = clean[0] in "-•*"
-        if is_bullet:
-            if current is not None and not any(sep in bare for sep in (" — ", " – ", " | ")):
-                cast(list[str], current["highlights"]).append(bare)
-                continue
-            current = _parse_leadership_header(bare)
-            recovered.append(current)
-        elif current is not None and (bare.endswith(".") or len(bare) > 90) and not _LEADERSHIP_DATE_TAIL.search(bare):
-            cast(list[str], current["highlights"]).append(bare)
-        else:
-            current = _parse_leadership_header(bare)
-            recovered.append(current)
+        # Keep adjacency intact; do not attach dates across an excluded block.
+        lines.append(line if in_leadership else "")
+
+    recovered = anchored_role_evidence("\n".join(lines))
     if not recovered:
         return
     existing = _rows(data.get("experience"))
-    existing_keys = {
-        (match_text(str(row.get("title", ""))), match_text(str(row.get("company", ""))))
+    extracted_identities = {
+        (_role_identity(_text(row.get("title")) or ""), _role_identity(_text(row.get("company")) or ""))
         for row in existing
     }
-    added = False
-    for entry in recovered:
-        key = (match_text(str(entry["title"])), match_text(str(entry["company"])))
-        if key in existing_keys:
-            continue
-        existing.append(entry)
-        existing_keys.add(key)
-        added = True
-    if added or "experience" not in data:
-        data["experience"] = existing
+    # Existing model roles keep their own dates and contents. The source scanner already
+    # deduplicates exact date ranges, so separate stints of a missing identity survive.
+    existing.extend(
+        role.model_dump(exclude_none=True)
+        for role in recovered
+        if (_role_identity(role.title), _role_identity(role.company)) not in extracted_identities
+    )
+    data["experience"] = existing
 
 
 def _filter_entry_skills(
@@ -1048,11 +1114,29 @@ def validate_and_normalize_extraction(
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
     notices: list[ExtractionNotice] = []
     verified_lines, unverified_lines = partition_planned_lines(source_text)
-    _recover_leadership_entries(data, source_text)
-    for index, entry in enumerate(_rows(data.get("experience"))):
+    if not payload.role_evidence_only:  # Partial recovery permits only the rows proved by the role scanner.
+        _recover_leadership_entries(data, source_text)
+    source_key = match_text(source_text).replace("-", " ")
+    headings = {
+        _role_identity(h["label"]) for line in verified_lines if (h := resume_heading(line)) and not h["inline"]
+    }
+    experience = [
+        entry for entry in _rows(data.get("experience")) if not _structural_role_echo(entry, headings, verified_lines)
+    ]
+    if "experience" in data:
+        data["experience"] = experience
+    for index, entry in enumerate(experience):
+        if not payload.role_evidence_only:
+            _restore_position_evidence(entry, verified_lines)
+        kind = _text(entry.get("employment_type"))
+        if kind and (
+            _MODEL_NOTE.match(kind) or len(kind) > 300 or match_text(kind).replace("-", " ") not in source_key
+        ):
+            entry["employment_type"] = None
         _recover_employment_type(entry, index, notices)
         _normalize_entry_dates(entry, "position", index, notices)
-        _backfill_position_location(entry, source_text)
+        if not payload.role_evidence_only:
+            _backfill_position_location(entry, source_text)
         _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
     status_caveats = _extract_status_caveats(source_text)
     for index, entry in enumerate(_rows(data.get("projects"))):
@@ -1078,6 +1162,7 @@ def validate_and_normalize_extraction(
         _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
     for entry in _rows(data.get("credentials")):
         _backfill_credential_issuer(entry, source_text)
+        _restore_credential_year(entry, verified_lines)
         _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
     _filter_links(data, "resume", 0, notices, source_text)
     section = {match_text(name): (name, category) for name, category in section_skills(source_text, names)}

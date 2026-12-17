@@ -17,7 +17,15 @@ SECTION_ALIASES = {
         "experience", "work experience", "professional experience", "relevant experience",
         "employment", "employment history", "work history", "career history", "internships",
     ),
-    "projects": ("projects", "selected projects", "personal projects", "academic projects"),
+    "projects": (
+        "projects", "selected projects", "personal projects", "academic projects", "technical projects",
+        "engineering projects", "software projects", "software engineering projects",
+        *(
+            f"software engineering {conjunction} {specialty} projects"
+            for conjunction in ("&", "and")
+            for specialty in ("ai", "data", "machine learning")
+        ),
+    ),
     "skills": ("skills", "technical skills", "core skills", "core competencies", "competencies"),
     "education": ("education", "educational background", "academic background"),
     "languages": ("languages",),
@@ -39,8 +47,10 @@ SECTION_ALIASES = {
 }
 _OTHER_HEADINGS = (
     "about me", "achievements", "awards", "contact", "contact information", "contact & profile",
+    "links",
     "continuing education", "continuing professional development", "continuing professional development (cpd)",
-    "cpd", "portfolio", "professional development", "profile", "programming languages", "publications",
+    "continuous professional development", "cpd", "portfolio", "professional development", "profile",
+    "programming languages", "publications",
     "references", "summary", "professional summary", "volunteering", "volunteer experience", "objective",
 )
 HEADING_KEYS = {

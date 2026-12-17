@@ -50,7 +50,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v4"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v5"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v6"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -514,6 +514,8 @@ HARD_FLAGS: Final = frozenset(
         "unsupported_employer",
         "status_mismatch",
         "commute_unconfirmed",
+        "ownership_mismatch",
+        "unsupported_summary",
     }
 )
 GATE_TEMPLATES: Final[Mapping[str, str]] = {
@@ -535,6 +537,12 @@ GATE_TEMPLATES: Final[Mapping[str, str]] = {
     ),
     "status_mismatch": (
         "status_mismatch: credential status (completed or expected) must match the candidate facts."
+    ),
+    "ownership_mismatch": (
+        "ownership_mismatch: describe only the integration or use shown in the facts, not original creation."
+    ),
+    "unsupported_summary": (
+        "unsupported_summary: remove any summary claim about tools or numbers not in the candidate's facts."
     ),
     "commute_unconfirmed": (
         "commute_unconfirmed: remove claims about remote, hybrid, on-site or relocation work "
@@ -946,9 +954,40 @@ def _tools_nums(text: str, terms: frozenset[str] = frozenset()) -> tuple[set[str
     return tools, _nums(text)
 
 
+# Distinguish creating a deliverable from integrating or consuming someone else's.
+# Compare short direct objects, not a fixed vocabulary of products or technologies.
+_ACTION_OBJECT = re.compile(
+    r"\b(?P<create>built|created|developed|designed|authored|constructed|implemented|architected)\b"
+    r"|\b(?P<use>integrated|consumed|called|used|connected to|interfaced with)\b",
+    re.I,
+)
+_OBJECT_END = re.compile(
+    r"\b(?:in|at|by|for|on|from|with|through|using|used|that|which|to|and|or|into|via|as|across|serving)\b"
+    r"|[.,;:!?\n]", re.I,
+)
+
+
+def _action_objects(text: str) -> tuple[set[str], set[str]]:
+    created: set[str] = set()
+    used: set[str] = set()
+    for action in _ACTION_OBJECT.finditer(text):
+        words = _OBJECT_END.split(text[action.end() : action.end() + 100], 1)[0].split()
+        if words:
+            (created if action["create"] else used).add(words[-1].casefold().removesuffix("s"))
+    return created, used
+
+
+def _overstates_ownership(text: str, evidence: str) -> bool:
+    claimed, _ = _action_objects(text)
+    if not claimed:
+        return False
+    created, used = _action_objects(evidence)
+    return bool(claimed & (used - created))
+
+
 def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bool, grounding: Grounding) -> bool:
     """A bullet must cite a fact of its own position and add no tool (alias kin allowed) or number."""
-    if fact is None or not position_ok:
+    if fact is None or not position_ok or _overstates_ownership(bullet.text, fact.text):
         return False
     f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
     b_tools, b_nums = _tools_nums(_mask(bullet.text, grounding.exempt), grounding.terms)
@@ -1017,6 +1056,8 @@ def ground_bullets(
     facts = {f.fact_id: f for f in brief.items} if brief else {}
     groups = _bullets_by_label(parts, brief)
     reasons: list[str] = []
+    if {"unsupported_number", "unsupported_tech"}.intersection(_claim_flags(parts.summary, grounding)):
+        reasons.append("unsupported_summary")
     out: list[PositionBullets] = []
     for i, position in enumerate(evidence.positions):
         label = position_label(i)
@@ -1269,6 +1310,8 @@ def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
     every other flag is soft. project_attribution, gap_admission and date_mismatch are letter-only (PD3).
     """
     flags = list(_claim_flags(text, grounding))
+    if _overstates_ownership(_mask(text, grounding.exempt), grounding.allowed):
+        flags.append("ownership_mismatch")
     if any(not _known_org(org, grounding.allowed.casefold()) for org in _ORG.findall(_mask(text, grounding.exempt))):
         flags.append("unsupported_employer")
     if kind == "resume" and len([line for line in text.splitlines() if line.strip()]) > MAX_RESUME_LINES:
