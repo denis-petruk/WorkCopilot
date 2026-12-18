@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import cast
@@ -50,13 +51,17 @@ def test_next_posting_closes_the_previous_window_before_launching() -> None:
 
 def test_reopening_the_same_posting_keeps_its_window() -> None:
     profile = _Profile()
-    session = BrowserRunSession(profile.launch)
-
-    async def scenario() -> None:
-        page = await session._open("posting-3", "https://example.test/3")
-        assert session.page("posting-3") is page
+    loop = asyncio.new_event_loop()
+    runner = threading.Thread(target=loop.run_forever, daemon=True)
+    runner.start()
+    session = BrowserRunSession(profile.launch, loop=loop)
+    try:
+        page = session.open_page("posting-3", "https://example.test/3")
+        assert session.open_page("posting-3", "https://example.test/3") is page
         assert profile.closed == []
-        await session.aclose()
+        asyncio.run_coroutine_threadsafe(session.aclose(), loop).result()
         assert profile.closed == ["posting-3"]
-
-    asyncio.run(scenario())
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        runner.join()
+        loop.close()
