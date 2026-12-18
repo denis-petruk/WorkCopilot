@@ -45,6 +45,7 @@ from job_automation.entrypoints.bootstrap import (
     owner_revise,
 )
 from job_automation.entrypoints.config import AppSettings
+from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary, did_from_run_args
 from job_automation.forms.application.service import FormError
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
@@ -430,19 +431,35 @@ async def _drive(
     backoff: float,
     resume: bool = False,
     run_id: str | None = None,
+    diary: RunDiary | None = None,
+    did: Did | None = None,
 ) -> RunReport:
-    """Run the pipeline or resume its checkpoint; the browser session lives on this loop and closes before it ends."""
+    """Run the pipeline or resume its checkpoint; the browser session lives on this loop and closes before it ends.
+
+    With a ``diary``, the run's failures are collected and one diary entry is appended for the returned report or
+    for an unexpected exception, which is then re-raised unchanged.
+    """
     if session is not None:
         session.loop = asyncio.get_running_loop()
         if pipeline.session is None:
             pipeline = replace(pipeline, session=session)
+    if diary is not None:
+        pipeline = diary.attach(pipeline)
     try:
         if resume:
-            return await resume_pipeline(pipeline, run_id=run_id, max_requests=max_requests, backoff=backoff)
-        return await run_pipeline(pipeline, max_requests=max_requests, backoff=backoff)
+            report = await resume_pipeline(pipeline, run_id=run_id, max_requests=max_requests, backoff=backoff)
+        else:
+            report = await run_pipeline(pipeline, max_requests=max_requests, backoff=backoff)
+    except Exception as exc:
+        if diary is not None:
+            diary.record_crash(did, run_id or str(getattr(pipeline, "run_id", "")), exc)
+        raise
     finally:
         if session is not None:
             await session.aclose()
+    if diary is not None:
+        diary.record_run(did, report, prompt_version=str(getattr(pipeline, "prompt_version", "")))
+    return report
 
 
 def _read_file(path: Path, limit: int) -> bytes:
@@ -655,6 +672,7 @@ def run(
                 _drive(
                     pipeline, session, max_requests=limit, backoff=backoff,
                     resume=resuming, run_id=target,
+                    diary=build_run_diary(settings), did=did_from_run_args(args),
                 )
             )  # fmt: skip
             path = settings.app_data_root / "output" / report.run_id / "report.json"
