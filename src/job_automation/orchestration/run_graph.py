@@ -92,6 +92,7 @@ from job_automation.orchestration.run_edges import (
 )
 from job_automation.resolve.domain.models import Parked
 from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
+from job_automation.shared.llm import LLMSchemaError, LLMTimeout
 from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS, run_trace_fields
 from job_automation.tailoring.application.files import (
     LetterRenderer,
@@ -112,6 +113,18 @@ _M = TypeVar("_M", bound=BaseModel)
 CAPTCHA_SECONDS = 900  # how long a CAPTCHA may stay unsolved before the posting parks (security.md)
 MAX_ROUNDS = 3  # question rounds per resolved posting (D21)
 MAX_RETRIES = 3  # failed attempts of one posting before it parks RETRY_LIMIT (D13)
+ParkNode = Literal["score_posting", "tailor", "form_fill"]
+# Per-posting failures a bounded run parks before it goes on to the next posting (closed list, deny by default).
+_PDF_PARKS: dict[str, str] = {
+    "run:pdf_failed:charset": "tailor:pdf_charset",
+    "run:pdf_failed:too_long": "tailor:pdf_too_long",
+    "run:pdf_failed:empty": "tailor:pdf_empty",
+}
+_FORM_PARKS: dict[str, str] = {"option_not_found": "form:option_not_found", "field_missing": "form:field_missing"}
+_STEP_PARKS: frozenset[str] = frozenset({
+    "extract:timeout", "extract:schema_invalid", "tailor:timeout", "tailor:schema_invalid",
+    *_PDF_PARKS.values(), *_FORM_PARKS.values(),
+})
 
 
 class ArtifactMismatch(DomainError):
@@ -300,6 +313,7 @@ class _Run:
     job: Job | None = None
     gated: TailoredPosting | None = None
     parked: bool = False
+    step_park: str | None = None  # `<step>:<code>` when a bounded run parked the active posting at tailor
     loop: asyncio.AbstractEventLoop | None = None
     pair: DocumentPair | None = None
     files: dict[str, str | bytes] = field(default_factory=dict)
@@ -336,7 +350,7 @@ class _Run:
     def reset_posting(self) -> None:
         self.reserved = False
         self.files, self.pair, self.revisions, self.cursor, self.job = {}, None, {}, None, None
-        self.form, self.gated, self.parked = FormOutcome("not_run"), None, False
+        self.form, self.gated, self.parked, self.step_park = FormOutcome("not_run"), None, False, None
         self.skipped_form, self.applied_elsewhere = None, False
 
     def stamp(self) -> Any:
@@ -547,7 +561,8 @@ class _Run:
                 site_filtered=self.site_filtered,
                 eligible=self.eligible,
                 tailored=(
-                    sum(p.status in ("document_ready", "parked", "cancelled") for p in postings)
+                    sum(p.status in ("document_ready", "parked", "cancelled") and p.key in self.handled
+                        for p in postings)
                     if self.ports.max_postings is not None else len(self.handled)
                 ),
                 parked=sum(p.status == "parked" for p in postings),
@@ -558,8 +573,17 @@ class _Run:
                 applied=self.tally.get("applied", 0),
                 duplicates=self.duplicates,
             ),
-            next_step=self.next_step or NEXT_STEPS[next_key].format(run=self.ports.run_id, key=self.key),
+            next_step=self._with_step_parks(
+                self.next_step or NEXT_STEPS[next_key].format(run=self.ports.run_id, key=self.key), postings
+            ),
         )
+
+    def _with_step_parks(self, text: str, postings: Sequence[PostingOutcome]) -> str:
+        """Bounded runs name each posting parked after a step failure (hashed keys only, no posting text)."""
+        parks = [f"{p.key} ({p.reason})" for p in postings if p.status == "parked" and p.reason in _STEP_PARKS]
+        if self.ports.max_postings is None or not parks:
+            return text
+        return f"{text} Parked after a step failure, the cohort went on: {', '.join(parks)}."
 
 
 def _posting_state(key: str, identity: str, employer: str, route: str) -> PostingState:
@@ -693,6 +717,9 @@ def _compile(
             return score_one(state)
         except (DomainError, ValueError, OSError, PageError) as exc:
             _report_failure(ports, run, exc, run.key)  # names the scored posting; _execute's report is then a no-op
+            if (reason := _park_reason(exc, "score_posting", run, ports)) is not None:  # 44e: park it, go on
+                run.outcomes.append(PostingOutcome(key=run.key, last_step=run.step, status="parked", reason=reason))
+                return {"batch_index": state["batch_index"] + 1, "calls": run.calls}
             if ports.max_postings is not None:
                 run.outcomes.append(
                     PostingOutcome(key=run.key, last_step=run.step, status="failed", reason="scoring_failed")
@@ -878,31 +905,40 @@ def _compile(
                 RUN_TRACE_KEYS.reset(keys)
                 RUN_TRACE.reset(token)
 
-        tailored = run.call(traced)
-        gated = tailored if isinstance(tailored, TailoredPosting) else None
-        files: Mapping[str, str | bytes] = tailored.files if isinstance(tailored, TailoredPosting) else tailored
-        if ports.max_postings is not None and (
-            gated is None or (gated.gate != "parked" and not files.get("resume.pdf"))
-        ):
-            raise ValueError("run:unverified_documents")
-        run.calls += gated.gate_calls if gated else 0
-        if ports.max_postings is not None:
-            allowed = {"resume.txt", "resume.pdf", "letter.txt", "letter.pdf"}
-            files = {name: data for name, data in files.items() if name in allowed}
-        for name, data in files.items():
-            ports.write(key, name, data)
-            run.documents.append(f"{key}/{name}")
-        run.gated = gated
-        run.files, run.pair = dict(files), gated.pair if gated else None
-        run.parked = gated is not None and gated.gate == "parked"
-        run.step, run.stopped = "tailored", "after_tailoring"
-        # A provisional draft goes straight to record, never through a form or document interrupt.
-        route = "parked" if ports.provisional else "proceed"
-        if gated is not None and run.parked:  # D15: no browser, no record for a parked posting
-            if ports.max_postings is None:
-                run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
-                run.step, run.stopped = "form", "after_form"
+        gated: TailoredPosting | None = None
+        try:
+            tailored = run.call(traced)
+        except (DomainError, ValueError, PageError) as exc:
+            if (reason := _park_reason(exc, "tailor", run, ports)) is None:
+                raise  # run-level: _execute reports it and stops the run
+            _report_failure(ports, run, exc)  # the same diary issue as a run-ending failure, once
+            run.step_park, run.parked, run.stopped = reason, True, "after_tailoring"  # 44e: no files are written
             route = "parked"
+        else:
+            gated = tailored if isinstance(tailored, TailoredPosting) else None
+            files: Mapping[str, str | bytes] = tailored.files if isinstance(tailored, TailoredPosting) else tailored
+            if ports.max_postings is not None and (
+                gated is None or (gated.gate != "parked" and not files.get("resume.pdf"))
+            ):
+                raise ValueError("run:unverified_documents")
+            run.calls += gated.gate_calls if gated else 0
+            if ports.max_postings is not None:
+                allowed = {"resume.txt", "resume.pdf", "letter.txt", "letter.pdf"}
+                files = {name: data for name, data in files.items() if name in allowed}
+            for name, data in files.items():
+                ports.write(key, name, data)
+                run.documents.append(f"{key}/{name}")
+            run.gated = gated
+            run.files, run.pair = dict(files), gated.pair if gated else None
+            run.parked = gated is not None and gated.gate == "parked"
+            run.step, run.stopped = "tailored", "after_tailoring"
+            # A provisional draft goes straight to record, never through a form or document interrupt.
+            route = "parked" if ports.provisional else "proceed"
+            if gated is not None and run.parked:  # D15: no browser, no record for a parked posting
+                if ports.max_postings is None:
+                    run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
+                    run.step, run.stopped = "form", "after_form"
+                route = "parked"
         entry = _posting_state(key, item.identity, item.posting.facts.company, route)
         known = state["postings"].get(key)
         postings = {key: entry}
@@ -1003,7 +1039,15 @@ def _compile(
                 RUN_TRACE_KEYS.reset(keys_tok)
                 RUN_TRACE.reset(token)
 
-        step = run.call(_fill_traced)
+        try:
+            step = run.call(_fill_traced)
+        except (DomainError, ValueError, PageError) as exc:
+            if (reason := _park_reason(exc, "form_fill", run, ports)) is None:
+                raise  # run-level: _execute reports it and stops the run
+            _report_failure(ports, run, exc)  # the same diary issue as a run-ending failure, once
+            # 44e: the next posting has its own key, so the session opens its own page (never this half-filled one)
+            run.form, run.stopped = FormOutcome("parked", (reason,)), "after_form"
+            return {"last_decision": "parked"}
         run.cursor = live = step.cursor
         decision: str = step.status
         if step.status == "captcha":
@@ -1109,7 +1153,10 @@ def _compile(
         store = ports.outcomes
         if not ports.provisional and store is not None and status == "parked" and run.job is not None:
             run.kept[item.identity] = (item, run.job, run.pair, dict(run.files), dict(run.revisions))
-        if ports.max_postings is not None:
+        if ports.max_postings is not None and run.step_park is not None:  # 44e: tailoring failed for this posting
+            run.settle("parked", reasons=(run.step_park,))
+            run.next_step = "Tailoring failed for a posting; it was parked and the cohort went on. No form was opened."
+        elif ports.max_postings is not None:
             assert run.gated is not None
             if run.parked:
                 run.settle("parked", reasons=tuple(f"DOCS:{flag}" for flag in run.gated.hard))
@@ -1611,6 +1658,24 @@ def _earlier_kept(
     _check_pair(pair, docs)  # F3: another run's newer revision is never shown or filled
     session.keep(key, PostingScratch(index, posting, identity, jd, model, match))  # the driver confirms identity by it
     return Scored(index, posting, identity, key, jd, model, match), job, pair, files, revisions
+
+
+def _park_reason(exc: BaseException, node: ParkNode, run: _Run, ports: PipelinePorts) -> str | None:
+    """``<step>:<code>`` when a bounded run parks this one posting and goes on; ``None`` keeps the run-ending path.
+
+    Unbounded runs and a reserved submit never continue. Provider auth, rate-limit and connection failures are plain
+    ``LLMError`` (never ``LLMTimeout``/``LLMSchemaError``), so they still stop the run.
+    """
+    if ports.max_postings is None or run.reserved:
+        return None
+    if node in ("score_posting", "tailor") and isinstance(exc, (LLMTimeout, LLMSchemaError)):
+        step = "extract" if node == "score_posting" else "tailor"
+        return f"{step}:{'timeout' if isinstance(exc, LLMTimeout) else 'schema_invalid'}"
+    if node == "tailor" and type(exc) is ValueError:
+        return _PDF_PARKS.get(str(exc))
+    if node == "form_fill" and isinstance(exc, PageError):
+        return _FORM_PARKS.get(exc.code)
+    return None
 
 
 def _report_failure(ports: PipelinePorts, run: _Run, exc: BaseException, key: str | None = None) -> None:

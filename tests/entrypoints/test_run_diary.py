@@ -23,6 +23,7 @@ from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import RunReport
+from job_automation.jobs.domain.models import Job
 from job_automation.skills.application.service import SkillCatalogService
 from job_automation.tailoring.application.service import Decision
 from tests.support.forms_rig import _KNOWN, _form
@@ -62,9 +63,15 @@ def _postings() -> list[dict[str, Any]]:
 
 
 def _rig(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid", extract: str = "ok"
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid", extract: str = "ok",
+    fail: str = "Amber", birch: str = "short", opened: list[str] | None = None,
 ) -> Path:
-    """A bounded offline run: public board, scripted model wire, a fake page. Returns the diary directory."""
+    """A bounded offline run: public board, scripted model wire, a fake page. Returns the diary directory.
+
+    The ``draft``/``extract`` knobs and ``page`` apply to the posting named by ``fail`` only; every other posting
+    gets a fresh, clean page. ``birch="pass"`` gives Birch a letter that passes the document gate. ``opened``
+    collects the apply URL of every form page the run opens.
+    """
     root, diary = tmp_path / "data", tmp_path / "diary"
     for name, value in (("APP_DATA_ROOT", str(root)), ("TRACE", "1"), ("NVIDIA_API_KEY", _SECRET),
                         ("RUN_TITLE", "Software Engineer"), ("RUN_LOCATION", "CA"), ("RUN_DIARY_DIR", str(diary))):
@@ -93,17 +100,22 @@ def _rig(
             props = set(shape["properties"])
             schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
                       else "_LetterDTO" if props == {"letter"} else "form")
-        if schema == "JobModelExtraction" and extract == "timeout":
+        failing = marker == fail
+        if schema == "JobModelExtraction" and extract == "timeout" and failing:
             raise httpx.ReadTimeout("scripted timeout", request=req)
         if schema == "JobModelExtraction":
             skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
             content = json.dumps({"required_skills": [{"name": s} for s in skills]})
-        elif schema == "_DraftDTO" and draft == "invalid":
+        elif schema == "_DraftDTO" and draft == "invalid" and failing:
             content = f"not json {_RESPONSE}"
+        elif schema == "_DraftDTO" and draft == "unavailable" and failing:
+            return httpx.Response(503, json={"error": "scripted outage"})
         elif schema == "_DraftDTO":
             response = sample_tailor_case()["responses"][0]
-            if marker == "Birch":
+            if marker == "Birch" and birch == "short":
                 response["letter"] = f"Too short {_RESPONSE}."
+            if draft == "charset" and failing:
+                response["letter"] += " \u6f22"  # a CJK glyph: outside WinAnsi, the PDF writer refuses it
             content = json.dumps(response)
         elif schema == "_LetterDTO":
             content = json.dumps({"letter": f"Still short {_RESPONSE}."})
@@ -127,9 +139,12 @@ def _rig(
     )
 
     @asynccontextmanager
-    async def browser(settings: object, job: object, text: str, *, resume_pdf: Path | None = None
+    async def browser(settings: object, job: Job, text: str, *, resume_pdf: Path | None = None
                       ) -> AsyncIterator[tuple[HtmlPage, str]]:
-        yield page, str(resume_pdf)
+        if opened is not None:
+            opened.append(job.apply_page)
+        given = page if fail in job.posting.title else HtmlPage([_form(*_KNOWN, _CV, _WHY, final=True)])
+        yield given, str(resume_pdf)
 
     async def review(pair: object) -> Decision:
         return Decision("approve")
@@ -156,8 +171,8 @@ def _issues(text: str) -> list[tuple[str, str, str]]:
 
 class _FailingPage(HtmlPage):
     async def fill(self, field_id: str, value: str) -> None:
-        if field_id == "why":
-            raise PageError("option_not_found", "fill", "why")
+        if field_id == "why":  # a fill code that still stops a bounded run (not a per-posting park)
+            raise PageError("option_not_selected", "fill", "why")
         await super().fill(field_id, value)
 
 
@@ -204,7 +219,7 @@ def test_stop_error_page_error_is_one_issue_with_source(
     text = _text(diary)
     assert len(_entries(text)) == 1 and "stopped `error`" in text
     issues = _issues(text)
-    page_issues = [i for i in issues if i[1] == "option_not_found"]
+    page_issues = [i for i in issues if i[1] == "option_not_selected"]
     assert len(page_issues) == 1 and page_issues[0][2] == "form"
     assert "- Exception: `PageError`" in text and 'id "why"' in text
     assert re.search(r"`src/job_automation/[\w/]+\.py:\d+`", text)
@@ -217,13 +232,14 @@ def test_draft_schema_failure_has_reason_tokens_and_stable_fingerprint(
     diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*_KNOWN, _CV, _WHY, final=True)]), draft="invalid")
     first = app.main(_ARGS)
     second = app.main(_ARGS)
-    assert first == second == 1
+    assert first == second == 0  # 44e: the failing posting is parked and the bounded run goes on
     text = _text(diary)
     assert len(_entries(text)) == 2
     schema = [i for i in _issues(text) if i[2] == "tailor"]
     assert len(schema) == 2 and schema[0] == schema[1]  # same code, node and fingerprint across runs
     assert "- Exception: `LLMSchemaError`" in text
     assert "schema reason `invalid_json`" in text and "completion tokens 5" in text
+    assert "`tailor:schema_invalid`" in text  # the posting row names the parked step
     _assert_private(text)
 
 
@@ -231,12 +247,13 @@ def test_scoring_failure_is_one_issue_naming_its_posting(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:  # S44D-02 regression (live): a timeout before tailoring has no active posting, only the scored key
     diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*_KNOWN, _CV, _WHY, final=True)]), extract="timeout")
-    assert app.main(_ARGS) == 1
+    assert app.main(_ARGS) == 0  # 44e: the posting is parked at extract and the bounded run goes on
     text = _text(diary)
     issues = _issues(text)
-    assert [(code, node) for _, code, node in issues] == [("LLMTimeout", "extract")]  # no second report entry
+    timeouts = [(code, node) for _, code, node in issues if node == "extract"]
+    assert timeouts == [("LLMTimeout", "extract")]  # no second report entry for the parked posting
     assert re.search(rf"^- Posting: `{_SLUG}#[0-9a-f]{{8}}`$", text, flags=re.MULTILINE)
-    assert "`scoring_failed`" in text  # the posting row keeps its reason
+    assert "`extract:timeout`" in text  # the posting row keeps its reason
     _assert_private(text)
 
 
