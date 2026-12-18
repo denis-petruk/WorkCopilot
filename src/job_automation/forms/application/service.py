@@ -44,6 +44,7 @@ from job_automation.forms.ports import (
     FormToolLoopOutcome,
     FormToolLoopPort,
     FormToolLoopRequest,
+    PageError,
     PagePort,
     ParkStore,
     ProfileWriteError,
@@ -73,6 +74,15 @@ def form_trace(record: Callable[[dict[str, Any]], None]) -> Callable[[str, Mappi
             "action": fields.get("action", "none"), "reason": fields.get("reason", ""),
         }})
     return trace
+
+
+async def _fill(page: PagePort, field: FormField, value: str) -> None:
+    """Fill one field; a page failure names the field's label and kind for the run diary (never the value)."""
+    try:
+        await page.fill(field.id, value)
+    except PageError as exc:
+        exc.with_field(field)
+        raise
 
 
 def _progress_sig(snap: PageSnapshot) -> tuple[str, frozenset[str], str]:
@@ -209,7 +219,7 @@ class FormService:
         wanted = {f.id: self._known(candidate, job, f) for f in snapshot.fields if f.kind != "file"}
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
-                await page.fill(field.id, str(wanted[field.id]))
+                await _fill(page, field, str(wanted[field.id]))
         for field in snapshot.fields:
             if hard_pii_category(field.label) is not None and self.trace is not None:
                 self.trace("form_field_bypass", {"field_id": field.id, "category": "hard_pii"})
@@ -247,7 +257,7 @@ class FormService:
             wanted[field.id] = res.value
             if res.value is not None:
                 if field.value != res.value:
-                    await page.fill(field.id, res.value)
+                    await _fill(page, field, res.value)
             elif field.options and res.reason is not None and res.reason.endswith("_option_ambiguous"):
                 refused[field.id] = res.reason
         reasons = {r.reason for r in owned.values() if r.reason} | pre_reasons
@@ -263,7 +273,7 @@ class FormService:
                 known = self._known(candidate, job, field)
                 wanted[field.id] = known
                 if known is not None and field.value != known:
-                    await page.fill(field.id, known)
+                    await _fill(page, field, known)
                     refilled = True
         return await page.snapshot() if refilled else after
 
@@ -296,7 +306,7 @@ class FormService:
             for field in ask:
                 value = checked.accepted.get(field.id)
                 if value is not None and len(value) <= MAX_ANSWER_CHARS and not invented_contact(value, candidate):
-                    await page.fill(field.id, value)
+                    await _fill(page, field, value)
                     wanted[field.id] = value
                     accepted += 1
                 elif field.id in plain or field.id in refused:

@@ -598,7 +598,10 @@ class ChromePage:
             prefix = [i for i, t in enumerate(normed) if t.startswith(wanted)]
             hit = exact[0] if exact else prefix[0] if len(prefix) == 1 else None
             if hit is None:
-                failure = PageError("option_not_found", "fill", field_id)
+                failure = PageError(  # a type-ahead list derives from the typed value: its count only
+                    "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),
+                    options=() if editable else tuple(texts),
+                )
                 break
             selector = await self._options_selector(target, field_id)
             self._check_destination("fill")

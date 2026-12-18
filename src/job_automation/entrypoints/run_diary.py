@@ -12,20 +12,19 @@ import argparse
 import hashlib
 import re
 import threading
-import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, get_args
 
-import job_automation
 from job_automation.forms.ports import PageStep
 from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
 from job_automation.infrastructure.tracing.trace_sink import append_private
 from job_automation.jobs.application.pipeline import PipelinePorts, PostingOutcome, RunReport
 from job_automation.orchestration.run_edges import GRAPH_VERSION
+from job_automation.shared.errors import source_frames
 from job_automation.shared.llm import LLMSchemaError, SchemaFailure
 from job_automation.tailoring.domain.documents import TAILORING_VERSION
 
@@ -43,7 +42,8 @@ _URL: Final = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.IGNORECASE)
 _EMAIL: Final = re.compile(r"\S+@\S+\.\S+")
 _NUMBER: Final = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 _PAGE_STEPS: Final = frozenset(get_args(PageStep))
-_PACKAGE: Final = Path(job_automation.__file__).resolve().parent
+_SRC: Final = re.compile(r"src/job_automation/[A-Za-z0-9_/]{1,200}\.py")
+_FRAME_NAME: Final = re.compile(r"[A-Za-z0-9_<>?]{1,64}")
 _MAX_CODE, _MAX_LABEL, _MAX_OPTION, _MAX_OPTIONS, _MAX_FRAMES = 64, 120, 60, 40, 5
 
 
@@ -151,16 +151,18 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
 
 
 def _frames(exc: BaseException) -> tuple[tuple[str, int, str], ...]:
-    """Package-relative frames of the traceback, innermost last; frames outside the package are dropped."""
-    frames: list[tuple[str, int, str]] = []
-    for frame in traceback.extract_tb(exc.__traceback__):
-        try:
-            relative = Path(frame.filename).resolve().relative_to(_PACKAGE)
-        except (ValueError, OSError):
-            continue
-        name = frame.name if re.fullmatch(r"[A-Za-z0-9_<>]{1,64}", frame.name) else "?"
-        frames.append((f"src/job_automation/{relative.as_posix()}", frame.lineno or 0, name))
-    return tuple(frames[-_MAX_FRAMES:])
+    """Package-relative frames, innermost last: those the error kept from where it was first raised (a rebuilt
+    ``PageError``), else its own traceback's; anything not shaped like a ``src`` frame is dropped."""
+    kept = getattr(exc, "frames", None)
+    if isinstance(kept, tuple) and kept:
+        valid = tuple(
+            f for f in kept
+            if isinstance(f, tuple) and len(f) == 3 and isinstance(f[0], str) and _SRC.fullmatch(f[0])
+            and type(f[1]) is int and isinstance(f[2], str) and _FRAME_NAME.fullmatch(f[2])
+        )  # fmt: skip
+        if valid:
+            return valid[-_MAX_FRAMES:]
+    return source_frames(exc.__traceback__, _MAX_FRAMES)
 
 
 def fingerprint(code: str, node: str, site: str) -> str:
@@ -224,17 +226,25 @@ class _Issue:
 
 
 def _field_context(exc: BaseException, company: str | None, title: str | None) -> tuple[tuple[str, str], ...]:
-    """Field context a form failure carries, when present: id, label, type, option count, static options."""
+    """Field context a form failure carries, when present: page step, id, label, type, option count and list kind,
+    and the option texts of a static list only (a type-ahead list derives from the typed value)."""
     out: list[tuple[str, str]] = []
-    for attr, name in (("field_id", "id"), ("field_label", "label"), ("field_type", "type")):
+    step = getattr(exc, "step", None)
+    if isinstance(step, str) and step in _PAGE_STEPS:
+        out.append(("step", step))
+    for attr, name in (("field_id", "id"), ("label", "label")):
         value = _scrub(getattr(exc, attr, None), company, title, _MAX_LABEL)
         if value:
             out.append((name, value))
+    kind = _code(getattr(exc, "kind", None), bare=True)
+    if kind:
+        out.append(("type", kind))
+    typeahead = getattr(exc, "typeahead", False) is True
     count = getattr(exc, "option_count", None)
     if type(count) is int and count >= 0:
-        out.append(("options", str(count)))
+        out += [("options", str(count)), ("list", "type-ahead" if typeahead else "static")]
     options = getattr(exc, "options", None)
-    if isinstance(options, tuple | list) and options:
+    if not typeahead and isinstance(options, tuple | list) and options:
         texts = [_scrub(o, company, title, _MAX_OPTION) for o in options[:_MAX_OPTIONS]]
         out.append(("option texts", "; ".join(t for t in texts if t)))
     return tuple(out)

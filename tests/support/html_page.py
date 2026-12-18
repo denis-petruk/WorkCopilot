@@ -136,6 +136,9 @@ class _Dom(HTMLParser):
                         "anon": not a.get("id"),
                         "html_id": a.get("id", ""),
                         "combobox": combo,
+                        # options shown only once the combobox opens; ``readonly`` is a static list, else type-ahead
+                        "live": a["data-fill-options"].split("|") if a.get("data-fill-options") else [],
+                        "editable": "readonly" not in a,
                         "controls": a.get("aria-controls") or a.get("aria-owns", ""),
                         "labelledby": a.get("aria-labelledby", "").split(),
                         "aria_label": a.get("aria-label", ""),
@@ -434,8 +437,12 @@ class HtmlPage:
             self._index(self._dom(count=False))
         row = self._rows.get(field_id)
         if row is not None and row["combobox"]:
-            if row["options"] and value not in row["options"]:
-                raise PageError("option_not_found", "fill", field_id)
+            live = row["options"] or row["live"]
+            if live and value not in live:  # the same context as ChromePage: type-ahead lists are counted only
+                raise PageError(
+                    "option_not_found", "fill", field_id, option_count=len(live), typeahead=row["editable"],
+                    options=() if row["editable"] else tuple(live),
+                )
             self.selected[field_id] = value
         self.values[field_id] = value
         self.filled.append(field_id)

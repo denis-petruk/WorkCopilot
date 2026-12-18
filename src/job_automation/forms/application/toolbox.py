@@ -43,6 +43,7 @@ from job_automation.forms.ports import (
     PageStep,
     Purpose,
 )
+from job_automation.shared.errors import source_frames
 from job_automation.shared.llm import LLMError
 
 _T = TypeVar("_T")
@@ -191,14 +192,25 @@ class FormToolbox(FormToolToolboxPort):
             return "profile_owned"
         return None
 
-    async def _call_page_safe(self, call: Awaitable[_T], step: PageStep) -> _T:
-        """Await a page call; a vendor error becomes a code-only PageError raised outside the handler."""
+    async def _call_page_safe(self, call: Awaitable[_T], step: PageStep, field: FormField | None = None) -> _T:
+        """Await a page call; a vendor error becomes a code-only PageError raised outside the handler.
+
+        The rebuilt error keeps the field context (label, kind, option count, static options) through the vault
+        and the original ``src`` frames, so the run diary names the page code that failed, not this wrapper.
+        """
         failure: PageError | None = None
         try:
             return await call
         except PageError as exc:
-            field_id = self._vault.redact(exc.field_id) if exc.field_id is not None else None
-            failure = PageError(exc.code, exc.step, field_id)
+            if field is not None:
+                exc.with_field(field)
+            redact = self._vault.redact
+            failure = PageError(
+                exc.code, exc.step, redact(exc.field_id) if exc.field_id is not None else None,
+                label=redact(exc.label) if exc.label is not None else None, kind=exc.kind,
+                option_count=exc.option_count, options=tuple(redact(o) for o in exc.options),
+                typeahead=exc.typeahead, frames=exc.frames or source_frames(exc.__traceback__),
+            )  # fmt: skip
         except Exception:
             failure = PageError("browser_error", step)
         raise failure
@@ -466,7 +478,7 @@ class FormToolbox(FormToolToolboxPort):
                     refused[field_id] = "unsupported_contact"
                     continue
                 value = self._vault.redact(text)
-            await self._call_page_safe(self._page.fill(field_id, value), "fill")
+            await self._call_page_safe(self._page.fill(field_id, value), "fill", field)
             filled.append(field_id)
             if field_id not in self._filled_ids:
                 self._filled_ids.append(field_id)
@@ -538,7 +550,7 @@ class FormToolbox(FormToolToolboxPort):
             if invented_contact(text, self._candidate):
                 refused[field.id] = "unsupported_contact"
                 continue
-            await self._call_page_safe(self._page.fill(field.id, text), "fill")
+            await self._call_page_safe(self._page.fill(field.id, text), "fill", field)
             filled_map[field.id] = text
             filled_ids.append(field.id)
             self.open_drafted += 1

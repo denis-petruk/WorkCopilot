@@ -19,13 +19,34 @@ PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry",
 
 
 class PageError(Exception):
-    """A typed browser failure. Carries no value and no vendor text."""
+    """A typed browser failure. Carries no value and no vendor text.
 
-    def __init__(self, code: PageErrorCode, step: PageStep, field_id: str | None = None) -> None:
+    The keyword-only context names the field for the run diary: its public label and kind, how many options the
+    page offered, the option texts of a static list only (type-ahead suggestions derive from the typed value, so
+    they are counted, never kept), and the package ``src`` frames where it was first raised.
+    """
+
+    def __init__(
+        self, code: PageErrorCode, step: PageStep, field_id: str | None = None, *,
+        label: str | None = None, kind: FieldKind | None = None, option_count: int | None = None,
+        options: tuple[str, ...] = (), typeahead: bool = False, frames: tuple[tuple[str, int, str], ...] = (),
+    ) -> None:  # fmt: skip
         super().__init__(code, step, field_id)
         self.code = code
         self.step = step
         self.field_id = field_id
+        self.label = label
+        self.kind = kind
+        self.option_count = option_count
+        self.typeahead = typeahead
+        self.options = () if typeahead else options
+        self.frames = frames
+
+    def with_field(self, field: FormField) -> PageError:
+        """Fill in the label and kind from the field being filled, when the page did not name them."""
+        self.label = self.label if self.label is not None else field.label
+        self.kind = self.kind if self.kind is not None else field.kind
+        return self
 
     def __str__(self) -> str:
         return f"{self.code}:{self.step}"
