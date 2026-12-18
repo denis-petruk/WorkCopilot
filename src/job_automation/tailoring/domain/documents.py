@@ -1175,12 +1175,17 @@ def _names_credential(name: str, sentence: str) -> bool:
 _TEAM_WORDS: Final[frozenset[str]] = frozenset(
     "security it engineering product design finance legal operations ops sales marketing data science platform "
     "infrastructure people hr support compliance risk analytics research leadership management team teams "
-    "stakeholders partners customers devops sre qa".split()
+    "stakeholders partners customers devops sre qa customer success machine learning trust safety r&d".split()
 )
 
 
 def _team_name(captured: str) -> bool:
-    words = [w.rstrip(".,-").casefold() for w in captured.split()]
+    """Every word up to the sentence end is a team word (the capture can run on into the next sentence)."""
+    words: list[str] = []
+    for raw in captured.split():
+        words.append(raw.rstrip(".,-").casefold())
+        if raw.endswith("."):
+            break
     return bool(words) and all(w in _TEAM_WORDS for w in words)
 
 

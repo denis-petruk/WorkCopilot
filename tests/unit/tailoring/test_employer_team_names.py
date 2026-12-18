@@ -36,3 +36,20 @@ def test_a_known_employer_is_not_flagged() -> None:
     assert "unsupported_employer" not in check(
         "I built services at Harbor Tools.", kind="resume", grounding=_GROUNDING
     )
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I am eager to partner with Security. I bring rigor to every release.",
+        "I work closely with Engineering. My focus is quality.",
+        "I would partner with Trust & Safety and Customer Success on launches.",
+    ],
+)
+def test_a_team_name_at_a_sentence_end_is_not_an_employer(sentence: str) -> None:
+    assert "unsupported_employer" not in check(sentence, kind="resume", grounding=_GROUNDING)
+
+
+def test_a_letter_naming_posting_teams_is_not_flagged() -> None:
+    letter = "I am applying to Example Corp. I am eager to partner with Security, IT, and Engineering."
+    assert "unsupported_employer" not in check(letter, kind="letter", grounding=_GROUNDING)
