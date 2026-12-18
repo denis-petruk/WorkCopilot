@@ -21,6 +21,7 @@ from job_automation.forms.domain.fill import (
     askable,
     expected,
     hard_pii_category,
+    invented_contact,
     is_non_legal_model_target,
     route_page,
     stored_value,
@@ -294,7 +295,7 @@ class FormService:
             corrected = len(checked.corrected)
             for field in ask:
                 value = checked.accepted.get(field.id)
-                if value is not None and len(value) <= MAX_ANSWER_CHARS:
+                if value is not None and len(value) <= MAX_ANSWER_CHARS and not invented_contact(value, candidate):
                     await page.fill(field.id, value)
                     wanted[field.id] = value
                     accepted += 1

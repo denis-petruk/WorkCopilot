@@ -29,6 +29,8 @@ _PERSON_NAME = re.compile(
     r"\bname pronunciation\b|^names?\W*$"
 )
 _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
+# A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented (live "@example").
+_CONTACT = re.compile(r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b")
 _YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
 Route = Literal["continue", "park", "skip"]
@@ -134,6 +136,23 @@ def stored_value(field: FormField, value: str | None) -> str | None:
 def is_person_name(label: str) -> bool:
     """A field asking for the person's name: never drafted by a model."""
     return bool(_PERSON_NAME.search(normalize_label(label)))
+
+
+def _bare(url: str) -> str:
+    return re.sub(r"^(https?://)?(www\.)?", "", url.casefold()).rstrip("/.,;:)")
+
+
+def invented_contact(value: str, candidate: Candidate) -> bool:
+    """True when text names a URL, email or @handle that is not the candidate's own."""
+    own = {_bare(link.url) for link in candidate.links}
+    if candidate.personal_info.email:
+        own.add(candidate.personal_info.email.casefold())
+    handles = {"@" + url.rsplit("/", 1)[-1] for url in own if "/" in url}
+    for token in _CONTACT.findall(value):
+        folded = token.casefold() if token.startswith("@") else _bare(token)
+        if folded not in own and folded not in handles:
+            return True
+    return False
 
 
 def is_country_question(label: str) -> bool:
