@@ -172,6 +172,19 @@ To see recent model calls, prompt versions, token counts, latency, and error cod
 .venv/bin/python -m job_automation traces 25
 ```
 
+### Reading the Run Diary
+Every `load` and `run` (success, park, stop or error) appends one anonymized entry to `docs/run-diary/YYYY-MM.md` in the source checkout; outside a checkout it goes to `<app_data_root>/run-diary/`. Set `JOB_AGENT_RUN_DIARY_DIR` to write it elsewhere. It is written only while tracing is on (`JOB_AGENT_TRACE`), and a failed diary write never changes a run's outcome or exit status. See [security.md](security.md#6-untrusted-content--sanitized-observability) for what it may and may not contain.
+
+- **Run entry** (`## <date> · run <run id>` or `· load <load id>`):
+  - **Did:** the command and flags; free-text values show as `<set>`.
+  - **Expected:** what that command promises. For example, with `run --no-submit` every eligible posting reaches `NO_SUBMIT`.
+  - **Actual:** the stop reason, last step, counts, model calls, documents written and prompt/schema versions, followed by one table row per posting (`<board>#<hash>`, last step, status, reason).
+- **Issue entry** (`### Issue <fingerprint> · <code> at <step>`): one per failure or park, with the posting, the exception class and `src/` file:line frames. A form failure also names the field (id, label, type, option count, and option texts for static lists). An LLM schema failure names the section, schema reason and completion tokens. The fingerprint is derived from code, step and source site, so the same bug in a later run shows the same fingerprint.
+- **Before committing it**, run `git diff docs/run-diary` and check that no company, job title, URL, name, email, phone or city appears.
+- **Promoting an issue:** when a fingerprint repeats, or one failure ends a run, add a row to [known-issues.md](known-issues.md) with *did*, *expected* and *actual* taken from the entry, keeping its anonymization.
+
+The rules for database dumps below do not apply to the diary: it is meant to be reviewed and committed.
+
 ### Safe Read-Only SQLite Inspection
 If you want to inspect `application.db` directly when debugging:
 
