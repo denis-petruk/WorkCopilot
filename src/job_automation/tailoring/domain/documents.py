@@ -1171,6 +1171,19 @@ def _names_credential(name: str, sentence: str) -> bool:
     return folded in sentence.casefold() or any(_has(w, folded) and _has(w, sentence) for w in _DEGREE)
 
 
+# Function and team names a posting uses ("partner with Security, IT, and Engineering"): never employers.
+_TEAM_WORDS: Final[frozenset[str]] = frozenset(
+    "security it engineering product design finance legal operations ops sales marketing data science platform "
+    "infrastructure people hr support compliance risk analytics research leadership management team teams "
+    "stakeholders partners customers devops sre qa".split()
+)
+
+
+def _team_name(captured: str) -> bool:
+    words = [w.rstrip(".,-").casefold() for w in captured.split()]
+    return bool(words) and all(w in _TEAM_WORDS for w in words)
+
+
 def _known_org(captured: str, known: str) -> bool:
     """A capitalised run after at/for/with/from may trail into the next word ("Harbor Tools I"): accept any prefix."""
     words = captured.split()
@@ -1319,7 +1332,10 @@ def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
     flags = list(_claim_flags(text, grounding))
     if _overstates_ownership(_mask(text, grounding.exempt), grounding.allowed):
         flags.append("ownership_mismatch")
-    if any(not _known_org(org, grounding.allowed.casefold()) for org in _ORG.findall(_mask(text, grounding.exempt))):
+    if any(
+        not _known_org(org, grounding.allowed.casefold()) and not _team_name(org)
+        for org in _ORG.findall(_mask(text, grounding.exempt))
+    ):
         flags.append("unsupported_employer")
     if kind == "resume" and len([line for line in text.splitlines() if line.strip()]) > MAX_RESUME_LINES:
         flags.append("resume_over_one_page")
