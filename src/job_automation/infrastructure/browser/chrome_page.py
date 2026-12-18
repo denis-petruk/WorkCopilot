@@ -72,7 +72,9 @@ _SNAPSHOT = """() => {
   const fieldLabel = el => {
     const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
     const fallback = (lab && lab.innerText) || el.getAttribute('aria-label') || el.placeholder || el.name || '';
-    return named(el) || clean(fallback);
+    // An upload's own label is often just its button ("Attach"); the field name sits on the group wrapper.
+    const group = el.type === 'file' && el.closest('[role="group"][aria-labelledby]');
+    return named(el) || (group && named(group)) || clean(fallback);
   };
   const assignAuthId = el => {
     if (!el.dataset.jaAuthId || authSeen.has(el.dataset.jaAuthId)) el.dataset.jaAuthId = 'a' + (++authSeq);
@@ -271,6 +273,19 @@ _ADAPTER_KEYS = ("widget", "cached_options")
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _shows_choice(shown: str, chosen: str, options: list[str]) -> bool:
+    """The committed display is the chosen label, or a letter-free whole token of it that no other option is.
+
+    Greenhouse's phone country select shows only the dial code ("+1" for "Canada +1"). A wordy partial display
+    ("No" after "No never", "Yes" after "Yes - I require sponsorship") stays unconfirmed: ``options`` may be the
+    typed-filtered list, so it cannot prove the shorter answer is not also an option.
+    """
+    if shown == chosen:
+        return True
+    compact = bool(shown) and not any(ch.isalpha() for ch in shown)
+    return compact and f" {shown} " in f" {chosen} " and shown not in options
 
 
 def _greenhouse_destination(url: str) -> tuple[str, str] | None:
@@ -581,7 +596,7 @@ class ChromePage:
             selector = await self._options_selector(target, field_id)
             self._check_destination("fill")
             await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
-            if await self._shown(target, field_id) == normed[hit]:
+            if _shows_choice(await self._shown(target, field_id), normed[hit], normed):
                 return
             failure = PageError("option_not_selected", "fill", field_id)
         if editable:

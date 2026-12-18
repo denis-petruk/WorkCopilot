@@ -28,7 +28,7 @@ _SKILL_FLOOR = 6
 MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
-LETTER_WORDS: Final = (170, 320)
+LETTER_WORDS: Final = (170, 400)
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
 FACTS_FLOOR_PER_POSITION: Final = 2
@@ -50,7 +50,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v7"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v8"
 _GROUPS = (
     "Languages",
     "Backend & APIs",

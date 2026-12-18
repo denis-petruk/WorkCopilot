@@ -45,7 +45,7 @@ fact_id from that position. Do not pad a short work history or reuse a fact. Kee
 include only tools it names or their aliases.
 Summary: two specific sentences. Start with the strongest relevant work from <facts>. Keep credentials
 in the tense given by <context>. Do not describe a qualification that is only in the posting."""
-_LETTER_RULES = r"""Letter: write 4 paragraphs of about 50-60 words each (170-320 words total).
+_LETTER_RULES = r"""Letter: write 4 paragraphs of about 70-90 words each (170-400 words total).
 Use one JSON string with \n\n between paragraphs. Use first person; no greeting, sign-off, dates or logistics.
 1. Begin: "I am applying for the [exact job title] role at [exact target company]." Connect it to your work.
 2. Explain one relevant action, the tools used and its outcome, based entirely on a fact.
