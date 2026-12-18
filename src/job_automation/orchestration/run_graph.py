@@ -61,7 +61,7 @@ from job_automation.jobs.application.pipeline import (
     tailoring_job,
     with_posting_facts,
 )
-from job_automation.jobs.domain.models import Job, JobModel, MatchResult, ProviderPosting
+from job_automation.jobs.domain.models import Job, JobModel, JobSourceKey, MatchResult, ProviderPosting
 from job_automation.jobs.domain.policies import PROVISIONAL_DRAFT, match_job
 from job_automation.jobs.domain.sites import form_site
 from job_automation.jobs.ports import InterruptHandler, PostingScratch, RunSession
@@ -362,6 +362,11 @@ class _Run:
     def fail(self, exc: BaseException) -> None:
         """A typed error while a tailored posting was in progress: record it failed, or parked after the cap (D13)."""
         item, store = self.active, self.ports.outcomes
+        if item is not None and self.ports.max_postings is not None:
+            self.next_step = NEXT_STEPS["error"]
+            self.settle("failed", detail=type(exc).__name__)
+            self.active = None
+            return
         if item is None or store is None or self.ports.provisional:
             return
         code = str(getattr(exc, "code", "") or type(exc).__name__)
@@ -457,7 +462,10 @@ class _Run:
         self.background = self.ports.background() if self.ports.background else None  # read once per run
         self.pages = self.batches.pages()
 
-    def settle(self, status: OutcomeStatus | None, *, detail: str = "", reasons: tuple[str, ...] = ()) -> None:
+    def settle(
+        self, status: OutcomeStatus | Literal["document_ready"] | None, *,
+        detail: str = "", reasons: tuple[str, ...] = (),
+    ) -> None:
         """Report the tailored posting; the outranked ones follow in ``report`` once the run stops."""
         item = self.active
         assert item is not None
@@ -486,7 +494,7 @@ class _Run:
 
     def outranked(self) -> list[PostingOutcome]:
         """Ranked postings no tailoring reached: reported, never persisted (D19)."""
-        if not self.handled:
+        if not self.handled or self.ports.max_postings is not None:
             return []
         status: OutcomeStatus | None = "outranked" if self.ports.outcomes is not None else None
         return [
@@ -521,7 +529,10 @@ class _Run:
                 screened=self.screened,
                 site_filtered=self.site_filtered,
                 eligible=self.eligible,
-                tailored=len(self.handled),
+                tailored=(
+                    sum(p.status in ("document_ready", "parked") for p in postings)
+                    if self.ports.max_postings is not None else len(self.handled)
+                ),
                 parked=sum(p.status == "parked" for p in postings),
                 cancelled=self.tally.get("cancelled", 0),
                 applied=self.tally.get("applied", 0),
@@ -633,6 +644,14 @@ def _compile(
                 return {"stopped": run.stopped, "error": run.error, "requests_used": batches.requests}
             if page:
                 break
+        if ports.max_postings is not None:
+            # A board returns its public list in one response. Admit unique source IDs before any scoring.
+            cohort: dict[JobSourceKey, ProviderPosting] = {}
+            for posting in page:
+                cohort.setdefault(posting.alias.source, posting)
+                if len(cohort) == ports.max_postings:
+                    break
+            page = tuple(cohort.values())
         run.page = page
         keys = [hashlib.sha256(posting_key(p).encode()).hexdigest()[:12] for p in page]
         update: dict[str, Any] = {
@@ -774,7 +793,7 @@ def _compile(
                 last_step=run.step,
                 reason=reason,
                 detail=detail,
-                status="skipped" if store else None,
+                status="skipped" if store or ports.max_postings is not None else None,
                 matched=len(match.matched) if match else 0,
                 missing=len(match.missing) if match else 0,
                 prescreen=screened,
@@ -786,7 +805,7 @@ def _compile(
             store.record(
                 ports.run_id, identity, OutcomeRecord("skipped", reason, detail or None, stamp, (), key)
             )
-        else:
+        elif ports.record is not None:
             ports.record(identity, posting.apply_url, "skipped", reason, ports.run_id)
         return update
 
@@ -818,6 +837,10 @@ def _compile(
         tailored = run.call(traced)
         gated = tailored if isinstance(tailored, TailoredPosting) else None
         files: Mapping[str, str | bytes] = tailored.files if isinstance(tailored, TailoredPosting) else tailored
+        if ports.max_postings is not None and (
+            gated is None or (gated.gate != "parked" and not files.get("resume.pdf"))
+        ):
+            raise ValueError("run:unverified_documents")
         run.calls += gated.gate_calls if gated else 0
         for name, data in files.items():
             ports.write(key, name, data)
@@ -829,8 +852,9 @@ def _compile(
         # A provisional draft goes straight to record, never through a form or document interrupt.
         route = "parked" if ports.provisional else "proceed"
         if gated is not None and run.parked:  # D15: no browser, no record for a parked posting
-            run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
-            run.step, run.stopped = "form", "after_form"
+            if ports.max_postings is None:
+                run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))
+                run.step, run.stopped = "form", "after_form"
             route = "parked"
         entry = _posting_state(key, item.identity, item.posting.facts.company, route)
         known = state["postings"].get(key)
@@ -1028,20 +1052,28 @@ def _compile(
             if run.form.status == "not_run":
                 run.form = _undecided(state)
         status, reasons = run.verdict()
-        run.count(status)
+        if ports.max_postings is None:
+            run.count(status)
         resolving = state["resolve_mode"] == "ask_current"  # a parked posting being resolved: the loop is over (D21)
         update: dict[str, Any] = {} if resolving else {"tailored_count": state["tailored_count"] + 1}
         store = ports.outcomes
         if not ports.provisional and store is not None and status == "parked" and run.job is not None:
             run.kept[item.identity] = (item, run.job, run.pair, dict(run.files), dict(run.revisions))
-        if ports.provisional:
+        if ports.max_postings is not None:
+            assert run.gated is not None
+            if run.parked:
+                run.settle("parked", reasons=tuple(f"DOCS:{flag}" for flag in run.gated.hard))
+            else:
+                run.settle("document_ready")
+            run.next_step = "Review the document checks and files listed in report.json. No form was opened."
+        elif ports.provisional:
             run.next_step = "Provisional draft only. Confirm work authorization and sponsorship before any form."
             if run.parked:
                 run.next_step += " Document checks also require review."
             run.settle("skipped", detail=PROVISIONAL_DRAFT)
         elif store is None:  # legacy path (R6): a cancelled or gate-parked posting is not recorded
             run.settle(None)
-            if run.form.status != "cancelled" and not run.parked:
+            if run.form.status != "cancelled" and not run.parked and ports.record is not None:
                 ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
         else:
             run.settle(status, reasons=reasons)
@@ -1071,6 +1103,10 @@ def _compile(
         update["requests_left"] = requests_left  # S41 D1: read by route_after_record
         more_queued = filled < cap and not eof and bool(rest)  # queued postings need no request (S41 D1)
         loop_over = not (more_queued or loop_continues(filled, cap, requests_left, eof))
+        if ports.max_postings is not None and not rest:  # never refill an exhausted cohort
+            update["stopped"] = run.stopped
+            run.loop_stop = "quota_met" if filled == cap else "no_more_results"
+            return update
         if loop_over:  # S41 D6: the explicit cause the ranked loop ended
             stop = loop_stop_reason(filled=filled, cap=cap, requests_left=requests_left, eof=eof, error=False)
             if stop is not None:
@@ -1205,7 +1241,10 @@ def _compile(
         "score_posting", route_after_score, ["score_posting", "fetch_page", "rank", "report"]
     )
     builder.add_edge("rank", "tailor")
-    builder.add_conditional_edges("tailor", route_after_tailor, ["form", "doc_review", "record", "report"])
+    if ports.max_postings is None:
+        builder.add_conditional_edges("tailor", route_after_tailor, ["form", "doc_review", "record", "report"])
+    else:
+        builder.add_edge("tailor", "record")
     builder.add_conditional_edges("doc_review", route_after_doc_review, ["doc_review", "form_fill", "record"])
     builder.add_conditional_edges(
         "form_fill", route_after_form_fill, ["captcha", "final_review", "submit", "record", "resolve"]

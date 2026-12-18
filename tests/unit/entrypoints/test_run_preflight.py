@@ -85,3 +85,37 @@ def test_menu_run_forms_on_without_model_form_exits_before_search(
 
     assert "config:model_form_unset" in capsys.readouterr().out
     assert counters == {"search": 0, "llm": 0}
+
+
+@pytest.mark.parametrize(("board", "title", "location", "flags"), [
+    (None, "Developer", "CA", ["--no-form"]),
+    ("one,two", "Developer", "CA", ["--no-form"]),
+    ("bad/board", "Developer", "CA", ["--no-form"]),
+    ("one", "", "CA", ["--no-form"]),
+    ("one", " ", "CA", ["--no-form"]),
+    ("one", "Developer", "", ["--no-form"]),
+    ("one", "Developer", "XX", ["--no-form"]),
+    ("one", "Developer", "Toronto, , CA", ["--no-form"]),
+    ("one", "Developer", "CA", []),
+    ("one", "Developer", "CA", ["--no-form", "--resume"]),
+    ("one", "Developer", "CA", ["--no-form", "--resume", "old-run"]),
+])
+def test_bounded_run_rejects_invalid_scope_before_side_effects(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, board: str | None, title: str, location: str, flags: list[str]
+) -> None:
+    from job_automation.entrypoints import _job_search
+
+    monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Developer")
+    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
+    root = tmp_path / "not_created"
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("invalid document run started")
+
+    for name in ("_resume_target", "attach_form_stage", "build_pipeline_ports"):
+        monkeypatch.setattr(_job_search, name, forbidden)
+    args = ["run", "--max-postings", "3", "--title", title, "--location", location, *flags]
+    if board is not None:
+        args += ["--greenhouse-board", board]
+    assert app.main(args) == 2
+    assert not root.exists()

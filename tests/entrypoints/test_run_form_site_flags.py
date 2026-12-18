@@ -155,3 +155,11 @@ def test_menu_run_invalid_form_sites_returns_before_search(  # S35-01 (failure)
     answers = iter(["", "", "n"])
     app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
     assert "config:form_site_invalid" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["0", "4", "-1", "1.5"])
+def test_max_postings_requires_a_bounded_integer(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
+    with pytest.raises(SystemExit) as exc:
+        app.main(["run", "--no-form", "--greenhouse-board", "example", "--max-postings", value])
+    assert exc.value.code == 2

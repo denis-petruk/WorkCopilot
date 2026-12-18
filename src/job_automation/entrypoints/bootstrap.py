@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+import pycountry
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
@@ -344,14 +345,18 @@ def _prescreen_profile(
     return profile
 
 
-def _ready(candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository) -> Callable[[], str | None]:
+def _ready(
+    candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository, *, confirmed: bool = False
+) -> Callable[[], str | None]:
     """Why ``run`` cannot start yet: no candidate loaded or an empty skill catalog."""
 
     def ready() -> str | None:
         found = candidates.get_active_candidate()
         if found is None:
             return "run:no_candidate"
-        _, review = found
+        candidate, review = found
+        if confirmed and (candidate.intake_status != "ready" or candidate.confirmed_at is None):
+            return "run:unconfirmed_candidate"
         if review is not None and review.role_evidence_requires_review:
             return ROLE_EVIDENCE_REVIEW_CODE
         return None if skills.load_catalog().skills else "run:empty_skill_catalog"
@@ -553,6 +558,7 @@ def build_tailoring_container(
     *,
     llm_port: LLMPort | None = None,
     counters: RunCounters | None = None,
+    document_root: Path | None = None,
 ) -> TailoringContainer:
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
@@ -563,7 +569,7 @@ def build_tailoring_container(
         settings, base_llm, workflow="tailoring", role="MODEL_WRITER",
         model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )
-    repo = FileDocumentRepository(settings.app_data_root)
+    repo = FileDocumentRepository(document_root or settings.app_data_root)
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
 
     def candidate() -> Candidate | None:
@@ -594,6 +600,16 @@ def _pipeline_query(title: str, location: str, greenhouse_board: str | None = No
         providers=("greenhouse",) if greenhouse_board is not None else ("indeed",),
         greenhouse_board=greenhouse_board,
     )
+
+
+def document_run_query(title: str, location: str, board: str | None, limit: int) -> SearchQuery:
+    if type(limit) is not int or not 1 <= limit <= 3 or not board or "," in board:
+        raise ValueError("run:invalid_document_run")
+    query = _pipeline_query(title, location, board)
+    if (not all(part.strip() for part in location.split(",")) or not title.isprintable()
+            or not location.isprintable() or pycountry.countries.get(alpha_2=query.country_code) is None):
+        raise ValueError("run:invalid_document_query")
+    return query
 
 
 def build_run_form_stage(
@@ -807,6 +823,7 @@ def build_pipeline_ports(
     form_sites: frozenset[str] | None = None,
     no_submit: bool = True,
     greenhouse_board: str | None = None,
+    max_postings: int | None = None,
 ) -> PipelinePorts:
     """Adapters for ``run_pipeline``; nothing here touches the network until the run starts.
 
@@ -817,16 +834,23 @@ def build_pipeline_ports(
         not run_id or Path(run_id).name != run_id or run_id == ".." or (output / run_id).is_symlink()
     ):
         raise ValueError("run:invalid_id")
+    documents_only = max_postings is not None
+    if documents_only and run_id is not None:
+        raise ValueError("run:documents_not_resumable")
     stored_query = _stored_query(output / run_id) if run_id is not None else None
-    query = stored_query or _pipeline_query(
-        title or settings.run_title, location or settings.run_location, greenhouse_board
+    query = document_run_query(title, location, greenhouse_board, max_postings) if max_postings is not None else (
+        stored_query or _pipeline_query(
+            title or settings.run_title, location or settings.run_location, greenhouse_board
+        )
     )
     if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
         raise ValueError("run:board_mismatch")
     counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
     # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
-    max_postings = 1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
-    checkpointer = open_run_state(settings.app_data_root)  # fail-closed before any search
+    tailor_limit = max_postings or (
+        1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
+    )
+    checkpointer = None if documents_only else open_run_state(settings.app_data_root)  # fail-closed before any search
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     _, inference_lock = job_locks(settings.app_data_root)
@@ -835,12 +859,16 @@ def build_pipeline_ports(
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
-    with counters.collecting():  # the writer port built here counts toward this run
-        tailoring = build_tailoring_container(settings, database)
     resuming = run_id is not None
     run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     root = output / run_id
-    outcomes = SQLiteOutcomeStore(
+    if documents_only:
+        private_directory(root, exist_ok=False)
+    with counters.collecting():  # the writer port built here counts toward this run
+        tailoring = build_tailoring_container(settings, database, document_root=root) if documents_only else (
+            build_tailoring_container(settings, database)
+        )
+    outcomes = None if documents_only else SQLiteOutcomeStore(
         database, applied_identity=_applied_identity(jobs), employer_of=_employer_of(database, output)
     )
 
@@ -916,7 +944,8 @@ def build_pipeline_ports(
     def close() -> None:
         for adapter in adapters:
             adapter.close()
-        checkpointer.conn.close()
+        if checkpointer is not None:
+            checkpointer.conn.close()
 
     def applied(posting: ProviderPosting) -> bool:
         fingerprint = identity_fingerprint(posting)
@@ -931,7 +960,7 @@ def build_pipeline_ports(
         prompt_version=TAILORING_VERSION,
     )
 
-    created = resuming
+    created = resuming or documents_only
 
     def write(key: str, name: str, data: object) -> None:
         nonlocal created
@@ -952,9 +981,9 @@ def build_pipeline_ports(
         query=query,
         search=search,
         seen=history.seen,
-        record=history.record,
+        record=None if documents_only else history.record,
         applied=applied,
-        jd_page=ChromeJDPage(),
+        jd_page=None if documents_only else ChromeJDPage(),
         locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
         chunk=lambda text: chunk_jd(text, skill_names),
         extractor=LLMJobModelExtractor(
@@ -971,7 +1000,7 @@ def build_pipeline_ports(
         tailor=tailor,
         trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
         write=write,
-        ready=_ready(candidates, SQLiteSkillRepository(database)),
+        ready=_ready(candidates, SQLiteSkillRepository(database), confirmed=documents_only),
         close=close,
         profile=_prescreen_profile(
             candidates,
@@ -983,20 +1012,22 @@ def build_pipeline_ports(
         cache_input_digest=job_model_input_digest,
         prompt_version=_job_model_cache_namespace(settings),
         background=_candidate_background(candidates, utc_now),
-        run_max_postings=max_postings,
+        run_max_postings=tailor_limit,
+        max_postings=max_postings,
         form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
-        no_submit=no_submit,  # S35 D13: --no-submit stops before SubmitLedger.reserve
+        no_submit=documents_only or no_submit,  # S35 D13: --no-submit stops before SubmitLedger.reserve
         checkpointer=None if settings.public_start else checkpointer,
         outcomes=outcomes,
         versions=versions,
-        submit_ledger=SQLiteSubmitLedger(database),  # per-posting reservation before any click (D22)
+        submit_ledger=None if documents_only else SQLiteSubmitLedger(database),
         resolver=(
-            None if settings.public_start else build_resolve_service(settings, database, outcomes, counters=counters)
+            build_resolve_service(settings, database, outcomes, counters=counters)
+            if outcomes is not None and not settings.public_start else None
         ),
-        read=stored,
-        stored_pair=stored_pair,
-        earlier=_earlier_reader(database, output),
-        locate=locate,
+        read=None if documents_only else stored,
+        stored_pair=None if documents_only else stored_pair,
+        earlier=None if documents_only else _earlier_reader(database, output),
+        locate=None if documents_only else locate,
         run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
         dispatched_calls=counters,
     )
