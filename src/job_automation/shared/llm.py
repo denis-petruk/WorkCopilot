@@ -216,10 +216,11 @@ class SchemaFailure(StrEnum):
 class LLMSchemaError(LLMError):
     """Model output failed structured schema validation."""
 
-    def __init__(self, message: str, *, reason: SchemaFailure | None = None) -> None:
+    def __init__(self, message: str, *, reason: SchemaFailure | None = None, section: str | None = None) -> None:
         super().__init__(message)
         self.reason = reason
         self.completion_tokens: int | None = None
+        self.section = section  # the résumé section whose extraction failed (``Experience``, ``full``), if any
 
     raw_text: str | None = None
 

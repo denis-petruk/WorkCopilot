@@ -276,6 +276,19 @@ def _counts_for(exc: Exception, result: LLMResult | None) -> Mapping[str, int]:
     return _usage_of(exc) or {}
 
 
+def _with_schema_context(
+    error: LLMError, source: Exception, schema: type[ResumeExtraction], counts: Mapping[str, int]
+) -> LLMError:
+    """A rebuilt schema error keeps the failure reason, completion tokens and the failing section (run diary)."""
+    if isinstance(error, LLMSchemaError):
+        error.section = "full" if schema is ResumeExtraction else schema.__name__.lstrip("_")
+        if isinstance(source, LLMSchemaError):
+            error.reason, error.completion_tokens = source.reason, source.completion_tokens
+        if error.completion_tokens is None:
+            error.completion_tokens = counts.get("eval_count")
+    return error
+
+
 def _salvaged(error: Exception, schema: type[ResumeExtraction]) -> ExtractedResume | None:
     try:
         data = json.loads(getattr(error, "raw_text", None) or "")
@@ -457,8 +470,10 @@ class LLMResumeParser:
                         return salvaged
                     if retry == self.max_retries or next(spare, None) is None:
                         if isinstance(exc, ValidationError):
-                            raise LLMSchemaError("resume:invalid_structure") from None
-                        raise type(exc)(failure if failure.startswith("resume:") else f"resume:{failure}") from None
+                            final: LLMError = LLMSchemaError("resume:invalid_structure")
+                        else:
+                            final = type(exc)(failure if failure.startswith("resume:") else f"resume:{failure}")
+                        raise _with_schema_context(final, exc, schema, _counts_for(exc, result)) from None
                 else:
                     assert result is not None
                     if attempt:

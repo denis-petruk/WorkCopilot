@@ -29,11 +29,13 @@ from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, Up
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
 from job_automation.entrypoints import _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
+    RunCounters,
     build_intake_container,
     build_pipeline_ports,
     build_tailoring_container,
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_load, expected_outcome
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
@@ -129,20 +131,32 @@ def load_resume(
     *,
     llm_port: LLMPort | None = None,
 ) -> Candidate:
-    """Decode and save a résumé. An incomplete role recovery is saved for review, not for a run."""
+    """Decode and save a résumé. An incomplete role recovery is saved for review, not for a run.
+
+    Every load that gets past reading the file appends one run diary entry (saved, review stop or error); the
+    outcome and any exception are passed on unchanged.
+    """
     raw = _intake.read_file(resume_path, settings.max_resume_bytes, private=False)
-    container = build_intake_container(settings, llm_port=llm_port)
-    current = container.service.get_active_state()
-    expected = current[0].revision if current is not None else None
-    candidate, review = asyncio.run(
-        container.service.ingest_and_extract_resume(
-            raw_bytes=raw,
-            filename=resume_path.name,
-            expected_revision=expected,
+    diary, counters = build_run_diary(settings), RunCounters()
+    try:
+        container = build_intake_container(settings, llm_port=llm_port, counters=counters)
+        current = container.service.get_active_state()
+        expected = current[0].revision if current is not None else None
+        candidate, review = asyncio.run(
+            container.service.ingest_and_extract_resume(
+                raw_bytes=raw,
+                filename=resume_path.name,
+                expected_revision=expected,
+            )
         )
-    )
-    if review.role_evidence_requires_review:
-        raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
+        if review.role_evidence_requires_review:
+            raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
+    except Exception as exc:
+        if diary is not None:
+            diary.record_load(did_for_load(settings.llm_provider), exc, model_calls=counters())
+        raise
+    if diary is not None:
+        diary.record_load(did_for_load(settings.llm_provider), None, model_calls=counters())
     return candidate
 
 
@@ -370,6 +384,12 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
             backoff=settings.jobspy_backoff_seconds,
             resume=resuming,
             run_id=unfinished if resuming else None,
+            diary=build_run_diary(settings),
+            did=Did(
+                "run",
+                tuple(flag for flag, on in (("--no-form", not use_form), ("--resume", resuming)) if on),
+                expected_outcome("run", no_form=not use_form, resume=resuming),
+            ),
         )
     )
     out_dir = settings.app_data_root / "output" / report.run_id

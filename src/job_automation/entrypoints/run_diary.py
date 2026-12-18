@@ -18,13 +18,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, get_args
 
+from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE
 from job_automation.forms.ports import PageStep
 from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
+from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
 from job_automation.infrastructure.tracing.trace_sink import append_private
 from job_automation.jobs.application.pipeline import PipelinePorts, PostingOutcome, RunReport
 from job_automation.orchestration.run_edges import GRAPH_VERSION
-from job_automation.shared.errors import source_frames
+from job_automation.shared.errors import CandidateNotReadyError, source_frames
 from job_automation.shared.llm import LLMSchemaError, SchemaFailure
 from job_automation.tailoring.domain.documents import TAILORING_VERSION
 
@@ -44,6 +46,7 @@ _NUMBER: Final = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 _PAGE_STEPS: Final = frozenset(get_args(PageStep))
 _SRC: Final = re.compile(r"src/job_automation/[A-Za-z0-9_/]{1,200}\.py")
 _FRAME_NAME: Final = re.compile(r"[A-Za-z0-9_<>?]{1,64}")
+_SECTION: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
 _MAX_CODE, _MAX_LABEL, _MAX_OPTION, _MAX_OPTIONS, _MAX_FRAMES = 64, 120, 60, 40, 5
 
 
@@ -102,6 +105,12 @@ def did_from_run_args(args: argparse.Namespace) -> Did:
         flags.append("--resume")
     expected = expected_outcome("run", no_form=no_form, no_submit=no_submit, resume=resume)
     return Did("run", tuple(flags), expected)
+
+
+def did_for_load(provider: object) -> Did:
+    """``load`` with its provider only: the résumé path is never copied."""
+    flags = (f"--provider {provider}",) if isinstance(provider, str) and _SLUG.fullmatch(provider) else ()
+    return Did("load", flags, expected_outcome("load"))
 
 
 def posting_source(greenhouse_board: str | None) -> str:
@@ -222,6 +231,7 @@ class _Issue:
     frames: tuple[tuple[str, int, str], ...] = ()
     schema_reason: str = ""
     completion_tokens: int | None = None
+    section: str = ""
     fields: tuple[tuple[str, str], ...] = ()
 
 
@@ -309,6 +319,31 @@ class RunDiary:
         finally:
             self._issues, self._seen = [], {}
 
+    def record_load(self, did: Did | None, exc: BaseException | None, *, model_calls: int) -> None:
+        """One ``load`` entry: saved, the role review stop, or the error that ended it (with its issue)."""
+        try:
+            self._issues, self._seen = [], {}
+            load_id = datetime.now(UTC).strftime("load-%Y%m%dT%H%M%SZ")
+            issues: list[_Issue] = []
+            if exc is None:
+                actual = "the profile was saved"
+            else:
+                code = _exception_code(exc)
+                review = isinstance(exc, CandidateNotReadyError) and code == ROLE_EVIDENCE_REVIEW_CODE
+                actual = f"review stop `{code}`" if review else f"error `{code}`"
+                issues.append(self._issue(exc, "load:review" if review else "load:extract", None, None, None))
+            calls = model_calls if type(model_calls) is int and model_calls >= 0 else 0
+            lines = [
+                *self._head(did or did_for_load(None), load_id),
+                f"- **Actual:** {actual}.",
+                f"  - Model calls {calls}.",
+                f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`,"
+                f" skill relations `{SKILL_RELATION_VERSION}`.",
+            ]
+            self._append(self._finish(lines, issues))
+        except Exception:
+            return
+
     def _issue(
         self, exc: BaseException, node: str, key: str | None, company: str | None, title: str | None
     ) -> _Issue:
@@ -330,6 +365,9 @@ class RunDiary:
             tokens = schema.completion_tokens
             if type(tokens) is int and 0 <= tokens <= 10_000_000:
                 issue.completion_tokens = tokens
+            section = getattr(schema, "section", None)
+            if isinstance(section, str) and _SECTION.fullmatch(section):
+                issue.section = section
         return issue
 
     def _report_issues(self, report: RunReport) -> list[_Issue]:
@@ -387,7 +425,7 @@ class RunDiary:
         rid = run_id if _RUN_ID.fullmatch(run_id or "") else "-"
         did = did or Did("run")
         return [
-            f"## {when} · `{did.command}` · run `{rid}`",
+            f"## {when} · `{did.command}` · {'load' if did.command == 'load' else 'run'} `{rid}`",
             "",
             f"- **Did:** `{did.text()}`",
             f"- **Expected:** {did.expected or expected_outcome(did.command)}.",
@@ -414,8 +452,10 @@ class RunDiary:
             if issue.frames:
                 lines.append("- Source: " + " ← ".join(f"`{path}:{line}` ({name})" for path, line, name in
                                                         reversed(issue.frames)))
-            if issue.schema_reason or issue.completion_tokens is not None:
-                parts = [f"schema reason `{issue.schema_reason}`"] if issue.schema_reason else []
+            if issue.schema_reason or issue.completion_tokens is not None or issue.section:
+                parts = [f"section `{issue.section}`"] if issue.section else []
+                if issue.schema_reason:
+                    parts.append(f"schema reason `{issue.schema_reason}`")
                 if issue.completion_tokens is not None:
                     parts.append(f"completion tokens {issue.completion_tokens}")
                 lines.append("- Model output: " + ", ".join(parts))

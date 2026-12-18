@@ -221,7 +221,9 @@ def build_intake_container(
     llm_port: LLMPort | None = None,
     trace_publisher: TracePublisher | None = None,
     clock: Callable[[], datetime] = utc_now,
+    counters: RunCounters | None = None,
 ) -> IntakeContainer:
+    """The intake services; with ``counters``, every extraction and skill-relation model call is counted there."""
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
@@ -229,6 +231,8 @@ def build_intake_container(
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
+    if counters is not None:
+        shared_llm = counters.wrap(shared_llm)
     skill_repo = SQLiteSkillRepository(database)
     skill_service = SkillCatalogService(
         skill_repo,
