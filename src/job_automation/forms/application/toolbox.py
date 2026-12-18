@@ -14,6 +14,7 @@ from job_automation.forms.domain.fill import (
     expected,
     hard_pii_category,
     is_non_legal_model_target,
+    is_person_name,
     is_sensitive,
     stored_value,
 )
@@ -177,7 +178,7 @@ class FormToolbox(FormToolToolboxPort):
     def _is_protected_or_owned(self, field: FormField) -> str | None:
         if hard_pii_category(field.label) is not None or is_sensitive(field.label):
             return "protected_field"
-        if expected(self._candidate, field) is not None:
+        if expected(self._candidate, field) is not None or is_person_name(field.label):
             return "profile_owned"
         if self._answers is not None and stored_value(field, self._answers(self._company, field.label)) is not None:
             return "profile_owned"
