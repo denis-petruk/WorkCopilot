@@ -19,10 +19,12 @@ from job_automation.shared.llm import (
     LLMPort,
     LLMRequest,
     LLMResult,
+    LLMSchemaError,
     LLMToolPort,
     LLMToolRequest,
     LLMToolResponse,
     ModelRole,
+    SchemaFailure,
 )
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trace_fields
 
@@ -144,6 +146,8 @@ class TracingLLMPort(LLMPort, LLMToolPort):
                 "event": "call.failed",
                 "elapsed_ms": elapsed_ms,
                 "error": type(exc).__name__,
+                **({"schema_reason": exc.reason.value}
+                   if isinstance(exc, LLMSchemaError) and isinstance(exc.reason, SchemaFailure) else {}),
             })
             raise
         elapsed_ms = round((time.perf_counter() - started) * 1000, 1)

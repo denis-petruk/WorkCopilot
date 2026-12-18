@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr
 
 from job_automation.shared.llm import (
     LLMCancelled,
@@ -27,6 +27,7 @@ from job_automation.shared.llm import (
     LLMToolResponse,
     LLMUnsupportedCapability,
     ModelRole,
+    SchemaFailure,
     ToolCallItem,
     UsageSnapshot,
 )
@@ -324,18 +325,25 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         try:
             body = response.json()
         except ValueError:
-            raise LLMSchemaError(f"{self._provider} returned non-JSON response") from None
-        if not isinstance(body, Mapping):
-            raise LLMSchemaError(f"{self._provider} returned invalid response envelope")
-        raw_text = _extract_message_content(body)
-        if raw_text is None:
-            raise LLMSchemaError(f"{self._provider} returned empty completion content")
-        cleaned = _strip_json_fences(raw_text)
-        error = LLMSchemaError(f"structured output failed {schema.__name__} validation")
-        error.raw_text = raw_text
+            raise LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE) from None
+        raw_text = _completion_text(body, require_finished=self._provider == "nvidia" and self._role == "MODEL_WRITER")
+        failure: SchemaFailure | None
         try:
-            parsed = schema.model_validate(json.loads(cleaned))
-        except (ValidationError, ValueError, TypeError):
+            data = json.loads(_strip_json_fences(raw_text))
+        except ValueError:
+            failure = SchemaFailure.INVALID_JSON
+        else:
+            try:
+                parsed = schema.model_validate(data)
+            except (ValueError, TypeError):
+                failure = SchemaFailure.SCHEMA_MISMATCH
+            else:
+                failure = None
+        if failure is not None:
+            error = LLMSchemaError(f"structured output failed {schema.__name__} validation", reason=failure)
+            # Extraction can inspect an invalid model object locally; never log this material.
+            if self._role != "MODEL_WRITER":
+                error.raw_text = raw_text
             raise error from None
         return LLMResult(
             request_id=request.request_id,
@@ -402,18 +410,27 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         return _parse_tool_response(body, elapsed_ms)
 
 
-def _extract_message_content(body: Mapping[str, Any]) -> str | None:
-    choices = body.get("choices")
-    if not isinstance(choices, list) or not choices:
-        return None
-    first = choices[0]
+def _completion_text(body: object, *, require_finished: bool) -> str:
+    choices = body.get("choices") if isinstance(body, Mapping) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
     if not isinstance(first, Mapping):
-        return None
+        raise LLMSchemaError("Invalid choices", reason=SchemaFailure.INVALID_ENVELOPE)
+    finish = first.get("finish_reason")
+    if require_finished and finish == "length":
+        raise LLMSchemaError("Completion hit output limit", reason=SchemaFailure.OUTPUT_LENGTH)
     message = first.get("message")
     if not isinstance(message, Mapping):
-        return None
+        raise LLMSchemaError("Missing completion message", reason=SchemaFailure.INVALID_ENVELOPE)
+    if require_finished and (finish == "content_filter" or message.get("refusal")):
+        raise LLMSchemaError("Completion refused", reason=SchemaFailure.REFUSAL)
+    if require_finished and finish is not None and finish != "stop":
+        raise LLMSchemaError("Unexpected completion stop", reason=SchemaFailure.INVALID_ENVELOPE)
     content = message.get("content")
-    return content if isinstance(content, str) else None
+    if content is not None and not isinstance(content, str):
+        raise LLMSchemaError("Unsupported content shape", reason=SchemaFailure.INVALID_ENVELOPE)
+    if not content or not content.strip():
+        raise LLMSchemaError("No final text content", reason=SchemaFailure.EMPTY_CONTENT)
+    return content
 
 
 def _parse_tool_response(body: Mapping[str, Any], elapsed_ms: float) -> LLMToolResponse:

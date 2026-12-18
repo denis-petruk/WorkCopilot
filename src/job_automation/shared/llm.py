@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from typing import Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
@@ -202,8 +202,23 @@ class LLMTimeout(LLMError):
     """Inference exceeded its configured timeout."""
 
 
+class SchemaFailure(StrEnum):
+    """Closed diagnostic codes; response text and provider-supplied labels never enter the trace."""
+
+    INVALID_ENVELOPE = "invalid_envelope"
+    OUTPUT_LENGTH = "output_length"
+    REFUSAL = "refusal"
+    EMPTY_CONTENT = "empty_content"
+    INVALID_JSON = "invalid_json"
+    SCHEMA_MISMATCH = "schema_mismatch"
+
+
 class LLMSchemaError(LLMError):
     """Model output failed structured schema validation."""
+
+    def __init__(self, message: str, *, reason: SchemaFailure | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
     raw_text: str | None = None
 

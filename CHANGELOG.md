@@ -6,6 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- Cover-letter revisions request only the letter, not a second résumé. A failed structured response records a reason such as output truncation or invalid JSON without logging generated text. The document gate and call limit are unchanged.
+
 - Ollama, NVIDIA (via LangChain `ChatNVIDIA`) and Groq all stay selectable; `load` quality is compared across them. The fixed catalog probe is synthetic only. On a full multi-page résumé, `load` passes on NVIDIA; Groq and Ollama have known limits (see the [runbook](docs/runbook.md)).
 - `load` extracts each résumé entry once: leadership and community entries are stored as projects, and duplicate and split rows merge, still within four model calls including retries. The Ollama runnable cache is keyed by schema class, so two schemas with one class name never share a runnable.
 
