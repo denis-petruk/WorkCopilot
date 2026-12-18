@@ -78,7 +78,16 @@ async def test_the_toolbox_refuses_invented_contacts_and_keeps_the_candidates_ow
 
 @pytest.mark.parametrize(
     "text",
-    ["@example", "https://example.com/portfolio", "www.example.com", "write to someone@example.com", "x @handle y"],
+    [
+        "@example",
+        "https://example.com/portfolio",
+        "www.example.com",
+        "write to someone@example.com",
+        "x @handle y",
+        "example.com/portfolio",
+        "github.com/someone",
+        "see example.com.",
+    ],
 )
 def test_an_unknown_link_handle_or_email_is_invented(text: str) -> None:
     assert invented_contact(text, build_candidate(sample_forms_candidate()))
@@ -100,3 +109,11 @@ async def test_the_first_pass_never_types_an_invented_link_into_a_required_field
     assert not page.values.get("web")
     assert page.values.get("why") == "I enjoy reliable services."
     assert "MISSING:Personal website" in route.reasons
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I use Node.js and Next.js/React.", "C#/.NET and ASP.NET Core", "Python 3.13, e.g. typed code", "U.S. teams"],
+)
+def test_technology_names_in_prose_are_not_links(text: str) -> None:
+    assert not invented_contact(text, build_candidate(sample_forms_candidate()))

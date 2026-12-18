@@ -30,7 +30,12 @@ _PERSON_NAME = re.compile(
 )
 _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
 # A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented (live "@example").
-_CONTACT = re.compile(r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b")
+_CONTACT = re.compile(
+    r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b|"
+    # scheme-less, lowercase only so "Node.js", "Next.js/React", "ASP.NET" stay prose: a common TLD, or any path
+    r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|dev|me|ai|co|app|ca)\b(?:/[^\s<>\"']*)?|"
+    r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[^\s<>\"']*"
+)
 _YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
 Route = Literal["continue", "park", "skip"]
