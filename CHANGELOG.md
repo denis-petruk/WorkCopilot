@@ -6,6 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- Bounded document runs omit raw completion files and retain a disposition for every admitted posting, including those not processed after an error.
+
 - NVIDIA writing requests a JSON object directly and validates it locally. On a schema failure the trace includes the reported completion count when available, without saving the response text.
 
 - Cover-letter revisions request only the letter, not a second résumé. A failed structured response records a reason such as output truncation or invalid JSON without logging generated text. The document gate and call limit are unchanged.

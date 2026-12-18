@@ -203,6 +203,12 @@ def _doc_kind(name: str) -> str | None:
     return "writer_raw" if "writer_raw" in stem else None
 
 
+def _bounded_key(posting: ProviderPosting) -> str:
+    # Different board IDs can share an employer URL; retain each admitted ordinal's own evidence key.
+    source = posting.alias.source
+    return hashlib.sha256(f"{source.provider}:{source.provider_job_id}".encode()).hexdigest()[:12]
+
+
 class _MemoryLedger:
     """The submit ledger used when the ports carry none (tests only): one attempt per posting, as in production."""
 
@@ -508,6 +514,17 @@ class _Run:
         if self.stopped == "after_form" and "NO_SUBMIT" in self.form.reasons:
             next_key = "after_form:no_submit"
         postings = dedupe_postings((*self.outcomes, *self.outranked()))
+        if self.ports.max_postings is not None:
+            # Public discovery order is the trace ordinal, not rank or completion order.
+            by_key = {p.key: p for p in postings}
+            cohort = [_bounded_key(posting) for posting in self.page]
+            for key in cohort:
+                if key not in by_key:
+                    by_key[key] = PostingOutcome(
+                        key=key, last_step="match" if key in self.screened_keys else "search", status="skipped",
+                        reason="not_processed_after_error" if self.stopped == "error" else "not_processed",
+                    )
+            postings = tuple(by_key[key] for key in cohort)
         return RunReport(
             run_id=self.ports.run_id,
             last_step=self.step,
@@ -653,7 +670,8 @@ def _compile(
                     break
             page = tuple(cohort.values())
         run.page = page
-        keys = [hashlib.sha256(posting_key(p).encode()).hexdigest()[:12] for p in page]
+        keys = ([_bounded_key(p) for p in page] if ports.max_postings is not None else
+                [hashlib.sha256(posting_key(p).encode()).hexdigest()[:12] for p in page])
         update: dict[str, Any] = {
             "batch": keys,
             "batch_index": 0,
@@ -668,10 +686,20 @@ def _compile(
         return update
 
     def score_posting(state: RunState) -> dict[str, Any]:
+        try:
+            return score_one(state)
+        except (DomainError, ValueError, OSError, PageError):
+            if ports.max_postings is not None:
+                run.outcomes.append(
+                    PostingOutcome(key=run.key, last_step=run.step, status="failed", reason="scoring_failed")
+                )
+            raise
+
+    def score_one(state: RunState) -> dict[str, Any]:
         index = state["batch_index"]
         posting = run.page[index]
         identity = posting_key(posting)
-        key = run.key = hashlib.sha256(identity.encode()).hexdigest()[:12]
+        key = run.key = state["batch"][index]
         run.step = "precheck"
         site = form_site(posting.apply_url)  # S35 D1: once per posting, from the URL only (0 calls)
         run.sites[key], run.site_kinds[key] = site.label(), site.kind
@@ -749,7 +777,7 @@ def _compile(
                         cache.put(digest, ports.prompt_version, model)
                 except ExtractionInvalid as exc:
                     reason, detail = "extraction_invalid", exc.code
-                    if exc.raw:
+                    if exc.raw and ports.max_postings is None:
                         ports.write(key, "extract_raw.txt", exc.raw)
             elif cached is not None:
                 model = cached
@@ -854,6 +882,9 @@ def _compile(
         ):
             raise ValueError("run:unverified_documents")
         run.calls += gated.gate_calls if gated else 0
+        if ports.max_postings is not None:
+            allowed = {"resume.txt", "resume.pdf", "letter.txt", "letter.pdf"}
+            files = {name: data for name, data in files.items() if name in allowed}
         for name, data in files.items():
             ports.write(key, name, data)
             run.documents.append(f"{key}/{name}")

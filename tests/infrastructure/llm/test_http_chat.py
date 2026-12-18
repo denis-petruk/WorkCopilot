@@ -447,3 +447,12 @@ def test_nvidia_writer_uses_one_json_object_dispatch_and_enforces_schema(
     assert system["role"] == "system" and request.messages[0].content in system["content"]
     assert '"additionalProperties":false' in system["content"].replace(" ", "")
     assert human == {"role": "user", "content": request.messages[-1].content}
+
+
+def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Path) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"not-json PRIVATE-FIXTURE"))
+    adapter = NvidiaLLMAdapter(_settings(tmp_path), "MODEL_EXTRACT", async_transport=transport)
+    with pytest.raises(LLMSchemaError) as caught:
+        asyncio.run(adapter.invoke(_request(), _SampleOut))
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert "PRIVATE-FIXTURE" not in str(caught.value) and caught.value.raw_text is None

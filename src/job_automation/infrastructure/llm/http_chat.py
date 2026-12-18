@@ -330,7 +330,9 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         try:
             body = response.json()
         except ValueError:
-            raise LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE) from None
+            mapped = LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE)
+        if mapped is not None:
+            raise mapped
         try:
             raw_text, parsed = self._parse_completion(body, schema, nvidia_writer)
         except LLMSchemaError as exc:

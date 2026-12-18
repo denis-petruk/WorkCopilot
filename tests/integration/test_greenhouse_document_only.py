@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from functools import partial
 from pathlib import Path
@@ -33,12 +34,12 @@ def test_bounded_nvidia_rejects_disabled_trace_before_storage(tmp_path: Path) ->
 
 @pytest.mark.parametrize(("limit", "scenario"), [
     (1, "normal"), (3, "normal"), (3, "no_authorization"), (3, "writer_error"),
-    (3, "metered"), (3, "revision_at_limit"),
+    (3, "metered"), (3, "revision_at_limit"), (3, "extract_error"), (3, "invalid_extract"),
 ])
 def test_bounded_documents(
     limit: int, scenario: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    metered = scenario in {"metered", "revision_at_limit"}
+    metered = scenario in {"metered", "revision_at_limit", "extract_error", "invalid_extract"}
     root = tmp_path / "fiction"
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
     monkeypatch.setenv("JOB_AGENT_TRACE", "1" if metered else "0")
@@ -111,6 +112,10 @@ def test_bounded_documents(
             n = wire.count((marker, schema))
             if marker not in extracted:
                 extracted.append(marker)
+            if scenario == "extract_error" and marker == "Amber":
+                return httpx.Response(503)
+            if scenario == "invalid_extract" and marker == "Birch":
+                return httpx.Response(200, json={"choices": [{"message": {"content": "RAW-WITNESS"}}]})
             if n == 1 and (marker == "Amber" or scenario == "revision_at_limit"):
                 return httpx.Response(400, json={"error": {"message": "response_format unsupported"}})
             if marker == "Birch" and n == (2 if scenario == "revision_at_limit" else 1):
@@ -150,13 +155,13 @@ def test_bounded_documents(
     if metered:
         args.extend(["--provider", "nvidia"])
     rc = app.main(args)
-    assert rc == (1 if scenario in {"writer_error", "revision_at_limit"} else 0)
+    assert rc == (1 if scenario in {"writer_error", "revision_at_limit", "extract_error"} else 0)
     summary = json.loads(capsys.readouterr().out.splitlines()[-1])
     path = Path(summary["report"])
     report = json.loads(path.read_text())
     assert len(board_requests) == 1
-    assert extracted == (["Amber"] if limit == 1 else ["Amber", "Birch"])
-    assert report["counts"]["screened"] == limit
+    assert extracted == (["Amber"] if limit == 1 or scenario == "extract_error" else ["Amber", "Birch"])
+    assert report["counts"]["screened"] == (1 if scenario == "extract_error" else limit)
     assert report["form_status"] == "not_run"
     assert not (root / "run-state.db").exists() and not (root / "documents").exists()
     with db.transaction(write=False) as conn:
@@ -179,6 +184,22 @@ def test_bounded_documents(
     if metered:
         reconcile(path.parent.name)
     rows = report["postings"]
+    # Independently join response order to the public IDs, even for zero-attempt postings.
+    assert [r["key"] for r in rows] == [
+        hashlib.sha256(f"greenhouse:example:{n}".encode()).hexdigest()[:12] for n in range(1, limit + 1)
+    ]
+    if scenario == "extract_error":
+        assert [(row["status"], row["reason"]) for row in rows] == [
+            ("failed", "scoring_failed"), ("skipped", "not_processed_after_error"),
+            ("skipped", "not_processed_after_error")]
+        assert wire == [("Amber", "JobModelExtraction")]
+        assert not drafts and report["counts"]["parked"] == report["counts"]["tailored"] == 0
+        return
+    if scenario == "invalid_extract":
+        assert rows[1]["reason"] == "extraction_invalid"
+        assert not list(path.parent.rglob("extract_raw.txt"))
+        assert all(b"RAW-WITNESS" not in p.read_bytes() for p in path.parent.rglob("*") if p.is_file())
+        return
     if scenario == "no_authorization":
         assert not drafts and report["counts"]["eligible"] == 0
         assert {r["status"] for r in rows} == {"skipped"}
@@ -190,6 +211,8 @@ def test_bounded_documents(
             assert wire.count(("Birch", "JobModelExtraction")) == 3
             assert wire.count(("Birch", "_DraftDTO")) == 1 and ("Birch", "_LetterDTO") not in wire
             assert report["counts"]["parked"] == 0
+        assert rows[0]["reason"] == "not_processed_after_error" and rows[1]["status"] == "failed"
+        assert rows[2]["reason"] == "jd_not_found"
         assert report["counts"]["tailored"] == 0
         assert [r["status"] for r in rows if r["last_step"] == "tailor"] == ["failed"]
         assert not any(r["status"] == "document_ready" for r in rows)
@@ -197,6 +220,9 @@ def test_bounded_documents(
         assert report["stopped"] == "after_tailoring"
         assert drafts == (["Amber"] if limit == 1 else ["Birch", "Amber"])  # strongest first, not API order
         ready, = [r for r in rows if r["status"] == "document_ready"]
+        assert not list(path.parent.rglob("writer_raw.json"))
+        assert set(ready["documents"]) == {"resume.txt", "letter.txt", "resume.pdf", "letter.pdf"}
+        assert all(not name.endswith("writer_raw.json") for name in report["documents"])
         assert ready["gate"] == "passed" and ready["reason"] is None
         assert (path.parent / ready["key"] / "resume.pdf").read_bytes().startswith(b"%PDF-")
         assert report["counts"]["parked"] == (0 if limit == 1 else 1)
