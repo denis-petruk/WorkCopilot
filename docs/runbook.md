@@ -32,7 +32,7 @@ Use `start` when you want the full bounded Greenhouse route. A live form can sto
 - **Search terms:** `JOB_AGENT_RUN_TITLE` takes precedence. Otherwise use the most recent position without leading seniority, falling back to no title filter. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country. The fallback is `CA` for remote search. A search location is never evidence of work authorization.
 - **Sources:** `JOB_AGENT_GREENHOUSE_BOARDS` can override the default list with 1–5 comma-separated public board slugs, with no spaces. The default is `affirm,tailscale,thanx`. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
 - **Inference:** Uses the selected provider (`ollama`, `nvidia`, or `groq`) behind `LLMPort` / `LLMToolPort`. Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
-- **Eligibility:** If work authorization or sponsorship for the chosen country is unconfirmed, only provisional drafts are generated and no form opens. Use **2. View / edit profile** to confirm both answers accurately; never infer them from the résumé. Denied or expired authorization stops the run.
+- **Eligibility:** On `load`, when the résumé address names a recognizable country, that home country is recorded as authorized to work with no sponsorship required (the `load` summary shows, for example, `Work auth: CA:yes/no-spon`). No other country is ever inferred, neither from the résumé nor from the search location, and a résumé without a recognizable country records nothing. Check this default and correct it in **2. View / edit profile** (or `profile`) if it is wrong; an answer you enter there always wins and is kept across later `load` calls. If work authorization or sponsorship for the chosen country is still unconfirmed, only provisional drafts are generated and no form opens. Denied or expired authorization stops the run. You review every answer before any Submit.
 - **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
 
 ### Check which sources are wired in
@@ -71,7 +71,7 @@ To check documents on a few postings without touching application history, add `
 .venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --max-postings 3 --no-form
 ```
 
-The run scores the first N distinct postings that board returns (skips are not refilled), writes PDFs and the report to a new per-run folder, and records no applied/skipped history, form or checkpoint, so it cannot be resumed. The flag requires `--no-form` and a fresh run; otherwise it stops with `run:invalid_document_run`. A posting reaches `document_ready` only after the document gate passes and its résumé PDF is written. On NVIDIA each posting may use at most four model requests (retries and revisions included); a fifth is refused before sending, and every request is recorded first in the private trace.
+The run scores the first N distinct postings that board returns (skips are not refilled), writes PDFs and the report to a new per-run folder, and records no applied/skipped history or checkpoint, so it cannot be resumed. The flag requires `--no-form` or `--no-submit` (see the bounded form check below) and a fresh run; with `--resume`, or with a form run that could reach Submit, it stops with `run:invalid_document_run`. A posting reaches `document_ready` only after the document gate passes and its résumé PDF is written. On NVIDIA each posting may use at most four document model requests (retries and revisions included); a fifth is refused before sending, and every request is recorded first in the private trace. A "change résumé/letter" request at document review is not sent to the writer in a bounded run; the posting parks instead.
 
 ### Form check: stop before submission
 
@@ -84,6 +84,22 @@ Only use a board where you have permission to test. A form may store field value
 ```
 
 The terminal stops before submission even if you omit `--no-submit`. Review the filled form in Chrome, then press Enter in the terminal to release the browser. Do not press Enter before you finish reviewing. Check `form_reasons` for `NO_SUBMIT` in the run report. Verify the fields too: an empty search, early cancellation or parked form is not a successful check.
+
+To check the form on a few postings from one board, without touching application history, start from a fresh profile and confirm it before the run:
+
+```bash
+.venv/bin/python -m job_automation reset --yes
+.venv/bin/python -m job_automation load /path/to/resume.pdf --provider nvidia
+.venv/bin/python -m job_automation profile
+.venv/bin/python -m job_automation confirm
+.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
+```
+
+- **Confirm first:** a bounded run needs a confirmed profile; otherwise it stops with `run:unconfirmed_candidate`. Check the `Work auth` line after `load` and correct it in `profile` before `confirm`.
+- **Title:** the title is matched as a whole phrase. If `JOB_AGENT_RUN_TITLE` matches no title on the board, the run screens 0 postings; pass `--title` (and `--location`) explicitly.
+- **Per posting:** each processed posting opens its form, fills it and stops with `form_status: cancelled` and `NO_SUBMIT` in `form_reasons`. Review each form before you press Enter: its Chrome window closes when the next posting opens, so only the last form stays open after the run.
+- **Budget:** documents keep the four-request limit above; the form stage may use up to ten model calls per posting, tool calls included. Every call is recorded in the private trace with its posting number.
+- **What the model may fill:** only empty required non-legal fields. Optional fields are filled from your profile or left empty, never written by the model. Names come from your profile. A link, email or handle that is not your own is refused, so a required link field with no profile link parks as `MISSING:`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
 

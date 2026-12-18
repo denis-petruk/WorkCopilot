@@ -36,18 +36,20 @@ When filling application forms, every visible field is routed into one of three 
 
 | Level | Field Types | Who Answers | Safety Guarantee |
 | --- | --- | --- | --- |
-| **Level 1: Legal & Hard PII** | Work authorization, visa sponsorship, EEO demographics, consent/signatures, DOB, SSN/SIN, government IDs, clearance | **Python / confirmed profile only** | `0` LLM calls and `0` LLM overrides. Unconfirmed legal facts park for the user; EEO uses the confirmed choice or the form's decline option. Never inferred from search location. |
-| **Level 2: Non-Legal Open Writing** | Free-text prompts ("Why this role?", "Tell us about a project") | `FormOpenWriter` (`MODEL_WRITER`) | Grounded strictly in hard-PII-redacted résumé context; never invents employers, credentials, or metrics. |
-| **Level 3: Non-Legal Screening & Logistics** | Start date window, "How did you hear about us?", referral source, non-legal yes/no questions | Bounded form tool loop (`MODEL_FORM`, temp `0.0`) | Must pick an exact, valid, non-blocking DOM option verified in Python; biography/relationship answers follow profile facts only. |
+| **Level 1: Legal & Hard PII** | Work authorization, visa sponsorship, EEO demographics, consent/signatures, DOB, SSN/SIN, government IDs, clearance | **Python / confirmed profile only** | `0` LLM calls and `0` LLM overrides. Unconfirmed legal facts park for the user; EEO uses the confirmed choice or the form's decline option. Never inferred from search location. One deterministic default: on `load`, the résumé address's home country is recorded as authorized with no sponsorship required (`0` LLM calls); a country that cannot be resolved records nothing, and no other country is inferred. A `profile` answer always overrides it and survives later `load` calls, and the user reviews every answer before Submit through `SubmissionGate`. |
+| **Level 2: Non-Legal Open Writing** | Required free-text prompts ("Why this role?", "Tell us about a project") | `FormOpenWriter` (`MODEL_WRITER`) | Grounded strictly in hard-PII-redacted résumé context; never invents employers, credentials, or metrics. Optional prompts are left empty. |
+| **Level 3: Non-Legal Screening & Logistics** | Start date window, "How did you hear about us?", referral source, non-legal yes/no questions | Bounded form tool loop (`MODEL_FORM`, temp `0.0`) | Runs only for empty required fields and may not edit optional ones. Must pick an exact, valid, non-blocking DOM option verified in Python; biography/relationship answers follow profile facts only. A model park is honored only after Python rechecks the page. |
+
+Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or applicant name) are filled from the confirmed profile only and refused to the model; name-pronunciation fields stay empty. Python refuses any URL (with or without a scheme), email or `@handle` that is not the candidate's own link or email, so a required link field with no profile link parks as `MISSING:` rather than receiving an invented value.
 
 ---
 
 ## 4. Human-Controlled Submission & CAPTCHA Handling
 
-- **Terminal stop:** `start`, `run`, `run --resume` and interactive runs stop before the final submit reservation and click, even if a saved preference disables final review. `--no-submit` documents that choice explicitly. Review the browser, then press Enter in the terminal to release the session. This is not an offline mode: form fields and uploads can reach a site earlier. Use `--no-form` to avoid filling.
+- **Terminal stop:** `start`, `run`, `run --resume` and interactive runs stop before the final submit reservation and click, even if a saved preference disables final review. `--no-submit` documents that choice explicitly. Review the browser, then press Enter in the terminal to release the session. This is not an offline mode: form fields and uploads can reach a site earlier. Use `--no-form` to avoid filling. A bounded `run --max-postings` form run is refused before any port, search or model call unless `--no-submit` is set, and the pipeline rejects bounded form ports without it as a second check.
 - **Zero submit tools for models:** Neither `FormToolbox` nor `LangGraphFormToolLoop` registers any submit tool. The gate runs purely in Python at click time and fails closed.
 - **Internal submit ledger:** For a separately authorized lower-level submission, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
-- **CAPTCHA human pause:** When a CAPTCHA or anti-bot challenge appears, the entire run pauses on the live Chrome tab (`900 s` timeout) so the user can solve it manually or park the posting. No solver tools or automated bypasses exist.
+- **CAPTCHA human pause:** When a CAPTCHA or anti-bot challenge appears, the entire run pauses on the live Chrome tab (`900 s` timeout) so the user can solve it manually or park the posting. No solver tools or automated bypasses exist. An invisible reCAPTCHA badge alone (no visible challenge) does not pause the run; a visible challenge frame, a checkbox widget or another challenge provider still does.
 
 ---
 
