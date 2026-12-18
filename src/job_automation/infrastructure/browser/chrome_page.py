@@ -41,7 +41,21 @@ _CHALLENGE_SIGNALS = """() => {
   const frames = [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src);
   return { markers, frames };
 }"""
+# A combobox's committed display (never the typed filter text in an open or editable input), whitespace-collapsed.
+_SHOWN = (
+    "e => { if (e.getAttribute('aria-expanded') === 'true') return '';"
+    " let box = e.parentElement;"
+    " for (let depth = 0; box && depth < 4; depth++, box = box.parentElement) {"
+    " if (box.querySelectorAll('[role=combobox]').length > 1) break;"
+    " const sv = box.querySelector("
+    "'[class*=\"singleValue\" i],[class*=\"single-value\" i]');"
+    " if (sv && (sv.textContent || '').trim()) return sv.textContent.replace(/\\s+/g, ' ').trim();"
+    " const hidden = box.querySelector('input[type=hidden]');"
+    " if (hidden && hidden.value) return hidden.value.replace(/\\s+/g, ' ').trim(); }"
+    " return e.readOnly ? (e.value || '').replace(/\\s+/g, ' ').trim() : ''; }"
+)
 _SNAPSHOT = """() => {
+  const comboShown = __SHOWN__;
   const out = [];
   const authControls = [];
   const idNum = (e, attr, prefix) => {
@@ -72,7 +86,9 @@ _SNAPSHOT = """() => {
   const fieldLabel = el => {
     const lab = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
     const fallback = (lab && lab.innerText) || el.getAttribute('aria-label') || el.placeholder || el.name || '';
-    return named(el) || clean(fallback);
+    // An upload's own label is often just its button ("Attach"); the field name sits on the group wrapper.
+    const group = el.type === 'file' && el.closest('[role="group"][aria-labelledby]');
+    return named(el) || (group && named(group)) || clean(fallback);
   };
   const assignAuthId = el => {
     if (!el.dataset.jaAuthId || authSeen.has(el.dataset.jaAuthId)) el.dataset.jaAuthId = 'a' + (++authSeq);
@@ -110,6 +126,8 @@ _SNAPSHOT = """() => {
       options: el.tagName === 'SELECT' ? [...el.options].map(o => o.text.trim()).filter(t => t) : [],
       value: box ? String(el.checked) : el.type === 'file' ? (el.files[0] ? el.files[0].name : '')
         : el.tagName === 'SELECT' ? (el.value ? el.selectedOptions[0].text.trim() : '')
+        : combo ? ((s => el.dataset.jaChosen !== undefined && s === el.dataset.jaShown ? el.dataset.jaChosen : s)(
+          comboShown(el)))
         : el.value,
       error: el.getAttribute('aria-invalid') === 'true',
       message: el.validationMessage || [el.getAttribute('aria-errormessage'), el.getAttribute('aria-describedby')]
@@ -216,7 +234,11 @@ _SNAPSHOT = """() => {
   };
 }""".replace("__MAX_TEXT__", str(_MAX_TEXT)).replace(
     "__NEXT_CONTROL__", _NEXT_CONTROL,
-).replace("__CHALLENGE_SIGNALS__", _CHALLENGE_SIGNALS)
+).replace("__CHALLENGE_SIGNALS__", _CHALLENGE_SIGNALS).replace("__SHOWN__", _SHOWN)
+# Record a confirmed pick: React-Select clears its input after a pick, so the snapshot reads this back while the
+# display still shows what the pick produced (a compact "+1" for "Canada +1"); a changed display reads as itself.
+_REMEMBER_PICK = f"(e, v) => {{ e.dataset.jaChosen = v; e.dataset.jaShown = ({_SHOWN})(e); }}"
+_FORGET_PICK = "e => { delete e.dataset.jaChosen; delete e.dataset.jaShown; }"
 _READ_OPTIONS = """(e, [max, cap, cache]) => {
   const id = e.getAttribute('aria-controls') || e.getAttribute('aria-owns');
   const scope = (id && document.getElementById(id)) || document;
@@ -271,6 +293,19 @@ _ADAPTER_KEYS = ("widget", "cached_options")
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _shows_choice(shown: str, chosen: str, options: list[str]) -> bool:
+    """The committed display is the chosen label, or a letter-free whole token of it that no other option is.
+
+    Greenhouse's phone country select shows only the dial code ("+1" for "Canada +1"). A wordy partial display
+    ("No" after "No never", "Yes" after "Yes - I require sponsorship") stays unconfirmed: ``options`` may be the
+    typed-filtered list, so it cannot prove the shorter answer is not also an option.
+    """
+    if shown == chosen:
+        return True
+    compact = bool(shown) and not any(ch.isalpha() for ch in shown)
+    return compact and f" {shown} " in f" {chosen} " and shown not in options
 
 
 def _greenhouse_destination(url: str) -> tuple[str, str] | None:
@@ -541,26 +576,13 @@ class ChromePage:
 
     async def _shown(self, target: Locator, field_id: str) -> str:
         """Read the committed combobox selection (never the typed filter text in an open or editable input)."""
-        shown = await _guard(
-            target.evaluate(
-                "e => { if (e.getAttribute('aria-expanded') === 'true') return '';"
-                " let box = e.parentElement;"
-                " for (let depth = 0; box && depth < 4; depth++, box = box.parentElement) {"
-                " if (box.querySelectorAll('[role=combobox]').length > 1) break;"
-                " const sv = box.querySelector("
-                "'[class*=\"singleValue\" i],[class*=\"single-value\" i]');"
-                " if (sv && (sv.textContent || '').trim()) return sv.textContent;"
-                " const hidden = box.querySelector('input[type=hidden]');"
-                " if (hidden && hidden.value) return hidden.value; }"
-                " return e.readOnly ? (e.value || '') : ''; }"
-            ),
-            "fill", field_id,
-        )  # fmt: skip
+        shown = await _guard(target.evaluate(_SHOWN), "fill", field_id)
         return _norm(shown)
 
     async def _select_combobox(self, target: Locator, field_id: str, value: str) -> None:
         wanted = _norm(value)
         if await self._shown(target, field_id) == wanted:
+            await _guard(target.evaluate(_REMEMBER_PICK, value), "fill", field_id)
             return
         failure: PageError | None = None
         editable = await _guard(target.evaluate("e => !e.readOnly"), "fill", field_id)
@@ -581,9 +603,11 @@ class ChromePage:
             selector = await self._options_selector(target, field_id)
             self._check_destination("fill")
             await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
-            if await self._shown(target, field_id) == normed[hit]:
+            if _shows_choice(await self._shown(target, field_id), normed[hit], normed):
+                await _guard(target.evaluate(_REMEMBER_PICK, value), "fill", field_id)
                 return
             failure = PageError("option_not_selected", "fill", field_id)
+        await _guard(target.evaluate(_FORGET_PICK), "fill", field_id)
         if editable:
             self._check_destination("fill")
             await _guard(target.fill(""), "fill", field_id)

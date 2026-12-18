@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
-from job_automation.candidate.domain.models import ApplicationProfile
+from job_automation.candidate.domain.models import ApplicationProfile, WorkAuthorization
 from job_automation.forms.domain.profile_answers import PostingContext
 from tests.support.forms_rig import _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
@@ -88,3 +89,42 @@ async def test_no_profile_parks_legal_fields(tmp_path: Path) -> None:
     assert page.filled == [] and rig.llm.dispatched_calls == 0
     assert route.route == "park"
     assert route.reasons == ("MISSING:Do you require sponsorship?", "MISSING:Are you authorized to work in the US?")
+
+
+def _only(rig: _Rig, **facts: object) -> None:
+    entry = WorkAuthorization.model_validate(
+        {"country_code": "CA", "confirmed_at": datetime(2026, 12, 18, tzinfo=UTC), **facts}
+    )
+    rig.candidate = rig.candidate.model_copy(
+        update={"application_profile": ApplicationProfile(work_authorizations=[entry])}
+    )
+
+
+@_sync
+async def test_resume_default_answers_countryless_labels_from_posting_country(tmp_path: Path) -> None:
+    """S44B-01"""
+    rig = _Rig(tmp_path, posting=_posting("CA"))
+    _only(rig, authorized=True, requires_sponsorship=False, source="resume_default")
+    page = HtmlPage(
+        [
+            _form(
+                _select("s1", "Will you now or in the future require sponsorship?", _YN),
+                _select("w1", "Are you legally authorized to work in the country where this job is located?", _YN),
+            )
+        ]
+    )
+    route = await rig.service.fill_page(rig.job, page, rig.posting)
+    assert await _values(page) == {"s1": "No", "w1": "Yes"}
+    assert route.route == "continue" and rig.llm.dispatched_calls == 0
+
+
+@_sync
+async def test_unauthorized_override_answers_negative(tmp_path: Path) -> None:
+    """S44B-02"""
+    rig = _Rig(tmp_path, posting=_posting("CA"))
+    _only(rig, authorized=False, requires_sponsorship=True)
+    # A label naming no country reaches the posting-country resolver, which once answered "Yes" for any entry.
+    page = HtmlPage([_form(_select("w1", "Are you legally authorized to work in the country of this role?", _YN))])
+    await rig.service.fill_page(rig.job, page, rig.posting)
+    assert await _values(page) == {"w1": "No"}
+    assert rig.llm.dispatched_calls == 0

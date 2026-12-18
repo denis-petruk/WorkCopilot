@@ -13,7 +13,9 @@ from job_automation.forms.domain.fill import (
     MAX_ANSWER_CHARS,
     expected,
     hard_pii_category,
+    invented_contact,
     is_non_legal_model_target,
+    is_person_name,
     is_sensitive,
     stored_value,
 )
@@ -177,7 +179,7 @@ class FormToolbox(FormToolToolboxPort):
     def _is_protected_or_owned(self, field: FormField) -> str | None:
         if hard_pii_category(field.label) is not None or is_sensitive(field.label):
             return "protected_field"
-        if expected(self._candidate, field) is not None:
+        if expected(self._candidate, field) is not None or is_person_name(field.label):
             return "profile_owned"
         if self._answers is not None and stored_value(field, self._answers(self._company, field.label)) is not None:
             return "profile_owned"
@@ -225,7 +227,7 @@ class FormToolbox(FormToolToolboxPort):
                     "options": [strip_untrusted_fences(o) for o in field.options],
                     "filled": bool(field.value.strip()),
                     "error": field.error,
-                    "editable": is_non_legal_model_target(field, self._candidate),
+                    "editable": field.required and is_non_legal_model_target(field, self._candidate),
                 }
             )
         return {
@@ -429,6 +431,9 @@ class FormToolbox(FormToolToolboxPort):
             if not field.visible:
                 refused[field_id] = "hidden_field"
                 continue
+            if not field.required:  # the loop exists for empty required fields only (F-P3-6, F-P3-8)
+                refused[field_id] = "optional_field"
+                continue
             if field.kind == "file":
                 refused[field_id] = "file_field_protected"
                 continue
@@ -457,6 +462,9 @@ class FormToolbox(FormToolToolboxPort):
                 if not text or len(text) > MAX_ANSWER_CHARS:
                     refused[field_id] = "empty_or_too_long"
                     continue
+                if invented_contact(text, self._candidate):
+                    refused[field_id] = "unsupported_contact"
+                    continue
                 value = self._vault.redact(text)
             await self._call_page_safe(self._page.fill(field_id, value), "fill")
             filled.append(field_id)
@@ -476,6 +484,9 @@ class FormToolbox(FormToolToolboxPort):
                 continue
             if not field.visible:
                 refused[fid] = "hidden_field"
+                continue
+            if not field.required:
+                refused[fid] = "optional_field"
                 continue
             reason = self._is_protected_or_owned(field)
             if reason is not None:
@@ -523,6 +534,9 @@ class FormToolbox(FormToolToolboxPort):
             text = self._vault.redact(raw.strip())
             if not text or len(text) > MAX_ANSWER_CHARS:
                 refused[field.id] = "empty_or_too_long"
+                continue
+            if invented_contact(text, self._candidate):
+                refused[field.id] = "unsupported_contact"
                 continue
             await self._call_page_safe(self._page.fill(field.id, text), "fill")
             filled_map[field.id] = text

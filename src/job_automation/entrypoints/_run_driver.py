@@ -167,6 +167,8 @@ class BrowserRunSession:
         return asyncio.run_coroutine_threadsafe(self._open(job_key, url), self.loop).result()
 
     async def _open(self, job_key: str, url: str) -> PagePort:
+        # The persistent browser profile holds one Chrome at a time: close the previous posting's window first.
+        await self._close_contexts()
         context = self.launcher(job_key, url)
         page = await context.__aenter__()
         self._contexts.append(context)
@@ -187,12 +189,15 @@ class BrowserRunSession:
     def keep(self, job_key: str, scratch: PostingScratch) -> None:
         self._scratch[job_key] = scratch
 
-    async def aclose(self) -> None:
+    async def _close_contexts(self) -> None:
         contexts, self._contexts = self._contexts[::-1], []
         self._pages.clear()
-        self._scratch.clear()
         for context in contexts:
             await context.__aexit__(None, None, None)
+
+    async def aclose(self) -> None:
+        self._scratch.clear()
+        await self._close_contexts()
 
     def close(self) -> None:
         """Sync close for the port; the entrypoint awaits `aclose` on the run's loop."""

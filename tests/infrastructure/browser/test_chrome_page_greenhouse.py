@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import pytest
 
+from job_automation.forms.domain.fill import route_page
 from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
@@ -255,3 +256,137 @@ def test_greenhouse_denial_status_blocks_form_access() -> None:
         assert error.value.code == "navigation_rejected"
 
     _run(scenario)
+
+
+def test_greenhouse_invisible_recaptcha_badge_is_not_a_challenge() -> None:
+    """Every Greenhouse form loads an invisible reCAPTCHA anchor and badge; only its visible bframe needs a human."""
+    anchor = "https://www.recaptcha.net/recaptcha/enterprise/anchor?k=SITEKEY&co=ORIGIN&size=invisible"
+    html = f"""
+    <form><label for="first">First Name</label><input id="first" required></form>
+    <div class="grecaptcha-badge" style="width:256px;height:60px">
+      <div class="grecaptcha-logo"><iframe title="reCAPTCHA" src="{anchor}" width="256" height="60"></iframe></div>
+    </div>
+    """
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        assert not detect_challenge(await page.snapshot())
+        assert await page.captcha_status() == "success"
+        await tab.evaluate(
+            """() => { const f = document.createElement('iframe');
+              f.src = 'https://www.recaptcha.net/recaptcha/enterprise/bframe?k=SITEKEY';
+              document.body.appendChild(f); }""",
+            isolated_context=False,
+        )
+        assert detect_challenge(await page.snapshot())
+        assert await page.captcha_status() == "unclear"
+
+    _run(scenario, html)
+
+
+_COMPACT_SELECT = """
+<label id="L-dial">Country</label>
+<div class="select"><div class="select__value-container"><div class="select__single-value" id="dial-shown"></div>
+<div class="select__input-container"><input id="dial" role="combobox" aria-labelledby="L-dial" autocomplete="off"></div>
+</div></div>
+<label id="L-prev">Worked here before?</label>
+<div class="select"><div class="select__value-container"><div class="select__single-value" id="prev-shown"></div>
+<div class="select__input-container"><input id="prev" role="combobox" aria-labelledby="L-prev" autocomplete="off"></div>
+</div></div>
+<script>
+  function combo(id, options, show) {
+    const input = document.getElementById(id), shown = document.getElementById(id + "-shown");
+    const box = input.parentElement;
+    function close() { input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-controls");
+      const old = document.getElementById("lb-" + id); if (old) old.remove(); }
+    function open(filter) {
+      close(); input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "lb-" + id);
+      const lb = document.createElement("div"); lb.id = "lb-" + id; lb.setAttribute("role", "listbox");
+      options.filter(o => o.toLowerCase().includes((filter || "").toLowerCase())).forEach(text => {
+        const opt = document.createElement("div"); opt.setAttribute("role", "option"); opt.textContent = text;
+        opt.addEventListener("click", () => { input.value = ""; shown.innerHTML = show(text); close(); });
+        lb.appendChild(opt); });
+      box.appendChild(lb); }
+    input.addEventListener("click", () => open(""));
+    input.addEventListener("input", () => open(input.value));
+  }
+  combo("dial", ["United States +1", "Canada +1", "Albania +355"],
+        t => '<div class="iti__flag"></div><span>' + t.split(" ").pop() + '</span>');
+  combo("prev", ["No", "No, never", "No never"], t => "No");
+</script>
+"""
+
+
+def test_compact_dial_code_display_counts_as_the_chosen_option() -> None:
+    """Greenhouse's phone country select shows only "+1" after "Canada +1" is chosen; that is a committed choice.
+
+    A display that equals another option's full text is still ambiguous and stays ``option_not_selected``.
+    """
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        fields = {f.label: f.id for f in (await page.snapshot()).fields}
+        await page.fill(fields["Country"], "Canada")
+        shown = await tab.evaluate("() => document.getElementById('dial-shown').innerText", isolated_context=False)
+        assert shown == "+1"
+        with pytest.raises(PageError) as error:
+            await page.fill(fields["Worked here before?"], "No, never")
+        assert error.value.code == "option_not_selected"
+        with pytest.raises(PageError) as error:  # typing filters "No" out of the list; a wordy part still fails
+            await page.fill(fields["Worked here before?"], "No never")
+        assert error.value.code == "option_not_selected"
+
+    _run(scenario, _COMPACT_SELECT)
+
+
+def test_snapshot_reads_a_picked_dropdown_back_as_the_chosen_option() -> None:
+    """React-Select clears its input after a pick, so the snapshot reads the committed display, not ``input.value``.
+
+    Live run on ``95eda94``: every required Greenhouse dropdown read back "" and the posting was skipped with
+    "value did not stay after filling". A compact display ("+1" for "Canada +1") reads back as the pick; a display
+    the page cleared or changed afterwards reads back as what it now shows.
+    """
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        ids = {f.label: f.id for f in (await page.snapshot()).fields}
+        dial, prev = ids["Country"], ids["Worked here before?"]
+        await page.fill(dial, "Canada +1")
+        await page.fill(prev, "No")
+        snap = await page.snapshot()
+        values = {f.id: f.value for f in snap.fields}
+        assert values[dial] == "Canada +1"
+        assert values[prev] == "No"
+        assert route_page(snap, {dial: "Canada +1", prev: "No"}, {}).route == "continue"
+        await tab.evaluate("() => { document.getElementById('dial-shown').innerHTML = ''; }", isolated_context=False)
+        await tab.evaluate(
+            "() => { document.getElementById('prev-shown').textContent = 'No, never'; }", isolated_context=False
+        )
+        values = {f.id: f.value for f in (await page.snapshot()).fields}
+        assert values[dial] == ""
+        assert values[prev] == "No, never"
+
+    _run(scenario, _COMPACT_SELECT)
+
+
+_UPLOAD_GROUPS = """
+<div class="field-wrapper"><div class="file-upload" role="group" aria-labelledby="upload-label-resume">
+  <div class="label" id="upload-label-resume">Resume/CV<span>*</span></div>
+  <div class="file-upload__wrapper"><div class="button-container"><div class="secondary-button">
+    <div><label for="resume">Attach</label><input id="resume" type="file" class="visually-hidden"></div>
+  </div></div></div>
+</div></div>
+<div class="field-wrapper"><div class="file-upload" role="group" aria-labelledby="upload-label-cover_letter">
+  <div class="label" id="upload-label-cover_letter">Cover Letter</div>
+  <div class="file-upload__wrapper"><div class="button-container"><div class="secondary-button">
+    <div><label for="cover_letter">Attach</label><input id="cover_letter" type="file" class="visually-hidden"></div>
+  </div></div></div>
+</div></div>
+"""
+
+
+def test_upload_input_takes_its_group_name_not_the_attach_button() -> None:
+    """Greenhouse labels each hidden file input "Attach"; the field's name is on its ``role=group`` wrapper."""
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        files = [f.label for f in (await page.snapshot()).fields if f.kind == "file"]
+        assert files == ["Resume/CV*", "Cover Letter"]
+
+    _run(scenario, _UPLOAD_GROUPS)

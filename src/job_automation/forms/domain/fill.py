@@ -22,7 +22,20 @@ _PRONOUN = re.compile(r"\bpronouns?\b")  # sensitive like EEO, but the resolver 
 _AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
 _SPONSOR = re.compile(r"sponsor|visa")
 _CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
+# A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
+_PERSON_NAME = re.compile(
+    r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
+    r"\bsurname\b|\bnick ?names?\b|"
+    r"\bname pronunciation\b|^names?\W*$"
+)
 _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
+# A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented (live "@example").
+_CONTACT = re.compile(
+    r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b|"
+    # scheme-less, lowercase only so "Node.js", "Next.js/React", "ASP.NET" stay prose: a common TLD, or any path
+    r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech|info|site|website|page|blog|online|link|us|uk)\b(?:/[^\s<>\"']*)?|"
+    r"\b[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+/[^\s<>\"']*"  # letter-led labels: "3.13/3.12" is prose
+)
 _YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
 Route = Literal["continue", "park", "skip"]
@@ -79,7 +92,7 @@ def _known(candidate: Candidate, label: str) -> str | None:
         return None if value is None else ("Yes" if value else "No")
     if re.search(r"birth|dob", text):
         return info.date_of_birth.isoformat() if info.date_of_birth else None
-    if re.search(r"first name|given name", text):
+    if re.search(r"first name|given name|\bpreferred names?\b", text) and "pronunciation" not in text:
         return info.first_name
     if re.search(r"last name|surname|family name", text):
         return info.last_name
@@ -125,6 +138,28 @@ def stored_value(field: FormField, value: str | None) -> str | None:
     return valid_answer(field, value)
 
 
+def is_person_name(label: str) -> bool:
+    """A field asking for the person's name: never drafted by a model."""
+    return bool(_PERSON_NAME.search(normalize_label(label)))
+
+
+def _bare(url: str) -> str:
+    return re.sub(r"^(https?://)?(www\.)?", "", url.casefold()).rstrip("/.,;:)")
+
+
+def invented_contact(value: str, candidate: Candidate) -> bool:
+    """True when text names a URL, email or @handle that is not the candidate's own."""
+    own = {_bare(link.url) for link in candidate.links}
+    if candidate.personal_info.email:
+        own.add(candidate.personal_info.email.casefold())
+    handles = {"@" + url.rsplit("/", 1)[-1] for url in own if "/" in url}
+    for token in _CONTACT.findall(value):
+        folded = token.casefold() if token.startswith("@") else _bare(token)
+        if folded not in own and folded not in handles:
+            return True
+    return False
+
+
 def is_country_question(label: str) -> bool:
     text = normalize_label(label)
     return bool(_AUTH.search(text) or _SPONSOR.search(text))
@@ -137,6 +172,7 @@ def askable(field: FormField) -> bool:
         and not field.value.strip()
         and field.kind in ("text", "textarea", "select")
         and not _sensitive(field.label)
+        and not is_person_name(field.label)
     )
 
 
@@ -155,7 +191,7 @@ def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
         return False
     if field.value.strip():
         return False
-    if _sensitive(field.label) or hard_pii_category(field.label) is not None:
+    if _sensitive(field.label) or hard_pii_category(field.label) is not None or is_person_name(field.label):
         return False
     return expected(profile, field) is None
 

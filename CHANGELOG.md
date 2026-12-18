@@ -6,6 +6,16 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- `load` records the résumé address's home country as authorized to work with no sponsorship required, so Greenhouse forms answer the required authorization and sponsorship questions instead of parking, and matching no longer rejects home-country postings. Nothing is inferred for other countries or for a résumé without a recognizable country, and an answer entered in `profile` always wins and survives later `load` calls.
+
+- `run --max-postings N` now also works with a Greenhouse form run that stops before Submit (`--form-site greenhouse --no-submit`): each processed posting fills its form and ends `cancelled` with `NO_SUBMIT`, still without application history or a resumable checkpoint. The form stage may use up to ten model calls per posting, tool calls included, each recorded in the private trace; documents keep the four-request limit. A bounded form run that could reach Submit, or one with `--resume`, is still refused. Each posting's browser window closes when the next posting opens.
+
+- Form filling: the model now fills only empty required non-legal fields; optional fields are filled from the profile or left empty. Name fields come from the profile only, name-pronunciation fields stay empty, and the form never types a link, email or handle that is not the candidate's own. A model's request to park is accepted only after the page is rechecked.
+
+- Greenhouse fixes: a picked phone-country dropdown that shows only its dial code (such as `+1`) counts as selected and reads back correctly; résumé and cover-letter upload fields are found by their group name; an invisible reCAPTCHA badge no longer pauses the run for a CAPTCHA.
+
+- Cover letters may be 170–400 words (four paragraphs of about 70–90 words), so a full four-paragraph letter is no longer parked as too long. Team and function names in a posting ("partner with Security, IT, and Engineering") are no longer read as unsupported employers. Earlier cached drafts are regenerated once.
+
 - `run --no-form --max-postings N` (N = 1–3, one `--greenhouse-board`) is a bounded document run: it scores only the first N distinct postings from that board and writes PDFs and the report to a fresh per-run folder, without application history, a form or a resumable checkpoint. On `--provider nvidia` each posting may use at most four model requests, and each request is recorded in the private trace before it is sent; a fifth is refused.
 
 - Writer emphasis such as `**APIs**` is removed before the factual check and rendering, so résumé PDFs show no literal stars and emphasis cannot hide an unsupported claim; unbalanced markup fails instead of being guessed. An empty project stack no longer leaves a dangling `·`. Earlier cached drafts are regenerated once.
@@ -23,13 +33,13 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 - `load` uses section-aware extraction for documents with recognized experience and project sections. The four-call limit includes retries.
 - `run --greenhouse-board TOKEN` selects public Greenhouse job listings and prepares at most one eligible posting. The form-site option remains a destination filter.
 - PDF résumés whose bullets use the WinAnsi `0x7f` glyph keep their bullets and wrapped bullet lines instead of leaking the control glyph.
-- Terminal runs stop before final submission and leave the filled form available for manual review. Use `--no-form` for document-only checks. See [project status](docs/project-status.md) for validation gaps.
+- Terminal runs stop before final submission and leave the filled form available for manual review. Use `--no-form` for document-only checks. See the [runbook](docs/runbook.md#form-check-stop-before-submission) for what a form check does and does not cover.
 
 ---
 
 ## 2026-12-16 — Retire offline replay reports
 
-- Removed the seven replay suites, reporting command, generated charts and duplicate mock-heavy checks. Kept focused contract tests and moved the live verification plan to the [testing guide](docs/testing-benchmarks.md).
+- Removed the seven replay suites, reporting command, generated charts and duplicate mock-heavy checks. Kept focused contract tests and moved the live verification plan to the testing guide (since folded into the [runbook](docs/runbook.md)).
 - Updated the [runbook](docs/runbook.md) to distinguish a document-only run from filling an application without submitting. Older entries refer to the behavior and commands available at the time.
 
 ---

@@ -28,7 +28,7 @@ _SKILL_FLOOR = 6
 MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
-LETTER_WORDS: Final = (170, 320)
+LETTER_WORDS: Final = (170, 400)
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
 FACTS_FLOOR_PER_POSITION: Final = 2
@@ -50,7 +50,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v7"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v9"  # v9: posting team names are not employers (F-P3-7)
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -1171,6 +1171,24 @@ def _names_credential(name: str, sentence: str) -> bool:
     return folded in sentence.casefold() or any(_has(w, folded) and _has(w, sentence) for w in _DEGREE)
 
 
+# Function and team names a posting uses ("partner with Security, IT, and Engineering"): never employers.
+_TEAM_WORDS: Final[frozenset[str]] = frozenset(
+    "security it engineering product design finance legal operations ops sales marketing data science platform "
+    "infrastructure people hr support compliance risk analytics research leadership management team teams "
+    "stakeholders partners customers devops sre qa customer success machine learning trust safety r&d".split()
+)
+
+
+def _team_name(captured: str) -> bool:
+    """Every word up to the sentence end is a team word (the capture can run on into the next sentence)."""
+    words: list[str] = []
+    for raw in captured.split():
+        words.append(raw.rstrip(".,-").casefold())
+        if raw.endswith("."):
+            break
+    return bool(words) and all(w in _TEAM_WORDS for w in words)
+
+
 def _known_org(captured: str, known: str) -> bool:
     """A capitalised run after at/for/with/from may trail into the next word ("Harbor Tools I"): accept any prefix."""
     words = captured.split()
@@ -1319,7 +1337,10 @@ def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
     flags = list(_claim_flags(text, grounding))
     if _overstates_ownership(_mask(text, grounding.exempt), grounding.allowed):
         flags.append("ownership_mismatch")
-    if any(not _known_org(org, grounding.allowed.casefold()) for org in _ORG.findall(_mask(text, grounding.exempt))):
+    if any(
+        not _known_org(org, grounding.allowed.casefold()) and not _team_name(org)
+        for org in _ORG.findall(_mask(text, grounding.exempt))
+    ):
         flags.append("unsupported_employer")
     if kind == "resume" and len([line for line in text.splitlines() if line.strip()]) > MAX_RESUME_LINES:
         flags.append("resume_over_one_page")

@@ -150,7 +150,8 @@ def add_commands(actions: Any) -> None:
     run.add_argument("--location", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument(
         "--max-postings", type=int, choices=range(1, 4),
-        help="Score the first N distinct results from one Greenhouse board; requires --no-form.",
+        help="Score the first N distinct results from one Greenhouse board; requires --no-form, or --no-submit"
+        " to fill each form and stop before Submit.",
     )
     run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
     run.add_argument(
@@ -415,7 +416,8 @@ def _with_interrupts(
         form_steps=forms.service,
         on_posting=box.set_posting,
         tailor=track_pairs(ports.tailor, box),
-        revise=track_revisions(revise, box),
+        # A bounded run keeps its writer calls inside the metered document attempts: no owner revision.
+        revise=None if ports.max_postings is not None else track_revisions(revise, box),
     )
     return wired, session
 
@@ -623,7 +625,7 @@ def run(
                 title = settings.run_title if args.title is None else args.title
                 location = settings.run_location if args.location is None else args.location
                 try:
-                    if resuming or not args.no_form:
+                    if resuming or not (args.no_form or args.no_submit):  # S44B: a form run stops before Submit
                         raise ValueError
                     document_run_query(title, location, args.greenhouse_board, args.max_postings)
                 except ValueError:

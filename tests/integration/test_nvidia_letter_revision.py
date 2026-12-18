@@ -98,7 +98,7 @@ def test_short_draft_gets_one_strict_targeted_revision(
         assert result.pair.resume.revision == 1 and result.pair.letter.revision == 2
         assert '"resume"' in prompts[0] and '"resume"' not in prompts[1]
         assert all("integrating an existing service is not designing or creating that service" in p for p in prompts)
-        assert all(r"\n\n" in p and "4 paragraphs" in p and "170" in p and "320" in p for p in prompts)
+        assert all(r"\n\n" in p and "4 paragraphs" in p and "170" in p and "400" in p for p in prompts)
     else:
         assert result.outcome == "parked" and "letter_length" in result.hard and result.raw.revision is None
         failed, = [row for row in rows if row["event"] == "call.failed"]

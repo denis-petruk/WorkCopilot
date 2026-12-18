@@ -345,13 +345,15 @@ class PipelinePorts:
     provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
     cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
 
-    max_postings: int | None = None  # opt-in document-only cohort, bounded before scoring
+    max_postings: int | None = None  # opt-in bounded cohort: documents, then a form stage that stops before Submit
 
     def __post_init__(self) -> None:
         if self.max_postings is not None:
+            # S44B: the step-API form stage (session, form_steps, interrupts, handoff) may run; it always stops
+            # before Submit because no_submit is required. Nothing durable or submitting is ever wired.
             forbidden = (
-                self.jd_page, self.form, self.session, self.form_steps, self.interrupts, self.resolver,
-                self.checkpointer, self.on_form_ready, self.submit_ledger, self.outcomes, self.record,
+                self.jd_page, self.form, self.resolver,
+                self.checkpointer, self.submit_ledger, self.outcomes, self.record,
             )
             if (type(self.max_postings) is not int or not 1 <= self.max_postings <= 3
                     or not self.query.greenhouse_board or "," in self.query.greenhouse_board

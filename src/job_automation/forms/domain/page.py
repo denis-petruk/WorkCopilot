@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from typing import Literal
+from urllib.parse import parse_qs, urlsplit
 
 from job_automation.jobs.domain.models import DomainModel
 
@@ -152,9 +153,19 @@ def strip_untrusted_fences(text: str) -> str:
     return _FENCE_TAG.sub("", text).strip()
 
 
+def _passive_recaptcha(src: str) -> bool:
+    """An invisible reCAPTCHA anchor (Greenhouse loads one on every form) scores in the background.
+
+    It needs no human; if it escalates, a visible ``bframe`` appears and that frame is still a challenge.
+    """
+    url = urlsplit(src.lower())
+    anchor = "/recaptcha/" in url.path and url.path.endswith("/anchor")
+    return anchor and parse_qs(url.query).get("size") == ["invisible"]
+
+
 def detect_challenge(snapshot: PageSnapshot) -> bool:
     """DOM signals only: a known challenge frame or container. Page text that mentions the word is not a signal."""
-    frames = (frame.lower() for frame in snapshot.frames)
+    frames = (frame.lower() for frame in snapshot.frames if not _passive_recaptcha(frame))
     if any(host in frame for frame in frames for host in _CHALLENGE_HOSTS):
         return True
     return any(marker in token.lower() for token in snapshot.markers for marker in _CHALLENGE_MARKERS)

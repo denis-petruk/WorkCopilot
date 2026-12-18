@@ -72,9 +72,12 @@ Set `LLM_PROVIDER=ollama|nvidia|groq` in `.env` to make any provider the default
 
 # Tailored PDFs only (no browser form)
 .venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --no-form --provider nvidia
+
+# Fill the forms of up to 3 postings from one board and stop each before Submit
+.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3 --provider nvidia
 ```
 
-Use `--no-form` to stop after PDF generation. When browser filling is enabled, the run stops before final submission so you review the filled form in Chrome and submit manually.
+Use `--no-form` to stop after PDF generation. When browser filling is enabled, the run stops before final submission so you review the filled form in Chrome and submit manually. `--max-postings` runs keep no application history and need a confirmed profile; see the [runbook](docs/runbook.md#form-check-stop-before-submission). On `load`, the résumé address's home country is recorded as authorized to work without sponsorship; check and correct it in `profile`.
 
 ## Offline Verification
 
