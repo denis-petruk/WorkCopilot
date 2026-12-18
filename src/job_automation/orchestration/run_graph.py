@@ -547,11 +547,14 @@ class _Run:
                 site_filtered=self.site_filtered,
                 eligible=self.eligible,
                 tailored=(
-                    sum(p.status in ("document_ready", "parked") for p in postings)
+                    sum(p.status in ("document_ready", "parked", "cancelled") for p in postings)
                     if self.ports.max_postings is not None else len(self.handled)
                 ),
                 parked=sum(p.status == "parked" for p in postings),
-                cancelled=self.tally.get("cancelled", 0),
+                cancelled=(
+                    sum(p.status == "cancelled" for p in postings)
+                    if self.ports.max_postings is not None else self.tally.get("cancelled", 0)
+                ),
                 applied=self.tally.get("applied", 0),
                 duplicates=self.duplicates,
             ),
@@ -980,7 +983,10 @@ def _compile(
 
         async def _fill_traced() -> Any:
             token = RUN_TRACE.set(("form_fill", ports.run_id))
-            keys_tok = RUN_TRACE_KEYS.set({"form_site_kind": run.site_kinds.get(key, "unknown")})
+            meta: dict[str, str | bool | int] = {"form_site_kind": run.site_kinds.get(key, "unknown")}
+            if ports.max_postings is not None and run.active is not None:
+                meta["posting_ordinal"] = run.active.index + 1  # S44B: the same ordinal as extract and tailor
+            keys_tok = RUN_TRACE_KEYS.set(meta)
             try:
                 return await steps.fill(
                     page,
@@ -1106,9 +1112,16 @@ def _compile(
             assert run.gated is not None
             if run.parked:
                 run.settle("parked", reasons=tuple(f"DOCS:{flag}" for flag in run.gated.hard))
-            else:
+            elif run.form.status == "not_run":
                 run.settle("document_ready")
-            run.next_step = "Review the document checks and files listed in report.json. No form was opened."
+            else:  # S44B: the form stage ran; its outcome is the posting's verdict, never persisted
+                run.settle(status, reasons=reasons, detail=",".join(reasons or run.form.reasons))  # keeps NO_SUBMIT
+            if run.form.status == "not_run":
+                run.next_step = "Review the document checks and files listed in report.json. No form was opened."
+            elif "NO_SUBMIT" in run.form.reasons:
+                run.next_step = NEXT_STEPS["after_form:no_submit"]
+            else:
+                run.next_step = NEXT_STEPS["after_form:parked"].format(run=ports.run_id, key=item.key)
         elif ports.provisional:
             run.next_step = "Provisional draft only. Confirm work authorization and sponsorship before any form."
             if run.parked:
@@ -1284,7 +1297,7 @@ def _compile(
         "score_posting", route_after_score, ["score_posting", "fetch_page", "rank", "report"]
     )
     builder.add_edge("rank", "tailor")
-    if ports.max_postings is None:
+    if ports.max_postings is None or ports.form_steps is not None:  # S44B: a bounded form run reviews and fills
         builder.add_conditional_edges("tailor", route_after_tailor, ["form", "doc_review", "record", "report"])
     else:
         builder.add_edge("tailor", "record")

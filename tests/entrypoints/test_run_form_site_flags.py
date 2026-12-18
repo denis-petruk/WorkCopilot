@@ -158,8 +158,38 @@ def test_menu_run_invalid_form_sites_returns_before_search(  # S35-01 (failure)
 
 
 @pytest.mark.parametrize("value", ["0", "4", "-1", "1.5"])
-def test_max_postings_requires_a_bounded_integer(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+@pytest.mark.parametrize("stop", ["--no-form", "--no-submit"])
+def test_max_postings_requires_a_bounded_integer(monkeypatch: pytest.MonkeyPatch, value: str, stop: str) -> None:
     monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
     with pytest.raises(SystemExit) as exc:
-        app.main(["run", "--no-form", "--greenhouse-board", "example", "--max-postings", value])
+        app.main(["run", stop, "--greenhouse-board", "example", "--max-postings", value])
     assert exc.value.code == 2
+
+
+def test_bounded_form_run_reaches_the_form_stage_with_no_submit(  # S44B-03 (happy)
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("JOB_AGENT_MODEL_FORM", "fiction-form")
+    seen = _capture(monkeypatch)
+    attached: list[object] = []
+
+    def attach(settings: AppSettings, pipeline: object, **kwargs: object) -> tuple[object, None]:
+        attached.append(pipeline)
+        return pipeline, None
+
+    monkeypatch.setattr(_job_search, "attach_form_stage", attach)
+    args = ["run", "--greenhouse-board", "example", "--title", "Developer", "--location", "CA",
+            "--no-submit", "--max-postings", "2"]
+    assert app.main(args) == 0
+    assert seen["inputs"]["max_postings"] == 2 and seen["inputs"]["no_submit"] is True
+    assert attached == ["ports"]
+
+
+def test_bounded_ports_refuse_a_submitting_run(tmp_path: Path) -> None:  # S44B-03 (defense in depth)
+    root = tmp_path / "untouched"
+    with pytest.raises(ValueError, match="invalid_document_run"):
+        bootstrap.build_pipeline_ports(
+            AppSettings(app_data_root=root), title="Developer", location="CA",
+            greenhouse_board="example", max_postings=1, no_submit=False,
+        )
+    assert not root.exists()

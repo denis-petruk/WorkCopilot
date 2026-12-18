@@ -99,6 +99,13 @@ def test_menu_run_forms_on_without_model_form_exits_before_search(
     ("one", "Developer", "CA", []),
     ("one", "Developer", "CA", ["--no-form", "--resume"]),
     ("one", "Developer", "CA", ["--no-form", "--resume", "old-run"]),
+    # A form run is bounded only when it stops before Submit (S44B-03).
+    ("one", "Developer", "CA", ["--form-site", "greenhouse"]),
+    ("one", "Developer", "CA", ["--no-submit", "--resume"]),
+    ("one", "Developer", "CA", ["--no-submit", "--resume", "old-run"]),
+    (None, "Developer", "CA", ["--no-submit"]),
+    ("one,two", "Developer", "CA", ["--no-submit"]),
+    ("one", "Developer", "XX", ["--no-submit"]),
 ])
 def test_bounded_run_rejects_invalid_scope_before_side_effects(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, board: str | None, title: str, location: str, flags: list[str]
@@ -119,3 +126,34 @@ def test_bounded_run_rejects_invalid_scope_before_side_effects(
         args += ["--greenhouse-board", board]
     assert app.main(args) == 2
     assert not root.exists()
+
+
+@pytest.mark.parametrize(("change", "allowed"), [
+    ({"form_steps": object(), "interrupts": object(), "session": object(), "on_form_ready": object()}, True),
+    ({"form_steps": object(), "no_submit": False}, False),
+    ({"form": object()}, False),
+    ({"submit_ledger": object()}, False),
+    ({"outcomes": object()}, False),
+    ({"resolver": object()}, False),
+    ({"checkpointer": object()}, False),
+])
+def test_bounded_ports_admit_a_form_stage_only_before_submit(  # S44B-03: the pipeline's own guard
+    change: dict[str, object], allowed: bool
+) -> None:
+    from dataclasses import replace
+
+    from job_automation.jobs.ports import SearchQuery
+    from tests.support.pipeline_fakes import _Fakes
+
+    base = _Fakes([]).ports()
+    query = SearchQuery.model_validate({
+        **base.query.model_dump(), "providers": ("greenhouse",), "greenhouse_board": "example"
+    })
+    bounded = {"query": query, "record": None, "jd_page": None, "max_postings": 1, "run_max_postings": 1,
+               "no_submit": True}
+    if allowed:
+        ports = replace(base, **bounded, **change)  # type: ignore[arg-type]
+        assert ports.form_steps is not None and ports.no_submit
+    else:
+        with pytest.raises(ValueError, match="unsafe_document_ports"):
+            replace(base, **{**bounded, **change})  # type: ignore[arg-type]

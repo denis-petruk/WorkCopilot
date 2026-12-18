@@ -835,6 +835,8 @@ def build_pipeline_ports(
     ):
         raise ValueError("run:invalid_id")
     documents_only = max_postings is not None
+    if documents_only and not no_submit:  # S44B: a bounded run never reaches Submit, with or without a form
+        raise ValueError("run:invalid_document_run")
     if documents_only and settings.llm_provider == "nvidia" and not settings.trace_enabled:
         raise ValueError("run:attempt_trace_required")
     if documents_only and run_id is not None:
@@ -1043,7 +1045,7 @@ def build_pipeline_ports(
         read=None if documents_only else stored,
         stored_pair=None if documents_only else stored_pair,
         earlier=None if documents_only else _earlier_reader(database, output),
-        locate=None if documents_only else locate,
+        locate=locate,  # a bounded run has no earlier folders: it resolves only this run's own files
         run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
         dispatched_calls=counters,
     )
