@@ -61,7 +61,9 @@ def _postings() -> list[dict[str, Any]]:
     ]
 
 
-def _rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid") -> Path:
+def _rig(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid", extract: str = "ok"
+) -> Path:
     """A bounded offline run: public board, scripted model wire, a fake page. Returns the diary directory."""
     root, diary = tmp_path / "data", tmp_path / "diary"
     for name, value in (("APP_DATA_ROOT", str(root)), ("TRACE", "1"), ("NVIDIA_API_KEY", _SECRET),
@@ -91,6 +93,8 @@ def _rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, dra
             props = set(shape["properties"])
             schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
                       else "_LetterDTO" if props == {"letter"} else "form")
+        if schema == "JobModelExtraction" and extract == "timeout":
+            raise httpx.ReadTimeout("scripted timeout", request=req)
         if schema == "JobModelExtraction":
             skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
             content = json.dumps({"required_skills": [{"name": s} for s in skills]})
@@ -220,6 +224,19 @@ def test_draft_schema_failure_has_reason_tokens_and_stable_fingerprint(
     assert len(schema) == 2 and schema[0] == schema[1]  # same code, node and fingerprint across runs
     assert "- Exception: `LLMSchemaError`" in text
     assert "schema reason `invalid_json`" in text and "completion tokens 5" in text
+    _assert_private(text)
+
+
+def test_scoring_failure_is_one_issue_naming_its_posting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:  # S44D-02 regression (live): a timeout before tailoring has no active posting, only the scored key
+    diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*_KNOWN, _CV, _WHY, final=True)]), extract="timeout")
+    assert app.main(_ARGS) == 1
+    text = _text(diary)
+    issues = _issues(text)
+    assert [(code, node) for _, code, node in issues] == [("LLMTimeout", "extract")]  # no second report entry
+    assert re.search(rf"^- Posting: `{_SLUG}#[0-9a-f]{{8}}`$", text, flags=re.MULTILINE)
+    assert "`scoring_failed`" in text  # the posting row keeps its reason
     _assert_private(text)
 
 
