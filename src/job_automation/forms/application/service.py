@@ -533,7 +533,7 @@ class FormService:
         model_park = (outcome.reason_code or toolbox.parked_reason or "UNRESOLVABLE_FIELD") \
             if outcome.status == "unresolvable_field" else ""
         if model_park:
-            extra["model_park_rechecked"] = model_park[:80]
+            extra["model_park_rechecked"] = "1"  # codes only in the trace: the model's text stays out
         stopped = None if model_park else self._outcome_stop(job, pair, cur, outcome, calls)
         if stopped is not None:
             self._page_trace(
