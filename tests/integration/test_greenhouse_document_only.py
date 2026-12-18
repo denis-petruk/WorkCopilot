@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,8 @@ import pytest
 from pydantic import BaseModel
 
 from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.llm import LLMError, LLMRequest, LLMResult
@@ -18,15 +21,27 @@ from tests.support.offline import seed_candidate
 from tests.support.sample_data import Recorded, sample_tailor_case
 
 
+def test_bounded_nvidia_rejects_disabled_trace_before_storage(tmp_path: Path) -> None:
+    root = tmp_path / "untouched"
+    settings = AppSettings(app_data_root=root, llm_provider="nvidia", trace_enabled=False)
+    with pytest.raises(ValueError, match="attempt_trace_required"):
+        bootstrap.build_pipeline_ports(
+            settings, title="Developer", location="CA", greenhouse_board="example", max_postings=1
+        )
+    assert not root.exists()
+
+
 @pytest.mark.parametrize(("limit", "scenario"), [
     (1, "normal"), (3, "normal"), (3, "no_authorization"), (3, "writer_error"),
+    (3, "metered"), (3, "revision_at_limit"),
 ])
 def test_bounded_documents(
     limit: int, scenario: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    metered = scenario in {"metered", "revision_at_limit"}
     root = tmp_path / "fiction"
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
-    monkeypatch.setenv("JOB_AGENT_TRACE", "0")
+    monkeypatch.setenv("JOB_AGENT_TRACE", "1" if metered else "0")
     db = SQLiteDatabase(root / "application.db")
     db.apply_migrations()
     seed_candidate(db, {"work_authorizations": []} if scenario == "no_authorization" else None)
@@ -72,6 +87,39 @@ def test_bounded_documents(
             assert request.schema_name == "_LetterDTO" and marker == "Birch"
             return await Recorded([{"letter": "Still short."}]).invoke(request, schema)
 
+    # Independent wire log uses only the fixture marker and request schema, not production trace metadata.
+    wire: list[tuple[str, str]] = []
+
+    def dispatch(req: httpx.Request) -> httpx.Response:
+        assert req.method == "POST"
+        body = json.loads(req.content)
+        marker = next(w for w in ("Amber", "Birch") if w in body["messages"][-1]["content"])
+        fmt = body["response_format"]
+        schema = fmt.get("json_schema", {}).get("name", "JobModelExtraction")
+        wire.append((marker, schema))
+        if schema == "JobModelExtraction":
+            n = wire.count((marker, schema))
+            if marker not in extracted:
+                extracted.append(marker)
+            if n == 1 and (marker == "Amber" or scenario == "revision_at_limit"):
+                return httpx.Response(400, json={"error": {"message": "response_format unsupported"}})
+            if marker == "Birch" and n == (2 if scenario == "revision_at_limit" else 1):
+                content = "invalid synthetic response"
+            else:
+                skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
+                content = json.dumps({"required_skills": [{"name": s} for s in skills]})
+        elif schema == "_DraftDTO":
+            drafts.append(marker)
+            draft = sample_tailor_case()["responses"][0]
+            if marker == "Birch":
+                draft["letter"] = "Too short."
+            content = json.dumps(draft)
+        else:
+            assert schema == "_LetterDTO" and marker == "Birch"
+            content = json.dumps({"letter": "Still short."})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}],
+                                         "usage": {"prompt_tokens": 8, "completion_tokens": 5}})
+
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, browser or checkpoint capability constructed")
 
@@ -79,11 +127,20 @@ def test_bounded_documents(
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(_job_search, "attach_form_stage", forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: Model())
+    if metered:
+        monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "fiction-secret")
+        monkeypatch.setattr(
+            bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=httpx.MockTransport(dispatch))
+        )
+    else:
+        monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: Model())
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Software Engineer")
     monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
-    rc = app.main(["run", "--greenhouse-board", "example", "--no-form", "--max-postings", str(limit)])
-    assert rc == (1 if scenario == "writer_error" else 0)
+    args = ["run", "--greenhouse-board", "example", "--no-form", "--max-postings", str(limit)]
+    if metered:
+        args.extend(["--provider", "nvidia"])
+    rc = app.main(args)
+    assert rc == (1 if scenario in {"writer_error", "revision_at_limit"} else 0)
     summary = json.loads(capsys.readouterr().out.splitlines()[-1])
     path = Path(summary["report"])
     report = json.loads(path.read_text())
@@ -96,13 +153,33 @@ def test_bounded_documents(
         assert tuple(conn.execute("SELECT * FROM candidates").fetchone()) == before
         for table in ("pipeline_postings", "posting_outcomes", "submit_attempts"):
             assert not conn.execute(f"SELECT 1 FROM {table}").fetchone()
+    def reconcile(run_id: str) -> None:
+        rows = [row for file in (root / "traces").glob("*.jsonl") for line in file.read_text().splitlines()
+                if (row := json.loads(line)).get("run_id") == run_id and row["event"] == "model.dispatch"]
+        seen: dict[int, int] = {}
+        assert len(rows) == len(wire)
+        for row, (marker, schema) in zip(rows, wire, strict=True):
+            ordinal = 1 if marker == "Amber" else 2
+            seen[ordinal] = seen.get(ordinal, 0) + 1
+            assert row == {"event": "model.dispatch", "provider": "nvidia", "run_id": run_id,
+                           "posting_ordinal": ordinal, "attempt": seen[ordinal],
+                           "node": "extract" if schema == "JobModelExtraction" else "tailor"}
+        assert all(n <= 4 for n in seen.values())
+
+    if metered:
+        reconcile(path.parent.name)
     rows = report["postings"]
     if scenario == "no_authorization":
         assert not drafts and report["counts"]["eligible"] == 0
         assert {r["status"] for r in rows} == {"skipped"}
         assert not list(path.parent.glob("*/resume.pdf"))
-    elif scenario == "writer_error":
+    elif scenario in {"writer_error", "revision_at_limit"}:
         assert report["stopped"] == "error" and len(drafts) == 1
+        if scenario == "revision_at_limit":
+            assert "run:posting_attempt_limit" in report["error"]
+            assert wire.count(("Birch", "JobModelExtraction")) == 3
+            assert wire.count(("Birch", "_DraftDTO")) == 1 and ("Birch", "_LetterDTO") not in wire
+            assert report["counts"]["parked"] == 0
         assert report["counts"]["tailored"] == 0
         assert [r["status"] for r in rows if r["last_step"] == "tailor"] == ["failed"]
         assert not any(r["status"] == "document_ready" for r in rows)
@@ -117,3 +194,13 @@ def test_bounded_documents(
             park, = [r for r in rows if r["status"] == "parked"]
             assert park["gate"] == "parked" and park["reason"] == "DOCS:letter_length"
             assert any(r["reason"] == "jd_not_found" for r in rows)
+    if scenario == "metered":
+        assert wire == [("Amber", "JobModelExtraction")] * 2 + [("Birch", "JobModelExtraction")] * 2 + [
+            ("Birch", "_DraftDTO"), ("Birch", "_LetterDTO"), ("Amber", "_DraftDTO")]
+        assert report["model_calls"] == 6  # logical invocations exclude format negotiation
+        wire.clear()
+        assert app.main(args) == 0
+        cached_path = Path(json.loads(capsys.readouterr().out.splitlines()[-1])["report"])
+        assert cached_path != path
+        reconcile(cached_path.parent.name)
+        assert wire == [("Birch", "_DraftDTO"), ("Birch", "_LetterDTO"), ("Amber", "_DraftDTO")]

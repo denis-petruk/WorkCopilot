@@ -734,7 +734,16 @@ def _compile(
             if reason is None and cached is None:
                 run.calls += 1
                 try:
-                    model = run.call(lambda: ports.extractor.extract(chunks))
+                    if ports.max_postings is None:
+                        model = run.call(lambda: ports.extractor.extract(chunks))
+                    else:
+                        token = RUN_TRACE.set(("extract", ports.run_id))
+                        trace_keys = RUN_TRACE_KEYS.set({"posting_ordinal": index + 1})
+                        try:
+                            model = run.call(lambda: ports.extractor.extract(chunks))
+                        finally:
+                            RUN_TRACE_KEYS.reset(trace_keys)
+                            RUN_TRACE.reset(token)
                     # Cache extraction only, before binding each posting's facts or candidate authorization.
                     if cache is not None:
                         cache.put(digest, ports.prompt_version, model)
@@ -827,7 +836,10 @@ def _compile(
         run.step, run.calls = "tailor", run.calls + 1
         async def traced() -> Any:
             token = RUN_TRACE.set(("tailor", ports.run_id))  # the writer's trace rows read node and run_id here
-            keys = RUN_TRACE_KEYS.set({"form_site_kind": run.site_kinds.get(key, "unknown")})  # enum only (S35 D2)
+            meta: dict[str, str | bool | int] = {"form_site_kind": run.site_kinds.get(key, "unknown")}
+            if ports.max_postings is not None:
+                meta["posting_ordinal"] = item.index + 1  # discovery order, independent of rank
+            keys = RUN_TRACE_KEYS.set(meta)
             try:
                 return await ports.tailor(job)
             finally:

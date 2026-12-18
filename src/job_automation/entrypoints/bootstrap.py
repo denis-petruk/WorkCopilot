@@ -98,7 +98,7 @@ from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm import LLMPort, LLMToolPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
-from job_automation.shared.llm_trace import TracePublisher
+from job_automation.shared.llm_trace import PostingAttempts, TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
 from job_automation.skills.domain.resolver import (
@@ -835,6 +835,8 @@ def build_pipeline_ports(
     ):
         raise ValueError("run:invalid_id")
     documents_only = max_postings is not None
+    if documents_only and settings.llm_provider == "nvidia" and not settings.trace_enabled:
+        raise ValueError("run:attempt_trace_required")
     if documents_only and run_id is not None:
         raise ValueError("run:documents_not_resumable")
     stored_query = _stored_query(output / run_id) if run_id is not None else None
@@ -864,8 +866,20 @@ def build_pipeline_ports(
     root = output / run_id
     if documents_only:
         private_directory(root, exist_ok=False)
+    attempts = None
+    if max_postings is not None and settings.llm_provider == "nvidia":
+        sink = build_trace_sink(settings.app_data_root)
+        attempts = PostingAttempts(run_id, max_postings, lambda row: sink.record_direct(row, required=True))
+
+    def metered_port(role: ModelRole) -> LLMPort | None:
+        if attempts is None:
+            return None
+        return counters.wrap(SerializedLLMPort(NvidiaLLMAdapter(settings, role, attempts=attempts), inference_lock))
+
     with counters.collecting():  # the writer port built here counts toward this run
-        tailoring = build_tailoring_container(settings, database, document_root=root) if documents_only else (
+        tailoring = build_tailoring_container(
+            settings, database, document_root=root, llm_port=metered_port("MODEL_WRITER")
+        ) if documents_only else (
             build_tailoring_container(settings, database)
         )
     outcomes = None if documents_only else SQLiteOutcomeStore(
@@ -987,7 +1001,9 @@ def build_pipeline_ports(
         locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
         chunk=lambda text: chunk_jd(text, skill_names),
         extractor=LLMJobModelExtractor(
-            _counted(_shared_extraction_port(settings, llm_port=None, lock=inference_lock), counters),
+            metered_port("MODEL_EXTRACT") or _counted(
+                _shared_extraction_port(settings, llm_port=None, lock=inference_lock), counters
+            ),
             max_tokens=settings.job_extraction_max_tokens,
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,

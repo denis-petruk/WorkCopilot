@@ -30,6 +30,22 @@ from job_automation.shared.llm import (
     ToolCallItem,
     UsageSnapshot,
 )
+from job_automation.shared.llm_trace import AttemptBoundaryError, PostingAttempts
+
+
+class _MeteredDispatch(httpx.AsyncBaseTransport):
+    """Charge immediately before the transport attempt, after request preparation and auth."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, attempts: PostingAttempts) -> None:
+        self.inner, self.attempts = inner, attempts
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.attempts.charge()
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
 
 CloudProvider = Literal["nvidia", "groq"]
 _MAX_DETAIL_CHARS = 160
@@ -139,7 +155,9 @@ def _safe_error_detail(response: httpx.Response) -> str:
     return " ".join(cleaned.split())[:_MAX_DETAIL_CHARS].rstrip()
 
 
-def _classify_http_error(provider: CloudProvider, response: httpx.Response, role: ModelRole) -> LLMError:
+def _classify_http_error(
+    provider: CloudProvider, response: httpx.Response, role: ModelRole, *, include_detail: bool = True
+) -> LLMError:
     status = response.status_code
     detail = _safe_error_detail(response)
     lowered = detail.casefold()
@@ -151,7 +169,7 @@ def _classify_http_error(provider: CloudProvider, response: httpx.Response, role
         return LLMContextOverflow(f"{provider} request exceeded context window")
     if status == 429:
         return LLMError(f"{provider} rate limit exceeded (status 429)")
-    if detail:
+    if detail and include_detail:
         return LLMError(f"{provider} returned error status {status}: {detail}")
     return LLMError(f"{provider} returned error status {status}")
 
@@ -192,6 +210,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         self._provider = provider
         self._async_transport = async_transport
         self._sync_transport = sync_transport
+        self._attempts: PostingAttempts | None = None
 
     def _endpoint(self) -> str:
         base = self._settings.nvidia_base_url if self._provider == "nvidia" else self._settings.groq_base_url
@@ -271,7 +290,10 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         return payload
 
     async def _post_async(self, payload: dict[str, Any], timeout_s: float) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=timeout_s, transport=self._async_transport) as client:
+        transport = self._async_transport
+        if self._attempts is not None:
+            transport = _MeteredDispatch(transport or httpx.AsyncHTTPTransport(), self._attempts)
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
             return await client.post(self._endpoint(), headers=self._headers(), json=payload)
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
@@ -297,7 +319,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             raise mapped
         assert response is not None
         if response.status_code >= 400:
-            raise _classify_http_error(self._provider, response, self._role)
+            raise _classify_http_error(self._provider, response, self._role, include_detail=self._attempts is None)
         elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         try:
             body = response.json()
@@ -324,6 +346,8 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         )
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        if self._attempts is not None:
+            raise AttemptBoundaryError("run:tools_not_permitted")
         if request.model_role != self._role:
             raise LLMUnsupportedCapability(f"adapter role {self._role} cannot serve {request.model_role}")
         name = self.model_name()
@@ -447,6 +471,7 @@ class NvidiaLLMAdapter(HttpChatLLMAdapter):
         *,
         async_transport: httpx.AsyncBaseTransport | None = None,
         sync_transport: httpx.BaseTransport | None = None,
+        attempts: PostingAttempts | None = None,
     ) -> None:
         super().__init__(
             settings,
@@ -455,6 +480,7 @@ class NvidiaLLMAdapter(HttpChatLLMAdapter):
             async_transport=async_transport,
             sync_transport=sync_transport,
         )
+        self._attempts = attempts
 
 
 class GroqLLMAdapter(HttpChatLLMAdapter):
