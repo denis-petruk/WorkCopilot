@@ -421,3 +421,29 @@ def test_strict_schema_keeps_a_field_named_title_and_drops_title_annotations(tmp
     assert schema["required"] == ["company", "title"]
     assert schema["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
     assert "title" not in schema
+
+
+@pytest.mark.parametrize(("status", "body", "error"), [
+    (400, {"error": {"message": "response_format unsupported"}}, LLMError),
+    (200, {"choices": [{"message": {"content": '{"company":"A","title":"B","extra":"X"}'}}]}, LLMSchemaError),
+])
+def test_nvidia_writer_uses_one_json_object_dispatch_and_enforces_schema(
+    tmp_path: Path, status: int, body: dict[str, Any], error: type[Exception],
+) -> None:
+    sent = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(status, json=body)
+
+    request = _request().model_copy(update={"model_role": "MODEL_WRITER"})
+    adapter = NvidiaLLMAdapter(_settings(tmp_path), "MODEL_WRITER", async_transport=httpx.MockTransport(handler))
+    with pytest.raises(error):
+        asyncio.run(adapter.invoke(request, _SampleOut))
+    payload, = sent
+    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["chat_template_kwargs"] == {"enable_thinking": False} and "reasoning_budget" not in payload
+    system, human = payload["messages"]
+    assert system["role"] == "system" and request.messages[0].content in system["content"]
+    assert '"additionalProperties":false' in system["content"].replace(" ", "")
+    assert human == {"role": "user", "content": request.messages[-1].content}

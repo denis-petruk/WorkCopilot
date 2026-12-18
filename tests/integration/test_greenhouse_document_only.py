@@ -95,7 +95,17 @@ def test_bounded_documents(
         body = json.loads(req.content)
         marker = next(w for w in ("Amber", "Birch") if w in body["messages"][-1]["content"])
         fmt = body["response_format"]
-        schema = fmt.get("json_schema", {}).get("name", "JobModelExtraction")
+        if fmt["type"] == "json_schema":
+            schema = fmt["json_schema"]["name"]
+        else:
+            assert fmt == {"type": "json_object"}
+            shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
+            props = shape["properties"]
+            if "required_skills" in props:
+                schema = "JobModelExtraction"
+            else:
+                assert set(props) in ({"resume", "letter"}, {"letter"})
+                schema = "_DraftDTO" if "resume" in props else "_LetterDTO"
         wire.append((marker, schema))
         if schema == "JobModelExtraction":
             n = wire.count((marker, schema))

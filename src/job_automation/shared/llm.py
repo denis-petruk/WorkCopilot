@@ -219,6 +219,7 @@ class LLMSchemaError(LLMError):
     def __init__(self, message: str, *, reason: SchemaFailure | None = None) -> None:
         super().__init__(message)
         self.reason = reason
+        self.completion_tokens: int | None = None
 
     raw_text: str | None = None
 

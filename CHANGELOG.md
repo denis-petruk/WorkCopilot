@@ -6,6 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- NVIDIA writing requests a JSON object directly and validates it locally. On a schema failure the trace includes the reported completion count when available, without saving the response text.
+
 - Cover-letter revisions request only the letter, not a second résumé. A failed structured response records a reason such as output truncation or invalid JSON without logging generated text. The document gate and call limit are unchanged.
 
 - Ollama, NVIDIA (via LangChain `ChatNVIDIA`) and Groq all stay selectable; `load` quality is compared across them. The fixed catalog probe is synthetic only. On a full multi-page résumé, `load` passes on NVIDIA; Groq and Ollama have known limits (see the [runbook](docs/runbook.md)).

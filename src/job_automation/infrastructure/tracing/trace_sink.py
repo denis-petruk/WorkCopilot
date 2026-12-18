@@ -146,6 +146,8 @@ class TracingLLMPort(LLMPort, LLMToolPort):
                 "event": "call.failed",
                 "elapsed_ms": elapsed_ms,
                 "error": type(exc).__name__,
+                **({"completion_tokens": exc.completion_tokens} if isinstance(exc, LLMSchemaError)
+                   and type(exc.completion_tokens) is int and 0 <= exc.completion_tokens <= request.max_tokens else {}),
                 **({"schema_reason": exc.reason.value}
                    if isinstance(exc, LLMSchemaError) and isinstance(exc.reason, SchemaFailure) else {}),
             })

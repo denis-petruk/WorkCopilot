@@ -255,14 +255,17 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
     ) -> dict[str, Any]:
         messages = [{"role": msg.role, "content": msg.content} for msg in request.resolved_messages()]
         if not use_strict_schema:
-            schema_hint = json.dumps(schema.model_json_schema(), ensure_ascii=False)
-            messages = [
-                {
-                    "role": "system",
-                    "content": f"Respond with a single valid JSON object matching this schema: {schema_hint}",
-                },
-                *messages,
-            ]
+            shape = schema.model_json_schema()
+            writer_json = self._provider == "nvidia" and self._role == "MODEL_WRITER"
+            if writer_json:
+                shape = _strict_schema(shape)
+            hint = "Respond with a single valid JSON object matching this schema: " + json.dumps(
+                shape, ensure_ascii=False,
+            )
+            if writer_json and messages and messages[0]["role"] == "system":
+                messages[0]["content"] += "\n\n" + hint
+            else:
+                messages.insert(0, {"role": "system", "content": hint})
         max_tokens = min(request.max_tokens, self._settings.ollama_num_predict)
         temperature = self.temperature() if request.temperature is None else request.temperature
         payload: dict[str, Any] = {
@@ -301,13 +304,15 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         if request.model_role != self._role:
             raise LLMUnsupportedCapability(f"adapter role {self._role} cannot serve {request.model_role}")
         name = self.model_name()
-        payload = self._build_structured_payload(name, request, schema, use_strict_schema=True)
+        nvidia_writer = self._provider == "nvidia" and self._role == "MODEL_WRITER"
+        payload = self._build_structured_payload(name, request, schema, use_strict_schema=not nvidia_writer)
         started = time.perf_counter()
         mapped: LLMError | None = None
         response: httpx.Response | None = None
         try:
             response = await self._post_async(payload, request.timeout_s)
-            if response.status_code == 400 and "response_format" in _safe_error_detail(response).casefold():
+            if (not nvidia_writer and response.status_code == 400
+                    and "response_format" in _safe_error_detail(response).casefold()):
                 fallback = self._build_structured_payload(name, request, schema, use_strict_schema=False)
                 response = await self._post_async(fallback, request.timeout_s)
         except (asyncio.CancelledError, LLMCancelled, LLMError):
@@ -326,25 +331,14 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             body = response.json()
         except ValueError:
             raise LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE) from None
-        raw_text = _completion_text(body, require_finished=self._provider == "nvidia" and self._role == "MODEL_WRITER")
-        failure: SchemaFailure | None
         try:
-            data = json.loads(_strip_json_fences(raw_text))
-        except ValueError:
-            failure = SchemaFailure.INVALID_JSON
-        else:
-            try:
-                parsed = schema.model_validate(data)
-            except (ValueError, TypeError):
-                failure = SchemaFailure.SCHEMA_MISMATCH
-            else:
-                failure = None
-        if failure is not None:
-            error = LLMSchemaError(f"structured output failed {schema.__name__} validation", reason=failure)
-            # Extraction can inspect an invalid model object locally; never log this material.
-            if self._role != "MODEL_WRITER":
-                error.raw_text = raw_text
-            raise error from None
+            raw_text, parsed = self._parse_completion(body, schema, nvidia_writer)
+        except LLMSchemaError as exc:
+            usage = body.get("usage") if isinstance(body, Mapping) else None
+            count = usage.get("completion_tokens") if isinstance(usage, Mapping) else None
+            if type(count) is int and 0 <= count <= payload["max_tokens"]:
+                exc.completion_tokens = count
+            raise
         return LLMResult(
             request_id=request.request_id,
             parsed=parsed,
@@ -352,6 +346,30 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             usage=_extract_usage(body, elapsed_ms),
             raw_text=raw_text,
         )
+
+    def _parse_completion(
+        self, body: object, schema: type[BaseModel], nvidia_writer: bool,
+    ) -> tuple[str, BaseModel]:
+        raw_text = _completion_text(body, require_finished=nvidia_writer)
+        cleaned = _strip_json_fences(raw_text)
+        try:
+            # Validate in JSON mode: an array is a valid JSON representation of a tuple.
+            parsed = (schema.model_validate_json(cleaned, strict=True, extra="forbid") if nvidia_writer
+                      else schema.model_validate(json.loads(cleaned)))
+        except (ValueError, TypeError):
+            # Only re-parse on failure to classify it without retaining validation errors or their input.
+            try:
+                json.loads(cleaned)
+            except ValueError:
+                failure = SchemaFailure.INVALID_JSON
+            else:
+                failure = SchemaFailure.SCHEMA_MISMATCH
+        else:
+            return raw_text, parsed
+        error = LLMSchemaError(f"structured output failed {schema.__name__} validation", reason=failure)
+        if self._role != "MODEL_WRITER":
+            error.raw_text = raw_text
+        raise error from None
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
         if self._attempts is not None:
