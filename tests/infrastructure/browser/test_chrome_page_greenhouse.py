@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import pytest
 
+from job_automation.forms.domain.fill import route_page
 from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
@@ -332,6 +333,35 @@ def test_compact_dial_code_display_counts_as_the_chosen_option() -> None:
         with pytest.raises(PageError) as error:  # typing filters "No" out of the list; a wordy part still fails
             await page.fill(fields["Worked here before?"], "No never")
         assert error.value.code == "option_not_selected"
+
+    _run(scenario, _COMPACT_SELECT)
+
+
+def test_snapshot_reads_a_picked_dropdown_back_as_the_chosen_option() -> None:
+    """React-Select clears its input after a pick, so the snapshot reads the committed display, not ``input.value``.
+
+    Live run on ``95eda94``: every required Greenhouse dropdown read back "" and the posting was skipped with
+    "value did not stay after filling". A compact display ("+1" for "Canada +1") reads back as the pick; a display
+    the page cleared or changed afterwards reads back as what it now shows.
+    """
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        ids = {f.label: f.id for f in (await page.snapshot()).fields}
+        dial, prev = ids["Country"], ids["Worked here before?"]
+        await page.fill(dial, "Canada +1")
+        await page.fill(prev, "No")
+        snap = await page.snapshot()
+        values = {f.id: f.value for f in snap.fields}
+        assert values[dial] == "Canada +1"
+        assert values[prev] == "No"
+        assert route_page(snap, {dial: "Canada +1", prev: "No"}, {}).route == "continue"
+        await tab.evaluate("() => { document.getElementById('dial-shown').innerHTML = ''; }", isolated_context=False)
+        await tab.evaluate(
+            "() => { document.getElementById('prev-shown').textContent = 'No, never'; }", isolated_context=False
+        )
+        values = {f.id: f.value for f in (await page.snapshot()).fields}
+        assert values[dial] == ""
+        assert values[prev] == "No, never"
 
     _run(scenario, _COMPACT_SELECT)
 
