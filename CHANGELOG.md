@@ -6,6 +6,10 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- `run --no-form --max-postings N` (N = 1–3, one `--greenhouse-board`) is a bounded document run: it scores only the first N distinct postings from that board and writes PDFs and the report to a fresh per-run folder, without application history, a form or a resumable checkpoint. On `--provider nvidia` each posting may use at most four model requests, and each request is recorded in the private trace before it is sent; a fifth is refused.
+
+- Writer emphasis such as `**APIs**` is removed before the factual check and rendering, so résumé PDFs show no literal stars and emphasis cannot hide an unsupported claim; unbalanced markup fails instead of being guessed. An empty project stack no longer leaves a dangling `·`. Earlier cached drafts are regenerated once.
+
 - Bounded document runs omit raw completion files and retain a disposition for every admitted posting, including those not processed after an error.
 
 - NVIDIA writing requests a JSON object directly and validates it locally. On a schema failure the trace includes the reported completion count when available, without saving the response text.

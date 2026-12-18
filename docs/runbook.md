@@ -65,6 +65,14 @@ Replace the path with a synthetic résumé. Review the profile summary after `lo
 
 Check the PDFs against the source profile and posting. A skipped or parked posting may not produce any documents; inspect its reason in the report.
 
+To check documents on a few postings without touching application history, add `--max-postings N` (1–3) with exactly one board:
+
+```bash
+.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --max-postings 3 --no-form
+```
+
+The run scores the first N distinct postings that board returns (skips are not refilled), writes PDFs and the report to a new per-run folder, and records no applied/skipped history, form or checkpoint, so it cannot be resumed. The flag requires `--no-form` and a fresh run; otherwise it stops with `run:invalid_document_run`. A posting reaches `document_ready` only after the document gate passes and its résumé PDF is written. On NVIDIA each posting may use at most four model requests (retries and revisions included); a fifth is refused before sending, and every request is recorded first in the private trace.
+
 ### Form check: stop before submission
 
 Use this model-dependent workflow only on a verified deployment.
