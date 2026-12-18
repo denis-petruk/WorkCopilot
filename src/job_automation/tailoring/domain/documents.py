@@ -49,7 +49,7 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v4"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
 TAILORING_VERSION: Final[str] = "tailoring-draft-v6"
 _GROUPS = (
     "Languages",
@@ -465,6 +465,19 @@ class TailoringFacts(DomainModel):
             expected = match.group("exp") is not None or end > today.isoformat()[: len(end)]
             out.append(CredentialStatus(name=match.group("name"), end=end, expected=expected))
         return tuple(out)
+
+
+_WRITER_EMPHASIS = re.compile(r"(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])")
+
+
+def writer_prose(text: str) -> str:
+    """Use the same plain words for rendering and grounding; do not guess at ambiguous markup."""
+    if "**" not in text:
+        return text
+    plain = _WRITER_EMPHASIS.sub(r"\1", text)
+    if "**" in plain:
+        raise TailoringError("tailoring:ambiguous_markup")
+    return plain
 
 
 class FactBullet(DomainModel):
@@ -902,7 +915,7 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     if c:
         place = format_place(c.city, c.region, c.country)
         lines += [f"# {c.name}", " | ".join(x for x in (place, c.phone, c.email, *c.links) if x)]
-    lines += ["", "## Summary", parts.summary.strip()]
+    lines += ["", "## Summary", writer_prose(parts.summary).strip()]
     if evidence.skills:
         lines += ["", "## Skills", *(evidence.skill_lines or (", ".join(evidence.skills),))]
     lines += ["", "## Experience"]
@@ -914,14 +927,15 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
             title = f"{title} ({tag})"
         lines.append(f"**{title}**, {position.company}{where} ({position.dates})")
         kept_bullets = [b for b in bullets.get(position.position_id, ()) if not is_status_only_highlight(b.text)]
-        lines += [f"- {b.text.strip()}" for b in kept_bullets[:MAX_HIGHLIGHTS]]
+        lines += [f"- {writer_prose(b.text).strip()}" for b in kept_bullets[:MAX_HIGHLIGHTS]]
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
             parts_title = (project.name.replace("**", ""), (project.tagline or "").replace("**", ""))
             title = f"**{' — '.join(x for x in parts_title if x)}**"
+            stack = _one_line(project.tech_stack)
             lines += [
-                f"{title} · {project.tech_stack}" if project.tech_stack else title,
+                f"{title} · {stack}" if stack else title,
                 *(f"- {h}" for h in project.highlights),
             ]
     if evidence.certifications:
@@ -979,10 +993,11 @@ def _overstates_ownership(text: str, evidence: str) -> bool:
 
 def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bool, grounding: Grounding) -> bool:
     """A bullet must cite a fact of its own position and add no tool (alias kin allowed) or number."""
-    if fact is None or not position_ok or _overstates_ownership(bullet.text, fact.text):
+    text = writer_prose(bullet.text)
+    if fact is None or not position_ok or _overstates_ownership(text, fact.text):
         return False
     f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
-    b_tools, b_nums = _tools_nums(_mask(bullet.text, grounding.exempt), grounding.terms)
+    b_tools, b_nums = _tools_nums(_mask(text, grounding.exempt), grounding.terms)
     fact_kin = {
         v.casefold() for key, values in grounding.kin.items() if _has(key, fact.text) for v in (key, *values)
     }
@@ -1048,7 +1063,7 @@ def ground_bullets(
     facts = {f.fact_id: f for f in brief.items} if brief else {}
     groups = _bullets_by_label(parts, brief)
     reasons: list[str] = []
-    if {"unsupported_number", "unsupported_tech"}.intersection(_claim_flags(parts.summary, grounding)):
+    if {"unsupported_number", "unsupported_tech"}.intersection(_claim_flags(writer_prose(parts.summary), grounding)):
         reasons.append("unsupported_summary")
     out: list[PositionBullets] = []
     for i, position in enumerate(evidence.positions):

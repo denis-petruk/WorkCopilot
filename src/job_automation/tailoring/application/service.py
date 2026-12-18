@@ -45,6 +45,7 @@ from job_automation.tailoring.domain.documents import (
     requirement_terms,
     select_evidence,
     tools_in,
+    writer_prose,
 )
 from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
 
@@ -193,7 +194,7 @@ class TailoringService:
         return self._document(request, "resume", render_resume(request.evidence, grounded), revision, kept), kept
 
     def _letter(self, request: TailorInput, text: str, revision: int) -> Document:
-        cleaned, kept = drop_unsupported(text.strip(), self._required(request))
+        cleaned, kept = drop_unsupported(writer_prose(text).strip(), self._required(request))
         return self._document(request, "letter", cleaned, revision, kept)
 
     async def _draft(self, job: Job) -> tuple[DocumentPair, WriterRaw | None, int]:
