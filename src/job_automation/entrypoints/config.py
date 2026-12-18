@@ -21,6 +21,11 @@ LLMProvider = Literal["ollama", "nvidia", "groq"]
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
+def _is_checkout(path: Path) -> bool:
+    """A source checkout of this app: a git work tree that holds this settings module."""
+    return (path / ".git").exists() and (path / "src/job_automation/entrypoints/config.py").is_file()
+
+
 class ConfigurationError(ValueError):
     """Typed startup failure for invalid configuration."""
 
@@ -265,6 +270,26 @@ class AppSettings(BaseSettings):
         default=True,
         validation_alias=AliasChoices("JOB_AGENT_TRACE", "TRACE"),
     )
+    run_diary_dir: Path | None = Field(  # None = the checkout's docs/run-diary, else <app_data_root>/run-diary
+        default=None, validation_alias=AliasChoices("JOB_AGENT_RUN_DIARY_DIR", "RUN_DIARY_DIR")
+    )
+
+    def diary_dir(self) -> Path:
+        """Where the run diary is written: the explicit setting, the source checkout's docs, or the app data root."""
+        if self.run_diary_dir is not None:
+            return self.run_diary_dir
+        checkout = Path(__file__).resolve().parents[3]
+        return checkout / "docs/run-diary" if _is_checkout(checkout) else self.app_data_root / "run-diary"
+
+    @field_validator("run_diary_dir")
+    @classmethod
+    def _validate_diary_dir(cls, path: Path | None) -> Path | None:
+        if path is None:
+            return None
+        resolved = path.expanduser().absolute()
+        if ".." in resolved.parts:
+            raise ValueError("run_diary_dir_parent_traversal")
+        return resolved
 
     @field_validator("app_data_root")
     @classmethod
@@ -282,7 +307,7 @@ class AppSettings(BaseSettings):
                     raise ValueError("app_data_root_symlink")
                 if not stat.S_ISDIR(mode):
                     raise ValueError("app_data_root_not_directory")
-                if (ancestor / ".git").exists() and (ancestor / "src/job_automation/entrypoints/config.py").is_file():
+                if _is_checkout(ancestor):
                     raise ValueError("app_data_root_inside_checkout")
         except (OSError, RuntimeError):
             raise ValueError("invalid_app_data_root") from None

@@ -29,6 +29,7 @@ flowchart LR
     APP --> RUN["Run Pipeline & LangGraph<br/>(jobs/application/pipeline.py → orchestration/run_graph.py)"]
     RUN --> DB[("SQLite application.db<br/>& run-state.db")]
     RUN --> FS["Private Files<br/>(tailored PDFs, traces, locks)"]
+    RUN --> DIARY["Run Diary<br/>(anonymized Markdown, docs/run-diary/)"]
     RUN --> KC["OS Keychain<br/>(KeyringStore)"]
     RUN --> LLM["LLM Providers via LLMPort<br/>(Ollama local | NVIDIA Build | Groq)"]
     RUN --> JS["Job Boards<br/>(Greenhouse API or JobSpy)"]
@@ -49,6 +50,7 @@ src/job_automation/
 │   ├── _job_search.py       # Search, tailor, and run command handlers
 │   ├── _run_driver.py       # Live run session & interactive interrupt driver
 │   ├── bootstrap.py         # The ONLY composition root wiring concrete adapters
+│   ├── run_diary.py         # Anonymized Markdown run diary (did / expected / actual + issue entries)
 │   └── config.py            # Validated AppSettings (.env + JOB_AGENT_* overrides)
 ├── candidate/               # Candidate aggregate, PII scrubbing, merge, v1→v3 migration
 ├── skills/                  # Canonical skill catalog (cycle-free DAG) & pure experience resolver

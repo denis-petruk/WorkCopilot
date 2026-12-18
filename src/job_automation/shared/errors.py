@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import re
+import traceback
+from pathlib import Path
+from types import TracebackType
 from typing import Literal
+
+_PACKAGE = Path(__file__).resolve().parents[1]
+_FRAME_NAME = re.compile(r"[A-Za-z0-9_<>]{1,64}")
 
 
 class DomainError(Exception):
@@ -86,3 +92,16 @@ def error_text(exc: BaseException, limit: int = 200) -> str:
     """One line ``Type: message`` that is safe to log: addresses and links are masked, then capped."""
     text = _EMAIL.sub("<email>", _URL.sub("<url>", str(exc)))
     return f"{type(exc).__name__}: {' '.join(text.split())}"[:limit]
+
+
+def source_frames(tb: TracebackType | None, limit: int = 5) -> tuple[tuple[str, int, str], ...]:
+    """Package-relative ``(src path, line, function)`` frames, innermost last; no locals, messages or other paths."""
+    frames: list[tuple[str, int, str]] = []
+    for frame in traceback.extract_tb(tb):
+        try:
+            relative = Path(frame.filename).resolve().relative_to(_PACKAGE)
+        except (ValueError, OSError):
+            continue
+        name = frame.name if _FRAME_NAME.fullmatch(frame.name) else "?"
+        frames.append((f"src/job_automation/{relative.as_posix()}", frame.lineno or 0, name))
+    return tuple(frames[-limit:])

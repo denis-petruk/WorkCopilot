@@ -327,6 +327,8 @@ class PipelinePorts:
     submit_ledger: SubmitLedger | None = None  # P2: reserve before the click; None = an in-memory ledger
     form_steps: FormStepPort | None = None  # P2: the step API; None keeps the legacy `form` callback
     trace: Callable[[dict[str, Any]], None] | None = None  # S41 D8: orchestration-only trace rows; None = no trace
+    # (exception, step, posting key, company, title) of a run-stopping failure; company/title only scrub labels
+    on_failure: Callable[[BaseException, str, str | None, str | None, str | None], None] | None = None
     revise: Callable[[Job, str], Awaitable[TailoredPosting]] | None = None  # P2: one targeted revision (D26)
     outcomes: OutcomeStore | None = None  # P3: latest outcomes; replaces seen/record in precheck and record
     versions: Callable[[], VersionStamp] | None = None  # P3: current version stamp (D18)

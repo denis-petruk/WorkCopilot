@@ -114,9 +114,11 @@ job_automation/
 | Document | Contents |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Hexagonal layers, package map, JD context shaping (`chunk_jd`), and coding rules |
-| [docs/runbook.md](docs/runbook.md) | Provider setup, CLI commands, CAPTCHA pauses, `run --resume`, and read-only DB inspection |
-| [docs/security.md](docs/security.md) | Hard-PII scrubbing, cloud/local boundaries, 3-level field policy, Keychain, and `SubmissionGate` |
+| [docs/runbook.md](docs/runbook.md) | Provider setup, CLI commands, CAPTCHA pauses, `run --resume`, reading the run diary, and read-only DB inspection |
+| [docs/security.md](docs/security.md) | Hard-PII scrubbing, cloud/local boundaries, 3-level field policy, Keychain, `SubmissionGate`, and what the run diary may contain |
 | [docs/decisions.md](docs/decisions.md) | Key architectural decisions and trade-offs |
+| [docs/known-issues.md](docs/known-issues.md) | Open defects with did / expected / actual and a fix column |
+| [docs/run-diary/](docs/run-diary/) | Anonymized per-run entries (did / expected / actual, one issue per failure) written by every `load` and `run` |
 
 ## License
 

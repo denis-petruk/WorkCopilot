@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import time
 import uuid
@@ -29,25 +30,49 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trace_fields
 
 
-def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any], *, required: bool = False) -> None:
-    """Append to a private regular file; propagate write failure only for required evidence."""
+def append_private(
+    directory: Path,
+    name: str,
+    data: bytes,
+    lock: threading.Lock,
+    *,
+    required: bool = False,
+    tighten: bool = False,
+    header: bytes = b"",
+) -> None:
+    """Append to a private regular file without following symlinks; failures propagate only when ``required``.
+
+    ``tighten`` accepts a user-owned single-link file with wider permissions (a checked-out tracked file) and
+    narrows it to 0600 before writing. ``header`` is written first, through the same descriptor, when the file is empty.
+    """
     try:
-        private_directory(traces_dir)
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
-        path = traces_dir / f"{day}.jsonl"
-        line = (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
+        private_directory(directory)
         with lock:
             flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
-            fd = os.open(path, flags, 0o600)
+            fd = os.open(directory / name, flags, 0o600)
             try:
-                require_private_file(os.fstat(fd))
-                if os.write(fd, line) != len(line):
-                    raise OSError("incomplete trace record")
+                info = os.fstat(fd)
+                if tighten:
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                        raise PersistenceError("storage:unsafe_private_file")
+                    os.fchmod(fd, 0o600)
+                else:
+                    require_private_file(info)
+                payload = (header if info.st_size == 0 else b"") + data
+                if os.write(fd, payload) != len(payload):
+                    raise OSError("incomplete private record")
             finally:
                 os.close(fd)
     except (OSError, PersistenceError):
         if required:
             raise
+
+
+def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any], *, required: bool = False) -> None:
+    """Append to a private regular file; propagate write failure only for required evidence."""
+    day = datetime.now(UTC).strftime("%Y-%m-%d")
+    line = (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
+    append_private(traces_dir, f"{day}.jsonl", line, lock, required=required)
 
 
 def _compact_event(event: TraceEvent) -> dict[str, Any]:

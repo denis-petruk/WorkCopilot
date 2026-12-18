@@ -691,7 +691,8 @@ def _compile(
     def score_posting(state: RunState) -> dict[str, Any]:
         try:
             return score_one(state)
-        except (DomainError, ValueError, OSError, PageError):
+        except (DomainError, ValueError, OSError, PageError) as exc:
+            _report_failure(ports, run, exc, run.key)  # names the scored posting; _execute's report is then a no-op
             if ports.max_postings is not None:
                 run.outcomes.append(
                     PostingOutcome(key=run.key, last_step=run.step, status="failed", reason="scoring_failed")
@@ -1612,6 +1613,20 @@ def _earlier_kept(
     return Scored(index, posting, identity, key, jd, model, match), job, pair, files, revisions
 
 
+def _report_failure(ports: PipelinePorts, run: _Run, exc: BaseException, key: str | None = None) -> None:
+    """Hand a run-stopping failure and the posting in progress to ``on_failure``; never changes the outcome.
+    ``key`` names a posting being scored, which has no active (tailored) posting yet."""
+    if ports.on_failure is None:
+        return
+    with contextlib.suppress(Exception):
+        item = run.active
+        facts = item.posting.facts if item is not None else None
+        ports.on_failure(
+            exc, run.step, item.key if item is not None else key,
+            facts.company if facts is not None else None, facts.title if facts is not None else None,
+        )  # fmt: skip
+
+
 async def _execute(
     ports: PipelinePorts, graph: CompiledStateGraph[Any, Any, Any, Any], run: _Run, config: Any, *, resuming: bool
 ) -> RunReport:
@@ -1632,11 +1647,16 @@ async def _execute(
             while task.cancelling():
                 task.uncancel()
     except GraphRecursionError as exc:  # the graph ran past its step budget (typed error, F7)
+        _report_failure(ports, run, exc)
         run.stopped, run.error = "error", "run:graph_limit"
         run.fail(exc)
     except (DomainError, ValueError, OSError, PageError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
+        _report_failure(ports, run, exc)  # before fail(), which clears the active posting
         run.stopped, run.error = "error", error_text(exc)
         run.fail(exc)  # D13: the tailored posting in progress is recorded failed; the report keeps every outcome
+    except Exception as exc:  # an unexpected bug: recorded for the run diary, then re-raised unchanged
+        _report_failure(ports, run, exc)
+        raise
     finally:
         if clean and ports.checkpointer is not None:  # a clean finish leaves nothing to resume (D10)
             with contextlib.suppress(sqlite3.Error, OSError):
