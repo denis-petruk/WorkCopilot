@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
@@ -19,7 +20,7 @@ from typing import Literal
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
-from job_automation.candidate.domain.intake import ReviewPatchCommand
+from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, ReviewPatchCommand
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.account import AccountService
@@ -32,10 +33,12 @@ from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
+from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
     chunk_jd,
+    job_model_input_digest,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.recommend import LLMRecommender
@@ -51,6 +54,7 @@ from job_automation.infrastructure.locking.local_lock import (
 from job_automation.infrastructure.mail.imap import ImapMail
 from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
 from job_automation.infrastructure.search.employer_text import HttpEmployerText
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
@@ -67,7 +71,7 @@ from job_automation.infrastructure.tracing.trace_sink import (
     build_trace_publisher,
     build_trace_sink,
 )
-from job_automation.jobs.application.pipeline import PipelinePorts, PrescreenProfile
+from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, PrescreenProfile
 from job_automation.jobs.application.service import JobSearchService
 from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting
 from job_automation.jobs.domain.policies import (
@@ -156,13 +160,27 @@ def _counted(port: LLMPort, counters: RunCounters | None) -> LLMPort:
     return port if target is None else target.wrap(port)
 
 
+def _ollama(settings: AppSettings, role: ModelRole) -> OllamaLLMAdapter:
+    if settings.public_start:
+        return OllamaLLMAdapter(settings, role, local_only_transport=True)
+    return OllamaLLMAdapter(settings, role)
+
+
+def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
+    if settings.llm_provider == "nvidia":
+        return NvidiaLLMAdapter(settings, role)
+    if settings.llm_provider == "groq":
+        return GroqLLMAdapter(settings, role)
+    return _ollama(settings, role)
+
+
 def _shared_extraction_port(
     settings: AppSettings, *, llm_port: LLMPort | None, lock: AdvisoryLock
 ) -> LLMPort:
     """Share one inference slot across intake, skills and jobs for this data root."""
     if llm_port is not None:
         return llm_port
-    return SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_EXTRACT"), lock)
+    return SerializedLLMPort(_llm_adapter(settings, "MODEL_EXTRACT"), lock)
 
 
 def default_trace_publisher(settings: AppSettings) -> TracePublisher | None:
@@ -185,14 +203,14 @@ def build_extraction_pipeline(
 ) -> LLMResumeParser:
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     return LLMResumeParser(
-        llm_port if llm_port is not None else OllamaLLMAdapter(settings, "MODEL_EXTRACT"),
+        llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT"),
         max_chars=settings.max_extract_chars,
         max_tokens=settings.ollama_num_predict,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
         trace_publisher=publisher,
-        model_name=settings.model_extract.strip() or "local-extract",
+        model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
     )
 
 
@@ -206,7 +224,7 @@ def build_intake_container(
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
-    model_name = settings.model_extract.strip() or "local-extract"
+    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
@@ -333,6 +351,9 @@ def _ready(candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository)
         found = candidates.get_active_candidate()
         if found is None:
             return "run:no_candidate"
+        _, review = found
+        if review is not None and review.role_evidence_requires_review:
+            return ROLE_EVIDENCE_REVIEW_CODE
         return None if skills.load_catalog().skills else "run:empty_skill_catalog"
 
     return ready
@@ -351,7 +372,7 @@ def build_job_search_container(
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     search_lock, inference_lock = job_locks(settings.app_data_root)
-    model_name = settings.model_extract.strip() or "local-extract"
+    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     search: JobSearchPort
@@ -440,28 +461,32 @@ def build_forms_container(
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
     base_llm = llm_port or _counted(
-        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_FORM"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_FORM"), inference_lock), counters
     )
     llm = _traced_llm(
-        settings, base_llm, workflow="forms", role="MODEL_FORM", model=settings.model_form or "local-form"
+        settings, base_llm, workflow="forms", role="MODEL_FORM",
+        model=settings.effective_model_name("MODEL_FORM") or "local-form",
     )
     base_writer = llm_port or _counted(
-        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
     )
     writer_llm = _traced_llm(
-        settings, base_writer, workflow="forms", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+        settings, base_writer, workflow="forms", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )
     repo = FileFormRepository(settings.app_data_root)
     gate = SubmissionGate(repo)
-    candidates = SQLiteCandidateRepository(database)
+    candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
 
     def candidate() -> Candidate | None:
         found = candidates.get_active_candidate()
         return None if found is None else found[0]
 
-    keys = KeyringStore()
-    mail = _build_mail_port(settings, keys)
-    account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
+    account = None
+    if not settings.public_start:  # A public form that requires a login stops with ACCOUNT_REQUIRED.
+        keys = KeyringStore()
+        mail = _build_mail_port(settings, keys)
+        account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
     answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     open_writer = FormOpenWriter(
         writer_llm,
@@ -532,13 +557,14 @@ def build_tailoring_container(
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
     base_llm = llm_port or _counted(
-        SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters
+        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
     )
     llm = _traced_llm(
-        settings, base_llm, workflow="tailoring", role="MODEL_WRITER", model=settings.model_writer or "local-writer"
+        settings, base_llm, workflow="tailoring", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )
     repo = FileDocumentRepository(settings.app_data_root)
-    candidates = SQLiteCandidateRepository(database)
+    candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
 
     def candidate() -> Candidate | None:
         found = candidates.get_active_candidate()
@@ -552,7 +578,7 @@ def build_tailoring_container(
     return TailoringContainer(service, repo)
 
 
-def _pipeline_query(title: str, location: str) -> SearchQuery:
+def _pipeline_query(title: str, location: str, greenhouse_board: str | None = None) -> SearchQuery:
     """``CC`` searches remote; ``City, Region, CC`` searches onsite there. LinkedIn is never a source."""
     parts = [part.strip() for part in location.split(",")]
     if not title.strip() or not parts[-1] or len(parts) not in (1, 3):
@@ -565,7 +591,8 @@ def _pipeline_query(title: str, location: str) -> SearchQuery:
         city=parts[0] if onsite else None,
         region=parts[1] if onsite else None,
         work_mode="onsite" if onsite else "remote",
-        providers=("indeed",),
+        providers=("greenhouse",) if greenhouse_board is not None else ("indeed",),
+        greenhouse_board=greenhouse_board,
     )
 
 
@@ -608,7 +635,6 @@ def _write_private(path: Path, data: str | bytes) -> None:
         raise
 
 
-_SEARCH_DOWN = frozenset({"unavailable", "timeout", "rate_limited", "needs_human"})
 MAX_RUN_POSTINGS = 5  # `run_max_postings` is validated 1..5 (default 3, D19)
 
 
@@ -725,8 +751,9 @@ def build_resolve_service(
     _, inference_lock = job_locks(settings.app_data_root)
     writer = _traced_llm(
         settings,
-        _counted(SerializedLLMPort(OllamaLLMAdapter(settings, "MODEL_WRITER"), inference_lock), counters),
-        workflow="resolve", role="MODEL_WRITER", model=settings.model_writer or "local-writer",
+        _counted(SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters),
+        workflow="resolve", role="MODEL_WRITER",
+        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )  # fmt: skip
     candidates = SQLiteCandidateRepository(database)
 
@@ -751,9 +778,24 @@ def _stored_query(root: Path) -> SearchQuery | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return _pipeline_query(str(data["title"]), str(data["location"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        return _pipeline_query(data["title"], data["location"], data.get("greenhouse_board"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError("run:invalid_stored_query") from None
+
+
+def _job_model_cache_namespace(settings: AppSettings) -> str:
+    """Isolate old raw-JD rows and models extracted under different runtime settings."""
+    options = (
+        settings.llm_provider, settings.effective_model_name("MODEL_EXTRACT"),
+        settings.ollama_host if settings.llm_provider == "ollama" else (
+            settings.nvidia_base_url if settings.llm_provider == "nvidia" else settings.groq_base_url
+        ),
+        settings.public_start, settings.llm_num_ctx, settings.job_extraction_max_tokens,
+        settings.ollama_num_predict, settings.ollama_temperature, settings.ollama_reasoning,
+        settings.llm_timeout_s, settings.ollama_keep_alive,
+    )
+    signature = hashlib.sha256(json.dumps(options).encode()).hexdigest()
+    return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{signature}"
 
 
 def build_pipeline_ports(
@@ -763,15 +805,27 @@ def build_pipeline_ports(
     location: str,
     run_id: str | None = None,
     form_sites: frozenset[str] | None = None,
-    no_submit: bool = False,
+    no_submit: bool = True,
+    greenhouse_board: str | None = None,
 ) -> PipelinePorts:
     """Adapters for ``run_pipeline``; nothing here touches the network until the run starts.
 
     ``run_id`` names an existing run to resume: its folder is reused instead of created.
     """
-    query = _pipeline_query(title or settings.run_title, location or settings.run_location)
+    output = settings.app_data_root / "output"
+    if run_id is not None and (
+        not run_id or Path(run_id).name != run_id or run_id == ".." or (output / run_id).is_symlink()
+    ):
+        raise ValueError("run:invalid_id")
+    stored_query = _stored_query(output / run_id) if run_id is not None else None
+    query = stored_query or _pipeline_query(
+        title or settings.run_title, location or settings.run_location, greenhouse_board
+    )
+    if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
+        raise ValueError("run:board_mismatch")
     counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
-    max_postings = min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)  # D19: the setting is capped at 5
+    # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
+    max_postings = 1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
     checkpointer = open_run_state(settings.app_data_root)  # fail-closed before any search
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
@@ -780,20 +834,19 @@ def build_pipeline_ports(
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
-    candidates = SQLiteCandidateRepository(database)
+    candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
     with counters.collecting():  # the writer port built here counts toward this run
         tailoring = build_tailoring_container(settings, database)
     resuming = run_id is not None
     run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    output = settings.app_data_root / "output"
     root = output / run_id
-    if resuming:  # the run being resumed keeps its own query (non-PII title and location), not today's arguments
-        query = _stored_query(root) or query
-    outcomes =SQLiteOutcomeStore(
+    outcomes = SQLiteOutcomeStore(
         database, applied_identity=_applied_identity(jobs), employer_of=_employer_of(database, output)
     )
 
     def versions() -> VersionStamp:
+        if settings.expected_candidate is not None:
+            return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(settings.expected_candidate[1]))
         found = candidates.get_active_candidate()
         return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(found[0].revision) if found else "0")
 
@@ -828,20 +881,36 @@ def build_pipeline_ports(
             return None
         return str(path.resolve())
 
-    adapters: list[JobSpyAdapter] = []  # one per run, created on the first search
+    adapters: list[JobSpyAdapter | GreenhouseAdapter] = []  # one per run, created on the first search
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
         if not adapters:
-            adapters.append(
-                JobSpyAdapter(
-                    timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes
+            timeout, limit = settings.job_lookup_timeout_s, settings.max_job_description_bytes
+            if request.greenhouse_board:
+                adapters.append(
+                    GreenhouseAdapter(
+                        timeout_s=timeout, max_description_bytes=limit, page_size=GREENHOUSE_CANDIDATE_LIMIT
+                    )
                 )
-            )
+            else:
+                adapters.append(JobSpyAdapter(timeout_s=timeout, max_description_bytes=limit))
         result = await adapters[0].search(request)
         statuses = {item.status for item in result.coverage}
-        if not result.postings and statuses and statuses <= _SEARCH_DOWN:
-            detail = f" ({adapters[0].last_error})" if adapters[0].last_error else ""
-            raise ValueError(f"run:search_unavailable:{sorted(statuses)[0]}{detail}")
+        if request.greenhouse_board and (incomplete := statuses - {"exhausted_supported_search"}):
+            cause = ",".join(sorted(incomplete))
+            print(f"Greenhouse search incomplete ({cause}).", file=sys.stderr)
+            if not result.postings:
+                raise ValueError(f"run:greenhouse_search_incomplete:{cause}")
+        if not request.greenhouse_board:
+            legacy_issues = [
+                f"{coverage.provider}:{coverage.status}" for coverage in result.coverage
+                if coverage.status != "exhausted_supported_search"
+            ]
+            if legacy_issues:
+                cause = ",".join(legacy_issues)
+                print(f"Board search incomplete ({cause}).", file=sys.stderr)
+                if not result.postings and request.offset == 0:
+                    raise ValueError(f"run:search_unavailable:{cause}")
         return result.postings
 
     def close() -> None:
@@ -870,6 +939,8 @@ def build_pipeline_ports(
             private_directory(root, exist_ok=False)  # a run folder is never shared with another run
             created = True
             started = {"title": title or settings.run_title, "location": location or settings.run_location}
+            if query.greenhouse_board:
+                started["greenhouse_board"] = query.greenhouse_board
             _write_private(root / _QUERY_FILE, json.dumps(started))
         folder = root / key if key else root
         private_directory(folder)
@@ -892,33 +963,36 @@ def build_pipeline_ports(
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
             trace_publisher=default_trace_publisher(settings),
-            model_name=settings.model_extract.strip() or "local-extract",
+            model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
         ),
         evidence=_candidate_evidence(
-            SQLiteCandidateRepository(database), SkillCatalogService(SQLiteSkillRepository(database)), utc_now
+            candidates, SkillCatalogService(SQLiteSkillRepository(database)), utc_now
         ),
         tailor=tailor,
         trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
         write=write,
-        ready=_ready(SQLiteCandidateRepository(database), SQLiteSkillRepository(database)),
+        ready=_ready(candidates, SQLiteSkillRepository(database)),
         close=close,
         profile=_prescreen_profile(
-            SQLiteCandidateRepository(database),
+            candidates,
             SkillCatalogService(SQLiteSkillRepository(database)),
             skill_names,
             utc_now,
         ),
         cache=SQLiteJobModelCache(database),
-        prompt_version=JOB_MODEL_VERSION,
-        background=_candidate_background(SQLiteCandidateRepository(database), utc_now),
+        cache_input_digest=job_model_input_digest,
+        prompt_version=_job_model_cache_namespace(settings),
+        background=_candidate_background(candidates, utc_now),
         run_max_postings=max_postings,
         form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
         no_submit=no_submit,  # S35 D13: --no-submit stops before SubmitLedger.reserve
-        checkpointer=checkpointer,
+        checkpointer=None if settings.public_start else checkpointer,
         outcomes=outcomes,
         versions=versions,
         submit_ledger=SQLiteSubmitLedger(database),  # per-posting reservation before any click (D22)
-        resolver=build_resolve_service(settings, database, outcomes, counters=counters),
+        resolver=(
+            None if settings.public_start else build_resolve_service(settings, database, outcomes, counters=counters)
+        ),
         read=stored,
         stored_pair=stored_pair,
         earlier=_earlier_reader(database, output),

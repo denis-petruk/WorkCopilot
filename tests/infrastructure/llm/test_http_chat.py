@@ -1,0 +1,356 @@
+"""Offline tests for NVIDIA and Groq chat-completions adapters and 3-provider wiring."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import BaseModel, SecretStr
+
+from job_automation.entrypoints.app import build_parser
+from job_automation.entrypoints.bootstrap import (
+    _job_model_cache_namespace,
+    build_extraction_pipeline,
+)
+from job_automation.entrypoints.config import AppSettings, ConfigurationError, require_form_model
+from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
+from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.shared.ids import RequestId
+from job_automation.shared.llm import (
+    LLMChatMessage,
+    LLMContextOverflow,
+    LLMError,
+    LLMMessage,
+    LLMPriority,
+    LLMRequest,
+    LLMSchemaError,
+    LLMTimeout,
+    LLMToolRequest,
+    LLMUnsupportedCapability,
+    ToolCallItem,
+    ToolSpec,
+)
+
+
+class _SampleOut(BaseModel):
+    company: str
+    title: str
+
+
+def _request() -> LLMRequest:
+    return LLMRequest(
+        request_id=RequestId("req-1"),
+        messages=(
+            LLMMessage(role="system", content="Extract structured fields."),
+            LLMMessage(role="user", content="Acme Corp - Software Engineer"),
+        ),
+        schema_name="_SampleOut",
+        model_role="MODEL_EXTRACT",
+        priority=LLMPriority.ANALYZER,
+        max_tokens=512,
+        timeout_s=15.0,
+    )
+
+
+def _settings(tmp_path: Path, **overrides: Any) -> AppSettings:
+    defaults: dict[str, Any] = {
+        "app_data_root": tmp_path / "data",
+        "nvidia_api_key": SecretStr("nv-test-secret"),
+        "groq_api_key": SecretStr("gsk-test-secret"),
+    }
+    defaults.update(overrides)
+    return AppSettings(**defaults)
+
+
+@pytest.mark.parametrize(
+    ("provider", "adapter_cls", "expected_url", "expected_key", "expected_model"),
+    [
+        (
+            "nvidia",
+            NvidiaLLMAdapter,
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            "Bearer nv-test-secret",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+        ),
+        (
+            "groq",
+            GroqLLMAdapter,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "Bearer gsk-test-secret",
+            "llama-3.3-70b-versatile",
+        ),
+    ],
+)
+def test_cloud_adapters_parse_structured_output_and_usage(
+    tmp_path: Path,
+    provider: str,
+    adapter_cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter],
+    expected_url: str,
+    expected_key: str,
+    expected_model: str,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["url"] = str(req.url)
+        captured["auth"] = req.headers.get("authorization")
+        captured["body"] = json.loads(req.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": '```json\n{"company": "Acme Corp", "title": "Software Engineer"}\n```',
+                        }
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 24,
+                    "prompt_tokens_details": {"cached_tokens": 60},
+                },
+            },
+        )
+
+    adapter = adapter_cls(
+        _settings(tmp_path, llm_provider=provider),
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(handler),
+    )
+    result = asyncio.run(adapter.invoke(_request(), _SampleOut))
+    assert captured["url"] == expected_url
+    assert captured["auth"] == expected_key
+    assert captured["body"]["model"] == expected_model
+    assert captured["body"]["response_format"]["type"] == "json_schema"
+    assert isinstance(result.parsed, _SampleOut)
+    assert result.parsed.company == "Acme Corp"
+    assert result.parsed.title == "Software Engineer"
+    assert result.usage.prompt_tokens == 120
+    assert result.usage.completion_tokens == 24
+    assert result.usage.cached_prompt_tokens == 60
+    assert result.usage.reported_cache_hit_ratio == 0.5
+
+
+def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        fmt = body["response_format"]["type"]
+        calls.append(fmt)
+        if fmt == "json_schema":
+            return httpx.Response(400, json={"error": {"message": "response_format json_schema unsupported"}})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"company": "Fallback Co", "title": "Engineer"}'}}]},
+        )
+
+    adapter = GroqLLMAdapter(
+        _settings(tmp_path, llm_provider="groq"),
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(handler),
+    )
+    result = asyncio.run(adapter.invoke(_request(), _SampleOut))
+    assert calls == ["json_schema", "json_object"]
+    assert isinstance(result.parsed, _SampleOut)
+    assert result.parsed.company == "Fallback Co"
+
+
+def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        assert body["tools"][0]["function"]["name"] == "fill_field"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Filling email.",
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "fill_field",
+                                        "arguments": '{"selector": "#email", "value": "a@example.com"}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 18,
+                    "completion_tokens_details": {"reasoning_tokens": 4},
+                },
+            },
+        )
+
+    adapter = NvidiaLLMAdapter(
+        _settings(tmp_path, llm_provider="nvidia"),
+        "MODEL_FORM",
+        sync_transport=httpx.MockTransport(handler),
+    )
+    response = adapter.invoke_tools(
+        LLMToolRequest(
+            prompt_id="form",
+            prompt_version="v1",
+            messages=(
+                LLMChatMessage(role="user", content="Fill email"),
+                LLMChatMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=(ToolCallItem(id="prev_1", name="fill_field", arguments={"selector": "#name"}),),
+                ),
+                LLMChatMessage(role="tool", content="ok", tool_call_id="prev_1"),
+            ),
+            tools=(
+                ToolSpec(
+                    name="fill_field",
+                    description="Fill a field",
+                    parameters_schema={"type": "object", "properties": {"selector": {"type": "string"}}},
+                ),
+            ),
+        )
+    )
+    assert response.content == "Filling email."
+    assert len(response.tool_calls) == 1
+    assert response.tool_calls[0].name == "fill_field"
+    assert response.tool_calls[0].arguments == {"selector": "#email", "value": "a@example.com"}
+    assert response.input_tokens == 50
+    assert response.output_tokens == 18
+    assert response.reasoning_tokens == 4
+
+
+def test_cloud_adapter_error_mapping_and_secret_redaction(tmp_path: Path) -> None:
+    secret = "nv-super-secret-value"
+    cfg = _settings(tmp_path, llm_provider="nvidia", nvidia_api_key=SecretStr(secret))
+
+    auth_adapter = NvidiaLLMAdapter(
+        cfg,
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(lambda _: httpx.Response(401, json={"error": {"message": "bad key"}})),
+    )
+    with pytest.raises(LLMError) as exc_info:
+        asyncio.run(auth_adapter.invoke(_request(), _SampleOut))
+    assert secret not in str(exc_info.value)
+
+    missing_adapter = NvidiaLLMAdapter(
+        cfg,
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(lambda _: httpx.Response(404, json={"error": {"message": "not found"}})),
+    )
+    with pytest.raises(LLMUnsupportedCapability):
+        asyncio.run(missing_adapter.invoke(_request(), _SampleOut))
+
+    ctx_adapter = NvidiaLLMAdapter(
+        cfg,
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(
+            lambda _: httpx.Response(400, json={"error": {"message": "maximum context length exceeded"}})
+        ),
+    )
+    with pytest.raises(LLMContextOverflow):
+        asyncio.run(ctx_adapter.invoke(_request(), _SampleOut))
+
+    def _timeout(_: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    timeout_adapter = NvidiaLLMAdapter(cfg, "MODEL_EXTRACT", async_transport=httpx.MockTransport(_timeout))
+    with pytest.raises(LLMTimeout):
+        asyncio.run(timeout_adapter.invoke(_request(), _SampleOut))
+
+    bad_schema_adapter = NvidiaLLMAdapter(
+        cfg,
+        "MODEL_EXTRACT",
+        async_transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "Only"}'}}]})
+        ),
+    )
+    with pytest.raises(LLMSchemaError):
+        asyncio.run(bad_schema_adapter.invoke(_request(), _SampleOut))
+
+
+def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
+    ollama_cfg = _settings(tmp_path, llm_provider="ollama")
+    nvidia_cfg = _settings(tmp_path, llm_provider="nvidia")
+    groq_cfg = _settings(tmp_path, llm_provider="groq")
+
+    assert isinstance(build_extraction_pipeline(ollama_cfg).llm, OllamaLLMAdapter)
+    assert isinstance(build_extraction_pipeline(nvidia_cfg).llm, NvidiaLLMAdapter)
+    assert isinstance(build_extraction_pipeline(groq_cfg).llm, GroqLLMAdapter)
+
+    require_form_model(nvidia_cfg, forms_enabled=True)
+    require_form_model(groq_cfg, forms_enabled=True)
+
+    assert nvidia_cfg.for_public_start().public_start is True
+    assert groq_cfg.for_public_start().public_start is True
+
+    with pytest.raises(ConfigurationError, match="config:nvidia_api_key_required"):
+        _settings(tmp_path, llm_provider="nvidia", nvidia_api_key=SecretStr("")).for_public_start()
+    with pytest.raises(ConfigurationError, match="config:groq_api_key_required"):
+        _settings(tmp_path, llm_provider="groq", groq_api_key=SecretStr("")).for_public_start()
+
+    namespaces = {
+        _job_model_cache_namespace(ollama_cfg),
+        _job_model_cache_namespace(nvidia_cfg),
+        _job_model_cache_namespace(groq_cfg),
+    }
+    assert len(namespaces) == 3
+
+    parser = build_parser()
+    assert parser.parse_args(["load", "cv.pdf", "--provider", "nvidia"]).provider == "nvidia"
+    assert parser.parse_args(["start", "cv.pdf", "--provider", "groq"]).provider == "groq"
+    assert parser.parse_args(["run", "--title", "Dev", "--location", "CA", "--provider", "ollama"]).provider == "ollama"
+
+
+def test_nvidia_structured_payload_disables_reasoning_but_groq_payload_is_unchanged(tmp_path: Path) -> None:
+    # A reasoning model otherwise spends the whole output budget on reasoning (finish=length, empty content).
+    bodies: dict[str, list[dict[str, Any]]] = {"nvidia": [], "groq": []}
+
+    def handler_for(provider: str) -> Any:
+        def handler(req: httpx.Request) -> httpx.Response:
+            body = json.loads(req.content)
+            bodies[provider].append(body)
+            if body["response_format"]["type"] == "json_schema":
+                return httpx.Response(400, json={"error": {"message": "response_format json_schema unsupported"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
+        return handler
+
+    for provider, adapter_cls in (("nvidia", NvidiaLLMAdapter), ("groq", GroqLLMAdapter)):
+        adapter = adapter_cls(
+            _settings(tmp_path, llm_provider=provider),
+            "MODEL_EXTRACT",
+            async_transport=httpx.MockTransport(handler_for(provider)),
+        )
+        asyncio.run(adapter.invoke(_request(), _SampleOut))
+
+    assert [b["chat_template_kwargs"] for b in bodies["nvidia"]] == [{"enable_thinking": False}] * 2
+    assert all("chat_template_kwargs" not in b for b in bodies["groq"]) and len(bodies["groq"]) == 2
+
+
+def test_strict_schema_keeps_a_field_named_title_and_drops_title_annotations(tmp_path: Path) -> None:
+    captured: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
+
+    adapter = NvidiaLLMAdapter(
+        _settings(tmp_path, llm_provider="nvidia"), "MODEL_EXTRACT", async_transport=httpx.MockTransport(handler),
+    )
+    asyncio.run(adapter.invoke(_request(), _SampleOut))
+    schema = captured[0]["response_format"]["json_schema"]["schema"]
+
+    assert schema["required"] == ["company", "title"]
+    assert schema["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
+    assert "title" not in schema

@@ -7,7 +7,6 @@ from collections.abc import Callable
 from datetime import date
 
 from job_automation.jobs.domain.models import Job
-from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair, WriterRaw
 
 ResumeRenderer = Callable[[str], bytes]
@@ -40,14 +39,3 @@ def writer_raw_files(raw: WriterRaw | None) -> dict[str, str]:
         "bullet_drops": [{"position": d.position, "index": d.index, "reason": d.reason} for d in raw.bullet_drops],
     }
     return {"writer_raw.json": json.dumps(body, ensure_ascii=False, indent=2)}
-
-
-async def tailored_files(
-    service: TailoringService, job: Job, *, render_resume: ResumeRenderer, render_letter: LetterRenderer,
-    today: date | None = None,
-) -> dict[str, str | bytes]:
-    """Tailor the posting and return its files (PDFs render before any write); a skipped posting is an error."""
-    pair = await service.tailor(job, "advance")
-    if pair is None:
-        raise ValueError("run:tailoring_skipped")
-    return document_files(pair, job, render_resume=render_resume, render_letter=render_letter, today=today)

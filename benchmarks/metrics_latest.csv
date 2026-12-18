@@ -1,8 +1,0 @@
-stage,prompt_version,accuracy,calls_per_item,det_share,p50_ms,passed
-02-match,job-model-extract-v8,0.8132,1.08,0.08,8.62,True
-03-tailor,tailoring-draft-v5,1.0,1.129,0.0645,14.02,True
-04-forms,form-answers-v3,1.0,0.6757,0.6757,0.64,True
-05-resolve,recommend-v1,1.0,0.3333,,1.99,True
-07-run,form-answers-v3,1.0,3.2273,0.0909,67.84,True
-11-pipeline,job-model-extract-v8,1.0,1.2105,0.2105,14.18,True
-16-extraction,job-model-extract-v8,1.0,1.0109,,0.59,True

@@ -24,7 +24,7 @@ from job_automation.jobs.domain.models import (
     SkillReq,
     VerifiedSponsorship,
 )
-from job_automation.jobs.domain.policies import evidence_lines, inherit_country, supports_name
+from job_automation.jobs.domain.policies import REQUIREMENT_HEADING, evidence_lines, inherit_country, supports_name
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId, stable_id
@@ -44,7 +44,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v8"
+JOB_MODEL_VERSION: Final = "job-model-extract-v9"
 
 
 class NonSkillExtraction(BaseModel):
@@ -96,9 +96,9 @@ A field the chunks do not state stays empty. Per field, the rule, then cues to l
 ("A, B or C") list every name, skip none. Cues: required, must, experience with.
 - preferred_skills: optional skills. Cues: nice to have, a plus, bonus, preferred.
 - degree: short verbatim degree phrase, e.g. "bachelor degree"; null if none stated. Cues: degree, bachelor.
-- requirement_lines: qualification lines from unlabeled, verbatim.
-- duty_lines: duty lines from unlabeled, verbatim.
-- preferred_lines: optional-extras lines from unlabeled, verbatim.
+- requirement_lines, duty_lines, preferred_lines: ONLY verbatim lines from the "unlabeled" field.
+  Return [] for each category without an unlabeled match. Never repeat lines from labeled sections;
+  the application already retains those exact source lines. Still extract their skills and constraints above.
 - non_skill_requirements: kind is degree, experience, portfolio, tool_familiarity, work_mode, location, domain \
 or other; line is verbatim; any_of holds the alternatives stated in line.
 Chunk keys and what they hold:
@@ -164,7 +164,8 @@ _SIGNAL = re.compile(r"\b(?:" + "|".join(map(re.escape, _REQUIRED_CUES + _PREFER
 _HEADING = re.compile(
     r"(?P<pref>nice to have|prefer|bonus|asset|a plus)"
     r"|(?P<keep>requir|qualif|skill|experience|must|bring|you have|looking for|who you are|about you|need|eligib)"
-    r"|(?P<drop>about|benefit|perk|offer|salary|compensation|apply|equal|culture|responsibilit|duties|what you.ll do)",
+    r"|(?P<drop>about|benefit|perk|offer|salary|compensation|apply|equal|culture|responsibilit|duties|what you.ll do"
+    r"|^(?:[a-z]{2,3}\s+)?pay\s+(?:grade|range)\b)",
     re.IGNORECASE,
 )
 _YEARS = re.compile(r"\d+\+?\s*(?:years|yrs)", re.IGNORECASE)
@@ -194,7 +195,7 @@ _SECTION = tuple(
         (r"job summary|position summary|role summary|about the role|overview", "summary"),
         (r"company description|about us|the company|who we are|our company", "about_company"),
         (r"responsibilit|what you.ll do|the role|duties", "responsibilities"),
-        (r"requirement|qualific|must have|what you bring|nice to have|prefer|who you are|about you", "requirements"),
+        (REQUIREMENT_HEADING, "requirements"),
         (r"skills|tech stack|technolog", "skills"),
     )
 )
@@ -677,6 +678,26 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     return model, counts, usable
 
 
+def _inference_messages(body: str) -> tuple[LLMMessage, ...]:
+    rendered = _JOB_MODEL_PROMPT.format_messages(rules=_JOB_MODEL_RULES, chunks=body)
+    return tuple(
+        LLMMessage(role=_ROLES[item.type], content=str(item.content), cacheable=n < len(rendered) - 1)
+        for n, item in enumerate(rendered)
+    )
+
+
+def job_model_input_digest(chunks: JobChunks) -> str:
+    """Key exact prompt, schema and unmodified chunks used to ground the model's response."""
+    raw = chunks.model_dump_json()
+    messages = _inference_messages(escaped(raw))
+    payload = (
+        raw,
+        [(message.role, message.content, message.cacheable) for message in messages],
+        JobModelExtraction.model_json_schema(),
+    )
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 class LLMJobModelExtractor:
     """Up to two structured calls per posting; invalid output or context overflow is a skip, other LLM errors stop."""
 
@@ -695,11 +716,7 @@ class LLMJobModelExtractor:
 
     async def extract(self, chunks: JobChunks) -> JobModel:
         body = escaped(chunks.model_dump_json())
-        rendered = _JOB_MODEL_PROMPT.format_messages(rules=_JOB_MODEL_RULES, chunks=body)
-        messages = tuple(
-            LLMMessage(role=_ROLES[item.type], content=str(item.content), cacheable=n < len(rendered) - 1)
-            for n, item in enumerate(rendered)
-        )
+        messages = _inference_messages(body)
         try:
             request = LLMRequest(
                 request_id=RequestId(

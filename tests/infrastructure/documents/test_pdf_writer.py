@@ -198,10 +198,10 @@ def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
-    from job_automation.benchmarks.tailor import CASES_ROOT, build_candidate
     from job_automation.tailoring.domain.documents import ResumeParts, check, render_resume, select_evidence
+    from tests.support.sample_data import build_candidate, sample_tailor_case
 
-    case = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))["cases"][0]
+    case = sample_tailor_case()
     candidate = build_candidate(case["candidate"])
     facts = select_evidence(candidate, ["Python"])
     text = render_resume(facts, ResumeParts(summary="Backend developer.", positions=()))

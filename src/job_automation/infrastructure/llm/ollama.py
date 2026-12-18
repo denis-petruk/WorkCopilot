@@ -146,7 +146,7 @@ _ROLE_MAP: dict[str, str] = {"system": "system", "user": "human", "assistant": "
 RunnableFactory = Callable[[str, type[BaseModel], LLMRequest], Any]
 ToolRunnableFactory = Callable[[str, LLMToolRequest], Any]
 _MAX_RUNNABLE_CACHE_SIZE = 32
-_RunnableCacheKey = tuple[str, int, int, float, str, float, str, int | None, bool]
+_RunnableCacheKey = tuple[str, int, int, float, str, float, type[BaseModel], int | None, bool]
 _ToolCacheKey = tuple[str, int, int, float, str, float, bool, str]
 
 
@@ -361,7 +361,7 @@ class OllamaLLMAdapter(LLMPort, LLMToolPort):
             temperature,
             keep_alive,
             request.timeout_s,
-            schema.__name__,
+            schema,
             request.seed,
             reasoning,
         )

@@ -4,6 +4,26 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ---
 
+## Unreleased
+
+- Ollama, NVIDIA (via LangChain `ChatNVIDIA`) and Groq all stay selectable; `load` quality is compared across them. The fixed catalog probe is synthetic only. On a full multi-page résumé, `load` passes on NVIDIA; Groq and Ollama have known limits (see the [runbook](docs/runbook.md)).
+- `load` extracts each résumé entry once: leadership and community entries are stored as projects, and duplicate and split rows merge, still within four model calls including retries. The Ollama runnable cache is keyed by schema class, so two schemas with one class name never share a runnable.
+
+- `start` accepts one résumé path and combines intake, public Greenhouse search, ranking, PDF generation and form preparation without a second command.
+- `load` uses section-aware extraction for documents with recognized experience and project sections. The four-call limit includes retries.
+- `run --greenhouse-board TOKEN` selects public Greenhouse job listings and prepares at most one eligible posting. The form-site option remains a destination filter.
+- PDF résumés whose bullets use the WinAnsi `0x7f` glyph keep their bullets and wrapped bullet lines instead of leaking the control glyph.
+- Terminal runs stop before final submission and leave the filled form available for manual review. Use `--no-form` for document-only checks. See [project status](docs/project-status.md) for validation gaps.
+
+---
+
+## 2026-12-16 — Retire offline replay reports
+
+- Removed the seven replay suites, reporting command, generated charts and duplicate mock-heavy checks. Kept focused contract tests and moved the live verification plan to the [testing guide](docs/testing-benchmarks.md).
+- Updated the [runbook](docs/runbook.md) to distinguish a document-only run from filling an application without submitting. Older entries refer to the behavior and commands available at the time.
+
+---
+
 ## 2026-12-16 — Test maintenance
 
 - Reused one offline forms benchmark run for related Greenhouse and metric checks, retaining their assertions.

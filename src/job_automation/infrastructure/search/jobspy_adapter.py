@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from importlib.metadata import version
 from multiprocessing.connection import Connection
 from typing import Any, Literal, Protocol, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -38,7 +39,6 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
 )
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
-from job_automation.shared.errors import error_text
 
 Provider = Literal["indeed", "linkedin"]
 PayPeriod = Literal["hour", "day", "week", "month", "year"]
@@ -74,7 +74,7 @@ _ASCII_DNS_HOST = re.compile(
 _MAX_RAW_LABEL_BYTES = 4_096
 _MIN_RAW_DESCRIPTION_BYTES = 524_288
 _RATE_LIMIT = ("429", "rate limit", "rate-limit", "too many requests", "throttl")
-_NEEDS_HUMAN = ("captcha", "verif", "login", "sign in", "auth", "blocked", "unusual traffic")
+_NEEDS_HUMAN = ("captcha", "verif", "login", "sign in", "auth", "blocked", "unusual traffic", "403", "401")
 _TRUNCATED = ("truncat", "offset", "boundary", "limit reached", "partial")
 # JobSpy stops pagination on an empty page without distinguishing completion
 # from throttling; that message is only emitted through the library logger.
@@ -760,10 +760,8 @@ def _warning_status(warnings: tuple[str, ...]) -> CoverageStatus | None:
 
 def _error_status(message: str) -> CoverageStatus:
     lowered = message.casefold()
-    if any(token in lowered for token in _RATE_LIMIT):
-        return "rate_limited"
-    if any(token in lowered for token in _NEEDS_HUMAN):
-        return "needs_human"
+    if (status := _warning_status((message,))) is not None:
+        return status
     if "timeout" in lowered or "timed out" in lowered:
         return "timeout"
     if "unavailable" in lowered or "not found" in lowered or "worker" in lowered:
@@ -792,13 +790,15 @@ class JobSpyAdapter:
         self._runner.close()
 
     async def search(self, query: SearchQuery) -> BoardSearchResult:
+        if "greenhouse" in query.providers:
+            raise ValueError("jobs:unsupported_provider")
         request = LookupRequest(
             title=query.title,
             country_code=query.country_code,
             region=query.region,
             city=query.city,
             work_mode=query.work_mode,
-            providers=tuple(query.providers),
+            providers=tuple(p for p in query.providers if p != "greenhouse"),
             timeout_s=self._timeout_s,
             offset=query.offset,
         )
@@ -815,7 +815,7 @@ class JobSpyAdapter:
                 self._runner.cancel()
             raise
         except Exception as exc:
-            self.last_error = error_text(exc)
+            self.last_error = type(exc).__name__  # provider/transport messages can include private inputs
             for provider in query.providers:
                 print(f"jobspy:{provider}:{self.last_error}", file=sys.stderr)
             return BoardSearchResult(
@@ -836,6 +836,16 @@ class JobSpyAdapter:
                     for provider in query.providers
                 ),
             )
+        postings: list[ProviderPosting] = []
+        malformed: set[str] = set()
+        for row in outcome.rows:
+            if (posting := _project_row(row, query, max_bytes=self._max_bytes)) is not None:
+                postings.append(posting)
+            elif (source := _text(row, "site")) in query.providers and source is not None:
+                malformed.add(source)
+            elif source is None or source not in ("indeed", "linkedin"):
+                malformed.update(query.providers)
+
         for provider in query.providers:
             message = errors.get(provider)
             provider_warnings = (
@@ -851,6 +861,8 @@ class JobSpyAdapter:
                 status = _error_status(message)
             elif throttled := _warning_status(provider_warnings):
                 status = throttled
+            elif provider in malformed:
+                status = "coverage_unknown"
             else:
                 status = "exhausted_supported_search"
             coverage.append(
@@ -860,12 +872,27 @@ class JobSpyAdapter:
                     status=status,
                 )
             )
-        postings = tuple(
-            posting
-            for row in outcome.rows
-            if (posting := _project_row(row, query, max_bytes=self._max_bytes)) is not None
-        )
-        return BoardSearchResult(postings=postings, coverage=tuple(coverage))
+        return BoardSearchResult(postings=tuple(postings), coverage=tuple(coverage))
+
+
+def discovery_inventory() -> dict[str, object]:
+    """Installed sources and the app's current discovery routes. Does not probe any site."""
+    from jobspy.model import Site
+
+    sources = [{"source": "greenhouse", "discovery": "public_api_start"}]
+    for source in Site:
+        if source is Site.INDEED:
+            route = "legacy_cli"
+        elif source is Site.LINKEDIN:
+            route = "adapter_only"
+        else:
+            route = "not_integrated"
+        sources.append({"source": source.value, "discovery": route})
+    return {
+        "jobspy_version": version("python-jobspy"),
+        "sources": sources,
+        "note": "Discovery support is separate from form support. No live checks were run by this command.",
+    }
 
 
 __all__ = [

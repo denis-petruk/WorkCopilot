@@ -6,11 +6,11 @@ from typing import cast
 
 import pytest
 
-from job_automation.benchmarks.forms import HtmlPage
 from job_automation.forms.application import service
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.forms_rig import _field, _form, _Rig, _sync
+from tests.support.html_page import HtmlPage
 
 
 class _Stuck(HtmlPage):

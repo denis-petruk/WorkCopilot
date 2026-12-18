@@ -60,7 +60,8 @@ MAX_CHANGES = 3
 MAX_EMPTY_CALLS = 3  # empty model results per posting before the rest goes to MISSING (D14)
 SUMMARY_CHARS = 6_000
 Status = Literal["applied", "unconfirmed", "parked", "skipped", "blocked"]
-_LETTER = re.compile(r"cover|letter", re.IGNORECASE)
+_LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
+_RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
 
 
 def form_trace(record: Callable[[dict[str, Any]], None]) -> Callable[[str, Mapping[str, str]], None]:
@@ -466,7 +467,7 @@ class FormService:
         calls: int,
     ) -> FillStep | None:
         if outcome.status == "captcha":
-                        return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
+            return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
         if outcome.status == "secondary_mfa":
             return FillStep("skipped", cur, ("MFA",), calls)
         if outcome.status == "sso_only":
@@ -501,6 +502,8 @@ class FormService:
             job, candidate, page, posting
         )
         prefilled = await self._refill_newly_mounted(job, candidate, page, wanted)
+        if detect_challenge(prefilled):
+            return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
         targets = [f for f in prefilled.fields if is_non_legal_model_target(f, candidate)]
         if not targets:
             self._page_trace(
@@ -547,6 +550,8 @@ class FormService:
             return PageRoute("continue"), None, True
 
         after = await self._refill_newly_mounted(job, candidate, page, wanted)
+        if detect_challenge(after):
+            return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
         filled_set = set(toolbox.filled_non_legal_ids)
         for field in after.fields:
             if field.id in filled_set and field.id not in wanted and field.value.strip():
@@ -576,15 +581,20 @@ class FormService:
         site = urlparse(job.apply_page).hostname or ""
         posting = self._posting_context(job)
         if recheck:  # changes requested at the final review: the current page only, once
+            if detect_challenge(await page.snapshot()):
+                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
             if self.tool_loop is None:
-                return self._routed(job, pair, cur, await self.fill_page(job, page, resume_text=res_text), 1)
+                direct_route = await self.fill_page(job, page, resume_text=res_text)
+                if detect_challenge(await page.snapshot()):
+                    return FillStep("captcha", replace(cur, phase="captcha"), (), 1)
+                return self._routed(job, pair, cur, direct_route, 1)
             route, stopped, _ = await self._fill_form_with_tools(
                 page=page, job=job, pair=pair, candidate=candidate, site=site,
                 resume_context=res_text, posting=posting, cur=cur, calls=1, budget=budget,
             )  # fmt: skip
             return stopped if stopped is not None else self._routed(job, pair, cur, route or PageRoute("continue"), 1)
         filled = list(cur.filled_pages)
-        start = cur.page_index + 1 if cur.phase == "captcha" else cur.page_index  # a cleared CAPTCHA used its step
+        start = cur.page_index  # A CAPTCHA does not advance the application page.
         previous_sig: tuple[str, frozenset[str], str] | None = None
         stuck = 0
         for step in range(start, MAX_PAGES):
@@ -657,22 +667,29 @@ class FormService:
                     return FillStep("skipped", cur, (access.reason,), calls)
                 continue
             files = [f for f in snapshot.fields if f.kind == "file"]
-            letter = next((f for f in files if _LETTER.search(f.label)), None) if letter_path else None
-            upload = next((f for f in files if f is not letter), None)  # the résumé never goes to the letter field
-            if upload is not None and not cur.uploaded:
-                await page.upload(upload.id, resume_path)
+            letters = [f for f in files if _LETTER.search(f.label)]
+            resumes = [f for f in files if f not in letters and _RESUME.search(f.label)]
+            if len(resumes) == 1 and not cur.uploaded:
+                await page.upload(resumes[0].id, resume_path)
                 cur = replace(cur, uploaded=True)
-            if letter is not None and letter_path and not cur.letter_sent:
-                await page.upload(letter.id, letter_path)
+                if detect_challenge(await page.snapshot()):
+                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
+            if len(letters) == 1 and letter_path and not cur.letter_sent:
+                await page.upload(letters[0].id, letter_path)
                 cur = replace(cur, letter_sent=True)
+                if detect_challenge(await page.snapshot()):
+                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
             if self.tool_loop is None:
                 route = await self.fill_page(job, page, resume_text=res_text, page_index=step)
                 calls += 1
+                after = await page.snapshot()
+                if detect_challenge(after):
+                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
                 if route.route != "continue":
                     return self._stopped(job, pair, cur, route, calls)
                 filled.append(step)
                 cur = replace(cur, filled_pages=tuple(filled))
-                if (await page.snapshot()).final:
+                if after.final:
                     return self._final(cur, calls)
                 await page.advance()
                 continue
@@ -686,11 +703,15 @@ class FormService:
             assert route is not None
             if route.route != "continue":
                 return self._stopped(job, pair, cur, route, calls)
-            filled.append(step)
+            if step not in filled:
+                filled.append(step)
             cur = replace(cur, filled_pages=tuple(filled))
             if already_advanced:
                 continue
-            if (await page.snapshot()).final:
+            after = await page.snapshot()
+            if detect_challenge(after):
+                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
+            if after.final:
                 return self._final(cur, calls)
             await page.advance()
         cur = replace(cur, page_index=MAX_PAGES)

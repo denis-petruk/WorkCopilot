@@ -6,20 +6,22 @@ Think of `job_automation` as a **modular monolith built with Hexagonal Architect
 
 ## The Core Idea: Keep Business Logic Boring and Pure
 
-Most bugs in LLM-backed automation happen when business rules, database queries, prompts, and browser selectors get tangled together in the same function. Once they are mixed, you cannot test matching logic without spinning up Ollama or opening Chrome.
+Most bugs in LLM-backed automation happen when business rules, database queries, prompts, and browser selectors get tangled together in the same function. Once they are mixed, you cannot test matching logic without a live inference service or Chrome.
 
 We prevent that by splitting the codebase into four concentric layers:
 
-1. **Domain (`<context>/domain/`)**: Pure Python and Pydantic models, validation rules, scoring, grounding, and field policies. **Zero** SQLite, HTTP, Ollama, LangChain, LangGraph, Patchright, JobSpy, or filesystem imports.
+1. **Domain (`<context>/domain/`)**: Pure Python and Pydantic models, validation rules, scoring, grounding, and field policies. **Zero** SQLite, HTTP, LangChain, LangGraph, Patchright, JobSpy, or filesystem imports.
 2. **Application (`<context>/application/` & `ports.py`)**: Use-case services that coordinate workflows. They talk to the outside world *only* through narrow `Protocol` interfaces defined in `ports.py` (like `LLMPort`, `PagePort`, `MailPort`, `CredentialStore`).
 3. **Orchestration (`orchestration/`)**: LangGraph state graphs that manage durable pauses/resumes (`run_graph.py`) and the bounded browser tool loop (`form_graph.py`). Even here, routing decisions live in pure stdlib/DTO functions (`run_edges.py`).
-4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, Ollama, Patchright, JobSpy, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
+4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, JobSpy, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
 
-Because dependencies always point inward toward `domain/`, **all 1,590 unit, integration, architecture, and benchmark tests run 100% offline in seconds** by injecting typed fake adapters. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
+These boundaries let tests exercise business rules without running a live model or an employer site. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
 
 ---
 
 ## High-Level System View
+
+See [model data policy](security.md#2-hard-pii-and-model-data) for how résumé and job data flow across local Ollama and cloud NVIDIA/Groq providers.
 
 ```mermaid
 flowchart LR
@@ -28,8 +30,8 @@ flowchart LR
     RUN --> DB[("SQLite application.db<br/>& run-state.db")]
     RUN --> FS["Private Files<br/>(tailored PDFs, traces, locks)"]
     RUN --> KC["OS Keychain<br/>(KeyringStore)"]
-    RUN --> LLM["Local Ollama<br/>(OllamaLLMAdapter via SerializedLLMPort)"]
-    RUN --> JS["Job Boards<br/>(JobSpyAdapter child process)"]
+    RUN --> LLM["LLM Providers via LLMPort<br/>(Ollama local | NVIDIA Build | Groq)"]
+    RUN --> JS["Job Boards<br/>(Greenhouse API or JobSpy)"]
     RUN --> BR["Chrome via Patchright<br/>(infrastructure/browser/)"]
     RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP fallback)"]
 ```
@@ -59,19 +61,24 @@ src/job_automation/
 │   ├── run_edges.py         # Pure Python conditional edge routing (zero LangGraph/LLM imports)
 │   └── form_graph.py        # Ephemeral bounded LangGraph ToolNode loop for Auth + Form
 ├── infrastructure/
-│   ├── llm/                 # ChatOllama adapter, token budget helper, versioned prompts
+│   ├── llm/                 # Model transports, token budget helper, versioned prompts
 │   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0006), atomic file repos
 │   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
 │   ├── browser/             # Patchright JD reader & windowed Chrome form controller
-│   ├── search/              # Process-isolated JobSpy runner + employer text fetch
+│   ├── search/              # Greenhouse JSON, process-isolated JobSpy and employer text fetch
 │   ├── mail/                # MCP mail adapter (stdio/HTTP JSON-RPC 2.0) + IMAP fallback
 │   ├── secrets/             # OS Keychain credential adapter (single `job-automation` service)
 │   ├── locking/             # Cross-process advisory locks (SerializedLLMPort, AsyncSearchLease)
 │   ├── tracing/             # User-only (0600) JSONL trace sink & TracingLLMPort
 │   └── plain_text.py        # Untrusted HTML/markup sanitizer
-├── shared/                  # Typed errors, IDs, LLMPort/LLMToolPort contracts, TraceEvent schema
-└── benchmarks/              # Typed offline/live benchmark runners + pandas SVG chart & CSV exporter
+└── shared/                  # Typed errors, IDs, model interfaces and trace schema
 ```
+
+### Extension points
+
+`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It retrieves a board snapshot, filters title and location locally and returns pages as `BoardSearchResult`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
+
+Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
 
 ### Bounded Context Responsibilities
 
@@ -86,15 +93,15 @@ src/job_automation/
 
 ---
 
-## How Local LLM Context Shaping Works (`chunk_jd`)
+## How LLM Context Shaping Works (`chunk_jd`)
 
-If you look at `infrastructure/llm/job_inference.py`, you might wonder why we wrote a deterministic section chunker (`chunk_jd`) instead of handing the raw job description to Ollama.
+If you look at `infrastructure/llm/job_inference.py`, you might wonder why we wrote a deterministic section chunker (`chunk_jd`) instead of handing a raw job description to inference.
 
-Small local models (7B–9B quantized) struggle with raw job postings for four reasons:
+Raw job postings create four problems regardless of provider:
 
 1. **Most of a posting is noise.** Company history, perks, salary disclaimers, and equal-opportunity paragraphs often make up 60–70% of the text and dilute attention away from actual requirements.
-2. **Hard context windows.** On Ollama, `num_ctx` (default `16,384`) is shared between input and output. Leaving room for structured JSON output requires bounded inputs.
-3. **Weak middle-of-document recall.** Long unstructured text causes small models to miss skills buried mid-page or confuse nice-to-have items with hard requirements.
+2. **Hard context windows.** Input and output consume the endpoint's finite context. Leave room for structured JSON output and use bounded inputs.
+3. **Weak middle-of-document recall.** Long unstructured text can cause models to miss skills buried mid-page or confuse nice-to-have items with hard requirements.
 4. **Prompt injection surface.** Job descriptions come from untrusted third parties and can contain tag-like or instruction-like strings.
 
 ### What `chunk_jd` Does (0 LLM Calls)
@@ -104,13 +111,13 @@ Small local models (7B–9B quantized) struggle with raw job postings for four r
 3. Routes headingless lines with requirement signals (years of experience, required/preferred cues, visa/sponsorship, degree, clearance, or 2+ catalog skills) directly into `requirements`, capping remaining `unlabeled` text at 1,500 characters on a clean line break.
 4. Computes `keywords`: catalog skill names matched anywhere in the posting, giving the model reliable deterministic anchors.
 5. Keeps every line verbatim so downstream grounding (`evidence_lines`) can verify every extracted requirement against real source text.
-6. Escapes any `<untrusted_job_chunks>` tags in the text and puts the fixed system rules + few-shot example first so Ollama/llama.cpp can reuse the cached prompt prefix across a batch.
+6. Escapes any `<untrusted_job_chunks>` tags in the text and puts the fixed system rules + few-shot example first so repeated requests share a stable prefix without assuming provider-side caching.
 
-### Ollama Runtime Practices Used Across All Adapters
+### Inference Boundary
 
-- **Explicit `num_ctx` and output budgets:** Computed up front in `infrastructure/llm/budget.py` so oversized prompts raise `LLMContextOverflow` rather than truncating silently.
-- **Schema-constrained output:** Every call uses `ChatOllama(...).with_structured_output(json_schema)` (or `bind_tools` for the form loop) and validates with Pydantic.
-- **Serialized inference:** `SerializedLLMPort` (`infrastructure/locking/local_lock.py`) holds a local advisory lock so only one model request runs at a time per data root—avoiding model thrashing and OOMs on a laptop.
+- **Explicit input and output budgets:** Bound requests before dispatch. Oversized prompts fail rather than truncating silently.
+- **Structured responses:** `HttpChatLLMAdapter` sends strict `json_schema` payloads with automatic `json_object` fallback on 400 errors; every provider response is validated with Pydantic and deterministic grounding.
+- **Local orchestration:** Keep model calls behind `LLMPort`; the project does not need a model to rank jobs, render PDFs, gate legal or personal fields, or approve the final submission.
 - **Metadata-only tracing:** Every call logs model, prompt version, token counts, latency, and error code to user-only JSONL traces—never raw prompts or personal data.
 
 ---
@@ -122,7 +129,7 @@ Keep these practical conventions in mind whenever you write or review code here:
 - **Runtime and layout:** Python 3.13 inside `.venv`. `src/job_automation/` root holds only `__init__.py` and `__main__.py`. There is one CLI parser in `entrypoints/app.py`, one composition root in `entrypoints/bootstrap.py`, and one settings model in `entrypoints/config.py`.
 - **Strict import direction:** `domain/` imports no `application`, `infrastructure`, `entrypoints`, `sqlite3`, `langchain*`, `langgraph`, or browser libraries. `langgraph` is imported *only* by `orchestration/run_graph.py`, `orchestration/form_graph.py`, and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` uses stdlib and `jobs.application` DTOs only.
 - **Composition without magic:** Concrete adapters are constructed in `entrypoints/bootstrap.py` and passed via constructors. No generic `BaseRepository`, no service locator, no DI container framework, and no catch-all `utils.py`.
-- **LangChain / LangGraph first:** Where a LangChain or LangGraph primitive fits cleanly (`ChatOllama`, `ChatPromptTemplate`, `FewShotChatMessagePromptTemplate`, `StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`), prefer it over hand-rolled glue.
+- **LangChain / LangGraph + lean HTTP adapters:** Use `ChatOllama` for local Ollama, `HttpChatLLMAdapter` over `httpx` for NVIDIA Build and Groq, and LangGraph (`StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`) for durable orchestration.
 - **Least code, root-cause fixes:** Reuse stdlib or installed dependencies before adding new abstractions. Keep functions readable and low-complexity; avoid speculative options or unused wrappers.
 - **Strict typing & clean lint:** Annotate every function. `ruff check src tests` (120-char line length) and strict `mypy --no-incremental src tests` (with the Pydantic plugin) must pass with zero warnings. Avoid bare `Any`; input DTOs use `extra="forbid", strict=True`; patch semantics check `model_fields_set` instead of truthiness (`x or current`).
 - **Typed, value-free errors:** Never swallow exceptions silently, and never catch `asyncio.CancelledError`. Translate third-party library errors (browser, HTTP, model SDK) into typed `DomainError`, `LLMError`, or `PageError` carrying sanitized reason codes—never raw vendor text that might echo typed form values or personal data.

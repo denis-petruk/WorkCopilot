@@ -18,6 +18,7 @@ from job_automation.candidate.domain.extraction import (
     validate_and_normalize_extraction,
 )
 from job_automation.candidate.domain.intake import (
+    ROLE_EVIDENCE_REVIEW,
     ConfirmReadyCommand,
     IntakeReviewState,
     PendingArtifact,
@@ -29,7 +30,7 @@ from job_automation.candidate.domain.merge import (
     build_review_readiness_snapshot,
     merge_candidate,
 )
-from job_automation.candidate.domain.models import Candidate, PersonalInfo
+from job_automation.candidate.domain.models import Candidate, IntakeGap, PersonalInfo
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
 from job_automation.candidate.ports import (
@@ -44,6 +45,7 @@ from job_automation.shared.errors import (
     PersistenceError,
     StaleRevisionError,
 )
+from job_automation.shared.ids import stable_id
 from job_automation.shared.llm import LLMContextOverflow
 
 
@@ -170,6 +172,16 @@ class CandidateIntakeService:
                     source_text=document.text,
                 )
                 incoming = fill_missing_name(incoming, document.text)
+                recovery_gaps: tuple[IntakeGap, ...] = ()
+                if extracted.role_evidence_only:
+                    recovery_gaps = (IntakeGap(
+                        gap_id=stable_id("gap", "employment", ROLE_EVIDENCE_REVIEW),
+                        field_key="employment",
+                        reason=ROLE_EVIDENCE_REVIEW,
+                        blocking=True,
+                    ),)
+                # A later model response cannot prove omitted roles were recovered.
+                # Preserve the prior gap until the user explicitly reviews and acknowledges it.
                 merged = merge_candidate(
                     candidate,
                     incoming,
@@ -180,6 +192,7 @@ class CandidateIntakeService:
                             incoming, normalized.notices, position_ids=position_ids,
                         ),
                         *local_gaps,
+                        *recovery_gaps,
                     ),
                 )
                 section = {match_text(n): (n, c) for n, c in section_skills(document.text, names)}

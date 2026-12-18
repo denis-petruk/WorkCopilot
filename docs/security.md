@@ -16,9 +16,14 @@ Prompt instructions can drift or be attacked by untrusted text inside a job desc
 
 ---
 
-## 2. Hard PII & Local Privacy
+## 2. Hard PII and Model Data
 
-- **Local inference only:** All LLM calls go to local Ollama behind `LLMPort`. Personal data is never sent to a cloud model API.
+- **Three selectable providers behind `LLMPort`:**
+  - **Ollama (default):** Local-only inference on `http://127.0.0.1:11434`. Prompts never leave the machine.
+  - **NVIDIA Build (`--provider nvidia` / `LLM_PROVIDER=nvidia`):** chat-completions HTTPS via `httpx` using `NVIDIA_API_KEY`. Scrubbed prompts are sent to NVIDIA's endpoint when explicitly selected.
+  - **Groq (`--provider groq` / `LLM_PROVIDER=groq`):** chat-completions HTTPS via `httpx` using `GROQ_API_KEY`. Scrubbed prompts are sent to Groq's endpoint when explicitly selected.
+  - Scrubbing removes contact details and hard identifiers only. With a cloud provider selected, the rest of the résumé (work history, projects, skills, education), job descriptions, and form questions are sent to that provider. This is an explicit opt-in choice; keep the default Ollama provider when résumé content must stay on the machine.
+  - Across all three providers, storage, eligibility matching, PDF rendering, Keychain secrets, and form submission controls remain strictly local, and API keys are held in `SecretStr` and never logged or echoed in error messages.
 - **Pre-LLM scrubbing:** `candidate/domain/privacy.py` (`extract_and_scrub_local_pii` and `redact_hard_pii`) strips contact details and sensitive identifiers—SSN/SIN, date of birth, passport or government IDs, criminal history, credit checks, drug tests, and security clearances—before text reaches any prompt.
 - **Zero-call form bypass:** On application forms, `hard_pii` fields are detected deterministically in Python (`forms/domain/fill.py`). They are filled privately from confirmed facts or parked for the user (`0` LLM calls). `LLMFormAnswerer` raises `HardPiiBlocked` if a hard-PII field is ever passed to it.
 - **Private storage permissions:** Local databases, tailored PDFs, browser profiles, and JSONL traces live outside Git under `<app_data_root>` with user-only permissions (`0700` dirs, `0600` files) and atomic symlink-safe writes.
@@ -39,14 +44,16 @@ When filling application forms, every visible field is routed into one of three 
 
 ## 4. Human-Controlled Submission & CAPTCHA Handling
 
-- **`SubmissionGate` (`forms/application/submit.py`):** Final submission review defaults to **on**. With review on, only an explicit confirmation (`y`) authorizes a single submit click for that exact posting (and `--no-submit` always stops before reserving or clicking). Turning final review off enables automatic submission with an explicit terminal warning; turning it back on immediately revokes automatic authorization.
+- **Terminal stop:** `start`, `run`, `run --resume` and interactive runs stop before the final submit reservation and click, even if a saved preference disables final review. `--no-submit` documents that choice explicitly. Review the browser, then press Enter in the terminal to release the session. This is not an offline mode: form fields and uploads can reach a site earlier. Use `--no-form` to avoid filling.
 - **Zero submit tools for models:** Neither `FormToolbox` nor `LangGraphFormToolLoop` registers any submit tool. The gate runs purely in Python at click time and fails closed.
-- **Idempotent submit ledger:** Before clicking submit, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
+- **Internal submit ledger:** For a separately authorized lower-level submission, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
 - **CAPTCHA human pause:** When a CAPTCHA or anti-bot challenge appears, the entire run pauses on the live Chrome tab (`900 s` timeout) so the user can solve it manually or park the posting. No solver tools or automated bypasses exist.
 
 ---
 
 ## 5. Credentials, Opaque Handles & Email Verification
+
+`start` is limited to public Greenhouse forms and does not register accounts or sign in. The credential flow below describes the separate, general form pipeline.
 
 - **OS Keychain only:** Site passwords and IMAP credentials live solely in the system Keychain under the `job-automation` keyring service (`infrastructure/secrets/credentials.py`). SQLite stores only the site, email, and Keychain reference.
 - **Opaque `SecretVault` handles:** Inside the Auth + Form loop (`forms/application/toolbox.py`), the model never sees raw secrets—it passes ephemeral handles like `cred_1` or `otp_1` that Python resolves at the browser boundary. `otp_N` handles are purged immediately after entry, `vault.clear()` runs in `finally`, and `SecretVault.redact()` scrubs accidental matches from browser/tool errors.

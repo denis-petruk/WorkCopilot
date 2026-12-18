@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
@@ -126,6 +126,9 @@ class JobSearchRun(DomainModel):
     expected_queue_count: int = Field(ge=0)
 
 
+GreenhouseBoards = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}(,[A-Za-z0-9_-]{1,100}){0,4}$")]
+
+
 class SearchQuery(DomainModel):
     query_ordinal: int = Field(ge=0)
     title: str
@@ -133,13 +136,21 @@ class SearchQuery(DomainModel):
     region: str | None = None
     city: str | None = None
     work_mode: Literal["onsite", "hybrid", "remote"]
-    providers: tuple[Literal["indeed", "linkedin"], ...]
+    providers: tuple[Literal["indeed", "linkedin", "greenhouse"], ...]
     offset: int = Field(0, ge=0)
+    greenhouse_board: GreenhouseBoards | None = None
+
+    @model_validator(mode="after")
+    def validate_board(self) -> Self:
+        if self.greenhouse_board is not None or "greenhouse" in self.providers:
+            if self.providers != ("greenhouse",) or not self.greenhouse_board:
+                raise ValueError("invalid_greenhouse_board")
+        return self
 
 
 class LookupCoverage(DomainModel):
     query_ordinal: int = Field(ge=0)
-    provider: Literal["indeed", "linkedin"]
+    provider: Literal["indeed", "linkedin", "greenhouse"]
     status: Literal[
         "exhausted_supported_search",
         "timeout",

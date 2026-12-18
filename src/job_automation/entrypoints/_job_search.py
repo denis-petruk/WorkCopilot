@@ -10,7 +10,7 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
@@ -35,7 +35,6 @@ from job_automation.entrypoints.bootstrap import (
     JobSearchContainer,
     RunCounters,
     TailoringContainer,
-    build_forms_container,
     build_intake_container,
     build_job_search_container,
     build_pipeline_ports,
@@ -48,10 +47,9 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import FormError
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.infrastructure.search.jobspy_adapter import discovery_inventory
 from job_automation.infrastructure.secrets.credentials import KeyringStore
-from job_automation.jobs.application.form_stage import form_stage
 from job_automation.jobs.application.pipeline import (
-    FormOutcome,
     PipelinePorts,
     RunReport,
     resume_pipeline,
@@ -72,9 +70,8 @@ from job_automation.orchestration.run_graph import latest_unfinished
 from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
-from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import Decision
-from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
@@ -126,6 +123,9 @@ def add_commands(actions: Any) -> None:
     for action in ("preferences-show", "results"):
         entry = actions.add_parser(action, allow_abbrev=False, label="search")
         entry.add_argument("--preferences-id", required=True)
+    actions.add_parser(
+        "sources", allow_abbrev=False, help="Show supported discovery sources. This does not contact any site."
+    )
     actions.add_parser("preferences-list", allow_abbrev=False, label="search")
     search = actions.add_parser("search", allow_abbrev=False, label="search")
     search.add_argument("--preferences-id", required=True)
@@ -136,12 +136,16 @@ def add_commands(actions: Any) -> None:
     resume.add_argument("--run-id", required=True)
     review = actions.add_parser("document-review", allow_abbrev=False, help="Show or set the persisted review setting.")
     review.add_argument("--set", choices=("on", "off"), default=None)
-    final = actions.add_parser("final-review", allow_abbrev=False, help="Show or set the final submission review.")
+    final = actions.add_parser("final-review", allow_abbrev=False, help="Show the manual-only submission policy.")
     final.add_argument("--set", choices=("on", "off"), default=None)
     run = actions.add_parser(
         "run", allow_abbrev=False, help="Search, tailor and, unless --no-form, apply to one posting at a time; report."
     )
     run.add_argument("--title", default="")
+    run.add_argument(
+        "--greenhouse-board", metavar="TOKEN",
+        help="Search 1–5 public Greenhouse boards instead of Indeed; use comma-separated slugs, not URLs.",
+    )
     run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
     run.add_argument(
@@ -151,7 +155,7 @@ def add_commands(actions: Any) -> None:
         metavar="KIND",
         help="Keep only postings whose apply URL is this site (repeatable; overrides RUN_FORM_SITES).",
     )
-    run.add_argument("--no-submit", action="store_true", help="Stop before submit; no click is made.")
+    run.add_argument("--no-submit", action="store_true", help="Stop before submit (default); no click is made.")
     run.add_argument(
         "--resume",
         nargs="?",
@@ -204,6 +208,13 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
             hint = FLAG_HINTS.get(code)
             lines.append(f"  ! {label}: {code} - {hint}" if hint else f"  ! {label}: {code}")
     return tuple(lines)
+
+
+async def _continue_clean_documents(pair: DocumentPair) -> Decision:
+    """Continue past the document step only. This decision cannot submit an application."""
+    if hard_flags((*pair.resume.flags, *pair.letter.flags)):
+        raise ReviewCancelled
+    return Decision("approve")
 
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
@@ -263,12 +274,18 @@ async def _terminal_resolve_ask(question: Any) -> str:
     return _ask(f"{question['label']} ")
 
 
+def _manual_handoff() -> None:
+    """Keep the filled page live until the user is finished with it. Never authorize a click."""
+    print("\nStopped before Submit. Review the form in the browser. Only you can submit it.")
+    try:
+        input("When finished, press Enter to release the browser session: ")
+    except EOFError:
+        pass
+
+
 async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
-    print("\n=== FINAL REVIEW ===\n" + "\n".join(f"{label}: {value}" for label, value in rows))
-    while True:
-        choice = _ask("[y]es submit, [c]hange (edit the open page, then it is re-checked): ").strip().lower()[:1]
-        if choice in ("y", "c"):
-            return "submit" if choice == "y" else "changes"
+    # A legacy form callback must never turn terminal input into submission authorization.
+    raise ReviewCancelled
 
 
 def _terminal_pronouns(options: tuple[str, ...]) -> str | None:
@@ -316,34 +333,19 @@ def _run_counters(ports: PipelinePorts) -> AbstractContextManager[None]:
     return counters.collecting() if isinstance(counters, RunCounters) else nullcontext()
 
 
-def _pipeline_form(
-    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
-    open_page: Any = _browser,
-) -> Callable[[Job, str], Awaitable[FormOutcome]]:
-    """The ``run`` form stage on a real browser: review in the terminal, then the files the run just wrote."""
-    from patchright.async_api import Error as BrowserError  # noqa: PLC0415
-
-    @asynccontextmanager
-    async def opened(job: Job, key: str, pair: DocumentPair) -> AsyncIterator[tuple[PagePort, str, str | None]]:
-        made = document_files(
-            pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None
+def attach_form_stage(
+    settings: AppSettings,
+    pipeline: PipelinePorts,
+    *,
+    pronouns: Callable[[tuple[str, ...]], str | None] | None,
+) -> tuple[PipelinePorts, BrowserRunSession]:
+    """Wire the browser form stage and interrupt handler onto a pipeline."""
+    pause = partial(_terminal_pause, user=settings.mail_user)
+    with _run_counters(pipeline):  # the form stage's model ports count toward this run only
+        forms, documents = build_run_form_stage(
+            settings, pause=pause, review=_terminal_final_review, pronouns=pronouns
         )
-        for name, data in made.items():  # a revised pair replaces the first draft on disk
-            ports.write(key, name, data)
-        folder = settings.app_data_root / "output" / ports.run_id / key
-        code: str | None = None
-        try:
-            async with open_page(settings, job, pair.resume.text, resume_pdf=folder / "resume.pdf") as (page, path):
-                yield page, path, str(folder / "letter.pdf")
-        except BrowserError as exc:
-            code = type(exc).__name__
-        if code is not None:  # raised outside the handler: no vendor text, no __cause__, no __context__
-            raise FormError(f"form:browser:{code}")
-
-    return form_stage(
-        tailoring=documents.service, forms=forms.service, review=_terminal_review,
-        handoff=lambda pair: print(_handoff_line(pair)), open_page=opened,
-    )
+    return _with_interrupts(settings, pipeline, forms=forms, documents=documents)
 
 
 def _unfinished_run(settings: AppSettings) -> str | None:
@@ -372,6 +374,8 @@ def _with_interrupts(
 
         if box.job is None or not box.holds(session, key):
             raise FormError("form:browser:no_job")
+        if settings.public_start and forms.service.candidate() is None:
+            raise FormError("form:browser:no_candidate")
         folder = settings.app_data_root / "output" / ports.run_id / key
         text = redact_hard_pii(box.pair.resume.text)[0] if box.pair is not None else ""
         code: str | None = None
@@ -387,7 +391,7 @@ def _with_interrupts(
     handler = TerminalInterruptHandler(
         pause=partial(_terminal_pause, user=settings.mail_user),
         final_review=_terminal_final_review,
-        review=_terminal_review,
+        review=_continue_clean_documents if settings.public_start else _terminal_review,
         box=box,
         session=session,
         select=_terminal_resolve_select,
@@ -400,6 +404,8 @@ def _with_interrupts(
     wired = replace(
         ports,
         interrupts=handler,
+        no_submit=True,
+        on_form_ready=_manual_handoff,
         session=session,
         form_steps=forms.service,
         on_posting=box.set_posting,
@@ -577,10 +583,21 @@ def _tailor(args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPor
         container.close()
 
 
-def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
+def run(
+    args: argparse.Namespace, *, ports: CliPorts | None = None, start_settings: AppSettings | None = None
+) -> int:
     container: JobSearchContainer | None = None
     try:
-        settings = AppSettings()
+        if args.action == "sources":
+            print(json.dumps(discovery_inventory()))
+            return 0
+        settings = start_settings or AppSettings()
+        if args.action == "final-review":
+            if args.set == "off":
+                print("Submission is manual only. Final review cannot be disabled.", file=sys.stderr)
+                return 2
+            print(json.dumps({"final_review": True, "submission": "manual"}))
+            return 0
         if args.action == "run" and ports is not None:
             print("run:offline_unsupported", file=sys.stderr)
             return 2
@@ -601,16 +618,17 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
             if args.no_submit:  # the default run adds no argument (S35 D13)
                 site_inputs["no_submit"] = True
             inputs: dict[str, Any] = {**earlier, **site_inputs}
-            pipeline = build_pipeline_ports(settings, title=args.title, location=args.location, **inputs)
+            pipeline = build_pipeline_ports(
+                settings, title=args.title, location=args.location, greenhouse_board=args.greenhouse_board, **inputs
+            )
             session: BrowserRunSession | None = None
+            if settings.public_start and args.no_form:
+                # Never create a durable checkpoint that a later interactive run could resume into a live form.
+                pipeline = replace(pipeline, provisional=True, checkpointer=None, resolver=None, no_submit=True)
             if not args.no_form:
-                pause = partial(_terminal_pause, user=settings.mail_user)
-                with _run_counters(pipeline):  # the form stage's model ports count toward this run only
-                    forms, documents = build_run_form_stage(
-                        settings, pause=pause, review=_terminal_final_review, pronouns=_terminal_pronouns
-                    )
-                pipeline = replace(pipeline, form=_pipeline_form(settings, pipeline, forms=forms, documents=documents))
-                pipeline, session = _with_interrupts(settings, pipeline, forms=forms, documents=documents)
+                pipeline, session = attach_form_stage(
+                    settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
+                )
             limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
             report = asyncio.run(
                 _drive(
@@ -686,16 +704,6 @@ def run(args: argparse.Namespace, *, ports: CliPorts | None = None) -> int:
                 service.resume_search(args.preferences_id, args.expected_revision, args.run_id)
             )
             print(outcome.model_dump_json())
-            return 0
-        if args.action == "final-review":
-            pause = partial(_terminal_pause, user=settings.mail_user)
-            forms = build_forms_container(
-                settings, container.db, pause=pause, review=_terminal_final_review
-            )
-            gate = forms.gate
-            if args.set is not None:
-                print(gate.set_review(args.set == "on"))
-            print(json.dumps({"final_review": gate.reviewing()}))
             return 0
         if args.action == "document-review":
             documents = build_tailoring_container(settings, container.db)

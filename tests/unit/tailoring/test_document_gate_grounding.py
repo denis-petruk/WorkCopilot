@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import date
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -15,18 +13,23 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.tailoring.application import service as svc
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import (
+    BriefFact,
     DatedEntity,
     Document,
     DocumentPair,
     Draft,
+    FactBullet,
     Grounding,
     ProjectFact,
     ResumeParts,
+    TailoringFacts,
+    bullet_supported,
     check,
+    ground_bullets,
     grounding_entities,
+    hard_flags,
 )
-
-ROOT = Path(__file__).resolve().parents[3]
+from tests.support.sample_data import sample_tailor_case
 
 COOP = DatedEntity(
     "Software Engineer Co-op", "Acme Corp", ("co-op",), date(2026, 5, 1), date(2026, 8, 1)
@@ -101,6 +104,34 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _service(port: _Port, repo: _Repo) -> TailoringService:
     return TailoringService(port=cast(Any, port), repository=cast(Any, repo), candidate=lambda: None)
+
+
+def test_consuming_a_service_is_not_authorship() -> None:
+    fact = BriefFact(fact_id="F1", position_id="P1", text="Integrated external reporting APIs with Python.")
+    grounding = Grounding(allowed=fact.text, terms=frozenset(), exempt=(), expected=(), company="Example")
+    false_claim = FactBullet(fact_id=fact.fact_id, text="Built reporting APIs with Python.")
+    true_claim = FactBullet(fact_id=fact.fact_id, text="Integrated reporting APIs using Python.")
+    assert not bullet_supported(false_claim, fact, True, grounding)
+    assert bullet_supported(true_claim, fact, True, grounding)
+    assert "ownership_mismatch" in hard_flags(check(false_claim.text, kind="resume", grounding=grounding))
+    assert "ownership_mismatch" in hard_flags(check("I designed the API.", kind="letter", grounding=grounding))
+    assert "ownership_mismatch" not in check("I built API integrations.", kind="letter", grounding=grounding)
+    # A separate confirmed creation may support the summary, but never the wrong bullet citation.
+    grounded = Grounding(
+        allowed=fact.text + "\nBuilt an API for the team.", terms=frozenset(), exempt=(), expected=(), company="Example"
+    )
+    assert "ownership_mismatch" not in check("I designed an API.", kind="letter", grounding=grounded)
+    assert not bullet_supported(false_claim, fact, True, grounded)
+
+
+def test_summary_cannot_add_posting_tools_or_metrics() -> None:
+    grounding = Grounding(allowed="Used Python.", terms=frozenset({"ToolX"}), exempt=(), expected=(), company="")
+    evidence = TailoringFacts(header=(), education=(), positions=(), skills=())
+    for text in ("Used ToolX.", "Reduced latency by 75%."):
+        _, flags = ground_bullets(_parts(text), None, evidence, grounding)
+        assert "unsupported_summary" in hard_flags(flags)
+    _, flags = ground_bullets(_parts("Used Python."), None, evidence, grounding)
+    assert not hard_flags(flags)
 
 
 def test_grounding_fills_employers_positions_projects(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,8 +253,8 @@ def test_tailor_calls_unchanged(stubs: None) -> None:
 
 
 def test_grounding_entities_from_candidate() -> None:
-    data = json.loads((ROOT / "benchmarks/03-tailor/tuning/cases-v1.json").read_text())
-    employers, positions, projects = grounding_entities(Candidate.model_validate(data["cases"][0]["candidate"]))
+    case = sample_tailor_case()
+    employers, positions, projects = grounding_entities(Candidate.model_validate(case["candidate"]))
     assert "Harbor Tools" in employers
     assert any(p.org == "Harbor Tools" and p.start == date(2022, 1, 1) for p in positions)
     assert all(isinstance(p, ProjectFact) for p in projects)

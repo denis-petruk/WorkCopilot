@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser, ResumeExtraction
 from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMError, LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm import LLMError, LLMPriority, LLMRequest, LLMResult, UsageSnapshot
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 
 _SENTINEL = "SYNTHETIC-EMAIL-SENTINEL-9731@example.invalid"
@@ -177,3 +177,37 @@ def test_failed_row_without_usage_is_null() -> None:
     assert failed[0].metrics is not None
     assert failed[0].metrics.prompt_eval_count is None
     assert failed[0].metrics.eval_count is None
+
+
+def _same_named_schemas() -> tuple[type[BaseModel], type[BaseModel]]:
+    class Extraction(BaseModel):
+        title: str
+
+    first = Extraction
+
+    class Extraction(BaseModel):  # type: ignore[no-redef]  # same __name__, different fields
+        company: str
+
+    return first, Extraction
+
+
+def test_runnable_cache_is_keyed_by_schema_class_not_name() -> None:  # FLS-03
+    first, second = _same_named_schemas()
+    assert first.__name__ == second.__name__ and first is not second
+    adapter = OllamaLLMAdapter(_settings(), "MODEL_EXTRACT")
+    request = LLMRequest(
+        request_id=RequestId("synthetic-request"),
+        prompt="synthetic",
+        schema_name="Extraction",
+        model_role="MODEL_EXTRACT",
+        priority=LLMPriority.APPLICATION,
+        max_tokens=64,
+        timeout_s=5.0,
+    )
+
+    first_runnable = adapter._build_runnable("synthetic-extract", first, request)
+    second_runnable = adapter._build_runnable("synthetic-extract", second, request)
+
+    assert first_runnable is not second_runnable
+    assert adapter._build_runnable("synthetic-extract", first, request) is first_runnable
+    assert adapter._build_runnable("synthetic-extract", second, request) is second_runnable

@@ -58,3 +58,20 @@ def test_load_success_exits_zero(
     monkeypatch.setattr(app, "load_resume", lambda *args, **kwargs: candidate)
     assert app.main(["load", str(_resume(tmp_path))]) == 0
     assert "Loaded and ready" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("provider", "code"), [
+    ("nvidia", "config:nvidia_api_key_required"),
+    ("groq", "config:groq_api_key_required"),
+])
+def test_load_cloud_provider_without_key_reports_config_code_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], provider: str, code: str,
+) -> None:
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    for name in ("NVIDIA_API_KEY", "JOB_AGENT_NVIDIA_API_KEY", "GROQ_API_KEY", "JOB_AGENT_GROQ_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(app, "load_resume", _raise(AssertionError("load_resume must not run without a key")))
+    assert app.main(["load", str(_resume(tmp_path)), "--provider", provider]) == 2
+    capture = capsys.readouterr()
+    assert capture.err == f"{code}\n"
+    assert "Traceback" not in capture.out + capture.err

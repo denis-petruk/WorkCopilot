@@ -5,7 +5,6 @@ on:
   pull_request:
 
 env:
-  FRONTEND_EXPECTED: "false"
   PYTHON_VERSION: "3.13"
 
 jobs:
@@ -31,77 +30,3 @@ jobs:
         run: uv run --no-sync ruff check src tests
       - name: Typecheck
         run: uv run --no-sync mypy --config-file pyproject.toml --python-version "${{ env.PYTHON_VERSION }}" --no-incremental src tests
-
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: UI applicability guard
-        id: ui-guard
-        shell: bash
-        run: |
-          expected="${FRONTEND_EXPECTED:-}"
-          if [[ "$expected" != "true" && "$expected" != "false" ]]; then
-            echo "ERROR: Invalid FRONTEND_EXPECTED='$expected'; expected 'true' or 'false'." >&2
-            exit 1
-          fi
-
-          if [[ "$expected" == "false" ]]; then
-            if [[ -f "frontend/package.json" ]]; then
-              echo "ERROR: FRONTEND_EXPECTED=false conflicts with present frontend/package.json; switch FRONTEND_EXPECTED=true." >&2
-              exit 1
-            fi
-            echo "UI parked (FRONTEND_EXPECTED=false and frontend/package.json absent); skipping Node/Electron steps."
-            echo "ui_applicable=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [[ ! -f "frontend/package.json" ]]; then
-            echo "ERROR: UI expected (FRONTEND_EXPECTED=true), but frontend/package.json is missing." >&2
-            exit 1
-          fi
-
-          if [[ ! -f "frontend/package-lock.json" ]]; then
-            echo "ERROR: frontend/package.json is present, but frontend/package-lock.json is missing." >&2
-            exit 1
-          fi
-
-          echo "ui_applicable=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v6
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm ci
-      - name: Typecheck
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm run typecheck
-      - name: Lint
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm run lint
-      - name: Test
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm test
-      - name: Build web
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm run build
-      - name: Build Electron
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: npm run build:electron
-      - name: Build desktop manifest
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: node scripts/build-desktop-manifest.mjs
-      - name: Verify desktop manifest
-        if: steps.ui-guard.outputs.ui_applicable == 'true'
-        working-directory: frontend
-        run: node scripts/build-desktop-manifest.mjs --check

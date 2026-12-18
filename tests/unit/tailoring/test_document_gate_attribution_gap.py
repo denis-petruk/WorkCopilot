@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 from job_automation.tailoring.domain.documents import (
     DatedEntity,
     Grounding,
     ProjectFact,
     check,
 )
+from tests.support.sample_data import sample_tailor_case
 
-ROOT = Path(__file__).resolve().parents[3]
 RUN1_GAP = (
     "While my experience is primarily in software development rather than dedicated business intelligence, "
     "I learn quickly."
@@ -91,18 +88,8 @@ def test_gap_admission_paraphrases_flag() -> None:  # S30-02
 
 
 def test_gap_admission_clean_letters_no_flag() -> None:  # S30-02 happy
-    letters: list[str] = []
-    for split in ("tuning", "held-out"):
-        data = json.loads((ROOT / "benchmarks/03-tailor" / split / "cases-v1.json").read_text())
-        for c in data["cases"]:
-            seeded = "gap_admission" in c["expected"].get("expect_hard_flags", ())  # S9: the draft is the seeded defect
-            parked = c["expected"].get("expect_gate") == "parked"
-            skip = {0} if seeded else set()
-            letters += [
-                r["letter"]
-                for i, r in enumerate(c["responses"])
-                if "letter" in r and i not in skip and not (seeded and parked)
-            ]
+    case = sample_tailor_case()
+    letters = [r["letter"] for r in case["responses"] if "letter" in r]
     assert letters
     for letter in letters:
         assert "gap_admission" not in check(letter, kind="letter", grounding=_g())

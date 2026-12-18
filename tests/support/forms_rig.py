@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 from pathlib import Path
 from typing import Any, Literal
 
-from job_automation.benchmarks.forms import CASES_ROOT, Recorded
-from job_automation.benchmarks.tailor import build_candidate, build_job
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
@@ -20,8 +17,9 @@ from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm_counting import CountingLLMPort
+from tests.support.sample_data import Recorded, build_candidate, build_job, sample_forms_candidate
 
-_DATA: dict[str, Any] = json.loads((CASES_ROOT / "tuning" / "cases-v1.json").read_text(encoding="utf-8"))
+_DATA: dict[str, Any] = {"candidate": sample_forms_candidate()}
 
 
 def _sync(test: Any) -> Any:

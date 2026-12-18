@@ -78,8 +78,8 @@ def test_archive_database_and_terminal_app_smoke(
     app.load_resume(settings, resume, llm_port=_FakeExtractPort())
     assert (settings.app_data_root / "application.db").is_file()
 
-    # Interactive terminal app: view traces (5), then quit (q).
-    answers = iter(["5", "q"])
+    # Interactive terminal app: view traces (4), then quit (q).
+    answers = iter(["4", "q"])
     assert app.run_terminal_app(settings, reader=lambda _prompt: next(answers)) == 0
     out = capsys.readouterr().out
     assert "Job Automation" in out and "resume-extraction" in out
