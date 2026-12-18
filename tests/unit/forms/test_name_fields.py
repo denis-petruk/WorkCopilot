@@ -43,3 +43,14 @@ def test_non_person_name_fields_stay_model_targets(label: str) -> None:
 
     candidate = build_candidate(sample_forms_candidate())
     assert is_non_legal_model_target(FormField(id="f", label=label, kind="text"), candidate)
+
+
+def test_a_pronunciation_field_is_not_filled_with_the_name() -> None:
+    candidate = build_candidate(sample_forms_candidate())
+    assert expected(candidate, _field("Preferred Name Pronunciation")) is None
+    assert not askable(_field("Preferred Name Pronunciation"))
+
+
+@pytest.mark.parametrize("label", ["Candidate name", "Applicant's name"])
+def test_candidate_and_applicant_names_are_person_names(label: str) -> None:
+    assert not askable(_field(label))

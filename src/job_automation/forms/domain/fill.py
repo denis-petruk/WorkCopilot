@@ -24,7 +24,8 @@ _SPONSOR = re.compile(r"sponsor|visa")
 _CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
-    r"\b(preferred|full|legal|first|last|middle|given|family|your) (first )?names?\b|\bsurname\b|\bnick ?names?\b|"
+    r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
+    r"\bsurname\b|\bnick ?names?\b|"
     r"\bname pronunciation\b|^names?\W*$"
 )
 _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
@@ -84,7 +85,7 @@ def _known(candidate: Candidate, label: str) -> str | None:
         return None if value is None else ("Yes" if value else "No")
     if re.search(r"birth|dob", text):
         return info.date_of_birth.isoformat() if info.date_of_birth else None
-    if re.search(r"first name|given name|\bpreferred names?\b", text):
+    if re.search(r"first name|given name|\bpreferred names?\b", text) and "pronunciation" not in text:
         return info.first_name
     if re.search(r"last name|surname|family name", text):
         return info.last_name
