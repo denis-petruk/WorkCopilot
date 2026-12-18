@@ -504,7 +504,8 @@ class FormService:
         prefilled = await self._refill_newly_mounted(job, candidate, page, wanted)
         if detect_challenge(prefilled):
             return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
-        targets = [f for f in prefilled.fields if is_non_legal_model_target(f, candidate)]
+        # Only a required field the profile left empty calls for the model; empty optional fields stay empty.
+        targets = [f for f in prefilled.fields if f.required and is_non_legal_model_target(f, candidate)]
         if not targets:
             self._page_trace(
                 prefilled.fields, owned, wanted, 0, 0, 0, 0, 0, reasons, pronoun_asked,
@@ -528,14 +529,19 @@ class FormService:
             hidden_password_skipped=toolbox.hidden_password_skipped,
             open_drafted=max(outcome.open_drafted, toolbox.open_drafted),
         )
-        stopped = self._outcome_stop(job, pair, cur, outcome, calls)
+        # A model's park is a request, not a verdict: the page read back below decides (it names any empty field).
+        model_park = (outcome.reason_code or toolbox.parked_reason or "UNRESOLVABLE_FIELD") \
+            if outcome.status == "unresolvable_field" else ""
+        if model_park:
+            extra["model_park_rechecked"] = model_park[:80]
+        stopped = None if model_park else self._outcome_stop(job, pair, cur, outcome, calls)
         if stopped is not None:
             self._page_trace(
                 prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
                 len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
             )  # fmt: skip
             return None, stopped, False
-        if toolbox.parked_reason is not None:
+        if toolbox.parked_reason is not None and not model_park:
             self._page_trace(
                 prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
                 len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
