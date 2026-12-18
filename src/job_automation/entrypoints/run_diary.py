@@ -43,6 +43,7 @@ _LABELLED: Final = re.compile(r"\b(MISSING|ERROR):[^;,]*")  # a reason that carr
 _URL: Final = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.IGNORECASE)
 _EMAIL: Final = re.compile(r"\S+@\S+\.\S+")
 _NUMBER: Final = re.compile(r"\+?\d[\d\s().-]{5,}\d")
+_FIELD_ID: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.:\[\]-]{0,119}")
 _PAGE_STEPS: Final = frozenset(get_args(PageStep))
 _SRC: Final = re.compile(r"src/job_automation/[A-Za-z0-9_/]{1,200}\.py")
 _FRAME_NAME: Final = re.compile(r"[A-Za-z0-9_<>?]{1,64}")
@@ -178,14 +179,17 @@ def fingerprint(code: str, node: str, site: str) -> str:
     return hashlib.sha256(f"{code}|{node}|{site}".encode()).hexdigest()[:8]
 
 
-def _scrub(text: object, company: str | None, title: str | None, limit: int) -> str:
-    """Public DOM text with the posting's company/title, links, addresses and long numbers masked."""
+def _scrub(text: object, company: str | None, title: str | None, limit: int, *, numbers: bool = True) -> str:
+    """Public DOM text with the posting's company/title, links, addresses and (unless ``numbers`` is off) long
+    numbers masked."""
     if not isinstance(text, str):
         return ""
     for secret, mask in ((company, "<company>"), (title, "<title>")):
         if secret and secret.strip():
             text = re.sub(re.escape(secret.strip()), mask, text, flags=re.IGNORECASE)
-    text = _NUMBER.sub("<number>", _EMAIL.sub("<email>", _URL.sub("<url>", text)))
+    text = _EMAIL.sub("<email>", _URL.sub("<url>", text))
+    if numbers:
+        text = _NUMBER.sub("<number>", text)
     text = " ".join(text.replace("|", "\\|").replace("`", "'").split())
     return text[: limit - 1] + "…" if len(text) > limit else text
 
@@ -242,8 +246,13 @@ def _field_context(exc: BaseException, company: str | None, title: str | None) -
     step = getattr(exc, "step", None)
     if isinstance(step, str) and step in _PAGE_STEPS:
         out.append(("step", step))
-    for attr, name in (("field_id", "id"), ("label", "label")):
-        value = _scrub(getattr(exc, attr, None), company, title, _MAX_LABEL)
+    field_id = getattr(exc, "field_id", None)
+    # A DOM id such as ``question_31234567002`` keeps its digits: masking them would hide the field it names.
+    numbered = isinstance(field_id, str) and _FIELD_ID.fullmatch(field_id) is not None
+    for value, name in (
+        (_scrub(field_id, company, title, _MAX_LABEL, numbers=not numbered), "id"),
+        (_scrub(getattr(exc, "label", None), company, title, _MAX_LABEL), "label"),
+    ):
         if value:
             out.append((name, value))
     kind = _code(getattr(exc, "kind", None), bare=True)

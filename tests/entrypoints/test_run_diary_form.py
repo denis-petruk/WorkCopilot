@@ -53,6 +53,13 @@ def test_static_combobox_option_not_found_names_the_field(
     assert _CITY not in text  # the typed value is never kept
 
 
+def test_numeric_greenhouse_question_id_is_named_verbatim(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:  # S44D-02/07: live Greenhouse custom questions have numeric ids; the number mask hid them
+    text = _run(monkeypatch, tmp_path, _combo("question_31234567002", "City", "Springfield|Shelbyville", static=True))
+    assert 'id "question_31234567002"' in _field_line(text)
+
+
 def test_typeahead_combobox_records_the_count_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     text = _run(monkeypatch, tmp_path, _combo("ct", "City", "Springfield|Shelbyville", static=False))
     assert _field_line(text) == (
