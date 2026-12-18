@@ -87,6 +87,10 @@ async def test_the_toolbox_refuses_invented_contacts_and_keeps_the_candidates_ow
         "example.com/portfolio",
         "github.com/someone",
         "see example.com.",
+        "example.net",
+        "mysite.io",
+        "janedoe.xyz",
+        "example.tech",
     ],
 )
 def test_an_unknown_link_handle_or_email_is_invented(text: str) -> None:
@@ -113,7 +117,14 @@ async def test_the_first_pass_never_types_an_invented_link_into_a_required_field
 
 @pytest.mark.parametrize(
     "text",
-    ["I use Node.js and Next.js/React.", "C#/.NET and ASP.NET Core", "Python 3.13, e.g. typed code", "U.S. teams"],
+    [
+        "I use Node.js and Next.js/React.",
+        "C#/.NET and ASP.NET Core",
+        "Python 3.13, e.g. typed code",
+        "U.S. teams",
+        "Python 3.13/3.12",
+        "version 2.0/3.0 APIs",
+    ],
 )
 def test_technology_names_in_prose_are_not_links(text: str) -> None:
     assert not invented_contact(text, build_candidate(sample_forms_candidate()))
