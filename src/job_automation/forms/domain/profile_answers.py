@@ -62,6 +62,7 @@ _JOB_BOARD_WORDS = ("job board", "website", "online")
 class AuthFact:
     country: str  # ISO 3166-1 alpha-2
     requires_sponsorship: bool
+    authorized: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +137,9 @@ def profile_facts(candidate: Candidate) -> ProfileFacts:
     info = candidate.personal_info
     location = info.location
     profile = candidate.application_profile
-    auths = tuple(AuthFact(e.country_code, bool(e.requires_sponsorship)) for e in profile.work_authorizations)
+    auths = tuple(
+        AuthFact(e.country_code, bool(e.requires_sponsorship), e.authorized) for e in profile.work_authorizations
+    )
     return ProfileFacts(
         first_name=info.first_name,
         country=location.country if location else None,
@@ -173,7 +176,7 @@ def _legal(field: FormField, qclass: QuestionClass, facts: ProfileFacts, posting
     if qclass == "sponsorship":
         needs = entry is None or entry.requires_sponsorship
         return _pick(field, qclass, "affirmative" if needs else "negative")
-    return _pick(field, qclass, "affirmative" if entry is not None else "negative")
+    return _pick(field, qclass, "affirmative" if entry is not None and entry.authorized else "negative")
 
 
 def _choice(field: FormField, qclass: QuestionClass, value: str | None) -> Resolution | None:

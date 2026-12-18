@@ -307,3 +307,13 @@ def test_credential_alternatives_do_not_relax_a_combined_degree_requirement() ->
     ))
     result = match_job(choice, _held(), background)
     assert (result.route, result.degree.status) == ("proceed", "met")
+
+
+def test_resume_default_home_country_passes_home_postings_only() -> None:  # S44B-01, S44B-02
+    home = WorkAuthorization(
+        country_code="CA", authorized=True, requires_sponsorship=False, source="resume_default",
+        confirmed_at=datetime(2026, 12, 18, tzinfo=UTC),
+    )
+    assert match_job(JobModel(countries=("CA",), sponsorship="not_offered"), evidence(home)).route == "proceed"
+    result = match_job(JobModel(countries=("US",)), evidence(home))
+    assert (result.route, result.reason) == ("skip", "hard_country")

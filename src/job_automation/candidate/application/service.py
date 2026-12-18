@@ -33,6 +33,7 @@ from job_automation.candidate.domain.merge import (
 from job_automation.candidate.domain.models import Candidate, IntakeGap, PersonalInfo
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
+from job_automation.candidate.domain.work_auth import with_home_work_authorization
 from job_automation.candidate.ports import (
     ArtifactStorePort,
     CandidateRepository,
@@ -200,7 +201,7 @@ class CandidateIntakeService:
                     merged.candidate.skills, names=names, confirmed=merged.candidate.confirmed_fields,
                     section=section, source_text=document.text,
                 )
-                final = merged.candidate.model_copy(update={"skills": cleaned})
+                final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
                 review = remap_review_skill_ids(
                     merged.review, skill_id_map(merged.candidate.skills, cleaned, names=names)
                 )

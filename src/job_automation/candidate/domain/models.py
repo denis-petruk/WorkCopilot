@@ -128,7 +128,7 @@ class WorkAuthorization(CandidateModel):
     requires_sponsorship: bool | None = None
     authorization_type: str | None = None
     valid_until: PartialDateStr | None = None
-    source: Literal["human_confirmed"] = "human_confirmed"
+    source: Literal["human_confirmed", "resume_default"] = "human_confirmed"
     confirmed_at: datetime
 
     @field_validator("country_code")
@@ -141,7 +141,10 @@ class WorkAuthorization(CandidateModel):
 
 
 class ApplicationProfile(CandidateModel):
-    """Rollback note: extra keys are forbidden, so before reverting remove ``pronouns`` from stored profile JSON."""
+    """Rollback note: extra keys are forbidden, so before reverting remove ``pronouns`` from stored profile JSON.
+
+    Work authorizations with ``source: resume_default`` must also be removed from stored JSON before a revert.
+    """
 
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
     notice_period_days: int = Field(default=0, ge=0)
