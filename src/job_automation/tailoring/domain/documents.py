@@ -50,7 +50,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v8"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v9"  # v9: posting team names are not employers (F-P3-7)
 _GROUPS = (
     "Languages",
     "Backend & APIs",
