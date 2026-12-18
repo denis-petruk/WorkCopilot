@@ -13,34 +13,41 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.infrastructure.storage.sqlite import private_directory, require_private_file
+from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm import (
     LLMPort,
     LLMRequest,
     LLMResult,
+    LLMSchemaError,
     LLMToolPort,
     LLMToolRequest,
     LLMToolResponse,
     ModelRole,
+    SchemaFailure,
 )
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher, run_trace_fields
 
 
-def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]) -> None:
-    """Append one JSON line to today's user-only (0600) trace file (best-effort)."""
+def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any], *, required: bool = False) -> None:
+    """Append to a private regular file; propagate write failure only for required evidence."""
     try:
         private_directory(traces_dir)
         day = datetime.now(UTC).strftime("%Y-%m-%d")
         path = traces_dir / f"{day}.jsonl"
         line = (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         with lock:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(path, flags, 0o600)
             try:
-                os.write(fd, line)
+                require_private_file(os.fstat(fd))
+                if os.write(fd, line) != len(line):
+                    raise OSError("incomplete trace record")
             finally:
                 os.close(fd)
-    except OSError:
-        return
+    except (OSError, PersistenceError):
+        if required:
+            raise
 
 
 def _compact_event(event: TraceEvent) -> dict[str, Any]:
@@ -94,8 +101,8 @@ class JsonlTraceSink:
     def __call__(self, event: TraceEvent, /) -> None:
         _append_jsonl(self._dir, self._lock, _compact_event(event))
 
-    def record_direct(self, record: dict[str, Any]) -> None:
-        _append_jsonl(self._dir, self._lock, record)
+    def record_direct(self, record: dict[str, Any], *, required: bool = False) -> None:
+        _append_jsonl(self._dir, self._lock, record, required=required)
 
 
 class TracingLLMPort(LLMPort, LLMToolPort):
@@ -139,6 +146,10 @@ class TracingLLMPort(LLMPort, LLMToolPort):
                 "event": "call.failed",
                 "elapsed_ms": elapsed_ms,
                 "error": type(exc).__name__,
+                **({"completion_tokens": exc.completion_tokens} if isinstance(exc, LLMSchemaError)
+                   and type(exc.completion_tokens) is int and 0 <= exc.completion_tokens <= request.max_tokens else {}),
+                **({"schema_reason": exc.reason.value}
+                   if isinstance(exc, LLMSchemaError) and isinstance(exc.reason, SchemaFailure) else {}),
             })
             raise
         elapsed_ms = round((time.perf_counter() - started) * 1000, 1)

@@ -68,6 +68,38 @@ def test_resume_pdf_is_structured_deterministic_times() -> None:
     assert render_resume_pdf(TEXT + "\nExtra") != first
 
 
+def test_writer_emphasis_and_blank_project_stack_render_as_grounded_text() -> None:
+    from job_automation.tailoring.domain.documents import (
+        EvidenceHeader,
+        EvidencePosition,
+        EvidenceProject,
+        FactBullet,
+        PositionBullets,
+        ResumeParts,
+        TailoringFacts,
+        render_resume,
+    )
+
+    facts = TailoringFacts(
+        header=(), contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"),
+        education=("BSc, Harbor College",), skills=("Python",),
+        positions=(EvidencePosition(position_id="p1", company="Harbor", title="Engineer", dates="2021",
+                                    highlights=("Used Python for reporting.",)),),
+        projects=(EvidenceProject(name="Ledger", highlights=("Local ledger.",), tech_stack="  "),),
+    )
+    parts = ResumeParts(summary="**Python** developer.", positions=(
+        PositionBullets(position_id="p1", bullets=(FactBullet(fact_id="F1", text="Used **Python** for reporting."),)),
+    ))
+    pdf = PdfReader(io.BytesIO(render_resume_pdf(render_resume(facts, parts))))
+    assert len(pdf.pages) == 1
+    page = pdf.pages[0].extract_text()
+    assert "**" not in page and not any(line.rstrip().endswith("·") for line in page.splitlines())
+    for content in ("Pat Doe", "pat@example.test", "SUMMARY", "Python developer.", "SKILLS", "EXPERIENCE",
+                    "Engineer · Harbor", "2021", "Used Python for reporting.", "PROJECTS", "Ledger", "Local ledger.",
+                    "EDUCATION", "BSc, Harbor College"):
+        assert content in page
+
+
 def test_letter_pdf_has_header_date_company_greeting_signoff() -> None:
     data = render_letter_pdf(LETTER, TEXT, company="Harbor & Co", role="Dev", today=_TODAY)
     text = _text(data)

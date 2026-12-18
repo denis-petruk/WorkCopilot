@@ -6,6 +6,16 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- `run --no-form --max-postings N` (N = 1–3, one `--greenhouse-board`) is a bounded document run: it scores only the first N distinct postings from that board and writes PDFs and the report to a fresh per-run folder, without application history, a form or a resumable checkpoint. On `--provider nvidia` each posting may use at most four model requests, and each request is recorded in the private trace before it is sent; a fifth is refused.
+
+- Writer emphasis such as `**APIs**` is removed before the factual check and rendering, so résumé PDFs show no literal stars and emphasis cannot hide an unsupported claim; unbalanced markup fails instead of being guessed. An empty project stack no longer leaves a dangling `·`. Earlier cached drafts are regenerated once.
+
+- Bounded document runs omit raw completion files and retain a disposition for every admitted posting, including those not processed after an error.
+
+- NVIDIA writing requests a JSON object directly and validates it locally. On a schema failure the trace includes the reported completion count when available, without saving the response text.
+
+- Cover-letter revisions request only the letter, not a second résumé. A failed structured response records a reason such as output truncation or invalid JSON without logging generated text. The document gate and call limit are unchanged.
+
 - Ollama, NVIDIA (via LangChain `ChatNVIDIA`) and Groq all stay selectable; `load` quality is compared across them. The fixed catalog probe is synthetic only. On a full multi-page résumé, `load` passes on NVIDIA; Groq and Ollama have known limits (see the [runbook](docs/runbook.md)).
 - `load` extracts each résumé entry once: leadership and community entries are stored as projects, and duplicate and split rows merge, still within four model calls including retries. The Ollama runnable cache is keyed by schema class, so two schemas with one class name never share a runnable.
 

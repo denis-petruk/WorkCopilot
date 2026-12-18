@@ -30,7 +30,7 @@ flowchart LR
 - **3-Provider LLM Layer Without Heavy SDKs:** Local `ChatOllama` plus a lean `httpx` chat-completions adapter (`http_chat.py`) for NVIDIA Build and Groq with strict `json_schema` output, automatic `json_object` fallback, tool calling, token/cache telemetry, and secret-redacted errors.
 - **Deterministic Eligibility & Grounding:** Hard checks (work authorization, visa sponsorship, clearance, experience years, `any_of` skill groups via a cycle-free skill DAG) run in pure Python. Tailored bullets are fact-cited against confirmed profile entries and checked by a deterministic Document Gate before rendering 1-page PDFs.
 - **Human-in-the-Loop & Durable Recovery:** LangGraph `SqliteSaver` checkpoints enable `run --resume` across interruptions; an idempotent `submit_attempts` ledger prevents duplicate clicks; browser automation uses opaque `SecretVault` Keychain handles and never exposes a submit tool to any model.
-- **Offline Verification:** Strict `mypy` across all source and test files, `ruff`, and 450+ offline contract tests run in seconds without a live model or browser.
+- **Offline Verification:** Strict `mypy` across all source and test files, `ruff`, and 500+ offline contract tests run in seconds without a live model or browser.
 
 ## Quick Start
 

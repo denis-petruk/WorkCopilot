@@ -95,7 +95,7 @@ class PostingOutcome(DomainModel):
     resume_flags: tuple[str, ...] = ()
     letter_flags: tuple[str, ...] = ()
     gate: GateOutcome | None = None
-    status: OutcomeStatus | None = None  # P3: set when the run has an outcome store
+    status: OutcomeStatus | Literal["document_ready"] | None = None  # P3: set when the run has an outcome store
     original_reason: str | None = None  # P3: the recorded skip reason a ``duplicate`` route carries (D17)
     matched: int = 0  # P4 (F46): required/preferred groups the candidate covers (a count, never labels)
     missing: int = 0
@@ -276,13 +276,15 @@ def truncated(text: str | None) -> bool:
 
 
 async def resolve_jd(
-    posting: ProviderPosting, page: JDPage, locate: Callable[[PageRead], str | SkipReason]
+    posting: ProviderPosting, page: JDPage | None, locate: Callable[[PageRead], str | SkipReason]
 ) -> str | SkipReason:
     """The JobSpy description when complete, else the located JD (or a skip reason) from ``job_url_direct``."""
     if posting.alias.source.provider == "greenhouse":  # content=true is the full post, not a search snippet
         if posting.description_issue in ("needs_human", "oversize"):
             return "jd_blocked"
         return posting.description or "jd_not_found"
+    if page is None:  # no non-API source is supported without a JD page port
+        return "jd_blocked"
     if not truncated(posting.description):
         return str(posting.description)
     if posting.description_issue in ("needs_human", "oversize"):  # withheld by the sanitizer: never re-read
@@ -299,9 +301,9 @@ class PipelinePorts:
     query: SearchQuery
     search: Callable[[SearchQuery], Awaitable[Sequence[ProviderPosting]]]
     seen: Callable[[Sequence[str]], dict[str, str]]
-    record: Callable[[str, str | None, str, str | None, str], None]
+    record: Callable[[str, str | None, str, str | None, str], None] | None
     applied: Callable[[ProviderPosting], bool]
-    jd_page: JDPage
+    jd_page: JDPage | None
     locate_jd: Callable[[PageRead], str | SkipReason]
     chunk: Callable[[str], JobChunks]
     extractor: JobModelExtractor
@@ -343,7 +345,19 @@ class PipelinePorts:
     provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
     cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
 
+    max_postings: int | None = None  # opt-in document-only cohort, bounded before scoring
+
     def __post_init__(self) -> None:
+        if self.max_postings is not None:
+            forbidden = (
+                self.jd_page, self.form, self.session, self.form_steps, self.interrupts, self.resolver,
+                self.checkpointer, self.on_form_ready, self.submit_ledger, self.outcomes, self.record,
+            )
+            if (type(self.max_postings) is not int or not 1 <= self.max_postings <= 3
+                    or not self.query.greenhouse_board or "," in self.query.greenhouse_board
+                    or self.run_max_postings != self.max_postings or not self.no_submit or self.provisional
+                    or any(port is not None for port in forbidden)):
+                raise ValueError("run:unsafe_document_ports")
         if not self.provisional:
             return
         live = (self.form, self.form_steps, self.interrupts, self.resolver, self.checkpointer, self.on_form_ready)

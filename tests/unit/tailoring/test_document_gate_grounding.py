@@ -22,12 +22,14 @@ from job_automation.tailoring.domain.documents import (
     Grounding,
     ProjectFact,
     ResumeParts,
+    TailoringError,
     TailoringFacts,
     bullet_supported,
     check,
     ground_bullets,
     grounding_entities,
     hard_flags,
+    writer_prose,
 )
 from tests.support.sample_data import sample_tailor_case
 
@@ -122,6 +124,18 @@ def test_consuming_a_service_is_not_authorship() -> None:
     )
     assert "ownership_mismatch" not in check("I designed an API.", kind="letter", grounding=grounded)
     assert not bullet_supported(false_claim, fact, True, grounded)
+
+
+def test_emphasis_does_not_turn_api_integration_into_authorship() -> None:
+    fact = BriefFact(fact_id="F1", position_id="P1", text="Integrated reporting APIs with Python.")
+    grounding = Grounding(allowed=fact.text, terms=frozenset(), exempt=(), expected=(), company="")
+    supported = FactBullet(fact_id="F1", text="Integrated reporting **APIs** with Python.")
+    unsupported = FactBullet(fact_id="F1", text="Built reporting **APIs** with Python.")
+    assert bullet_supported(supported, fact, True, grounding)
+    assert not bullet_supported(unsupported, fact, True, grounding)
+    assert "ownership_mismatch" in hard_flags(check(writer_prose(unsupported.text), kind="resume", grounding=grounding))
+    with pytest.raises(TailoringError, match="ambiguous_markup"):
+        writer_prose("Used **Python for reporting.")
 
 
 def test_summary_cannot_add_posting_tools_or_metrics() -> None:

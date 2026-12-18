@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -26,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from job_automation.shared.errors import DomainError, PersistenceError
 from job_automation.shared.llm import (
     LLMCancelled,
     LLMContextOverflow,
@@ -50,7 +51,7 @@ RUN_TRACE: ContextVar[tuple[str, str] | None] = ContextVar("run_trace", default=
 
 RUN_TRACE_KEYS: ContextVar[Mapping[str, str | bool | int] | None] = ContextVar("run_trace_keys", default=None)
 """Extra run-context keys (S35 D2): enum, bool and int values only; never a host, URL, label or field value."""
-_RUN_TRACE_ALLOWED = frozenset({"form_site_kind"})  # only keys some run node actually sets
+_RUN_TRACE_ALLOWED = frozenset({"form_site_kind", "posting_ordinal"})  # only keys some run node actually sets
 _ENUM_VALUE = re.compile(r"[a-z][a-z_]{0,31}")
 
 
@@ -59,11 +60,48 @@ def run_trace_fields() -> dict[str, str | bool | int]:
     ctx = RUN_TRACE.get()
     fields: dict[str, str | bool | int] = {} if ctx is None else {"node": ctx[0], "run_id": ctx[1]}
     for name, value in (RUN_TRACE_KEYS.get() or {}).items():
+        if name == "posting_ordinal" and (type(value) is not int or not 1 <= value <= 3):
+            continue
         if name not in _RUN_TRACE_ALLOWED:
             continue
         if isinstance(value, bool | int) or (isinstance(value, str) and _ENUM_VALUE.fullmatch(value)):
             fields[name] = value
     return fields
+
+
+class AttemptBoundaryError(DomainError):
+    """Stop the run; this is neither a retryable model error nor a document-quality failure."""
+
+
+class PostingAttempts:
+    """Dispatch ledger shared by both NVIDIA roles in one bounded document run."""
+
+    def __init__(self, run_id: str, limit: int, record: Callable[[dict[str, Any]], None]) -> None:
+        if type(limit) is not int or not 1 <= limit <= 3:
+            raise ValueError("run:invalid_attempt_cohort")
+        self.run_id = run_id
+        self.counts = [0] * limit
+        self._record = record
+        self._lock = Lock()
+
+    def charge(self) -> None:
+        context = RUN_TRACE.get()
+        ordinal = (RUN_TRACE_KEYS.get() or {}).get("posting_ordinal")
+        if (context not in (("extract", self.run_id), ("tailor", self.run_id))
+                or type(ordinal) is not int or not 1 <= ordinal <= len(self.counts)):
+            raise AttemptBoundaryError("run:attempt_unattributed")
+        with self._lock:
+            attempt = self.counts[ordinal - 1] + 1
+            if attempt > 4:
+                raise AttemptBoundaryError("run:posting_attempt_limit")
+            try:
+                self._record({
+                    "event": "model.dispatch", "provider": "nvidia", "run_id": self.run_id,
+                    "node": context[0], "posting_ordinal": ordinal, "attempt": attempt,
+                })
+            except (OSError, PersistenceError):
+                raise AttemptBoundaryError("run:attempt_trace_unavailable") from None
+            self.counts[ordinal - 1] = attempt
 
 
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]

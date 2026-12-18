@@ -40,6 +40,7 @@ from job_automation.entrypoints.bootstrap import (
     build_pipeline_ports,
     build_run_form_stage,
     build_tailoring_container,
+    document_run_query,
     open_run_state,
     owner_revise,
 )
@@ -141,12 +142,16 @@ def add_commands(actions: Any) -> None:
     run = actions.add_parser(
         "run", allow_abbrev=False, help="Search, tailor and, unless --no-form, apply to one posting at a time; report."
     )
-    run.add_argument("--title", default="")
+    run.add_argument("--title")
     run.add_argument(
         "--greenhouse-board", metavar="TOKEN",
         help="Search 1–5 public Greenhouse boards instead of Indeed; use comma-separated slugs, not URLs.",
     )
-    run.add_argument("--location", default="", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
+    run.add_argument("--location", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
+    run.add_argument(
+        "--max-postings", type=int, choices=range(1, 4),
+        help="Score the first N distinct results from one Greenhouse board; requires --no-form.",
+    )
     run.add_argument("--no-form", action="store_true", help="Stop after the tailored files; do not open the form.")
     run.add_argument(
         "--form-site",
@@ -612,17 +617,31 @@ def run(
                 print("config:form_site_invalid", file=sys.stderr)
                 return 2
             resuming = args.resume is not None
+            title, location = args.title or "", args.location or ""
+            if args.max_postings is not None:
+                # Only omitted flags inherit configured defaults; an explicit blank is not a valid query.
+                title = settings.run_title if args.title is None else args.title
+                location = settings.run_location if args.location is None else args.location
+                try:
+                    if resuming or not args.no_form:
+                        raise ValueError
+                    document_run_query(title, location, args.greenhouse_board, args.max_postings)
+                except ValueError:
+                    print("run:invalid_document_run", file=sys.stderr)
+                    return 2
             target = _resume_target(settings, args.resume or None) if resuming else None
             earlier: dict[str, str] = {} if target is None else {"run_id": target}  # a fresh run adds no argument
             site_inputs: dict[str, Any] = {} if form_sites is None else {"form_sites": form_sites}  # no filter = absent
             if args.no_submit:  # the default run adds no argument (S35 D13)
                 site_inputs["no_submit"] = True
             inputs: dict[str, Any] = {**earlier, **site_inputs}
+            if args.max_postings is not None:
+                inputs["max_postings"] = args.max_postings
             pipeline = build_pipeline_ports(
-                settings, title=args.title, location=args.location, greenhouse_board=args.greenhouse_board, **inputs
+                settings, title=title, location=location, greenhouse_board=args.greenhouse_board, **inputs
             )
             session: BrowserRunSession | None = None
-            if settings.public_start and args.no_form:
+            if settings.public_start and args.no_form and args.max_postings is None:
                 # Never create a durable checkpoint that a later interactive run could resume into a live form.
                 pipeline = replace(pipeline, provisional=True, checkpointer=None, resolver=None, no_submit=True)
             if not args.no_form:
