@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from job_automation.infrastructure.search.jobspy_adapter import sanitize_description
+from job_automation.infrastructure.search.description import sanitize_description
 
 
 class HttpEmployerText:

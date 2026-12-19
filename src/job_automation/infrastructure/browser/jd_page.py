@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from job_automation.forms.domain.page import PageSnapshot, detect_challenge
 from job_automation.infrastructure.llm.job_inference import is_jd_heading
-from job_automation.infrastructure.search.jobspy_adapter import sanitize_description
+from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.jobs.domain.models import SkipReason
 from job_automation.jobs.ports import PageRead
 from job_automation.shared.errors import DomainError
@@ -69,7 +69,7 @@ class ChromeJDPage:
         )
 
 def locate_jd(read: PageRead, *, max_bytes: int = 131_072) -> str | SkipReason:
-    """The first tagged block with at least two section headings, sanitized like a JobSpy description.
+    """The first tagged block with at least two section headings, sanitized like a posting description.
 
     Walls, LinkedIn redirects, dead links and text with identifiers or over ``max_bytes`` are skip reasons.
     """
