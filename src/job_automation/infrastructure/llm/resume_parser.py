@@ -49,7 +49,8 @@ from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_i
 DEFAULT_LLM_NUM_CTX: Final = 16_384
 DEFAULT_OLLAMA_NUM_PREDICT: Final = 8_192
 RESUME_EXTRACTION_VERSION = "resume-extraction-v14"
-_MAX_CALLS: Final = 4
+_MAX_CALLS: Final = 5
+_EXPERIENCE_RETRY: Final = 1  # the one call only a failed Experience section may spend, at a halved output cap
 _LARGE_SKILLS_SECTION: Final = 2_000
 _SKILLS_RULES = """Copy only the distinct technical skills actually listed in this section into skills.
 Use short names, not descriptions, examples, aliases, prose, or category headings. Set source_category only when stated.
@@ -333,14 +334,22 @@ class LLMResumeParser:
         safe = extract_and_scrub_local_pii(text).llm_safe_text
         sections = _sections(safe)
         # Reserve one attempt per remaining section, sharing the spare retries across this document.
-        spare = iter(range(_MAX_CALLS - len(sections)))
+        spare = iter(range(_MAX_CALLS - _EXPERIENCE_RETRY - len(sections)))
         if len(sections) == 1:
             return await self._extract_safe(safe, ResumeExtraction, spare)
         combined: dict[str, object] = {}
         used_role_evidence = False
         for schema, text_part in sections:
             try:
-                result = await self._extract_safe(text_part, schema, spare)
+                try:
+                    result = await self._extract_safe(text_part, schema, spare)
+                except (LLMTimeout, LLMSchemaError):
+                    if schema is not _Experience or self.max_retries < 1:
+                        raise
+                    # One more try at half the output cap: a runaway answer is cut off sooner.
+                    result = await self._extract_safe(
+                        text_part, schema, iter(()), max_tokens=self.max_tokens // 2
+                    )
             except (LLMTimeout, LLMSchemaError, LLMContextOverflow):
                 if schema is not _Experience or not (evidence := anchored_role_evidence(text_part)):
                     raise
@@ -364,7 +373,7 @@ class LLMResumeParser:
         return extracted
 
     async def _extract_safe(
-        self, safe: str, schema: type[ResumeExtraction], spare: Iterator[int],
+        self, safe: str, schema: type[ResumeExtraction], spare: Iterator[int], *, max_tokens: int | None = None,
     ) -> ExtractedResume:
         escaped = _UNTRUSTED_RESUME_TAG_RE.sub(r"[\1]", safe)
         rules = _FULL_RULES
@@ -384,7 +393,7 @@ class LLMResumeParser:
         )
         output_budget = compute_output_budget(
             messages,
-            max_tokens=self.max_tokens,
+            max_tokens=max_tokens or self.max_tokens,
             context_limit=self.context_limit,
             overhead_tokens=512,
             minimum_tokens=512,

@@ -37,14 +37,17 @@ Python, SQL
 
 
 class _Sections:
-    def __init__(self, *, failures: frozenset[int] = frozenset()) -> None:
+    def __init__(
+        self, *, failures: frozenset[int] = frozenset(), error: type[Exception] = LLMSchemaError
+    ) -> None:
         self.calls: list[LLMRequest] = []
         self.failures = failures
+        self.error = error
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         self.calls.append(request)
         if len(self.calls) in self.failures:
-            raise LLMSchemaError("invalid response")
+            raise self.error("invalid response")
         chunk = request.messages[-1].content
         assert "alex@example.invalid" not in chunk
         # A summary can echo a role or project. A repeated heading can also produce
@@ -89,7 +92,7 @@ def test_failure_does_not_commit_partial_sections_or_exceed_global_budget() -> N
     port = _Sections(failures=frozenset(range(2, 10)))
     with pytest.raises(LLMSchemaError):
         asyncio.run(LLMResumeParser(port, max_retries=5).extract(_SOURCE))
-    assert len(port.calls) <= 4
+    assert len(port.calls) <= 5  # the global budget (_MAX_CALLS)
 
 
 def test_unstructured_document_keeps_one_pass_and_no_global_deduplication() -> None:
@@ -288,3 +291,36 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     names = [p.name for p in result.projects] + [c.name for c in result.credentials]
     names += [s.name for s in result.skills or []]
     assert not leaked & {name.casefold() for name in names}
+
+
+def _four_sections() -> str:
+    technical = "Programming Languages: Python, SQL\nUnique tools: " + ", ".join(f"Tech{i}" for i in range(500))
+    return _SOURCE.replace("Python, SQL", technical)
+
+
+# Four sections in order: profile (1), skills (2), experience (3), projects (4).
+@pytest.mark.parametrize("error", [LLMTimeout, LLMSchemaError])
+def test_failed_experience_gets_one_halved_retry_and_keeps_model_roles(error: type[Exception]) -> None:  # S44E-06
+    port = _Sections(failures=frozenset({3}), error=error)
+    result = asyncio.run(LLMResumeParser(port).extract(_four_sections()))
+    assert len(port.calls) == 5
+    assert port.calls[3].max_tokens == port.calls[2].max_tokens // 2
+    assert "Coached engineers" in port.calls[3].messages[-1].content
+    assert not result.role_evidence_only
+    assert result.experience and len(result.experience) == 3
+
+
+def test_failed_experience_retry_without_role_evidence_still_raises() -> None:  # S44E-06
+    # `_SOURCE` has no anchored role lines, so the fallback has nothing to return and the error stands as before;
+    # the grounded fallback itself is covered by test_partial_role_intake.
+    port = _Sections(failures=frozenset({3, 4}))
+    with pytest.raises(LLMSchemaError):
+        asyncio.run(LLMResumeParser(port).extract(_four_sections()))
+    assert len(port.calls) == 4
+
+
+def test_failure_outside_experience_gets_no_extra_call_on_four_sections() -> None:
+    port = _Sections(failures=frozenset({1}))
+    with pytest.raises(LLMSchemaError):
+        asyncio.run(LLMResumeParser(port).extract(_four_sections()))
+    assert len(port.calls) == 1
