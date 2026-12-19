@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
@@ -148,18 +149,44 @@ class SearchQuery(DomainModel):
         return self
 
 
+CoverageStatus = Literal[
+    "exhausted_supported_search",
+    "timeout",
+    "rate_limited",
+    "needs_human",
+    "unavailable",
+    "bad_response",
+    "coverage_unknown",
+]
+
+
 class LookupCoverage(DomainModel):
     query_ordinal: int = Field(ge=0)
     provider: Literal["indeed", "linkedin", "greenhouse"]
-    status: Literal[
-        "exhausted_supported_search",
-        "timeout",
-        "rate_limited",
-        "needs_human",
-        "unavailable",
-        "bad_response",
-        "coverage_unknown",
-    ]
+    status: CoverageStatus
+
+
+class BoardListing(DomainModel):
+    """One board's listing outcome in a run; ``http_status`` 404 disables the board."""
+
+    slug: str
+    status: CoverageStatus
+    http_status: int | None
+    jobs: int = Field(0, ge=0)
+
+
+class SearchStats(DomainModel):
+    boards_listed: int = Field(0, ge=0)
+    boards_failed: int = Field(0, ge=0)
+    descriptions_fetched: int = Field(0, ge=0)
+
+
+class BoardCatalogPort(Protocol):
+    def seed(self, slugs: Sequence[str]) -> int: ...
+
+    def active(self) -> tuple[str, ...]: ...
+
+    def record(self, listings: Sequence[BoardListing], at: datetime) -> None: ...
 
 
 class BoardSearchResult(DomainModel):
