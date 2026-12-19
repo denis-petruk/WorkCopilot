@@ -6,6 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- Live results for bounded runs on 2026-12-19: a form dropdown or type-ahead that cannot be filled (`form:option_not_found`), a field the page cannot locate (`form:field_missing`) and a writing step that fails twice (`tailor:schema_invalid`) each park only their posting, and the run exits normally. The tailoring draft is retried exactly once. The Location (City) type-ahead itself still does not fill and is tracked as a known issue.
+
 - Live check of park-and-continue: a bounded `run --max-postings 3` with the model timeout forced to one second parked all three postings as `extract:timeout` and exited normally, where the same run before the change stopped with an error after the first posting. `docs/runbook.md` now describes how to repeat this check.
 
 - A bounded `run --max-postings N` no longer ends on the first bad posting. A model timeout or schema failure while scoring or writing one posting, a PDF the charset cannot render, or a form dropdown option or field that cannot be found now parks only that posting, with a reason such as `tailor:schema_invalid` or `form:option_not_found`, and the run goes on to the next one and exits normally; the report lists each parked posting. A cover-letter or résumé draft that fails validation is retried once before parking, and typographic characters outside the PDF charset (non-breaking hyphens, arrows, `≥`, odd spaces) are replaced by plain equivalents instead of failing the PDF. `load` retries a failed experience section once at half the output cap before falling back to role review, so a four-section résumé may use five model calls.

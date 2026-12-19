@@ -115,6 +115,11 @@ What you should see: exit code 0, `stopped` is not `error`, the counts show ever
 
 For comparison, the same command on the code before this change ended with `stopped=error` and exit code 1 after the first posting, and the other two postings were never looked at. Do not leave the one-second timeout set in your shell, since every normal run would then time out.
 
+Two more real failures you can produce on purpose, with the same expectations (exit code 0, the posting parked with a reason, the run goes on):
+
+- **Writing step:** set `JOB_AGENT_WRITER_TEMPERATURE=2`. The model then returns broken JSON, the draft is tried a second time, and the posting is parked as `tailor:schema_invalid`. The private trace shows exactly two draft dispatches for that posting.
+- **Form step:** run a posting whose required field cannot be filled. Pipe an approval into the run (`printf 'a\n\n\n' | ...`) so the document review does not end the run at the end of input; the form then parks as `form:option_not_found` or `form:field_missing`.
+
 If a posting is recieved by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
