@@ -33,7 +33,7 @@ def _field_line(text: str) -> str:
 
 def _run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, combo: str) -> str:
     diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*_KNOWN, combo, _CV, _WHY, final=True)]))
-    assert app.main(_ARGS) == 1  # the page failure stops the run with an error, as before
+    assert app.main(_ARGS) == 0  # the page failure parks the posting; the run ends normally
     text = _text(diary)
     _assert_private(text)
     return text

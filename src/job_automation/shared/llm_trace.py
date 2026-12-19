@@ -52,6 +52,8 @@ RUN_TRACE: ContextVar[tuple[str, str] | None] = ContextVar("run_trace", default=
 RUN_TRACE_KEYS: ContextVar[Mapping[str, str | bool | int] | None] = ContextVar("run_trace_keys", default=None)
 """Extra run-context keys (S35 D2): enum, bool and int values only; never a host, URL, label or field value."""
 _RUN_TRACE_ALLOWED = frozenset({"form_site_kind", "posting_ordinal"})  # only keys some run node actually sets
+DRAFT_RETRY: ContextVar[bool] = ContextVar("draft_retry", default=False)
+"""Set only around the tailoring draft's single retry: its dispatch spends the posting's retry slot, not one of 4."""
 _ENUM_VALUE = re.compile(r"[a-z][a-z_]{0,31}")
 
 
@@ -80,7 +82,8 @@ class PostingAttempts:
         if type(limit) is not int or not 1 <= limit <= 3:
             raise ValueError("run:invalid_attempt_cohort")
         self.run_id = run_id
-        self.counts = [0] * limit
+        self.counts = [0] * limit  # regular dispatches, at most 4 per posting
+        self.retries = [0] * limit  # the draft retry's slot, at most 1 per posting and outside the 4
         self._record = record
         self._lock = Lock()
 
@@ -90,18 +93,22 @@ class PostingAttempts:
         if (context not in (("extract", self.run_id), ("tailor", self.run_id))
                 or type(ordinal) is not int or not 1 <= ordinal <= len(self.counts)):
             raise AttemptBoundaryError("run:attempt_unattributed")
+        index, retry = ordinal - 1, DRAFT_RETRY.get()
         with self._lock:
-            attempt = self.counts[ordinal - 1] + 1
-            if attempt > 4:
+            if (self.retries[index] >= 1) if retry else (self.counts[index] >= 4):
                 raise AttemptBoundaryError("run:posting_attempt_limit")
             try:
                 self._record({
                     "event": "model.dispatch", "provider": "nvidia", "run_id": self.run_id,
-                    "node": context[0], "posting_ordinal": ordinal, "attempt": attempt,
+                    "node": context[0], "posting_ordinal": ordinal,
+                    "attempt": self.counts[index] + self.retries[index] + 1,
                 })
             except (OSError, PersistenceError):
                 raise AttemptBoundaryError("run:attempt_trace_unavailable") from None
-            self.counts[ordinal - 1] = attempt
+            if retry:
+                self.retries[index] += 1
+            else:
+                self.counts[index] += 1
 
 
 Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]

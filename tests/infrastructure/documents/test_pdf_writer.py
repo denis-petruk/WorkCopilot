@@ -18,7 +18,7 @@ from pypdf import PdfReader
 
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.infrastructure.documents.pdf_writer import _WINANSI_FOLD, render_letter_pdf, render_resume_pdf
 from job_automation.jobs.application.pipeline import PipelinePorts, run_pipeline
 from job_automation.tailoring.domain.documents import Document, DocumentPair, Grounding
 from tests.support.pipeline_fakes import _Fakes, posting
@@ -158,6 +158,47 @@ def test_fitting_resume_untouched_and_deterministic() -> None:  # BP-02
 def test_pdf_bad_input_raises(text: str, kind: str) -> None:
     with pytest.raises(ValueError, match=f"run:pdf_failed:{kind}"):
         render_resume_pdf(text)
+
+
+# The closed WinAnsi fold, written out independently of the module table (S44E-05).
+_FOLDS: dict[str, str] = {
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-",
+    "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u21d2": "=>", "\u2265": ">=", "\u2264": "<=",
+    **dict.fromkeys("\u2002\u2003\u2005\u2006\u2007\u2008\u2009\u200a\u202f", " "),
+    **dict.fromkeys("\u200b\u2060\ufeff", ""),
+}  # fmt: skip
+
+
+def test_winansi_fold_table_is_closed_and_maps_outside_cp1252_to_inside() -> None:
+    assert {chr(k): v for k, v in _WINANSI_FOLD.items()} == _FOLDS
+    for char, folded in _FOLDS.items():
+        with pytest.raises(UnicodeEncodeError):
+            char.encode("cp1252")
+        folded.encode("cp1252")
+    for kept in "\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u00a0":  # cp1252 has these: never folded
+        assert ord(kept) not in _WINANSI_FOLD
+
+
+@pytest.mark.parametrize("char", list(_FOLDS))
+def test_mapped_characters_render_in_their_folded_form(char: str) -> None:
+    marked, want = f"alpha{char}beta", f"alpha{_FOLDS[char]}beta"
+    resume = TEXT.replace("Synthetic engineer", f"Synthetic {marked} engineer")
+    letter = LETTER.replace("Dear Hiring Team,\n\n", f"Dear Hiring Team,\n\nPlain {marked} note.\n\n")
+    named = TEXT.replace("# Pat Doe", f"# Pat{char}Doe")
+    for data in (render_resume_pdf(resume), render_letter_pdf(letter, named, company="X", role="Y", today=_TODAY)):
+        text = " ".join(_text(data).split())
+        assert char not in text and want in text
+    assert _text(render_letter_pdf(LETTER, named, company="X", role="Y", today=_TODAY)).startswith(
+        f"Pat{_FOLDS[char]}Doe")  # the letter header comes from the folded résumé text
+
+
+@pytest.mark.parametrize("render", ["resume", "letter"])
+def test_unmapped_character_still_raises_charset(render: str) -> None:
+    with pytest.raises(ValueError, match="run:pdf_failed:charset"):
+        if render == "resume":
+            render_resume_pdf(TEXT.replace("Synthetic engineer", "Synthetic \u6f22 engineer"))
+        else:
+            render_letter_pdf(LETTER + " \u6f22", TEXT, company="X", role="Y", today=_TODAY)
 
 
 _JOB = cast(Any, SimpleNamespace(posting=SimpleNamespace(company="Harbor", title="Dev")))

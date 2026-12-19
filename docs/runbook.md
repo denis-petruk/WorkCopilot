@@ -99,8 +99,23 @@ To check the form on a few postings from one board, without touching application
 - **Title:** the title is matched as a whole phrase. If `JOB_AGENT_RUN_TITLE` matches no title on the board, the run screens 0 postings; pass `--title` (and `--location`) explicitly.
 - **Location:** a country code alone (`CA`) finds remote postings only; `City, Region, CC` (for example `Toronto, ON, CA`) finds onsite and hybrid postings there. Any other shape stops with `run:invalid_document_run`.
 - **Per posting:** each processed posting opens its form, fills it and stops with `form_status: cancelled` and `NO_SUBMIT` in `form_reasons`. Review each form before you press Enter: its Chrome window closes when the next posting opens, so only the last form stays open after the run.
+- **A failing posting is parked, not the run:** in a bounded run, a model timeout or schema failure while scoring or writing one posting, a PDF the charset cannot render, or a form dropdown option or field that cannot be found parks only that posting, with a reason such as `tailor:schema_invalid`, `extract:timeout` or `form:option_not_found`. The run goes on to the next posting and ends normally; the report's next step lists each parked posting and its reason, and the run diary records the issue as before. Provider, authentication, rate-limit, storage and any other error still stops the run with `error`. A draft that fails validation is retried once before the posting is parked (one extra model call).
 - **Budget:** documents keep the four-request limit above; the form stage may use up to ten model calls per posting, tool calls included. Every call is recorded in the private trace with its posting number.
 - **What the model may fill:** only empty required non-legal fields. Optional fields are filled from your profile or left empty, never written by the model. Names come from your profile. A link, email or handle that is not your own is refused, so a required link field with no profile link parks as `MISSING:`.
+
+### Check that one bad posting does not end a bounded run
+
+A bounded run should park a posting whose model call fails and carry on with the next one. You can see this on a real run without waiting for a lucky failure: make the model time out on purpose by setting the model timeout to one second. The provider is real, the call is real, and it really times out.
+
+```bash
+JOB_AGENT_LLM_TIMEOUT_S=1 .venv/bin/python -m job_automation run --provider nvidia --greenhouse-board gitlab --form-site greenhouse --title "engineer" --location CA --no-submit --max-postings 3
+```
+
+What you should see: exit code 0, `stopped` is not `error`, the counts show every screened posting as `parked`, and the next step lists each one with a reason such as `extract:timeout`. The run diary has one issue entry per parked posting. Nothing is submitted and no form is opened in this check, because every posting fails before it gets that far.
+
+For comparison, the same command on the code before this change ended with `stopped=error` and exit code 1 after the first posting, and the other two postings were never looked at. Do not leave the one-second timeout set in your shell, since every normal run would then time out.
+
+If a posting is recieved by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
 

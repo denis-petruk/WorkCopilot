@@ -1,4 +1,4 @@
-"""Writer-model adapter: one combined draft call and one targeted revision call over ``LLMPort``."""
+"""Writer-model adapter: one combined draft call (one retry on a schema failure) and one targeted revision call."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from job_automation.shared.llm import (
     LLMResult,
     LLMSchemaError,
 )
+from job_automation.shared.llm_trace import DRAFT_RETRY
 from job_automation.tailoring.domain.documents import (
     TAILORING_VERSION,
     Draft,
@@ -179,10 +180,20 @@ class LLMTailoringWriter:
             assert result_meta is not None and isinstance(parsed, _DraftDTO)
             return result_meta(Draft(resume=parsed.resume.parts(), letter=parsed.letter))
 
-        dto = await self._call(
-            "draft", _DraftDTO, request, ("facts", self._facts(request)),
-            result_meta=wrap if result_meta else None,
-        )  # fmt: skip
+        args = ("draft", _DraftDTO, request, ("facts", self._facts(request)))
+        hook = wrap if result_meta else None
+        try:
+            return self._as_draft(await self._call(*args, result_meta=hook))
+        except LLMSchemaError:
+            pass  # any reason: one retry below, outside the handler so the first error is not chained to it
+        token = DRAFT_RETRY.set(True)  # spends the posting's retry slot, not one of its 4 dispatches
+        try:
+            return self._as_draft(await self._call(*args, result_meta=hook))
+        finally:
+            DRAFT_RETRY.reset(token)
+
+    @staticmethod
+    def _as_draft(dto: _DraftDTO) -> Draft:
         return Draft(resume=dto.resume.parts(), letter=dto.letter)
 
     async def revise(

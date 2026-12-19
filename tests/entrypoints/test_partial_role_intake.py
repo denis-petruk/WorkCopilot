@@ -127,7 +127,8 @@ class _TimedRole(_RoleFailure):
 def test_timed_role_call_uses_grounded_recovery_without_retry() -> None:
     port = _TimedRole()
     result = asyncio.run(LLMResumeParser(port, timeout_s=0.05).extract(_SOURCE))
-    assert port.calls == ["profile", "roles", "projects"]
+    # The parser's own timeout gets no generic retry; only the halved Experience retry fires.
+    assert port.calls == ["profile", "roles", "roles", "projects"]
     assert result.role_evidence_only and result.experience and len(result.experience) == 2
 
 
