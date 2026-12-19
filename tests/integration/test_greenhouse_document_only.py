@@ -55,7 +55,7 @@ def test_bounded_documents(
 
     async def board(self: object, request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
-        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true"
+        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
         board_requests.append(str(request.url))
         rows = [
             {"id": i, "title": "Software Engineer " + marker, "company_name": "Example Corp",
@@ -148,6 +148,7 @@ def test_bounded_documents(
             bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=httpx.MockTransport(dispatch))
         )
     else:
+        monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # unmetered path; nvidia (the default) needs a trace
         monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: Model())
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Software Engineer")
     monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")

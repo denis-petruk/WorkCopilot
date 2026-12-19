@@ -6,7 +6,7 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 
 ## Before You Start (Preflight Checklist)
 
-1. **NVIDIA Build (the only v1 provider):** set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY` in `.env` (or shell exports). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`). The code default is still `ollama` until ticket 45a, so without `LLM_PROVIDER=nvidia` (or `--provider nvidia`) a command tries a local Ollama server.
+1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
    - **Paused providers (not checked in v1):** Ollama and Groq still run with `--provider ollama|groq`, but known limits make them unfit for v1: on the Groq free tier (8,000 tokens per minute) a multi-page `load` gets HTTP 429, reported as `resume:transport`; local `qwen3.5:9b` returns no education or credentials on `load`. They come back after v1.
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
@@ -20,7 +20,7 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 Use `start` when you want the full bounded Greenhouse route. A live form can store answers or receive files before submission. For a document-only check, use `load` + `run --no-form` below.
 
 - **Search terms:** `JOB_AGENT_RUN_TITLE` takes precedence. Otherwise use the most recent position without leading seniority, falling back to no title filter. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country. The fallback is `CA` for remote search. A search location is never evidence of work authorization.
-- **Sources:** `JOB_AGENT_GREENHOUSE_BOARDS` can override the default list with 1–5 comma-separated public board slugs, with no spaces. The default is `affirm,tailscale,thanx`. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
+- **Sources:** by default the app searches its shipped catalog of 294 public Greenhouse boards, stored in the app database on first use. Boards are listed without job descriptions; a description is downloaded only when a posting reaches the job-description step. A listing that fails with HTTP 429 or 5xx is tried at most 3 times; a timeout is not retried. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests. For debugging, `JOB_AGENT_GREENHOUSE_BOARDS` replaces the catalog with 1–5 comma-separated public board slugs, with no spaces; leave it empty for the catalog. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
 - **Inference:** Uses NVIDIA Build behind `LLMPort` / `LLMToolPort` (paused providers still selectable). Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
 - **Eligibility:** On `load`, when the résumé address names a recognizable country, that home country is recorded as authorized to work with no sponsorship required (the `load` summary shows, for example, `Work auth: CA:yes/no-spon`). No other country is ever inferred, neither from the résumé nor from the search location, and a résumé without a recognizable country records nothing. Check this default and correct it in **2. View / edit profile** (or `profile`) if it is wrong; an answer you enter there always wins and is kept across later `load` calls. If work authorization or sponsorship for the chosen country is still unconfirmed, only provisional drafts are generated and no form opens. Denied or expired authorization stops the run. You review every answer before any Submit.
 - **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
@@ -35,9 +35,9 @@ This is an offline inventory, not a connectivity check. With JobSpy 1.5.0 it lis
 
 ### Pick a public Greenhouse board
 
-Use the board slug from the public job page. For a path like `/exampleco/jobs/123` the token is `exampleco`. Replace `TOKEN` below with that slug, not an API key, full URL or job ID. Use 1–100 letters (ASCII), digits, underscores or hyphens per slug. To search multiple boards, pass up to five slugs joined by commas without spaces.
+Without `--greenhouse-board`, `run` searches the whole catalog; pick a board only to debug one site, or for a bounded `--max-postings` run, which still needs one (see known issues). Use the board slug from the public job page. For a path like `/exampleco/jobs/123` the token is `exampleco`. Replace `TOKEN` below with that slug, not an API key, full URL or job ID. Use 1–100 letters (ASCII), digits, underscores or hyphens per slug. To search multiple boards, pass up to five slugs joined by commas without spaces.
 
-- `--greenhouse-board TOKEN` selects the public board or boards instead of Indeed. `--form-site greenhouse` filters application destinations; it does not select the source.
+- `--greenhouse-board TOKEN` (debug) searches these public boards instead of the catalog. `--form-site greenhouse` filters application destinations; it does not select the source.
 - `--location CA` matches jobs explicitly marked remote in Canada. Use `--location "Toronto, ON, CA"` for a specific city. A generic remote label without a country is not enough.
 - Use a title phrase present in the listing. Only eligible Greenhouse-hosted application links tied to the selected board and job ID qualify. The direct route prepares at most one top-ranked posting per run.
 - If a board has no matches, check the title, location and link format. A failed board request is not the same as a successful search with no eligible jobs. Stop on access denial or a rate limit.
@@ -118,7 +118,7 @@ For payment, identity checks or required video interviews, stop and review the r
 
 ### What changes as v1 lands
 
-The commands above are today's. v1 replaces them step by step (see the roadmap in the README): the board catalog removes the 5-board limit (45a), the profile-built search removes `--title` and the remote-only `--location` rule (45b), one run mode replaces `--max-postings` bounded runs (45d), document review and the Enter handoff are replaced by Submit detection (45e, 45f), and `python -m job_automation` with no arguments becomes the one entry (45k). This runbook is updated with each ticket.
+The commands above are today's. v1 replaces them step by step (see the roadmap in the README): the board catalog has removed the 5-board limit (45a, done), the profile-built search removes `--title` and the remote-only `--location` rule (45b), one run mode replaces `--max-postings` bounded runs (45d), document review and the Enter handoff are replaced by Submit detection (45e, 45f), and `python -m job_automation` with no arguments becomes the one entry (45k). This runbook is updated with each ticket.
 
 ---
 
@@ -194,7 +194,7 @@ Every `load` and `run` (success, park, stop or error) appends one anonymized ent
 - **Run entry** (`## <date> · run <run id>` or `· load <load id>`):
   - **Did:** the command and flags; free-text values show as `<set>`.
   - **Expected:** what that command promises. For example, with `run --no-submit` every eligible posting reaches `NO_SUBMIT`.
-  - **Actual:** the stop reason, last step, counts, model calls, documents written and prompt/schema versions, followed by one table row per posting (`<board>#<hash>`, last step, status, reason).
+  - **Actual:** the stop reason, last step, counts, model calls, documents written, search stats (`boards listed`, `boards failed`, `descriptions fetched`) and prompt/schema versions, followed by one table row per posting (`<board>#<hash>`, last step, status, reason).
 - **Issue entry** (`### Issue <fingerprint> · <code> at <step>`): one per failure or park, with the posting, the exception class and `src/` file:line frames. A form failure also names the field (id, label, type, option count, and option texts for static lists). An LLM schema failure names the section, schema reason and completion tokens. The fingerprint is derived from code, step and source site, so the same bug in a later run shows the same fingerprint.
 - **Before committing it**, run `git diff docs/run-diary` and check that no company, job title, URL, name, email, phone or city appears.
 - **Promoting an issue:** when a fingerprint repeats, or one failure ends a run, add a row to [known-issues.md](known-issues.md) with *did*, *expected* and *actual* taken from the entry, keeping its anonymization.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -59,6 +60,7 @@ from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
+from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
@@ -74,7 +76,7 @@ from job_automation.infrastructure.tracing.trace_sink import (
 )
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, PrescreenProfile
 from job_automation.jobs.application.service import JobSearchService
-from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting
+from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting, SkipReason
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
     AuthorizationFact,
@@ -85,9 +87,11 @@ from job_automation.jobs.domain.policies import (
     normalize_label,
 )
 from job_automation.jobs.ports import (
+    CATALOG_BOARDS,
     JobModelExtractor,
     JobSearchPort,
     SearchQuery,
+    SearchStats,
 )
 from job_automation.orchestration.form_graph import LangGraphFormToolLoop
 from job_automation.orchestration.run_edges import VersionStamp
@@ -846,10 +850,10 @@ def build_pipeline_ports(
     if documents_only and run_id is not None:
         raise ValueError("run:documents_not_resumable")
     stored_query = _stored_query(output / run_id) if run_id is not None else None
+    # A fresh run without a board searches the catalog, never Indeed; a resume keeps its stored query.
+    board = greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS
     query = document_run_query(title, location, greenhouse_board, max_postings) if max_postings is not None else (
-        stored_query or _pipeline_query(
-            title or settings.run_title, location or settings.run_location, greenhouse_board
-        )
+        stored_query or _pipeline_query(title or settings.run_title, location or settings.run_location, board)
     )
     if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
         raise ValueError("run:board_mismatch")
@@ -929,20 +933,31 @@ def build_pipeline_ports(
             return None
         return str(path.resolve())
 
-    adapters: list[JobSpyAdapter | GreenhouseAdapter] = []  # one per run, created on the first search
+    adapters: list[JobSpyAdapter | GreenhouseAdapter] = []  # one per run, created on the first search or describe
+
+    def greenhouse() -> GreenhouseAdapter:
+        """The run's one Greenhouse adapter (listing cache, stats, detail GETs), created on first use."""
+        for adapter in adapters:
+            if isinstance(adapter, GreenhouseAdapter):
+                return adapter
+        created = GreenhouseAdapter(
+            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
+            page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
+            catalog=SQLiteBoardCatalog(database), concurrency=settings.greenhouse_concurrency,
+        )  # fmt: skip
+        adapters.append(created)
+        return created
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
-        if not adapters:
-            timeout, limit = settings.job_lookup_timeout_s, settings.max_job_description_bytes
-            if request.greenhouse_board:
-                adapters.append(
-                    GreenhouseAdapter(
-                        timeout_s=timeout, max_description_bytes=limit, page_size=GREENHOUSE_CANDIDATE_LIMIT
-                    )
-                )
-            else:
-                adapters.append(JobSpyAdapter(timeout_s=timeout, max_description_bytes=limit))
-        result = await adapters[0].search(request)
+        adapter: JobSpyAdapter | GreenhouseAdapter | None = greenhouse() if request.greenhouse_board else next(
+            (a for a in adapters if isinstance(a, JobSpyAdapter)), None
+        )
+        if adapter is None:
+            adapter = JobSpyAdapter(
+                timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes
+            )
+            adapters.append(adapter)
+        result = await adapter.search(request)
         statuses = {item.status for item in result.coverage}
         if request.greenhouse_board and (incomplete := statuses - {"exhausted_supported_search"}):
             cause = ",".join(sorted(incomplete))
@@ -960,6 +975,14 @@ def build_pipeline_ports(
                 if not result.postings and request.offset == 0:
                     raise ValueError(f"run:search_unavailable:{cause}")
         return result.postings
+
+    async def describe(posting: ProviderPosting) -> str | SkipReason:
+        # D3: never a jd_not_found stub here (not re-evaluable); a resume may reach the JD step before any search
+        return await greenhouse().describe(posting)
+
+    def search_stats() -> SearchStats:
+        found = next((a for a in adapters if isinstance(a, GreenhouseAdapter)), None)
+        return SearchStats() if found is None else found.stats()
 
     def close() -> None:
         for adapter in adapters:
@@ -1000,6 +1023,8 @@ def build_pipeline_ports(
         run_id=run_id,
         query=query,
         search=search,
+        describe=describe,
+        search_stats=search_stats,
         seen=history.seen,
         record=None if documents_only else history.record,
         applied=applied,

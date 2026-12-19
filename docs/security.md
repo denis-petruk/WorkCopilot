@@ -18,7 +18,7 @@ Prompt instructions can drift or be attacked by untrusted text inside a job desc
 
 ## 2. Hard PII and Model Data
 
-- **v1 provider: NVIDIA Build only.** Model calls go over HTTPS (`httpx`) to NVIDIA's chat-completions endpoint with `NVIDIA_API_KEY`. Set `LLM_PROVIDER=nvidia`; the code default is still `ollama` until ticket 45a.
+- **v1 provider: NVIDIA Build only.** Model calls go over HTTPS (`httpx`) to NVIDIA's chat-completions endpoint with `NVIDIA_API_KEY`. It is the code's default provider (`LLM_PROVIDER=nvidia`).
   - **What leaves the machine:** after scrubbing, the rest of the résumé (work history, projects, skills, education), the job descriptions and the form questions and options are sent to NVIDIA. Contact details and hard identifiers are removed first (below). There is no fully local mode in v1.
   - **Paused providers:** the local Ollama adapter (prompts stay on `127.0.0.1`) and the Groq adapter remain in the code, frozen, and come back after v1. Selecting them still works but is not checked in v1.
   - Whatever the provider, storage, eligibility matching, PDF rendering, Keychain secrets and submission controls stay local, and API keys are held in `SecretStr` and never logged or echoed in error messages.

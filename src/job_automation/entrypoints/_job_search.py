@@ -146,7 +146,7 @@ def add_commands(actions: Any) -> None:
     run.add_argument("--title")
     run.add_argument(
         "--greenhouse-board", metavar="TOKEN",
-        help="Search 1–5 public Greenhouse boards instead of Indeed; use comma-separated slugs, not URLs.",
+        help="Debug: search 1–5 public Greenhouse boards instead of the catalog; comma-separated slugs, not URLs.",
     )
     run.add_argument("--location", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument(

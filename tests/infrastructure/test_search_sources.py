@@ -106,8 +106,8 @@ def test_incomplete_legacy_discovery_does_not_masquerade_as_empty(
     monkeypatch.setattr(bootstrap, "JobSpyAdapter", adapter)
     ports = bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Python Developer", location="CA")
 
-    async def search() -> None:
-        await ports.search(ports.query)
+    async def search() -> None:  # the legacy Indeed query (unreachable from `run` since 45a; JobSpy leaves in 45a2)
+        await ports.search(bootstrap._pipeline_query("Python Developer", "CA"))
 
     try:
         with pytest.raises(ValueError, match=f"run:search_unavailable:indeed:{status}"):

@@ -14,14 +14,14 @@ An LLM (NVIDIA Build) reads job descriptions and writes prose; every eligibility
 
 | Built and working on NVIDIA | Next |
 | --- | --- |
-| Résumé intake in at most 5 model calls, with PII scrubbing | A catalog of 200+ boards instead of up to 5 typed ones |
-| Greenhouse search on up to 5 named boards | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
+| Résumé intake in at most 5 model calls, with PII scrubbing | The JobSpy/Indeed search and its scraping dependency removed |
+| Greenhouse search over a shipped catalog of 294 boards; descriptions downloaded only at the job-description step | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
 | Deterministic eligibility and ranking | A years check before any model call; no posting handled twice |
 | Fact-cited tailoring, a Document Gate, one-page PDFs | One run that loops until nothing eligible is left |
 | Form fill in Chrome; one bad posting parks and the run goes on | No approval step for documents; questions asked inline |
 | Anonymized run diary for every run | A Submit mode chosen at the start of each run (today it is a stored setting); your own Submit click detected |
 
-**Current first step:** the board catalog (ticket 45a). Until it lands, the code's default provider is still `ollama`; set `LLM_PROVIDER=nvidia` in `.env` (see Quick start).
+**Current first step:** remove the JobSpy/Indeed search (ticket 45a2). The board catalog (45a) has landed: `run` without `--greenhouse-board` searches the catalog, and NVIDIA Build is the code's default provider.
 
 ## Roadmap to v1
 
@@ -30,7 +30,7 @@ Each step ships on its own branch with tests and a live check on NVIDIA.
 | Milestone | Result | Ticket |
 | --- | --- | --- |
 | Scope | v1 is NVIDIA only, Greenhouse only, with Submit as your choice per run | 45 |
-| Reach | 200+ boards instead of 5; descriptions downloaded only for postings that pass the filters | 45a |
+| Reach | Done: 294 catalog boards instead of 5; descriptions downloaded only for postings that pass the filters | 45a |
 | Lean code | The JobSpy/Indeed search and its scraping dependency removed | 45a2 |
 | Relevance | The search comes from your profile; Canadian onsite, hybrid and North-America remote postings are no longer dropped | 45b |
 | Cost | Postings you cannot qualify for cost 0 model calls; no posting is handled twice | 45c |
@@ -99,7 +99,7 @@ uv sync --extra test
 cp .env.example .env
 ```
 
-In `.env` set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY=...` (optional `NVIDIA_MODEL`, default `nvidia/nemotron-3.5-lightning-30b-a3b`). `.env.example` already sets the provider.
+In `.env` set `NVIDIA_API_KEY=...` (optional `NVIDIA_MODEL`, default `nvidia/nemotron-3.5-lightning-30b-a3b`). NVIDIA Build is the default provider; `LLM_PROVIDER` is only needed to pick a paused one.
 
 ```bash
 # Load and confirm your profile
@@ -110,8 +110,8 @@ In `.env` set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY=...` (optional `NVIDIA_M
 # Today: fill the forms of up to 3 postings from one board, each stopping before Submit
 .venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
 
-# Today: documents only, no browser
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --no-form
+# Today: documents only, no browser, searching the whole board catalog
+.venv/bin/python -m job_automation run --title "Software Engineer" --location CA --no-form
 ```
 
 `TOKEN` is the public board slug from a job page URL (`/exampleco/jobs/123` → `exampleco`). On `load`, your résumé address's home country is recorded as authorized to work without sponsorship; check it in `profile`. Details: [runbook](docs/runbook.md).

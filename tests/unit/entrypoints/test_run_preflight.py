@@ -8,6 +8,7 @@ import pytest
 
 from job_automation.entrypoints import app
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -28,9 +29,11 @@ def counters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, int]:
         raise ValueError("offline:no_llm")
 
     monkeypatch.setattr(JobSpyAdapter, "search", counting_search)
+    monkeypatch.setattr(GreenhouseAdapter, "search", counting_search)  # a run without a board searches the catalog
     monkeypatch.setattr(OllamaLLMAdapter, "invoke", counting_invoke)
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setenv("JOB_AGENT_MODEL_FORM", "")
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # MODEL_FORM is required only on Ollama (nvidia has one)
     monkeypatch.setenv("JOB_AGENT_TRACE", "0")
     data = tmp_path / "data"
     data.mkdir(mode=0o700)

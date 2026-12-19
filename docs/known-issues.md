@@ -12,7 +12,8 @@ Open defects of the job applier, and defects fixed in code whose live check is s
 
 | ID | Priority | Ticket | Did | Expected | Actual | Status | Fix |
 |---|---|---|---|---|---|---|---|
-| R2-F18 | P1 | 45a | `run` without `--greenhouse-board` | Search uses Greenhouse first | Search defaults to Indeed | open | Partial: the Greenhouse direct API is used with `--greenhouse-board` or `start`; commit not recorded |
+| R2-F18 | P1 | 45a | `run` without `--greenhouse-board` | Search uses Greenhouse first | Search defaults to Indeed | fixed in code, live check pending | `run` without a board searches the shipped Greenhouse catalog (`eeb2040`); the live check needs a confirmed profile |
+| 45a-F1 | P3 | 45d | `run --max-postings N --no-submit` without `--greenhouse-board` | The bounded run searches the catalog | Stops with `run:invalid_document_run` before search (fails closed) | open | — |
 | 44d-11 | P3 | 45c | Match a posting that meets 0 of 5 required skill groups | The skip reason names the missing skill groups | Reported as `reason: hard_years` (detail `required groups 0/5`) | open | — |
 | 44d-2 | P3 | 45d | Press Ctrl-C at document review in a bounded run | Advice that bounded runs accept | `stopped: paused` with a `--resume` hint, which bounded runs reject | open | — |
 | 44d-3 | P3 | 45d | Bounded mixed cohort where a gate-parked posting is recorded last | `next_step` reflects the form an earlier posting opened | `next_step` says "No form was opened" | open | — |

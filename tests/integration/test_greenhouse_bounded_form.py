@@ -43,7 +43,7 @@ class _Page(HtmlPage):
 def _board(rows: list[dict[str, Any]]) -> Any:
     async def handle(self: object, request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
-        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true"
+        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
         return httpx.Response(200, json={"jobs": rows})
 
     return handle

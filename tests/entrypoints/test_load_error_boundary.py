@@ -30,6 +30,7 @@ def test_load_domain_error_prints_code_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
     monkeypatch.setattr(app, "load_resume", _raise(DomainError("resume:invalid_structure")))
     assert app.main(["load", str(_resume(tmp_path))]) == 1
     capture = capsys.readouterr()
@@ -41,6 +42,7 @@ def test_load_llm_error_prints_code_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
     monkeypatch.setattr(app, "load_resume", _raise(LLMError("resume:output_limit_reached")))
     assert app.main(["load", str(_resume(tmp_path))]) == 1
     capture = capsys.readouterr()
@@ -54,6 +56,7 @@ def test_load_success_exits_zero(
     from job_automation.candidate.domain.models import Candidate, PersonalInfo  # noqa: PLC0415
 
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
     candidate = Candidate(candidate_id="candidate-fixture", personal_info=PersonalInfo(first_name="Mina"))
     monkeypatch.setattr(app, "load_resume", lambda *args, **kwargs: candidate)
     assert app.main(["load", str(_resume(tmp_path))]) == 0

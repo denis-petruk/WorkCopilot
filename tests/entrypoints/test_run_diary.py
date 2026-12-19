@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -17,13 +18,14 @@ import pytest
 
 from job_automation.entrypoints import _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
-from job_automation.entrypoints.run_diary import RunDiary, build_run_diary
+from job_automation.entrypoints.run_diary import RunDiary, build_run_diary, did_from_run_args
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import RunReport
 from job_automation.jobs.domain.models import Job
+from job_automation.jobs.ports import CATALOG_BOARDS, SearchStats
 from job_automation.skills.application.service import SkillCatalogService
 from job_automation.tailoring.application.service import Decision
 from tests.support.forms_rig import _KNOWN, _form
@@ -127,7 +129,7 @@ def _rig(
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": usage})
 
     async def board(self: object, request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs?content=true"
+        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
         return httpx.Response(200, json={"jobs": _postings()})
 
     def forbidden(*args: object, **kwargs: object) -> None:
@@ -201,6 +203,7 @@ def test_run_appends_one_entry_with_did_expected_actual(
             " --max-postings 3`") in text
     assert "- **Expected:** every eligible posting reaches `NO_SUBMIT`" in text
     assert f"model calls {report['model_calls']};" in text and "tailored 2" in text
+    assert "  - Search: boards listed 1; boards failed 0; descriptions fetched 0." in text  # inline rows: 0 GETs
     assert "tailoring `tailoring-draft-v" in text and "graph `" in text and "résumé extraction `" in text
     rows = [line for line in text.splitlines() if line.startswith(f"| `{_SLUG}#")]
     assert len(rows) == 3
@@ -286,6 +289,18 @@ def test_unexpected_exception_is_recorded_then_reraised_unchanged(
 
 def _report() -> RunReport:
     return RunReport(run_id="r1", last_step="search", stopped="no_postings", next_step="Nothing to do.")
+
+
+def test_catalog_run_records_search_counts_and_catalog_label(tmp_path: Path) -> None:  # S45A-05
+    diary = RunDiary(tmp_path)
+    diary.start(CATALOG_BOARDS)
+    did = did_from_run_args(argparse.Namespace(greenhouse_board=CATALOG_BOARDS, no_form=True))
+    stats = SearchStats(boards_listed=231, boards_failed=4, descriptions_fetched=7)
+    diary.record_run(did, _report().model_copy(update={"search": stats}))
+    text = _text(tmp_path)
+    assert "- **Did:** `run --greenhouse-board catalog --no-form`" in text
+    assert "  - Search: boards listed 231; boards failed 4; descriptions fetched 7." in text
+    assert diary.source == "catalog"
 
 
 def test_single_word_messages_never_pass_as_codes(tmp_path: Path) -> None:  # S44D-03

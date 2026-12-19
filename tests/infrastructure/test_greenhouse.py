@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,10 @@ import pytest
 
 from job_automation.entrypoints import _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
+from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, posting_key
 from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkillReq
 from job_automation.jobs.ports import JobChunks, SearchQuery
@@ -31,6 +36,10 @@ def _job(number: int, location: str = "Remote - Canada", **changes: object) -> d
         "content": "&lt;p&gt;Build tools.&lt;/p&gt;&lt;script&gt;ignored&lt;/script&gt; hr@example.com",
         **changes,
     }
+
+
+async def _no_sleep(seconds: float) -> None:
+    return None
 
 
 def _query(**changes: object) -> SearchQuery:
@@ -65,7 +74,7 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     second = asyncio.run(adapter.search(_query(offset=1)))
     assert asyncio.run(adapter.search(_query(offset=2))).postings == ()
     assert [r.method for r in requests] == ["GET"]
-    assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true"
+    assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
     assert len(first.postings) == len(second.postings) == 1
     a, b = first.postings[0], second.postings[0]
     assert a.apply_url == a.alias.url == "https://job-boards.greenhouse.io/example/jobs/6"
@@ -78,13 +87,22 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     assert [p.apply_url for p in local.postings] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 
 
-@pytest.mark.parametrize(("status", "expected"), [(429, "rate_limited"), (302, "bad_response"), (200, "bad_response")])
-def test_bad_board_response_is_not_reported_as_a_successful_empty_search(status: int, expected: str) -> None:
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(status, headers={"Location": "https://invalid.example/"}, json={"jobs": None})
-    )
-    result = asyncio.run(GreenhouseAdapter(transport=transport).search(_query()))
+@pytest.mark.parametrize(
+    ("status", "expected", "tries"), [(429, "rate_limited", 3), (302, "bad_response", 1), (200, "bad_response", 1)]
+)
+def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
+    status: int, expected: str, tries: int
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        headers = {"Location": "https://invalid.example/", "Retry-After": "0"}
+        return httpx.Response(status, headers=headers, json={"jobs": None})
+
+    result = asyncio.run(GreenhouseAdapter(transport=httpx.MockTransport(respond), sleep=_no_sleep).search(_query()))
     assert not result.postings and result.coverage[0].status == expected
+    assert len(requests) == tries
 
 
 def test_cli_board_query_survives_restart_without_new_search_inputs(tmp_path: Path) -> None:
@@ -118,7 +136,7 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_unavail
         token = request.url.path.split("/")[-2]
         requests.append(token)
         if token == "offline":
-            return httpx.Response(503)
+            return httpx.Response(503, headers={"Retry-After": "0"})
         jobs = [
             _job(n, "Remote (Canada)", title="Software Developer",
                  absolute_url=f"https://job-boards.greenhouse.io/{token}/jobs/{n}")
@@ -126,9 +144,9 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_unavail
         ]
         return httpx.Response(200, json={"jobs": jobs})
 
-    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), page_size=2)
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), page_size=2, sleep=_no_sleep)
     result = asyncio.run(adapter.search(_query(greenhouse_board="example,offline,other,other")))
-    assert sorted(requests) == ["example", "offline", "other"]
+    assert sorted(requests) == ["example", "offline", "offline", "offline", "other"]
     assert [p.alias.source.provider_job_id for p in result.postings] == ["example:1", "other:1"]
     assert result.coverage[1].status == "unavailable"
     with pytest.raises(ValueError):
@@ -154,7 +172,7 @@ def test_pipeline_distinguishes_empty_search_from_incomplete_board_coverage(
 ) -> None:
     async def response(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
         board_index = 0 if "/example/" in request.url.path else 1
-        return httpx.Response(statuses[board_index], json={"jobs": jobs[board_index]})
+        return httpx.Response(statuses[board_index], headers={"Retry-After": "0"}, json={"jobs": jobs[board_index]})
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", response)
     ports = bootstrap.build_pipeline_ports(
@@ -188,7 +206,7 @@ def test_cli_ranks_past_old_first_page_then_prepares_only_the_winner(
         token = request.url.path.split("/")[-2]
         reads.append(token)
         if token == "offline":
-            return httpx.Response(429)
+            return httpx.Response(429, headers={"Retry-After": "0"})
         rows = [
             _job(number, content=(
                 ("Python SQL" if number == 14 else "Python SQL Java" if number > 20 else "Python")
@@ -230,4 +248,244 @@ def test_cli_ranks_past_old_first_page_then_prepares_only_the_winner(
     assert summary["counts"]["tailored"] == 1 and summary["counts"]["applied"] == 0
     assert rated.index("Python SQL opportunity 14") >= 10 and not any("Java" in text for text in rated)
     assert [job.apply_page for job in selected] == ["https://job-boards.greenhouse.io/example/jobs/14"]
-    assert sorted(reads) == ["example", "offline", "other"] and "rate_limited" in err
+    assert sorted(reads) == ["example", "offline", "offline", "offline", "other"] and "rate_limited" in err
+
+
+# --- 45a: catalog mode, listing without content, bounded retries, lazy describe ------------------------------
+
+
+def _listed(number: int, board: str, title: str = "Senior Software Engineer") -> dict[str, object]:
+    row = _job(number, absolute_url=f"https://job-boards.greenhouse.io/{board}/jobs/{number}", title=title)
+    del row["content"]
+    return row
+
+
+def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteBoardCatalog:
+    db = SQLiteDatabase(tmp_path / "application.db")
+    db.apply_migrations()
+    monkeypatch.setattr(greenhouse, "shipped_boards", lambda: slugs)  # synthetic seed, not the shipped list
+    return SQLiteBoardCatalog(db)
+
+
+class _Boards:
+    """300 synthetic boards; every 25th lists one title+location survivor and one filtered row, no content."""
+
+    def __init__(self, count: int = 300) -> None:
+        self.slugs = tuple(f"board{n:03d}" for n in range(count))
+        self.listings: list[str] = []
+        self.details: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")  # "", v1, boards, slug, jobs[, id]
+        if len(parts) == 6:
+            self.details.append(str(request.url))
+            return httpx.Response(200, json={"id": int(parts[5]), "content": "&lt;p&gt;Build tools.&lt;/p&gt;"})
+        self.listings.append(str(request.url))
+        index = self.slugs.index(parts[3])
+        rows = [_listed(index * 10 + 1, parts[3]), _listed(index * 10 + 2, parts[3], title="Designer")]
+        return httpx.Response(200, json={"jobs": rows if index % 25 == 0 else []})
+
+
+def test_catalog_lists_each_active_board_once_without_content(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    boards = _Boards()
+    catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(boards), catalog=catalog, page_size=50)
+    result = asyncio.run(adapter.search(_query(greenhouse_board="*")))
+    assert len(boards.listings) == 300 and len(set(boards.listings)) == 300
+    assert not any("content" in url or "?" in url for url in boards.listings)
+    assert boards.details == [] and len(result.postings) == 12
+    assert all(p.description is None and p.description_issue == "deferred" for p in result.postings)
+    assert {c.status for c in result.coverage} == {"exhausted_supported_search"}
+    text = asyncio.run(adapter.describe(result.postings[0]))
+    assert text == "Build tools." and boards.details == ["https://boards-api.greenhouse.io/v1/boards/board000/jobs/1"]
+    assert adapter.stats().model_dump() == {"boards_listed": 300, "boards_failed": 0, "descriptions_fetched": 1}
+
+
+def test_second_cycle_reuses_board_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    boards = _Boards()
+    adapter = GreenhouseAdapter(
+        transport=httpx.MockTransport(boards), catalog=_catalog(tmp_path, monkeypatch, boards.slugs), page_size=50
+    )
+    first = asyncio.run(adapter.search(_query(greenhouse_board="*")))
+    second = asyncio.run(adapter.search(_query(greenhouse_board="*", title="Designer")))
+    assert len(boards.listings) == 300
+    assert {p.facts.title for p in first.postings} == {"Senior Software Engineer"}
+    assert {p.facts.title for p in second.postings} == {"Designer"} and len(second.postings) == 12
+
+
+def test_inline_content_row_never_triggers_detail() -> None:
+    requests: list[str] = []
+
+    def board(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        return httpx.Response(200, json={"jobs": [_job(1)]})
+
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board))
+    posting = asyncio.run(adapter.search(_query())).postings[0]
+    text = asyncio.run(adapter.describe(posting))
+    assert isinstance(text, str) and "Build tools." in text and posting.description_issue is None
+    assert requests == ["/v1/boards/example/jobs"]
+
+
+def test_open_requests_never_exceed_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    boards = _Boards()
+    open_now, peak = 0, 0
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal open_now, peak
+        open_now += 1
+        peak = max(peak, open_now)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        open_now -= 1
+        return boards(request)
+
+    catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(handle), catalog=catalog, concurrency=4)
+    asyncio.run(adapter.search(_query(greenhouse_board="*")))
+    assert len(boards.listings) == 300 and peak == 4
+
+
+def _scripted(statuses: list[tuple[int, dict[str, str]]], requests: list[str]) -> httpx.MockTransport:
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        status, headers = statuses.pop(0) if statuses else (200, {})
+        return httpx.Response(status, headers=headers, json={"jobs": [_job(1)]} if status == 200 else {})
+
+    return httpx.MockTransport(respond)
+
+
+def test_429_with_retry_after_is_retried() -> None:
+    sleeps: list[float] = []
+    requests: list[str] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    transport = _scripted([(429, {"Retry-After": "2"})], requests)
+    result = asyncio.run(GreenhouseAdapter(transport=transport, sleep=sleep).search(_query()))
+    assert len(result.postings) == 1 and result.coverage[0].status == "exhausted_supported_search"
+    assert sleeps == [2] and len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        (None, [1.0, 2.0]),  # absent: bounded backoff
+        ("99999", [10.0, 10.0]),  # capped
+        ("-5", [1.0, 2.0]),  # negative: backoff
+        ("soon", [1.0, 2.0]),  # unparsable: backoff
+        ("0", [0.0, 0.0]),  # valid: wait 0
+        ("date", None),  # HTTP date: delta, bounded
+    ],
+)
+def test_retry_after_variants_are_bounded(header: str | None, expected: list[float] | None) -> None:
+    sleeps: list[float] = []
+    requests: list[str] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    if header == "date":
+        header = format_datetime(datetime.now(UTC) + timedelta(seconds=5), usegmt=True)
+    headers = {} if header is None else {"Retry-After": header}
+    transport = _scripted([(429, headers)] * 5, requests)
+    result = asyncio.run(GreenhouseAdapter(transport=transport, sleep=sleep).search(_query()))
+    assert result.coverage[0].status == "rate_limited" and len(requests) == 3
+    if expected is None:
+        assert len(sleeps) == 2 and all(0 < wait <= 5 for wait in sleeps)
+    else:
+        assert sleeps == expected
+
+
+def test_three_5xx_fail_one_board_others_return() -> None:
+    requests: list[str] = []
+
+    async def sleep(seconds: float) -> None:
+        return None
+
+    def board(request: httpx.Request) -> httpx.Response:
+        token = request.url.path.split("/")[-2]
+        requests.append(token)
+        if token == "down":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"jobs": [_listed(1, token)]})
+
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), sleep=sleep)
+    result = asyncio.run(adapter.search(_query(greenhouse_board="good,down")))
+    assert [c.status for c in result.coverage] == ["exhausted_supported_search", "unavailable"]
+    assert [p.alias.source.provider_job_id for p in result.postings] == ["good:1"]
+    assert sorted(requests) == ["down", "down", "down", "good"]
+    assert adapter.stats().model_dump() == {"boards_listed": 1, "boards_failed": 1, "descriptions_fetched": 0}
+
+
+def test_board_404_is_disabled_and_skipped_next_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    requests: list[str] = []
+
+    def board(request: httpx.Request) -> httpx.Response:
+        token = request.url.path.split("/")[-2]
+        requests.append(token)
+        if token == "ghost":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"jobs": [_listed(1, token)]})
+
+    catalog = _catalog(tmp_path, monkeypatch, ("alive", "ghost"))
+    first = asyncio.run(GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog).search(
+        _query(greenhouse_board="*")
+    ))
+    assert [c.status for c in first.coverage] == ["exhausted_supported_search", "bad_response"]
+    assert catalog.active() == ("alive",) and sorted(requests) == ["alive", "ghost"]
+    requests.clear()
+    second = asyncio.run(GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog).search(
+        _query(greenhouse_board="*")
+    ))
+    assert requests == ["alive"] and len(second.coverage) == 1
+
+
+def test_detail_404_never_disables_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def board(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")
+        if len(parts) == 6:
+            return httpx.Response(404 if parts[5] == "1" else 503)
+        return httpx.Response(200, json={"jobs": [_listed(1, "alive"), _listed(2, "alive")]})
+
+    async def sleep(seconds: float) -> None:
+        return None
+
+    catalog = _catalog(tmp_path, monkeypatch, ("alive",))
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog, sleep=sleep)
+    gone, flaky = asyncio.run(adapter.search(_query(greenhouse_board="*"))).postings
+    assert asyncio.run(adapter.describe(gone)) == "jd_not_found"
+    assert asyncio.run(adapter.describe(flaky)) == "jd_unavailable"
+    assert catalog.active() == ("alive",) and adapter.stats().descriptions_fetched == 0
+
+
+def test_debug_list_404_does_not_touch_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = SQLiteDatabase(tmp_path / "application.db")
+    db.apply_migrations()
+    catalog = SQLiteBoardCatalog(db)
+    catalog.seed(("ghost",))
+    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    adapter = GreenhouseAdapter(transport=transport, catalog=catalog)
+    result = asyncio.run(adapter.search(_query(greenhouse_board="ghost")))
+    assert result.coverage[0].status == "bad_response"
+    assert catalog.active() == ("ghost",)
+    with db.transaction(write=False) as conn:
+        assert tuple(conn.execute("SELECT status, listed_at, last_error FROM board_catalog").fetchone()) == (
+            "active", None, None
+        )
+
+
+@pytest.mark.parametrize("board", ["*,affirm", "first,second,third,fourth,fifth,sixth", "../x", "**", ""])
+def test_board_list_rules(board: str) -> None:
+    with pytest.raises(ValueError):
+        _query(greenhouse_board=board)
+
+
+def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _query(greenhouse_board="*").greenhouse_board == "*"
+    with pytest.raises(ValueError, match="jobs:board_catalog_unavailable"):
+        asyncio.run(GreenhouseAdapter().search(_query(greenhouse_board="*")))
+    catalog = _catalog(tmp_path, monkeypatch, ())
+    with pytest.raises(ValueError, match="jobs:board_catalog_empty"):
+        asyncio.run(GreenhouseAdapter(catalog=catalog).search(_query(greenhouse_board="*")))

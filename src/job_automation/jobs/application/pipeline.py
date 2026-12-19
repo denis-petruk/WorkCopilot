@@ -56,6 +56,7 @@ from job_automation.jobs.ports import (
     RunLock,
     RunSession,
     SearchQuery,
+    SearchStats,
     SubmitLedger,
 )
 from job_automation.orchestration.run_edges import (
@@ -154,6 +155,7 @@ class RunReport(DomainModel):
     model_calls: int = 0
     loop_stop: LoopStop | Literal[""] = ""  # S35 D6: why the ranked loop ended ("" = it did not run to an end)
     counts: RunCounts = RunCounts()
+    search: SearchStats = SearchStats()  # boards listed/failed, descriptions fetched (counts only)
     next_step: str
 
 
@@ -276,12 +278,17 @@ def truncated(text: str | None) -> bool:
 
 
 async def resolve_jd(
-    posting: ProviderPosting, page: JDPage | None, locate: Callable[[PageRead], str | SkipReason]
+    posting: ProviderPosting,
+    page: JDPage | None,
+    locate: Callable[[PageRead], str | SkipReason],
+    describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None,
 ) -> str | SkipReason:
     """The JobSpy description when complete, else the located JD (or a skip reason) from ``job_url_direct``."""
-    if posting.alias.source.provider == "greenhouse":  # content=true is the full post, not a search snippet
+    if posting.alias.source.provider == "greenhouse":  # an inline row is the full post; a listed one is deferred
         if posting.description_issue in ("needs_human", "oversize"):
             return "jd_blocked"
+        if posting.description_issue == "deferred":  # D3: the one detail GET runs here, after every pre-JD filter
+            return "jd_not_found" if describe is None else await describe(posting)  # no describe: fail closed
         return posting.description or "jd_not_found"
     if page is None:  # no non-API source is supported without a JD page port
         return "jd_blocked"
@@ -346,6 +353,9 @@ class PipelinePorts:
     on_form_ready: Callable[[], None] | None = None  # manual handoff while the browser session is still open
     provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
     cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
+    # 45a D3: the detail text of a listed (deferred) posting; None = such a posting fails closed as jd_not_found
+    describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None
+    search_stats: Callable[[], SearchStats] | None = None  # 45a: boards listed/failed for the report and diary
 
     max_postings: int | None = None  # opt-in bounded cohort: documents, then a form stage that stops before Submit
 
