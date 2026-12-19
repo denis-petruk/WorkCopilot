@@ -679,7 +679,7 @@ def run(
                 pipeline, session = attach_form_stage(
                     settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
                 )
-            limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
+            limit, backoff = settings.search_max_requests, settings.search_backoff_seconds
             report = asyncio.run(
                 _drive(
                     pipeline, session, max_requests=limit, backoff=backoff,

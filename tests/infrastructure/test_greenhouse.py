@@ -235,7 +235,7 @@ def test_cli_ranks_past_old_first_page_then_prepares_only_the_winner(
         )
 
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "run"))
-    monkeypatch.setenv("JOB_AGENT_JOBSPY_MAX_REQUESTS", "1")
+    monkeypatch.setenv("JOB_AGENT_SEARCH_MAX_REQUESTS", "1")
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", response)
     monkeypatch.setattr(_job_search, "build_pipeline_ports", build)
     assert app.main([

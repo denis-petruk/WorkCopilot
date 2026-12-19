@@ -381,8 +381,8 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         _job_search._drive(
             pipeline,
             session,
-            max_requests=settings.jobspy_max_requests,
-            backoff=settings.jobspy_backoff_seconds,
+            max_requests=settings.search_max_requests,
+            backoff=settings.search_backoff_seconds,
             resume=resuming,
             run_id=unfinished if resuming else None,
             diary=build_run_diary(settings),
