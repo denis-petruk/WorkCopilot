@@ -64,7 +64,7 @@ from job_automation.jobs.application.pipeline import (
 from job_automation.jobs.domain.models import Job, JobModel, JobSourceKey, MatchResult, ProviderPosting
 from job_automation.jobs.domain.policies import PROVISIONAL_DRAFT, match_job
 from job_automation.jobs.domain.sites import form_site
-from job_automation.jobs.ports import InterruptHandler, PostingScratch, RunSession
+from job_automation.jobs.ports import InterruptHandler, PostingScratch, RunSession, SearchStats
 from job_automation.orchestration.run_edges import (
     GRAPH_VERSION,
     MAX_REVISIONS,
@@ -556,6 +556,7 @@ class _Run:
             jobspy_requests=requests,
             model_calls=self.ports.dispatched_calls() - self.base_calls if self.ports.dispatched_calls else self.calls,
             loop_stop=self.loop_stop,
+            search=_search_stats(self.ports),
             counts=RunCounts(
                 screened=self.screened,
                 site_filtered=self.site_filtered,
@@ -770,7 +771,12 @@ def _compile(
             return {"batch_index": index + 1, "calls": run.calls}
         if reason is None:
             run.step = "jd"
-            found = run.call(lambda: resolve_jd(posting, ports.jd_page, ports.locate_jd))
+            found = run.call(lambda: resolve_jd(posting, ports.jd_page, ports.locate_jd, ports.describe))
+            if found == "jd_unavailable":  # D3: transient detail failure, recorded failed so the next run retries
+                run.outcomes.append(PostingOutcome(key=key, last_step="jd", status="failed", reason=found))
+                if store is not None and not ports.provisional:  # unrecorded (legacy) also means retried
+                    store.record(ports.run_id, identity, OutcomeRecord("failed", found, None, stamp, (), key))
+                return {"batch_index": index + 1, "calls": run.calls}
             reason = found if is_skip(found) else None
             jd = found
         if reason is None:
@@ -1499,10 +1505,18 @@ def _prune(checkpointer: BaseCheckpointSaver[Any]) -> None:
         checkpointer.delete_thread(thread)
 
 
+def _search_stats(ports: PipelinePorts) -> SearchStats:
+    """The search port's counts (45a); an empty count when the run has no such port."""
+    return ports.search_stats() if ports.search_stats is not None else SearchStats()
+
+
 def _refused(ports: PipelinePorts, stopped: Stopped, code: str, text: str) -> RunReport:
     """A report for a run that never started (locked, nothing to resume, incompatible checkpoint)."""
     ports.close()
-    return RunReport(run_id=ports.run_id, last_step="search", stopped=stopped, error=code, next_step=f"{code}: {text}")
+    return RunReport(
+        run_id=ports.run_id, last_step="search", stopped=stopped, error=code, next_step=f"{code}: {text}",
+        search=_search_stats(ports),
+    )
 
 
 def _rehydrate(run: _Run, state: Mapping[str, Any]) -> None:
@@ -1802,7 +1816,8 @@ async def resume_graph_pipeline(
                 saver.delete_thread(target)
             ports.close()
             return RunReport(
-                run_id=target, last_step="search", stopped="no_postings", next_step=NEXT_STEPS["no_postings"]
+                run_id=target, last_step="search", stopped="no_postings", next_step=NEXT_STEPS["no_postings"],
+                search=_search_stats(ports),
             )
         try:
             _rehydrate(run, snapshot.values)
@@ -1814,7 +1829,7 @@ async def resume_graph_pipeline(
             ports.close()
             return RunReport(
                 run_id=target, last_step="search", stopped="error", error=error_text(exc),
-                next_step=NEXT_STEPS["error"],
+                next_step=NEXT_STEPS["error"], search=_search_stats(ports),
             )  # fmt: skip
         current = snapshot.values["current"]
         if current is not None and set(snapshot.next) & _RESTART_NODES and run.session.page(current) is None:
