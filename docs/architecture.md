@@ -55,7 +55,7 @@ flowchart TD
     EMPTY -- no --> DONE["Summary, exit"]
     EMPTY -- yes --> CYCLE["One small graph cycle: extract, match, tailor (planned 45d, 45e)"]
     CYCLE --> FILL["Fill form; ask inline for missing answers (planned 45g); hand over the tab for unfillable fields (planned 45h)"]
-    FILL --> WAIT["Wait for the human Submit, detect confirmation (planned 45f)"]
+    FILL --> WAIT["Submit by mode chosen at run start: wait for your click, or one gated click (planned 45f)"]
     WAIT --> RECORD["Record applied / skipped / parked"]
     RECORD --> GATE
 ```
