@@ -55,7 +55,7 @@ def test_bounded_documents(
 
     async def board(self: object, request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
-        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true"
+        assert str(request.url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
         board_requests.append(str(request.url))
         rows = [
             {"id": i, "title": "Software Engineer " + marker, "company_name": "Example Corp",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
@@ -127,7 +127,12 @@ class JobSearchRun(DomainModel):
     expected_queue_count: int = Field(ge=0)
 
 
-GreenhouseBoards = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}(,[A-Za-z0-9_-]{1,100}){0,4}$")]
+CATALOG_BOARDS: Final = "*"
+"""Board value meaning "every active board of the shipped catalog"; a comma list stays a 1-5 slug debug list."""
+
+GreenhouseBoards = Annotated[
+    str, Field(pattern=r"^(\*|[A-Za-z0-9_-]{1,100}(,[A-Za-z0-9_-]{1,100}){0,4})$")
+]
 
 
 class SearchQuery(DomainModel):

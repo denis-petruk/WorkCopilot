@@ -127,7 +127,7 @@ def _rig(
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": usage})
 
     async def board(self: object, request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs?content=true"
+        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
         return httpx.Response(200, json={"jobs": _postings()})
 
     def forbidden(*args: object, **kwargs: object) -> None:
