@@ -6,6 +6,9 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- **Board catalog:** `run` without `--greenhouse-board` now searches a shipped catalog of 294 public Greenhouse boards instead of Indeed. Boards are listed without job descriptions (bounded concurrency, at most 3 tries on HTTP 429/5xx), and a description is downloaded only when a posting reaches the job-description step; a failed download parks that posting as `jd_unavailable` for the next run. The run diary shows boards listed, boards failed and descriptions fetched. `--greenhouse-board` and `JOB_AGENT_GREENHOUSE_BOARDS` are now debug overrides; `JOB_AGENT_GREENHOUSE_CONCURRENCY` is new. NVIDIA Build is now the code's default provider.
+  - *Why:* five typed boards found too few postings, and downloading every description up front cost time on postings the filters drop anyway.
+
 - Documentation now describes v1 as it will ship: NVIDIA Build is the only v1 provider (Ollama and Groq are paused, their code kept), and v1 is one command that works through every matching Greenhouse posting and stops only for missing answers and the human Submit click. The README lists the v1 roadmap, the decisions deferred and the approaches moved away from; known issues name the ticket that fixes each one, and paused-provider issues moved to a deferred section. `.env.example` sets `LLM_PROVIDER=nvidia`. No code changed.
 
 - Live results for bounded runs on 2026-12-19: a form dropdown or type-ahead that cannot be filled (`form:option_not_found`), a field the page cannot locate (`form:field_missing`) and a writing step that fails twice (`tailor:schema_invalid`) each park only their posting, and the run exits normally. The tailoring draft is retried exactly once. The Location (City) type-ahead itself still does not fill and is tracked as a known issue.

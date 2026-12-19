@@ -49,7 +49,7 @@ flowchart TD
     PROF -- no --> LOAD["load résumé + one inline confirm"]
     LOAD --> PLAN
     PROF -- yes --> PLAN["Search plan from profile, 0 model calls (planned 45b)"]
-    PLAN --> LIST["Board catalog, list without content (planned 45a)"]
+    PLAN --> LIST["Board catalog, list without content"]
     LIST --> GATE["Cheap gates: seen/applied, title family, location, age, years (planned 45b, 45c)"]
     GATE --> EMPTY{"Anything left?"}
     EMPTY -- no --> DONE["Summary, exit"]
@@ -89,7 +89,7 @@ src/job_automation/
 │   └── form_graph.py        # Ephemeral bounded LangGraph ToolNode loop for Auth + Form
 ├── infrastructure/
 │   ├── llm/                 # Model transports, token budget helper, versioned prompts
-│   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0006), atomic file repos
+│   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0007), atomic file repos
 │   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
 │   ├── browser/             # Patchright JD reader & windowed Chrome form controller
 │   ├── search/              # Greenhouse JSON, process-isolated JobSpy (removed in 45k) and employer text fetch
@@ -103,7 +103,7 @@ src/job_automation/
 
 ### Extension points
 
-`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It retrieves a board snapshot, filters title and location locally and returns pages as `BoardSearchResult`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
+`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It lists boards from the stored catalog (or a debug board list) without content, with bounded concurrency and retries, filters title and location locally and returns pages as `BoardSearchResult`; `describe` downloads one posting's description only at the job-description step and reports `SearchStats`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
 
 Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
 
