@@ -14,14 +14,14 @@ An LLM (NVIDIA Build) reads job descriptions and writes prose; every eligibility
 
 | Built and working on NVIDIA | Next |
 | --- | --- |
-| Résumé intake in at most 5 model calls, with PII scrubbing | The JobSpy/Indeed search and its scraping dependency removed |
-| Greenhouse search over a shipped catalog of 294 boards; descriptions downloaded only at the job-description step | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
-| Deterministic eligibility and ranking | A years check before any model call; no posting handled twice |
-| Fact-cited tailoring, a Document Gate, one-page PDFs | One run that loops until nothing eligible is left |
-| Form fill in Chrome; one bad posting parks and the run goes on | No approval step for documents; questions asked inline |
-| Anonymized run diary for every run | A Submit mode chosen at the start of each run (today it is a stored setting); your own Submit click detected |
+| Résumé intake in at most 5 model calls, with PII scrubbing | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
+| Greenhouse search over a shipped catalog of 294 boards, the only search source; descriptions downloaded only at the job-description step | A years check before any model call; no posting handled twice |
+| Deterministic eligibility and ranking | One run that loops until nothing eligible is left |
+| Fact-cited tailoring, a Document Gate, one-page PDFs | No approval step for documents; questions asked inline |
+| Form fill in Chrome; one bad posting parks and the run goes on | A Submit mode chosen at the start of each run (today it is a stored setting); your own Submit click detected |
+| Anonymized run diary for every run | |
 
-**Current first step:** remove the JobSpy/Indeed search (ticket 45a2). The board catalog (45a) has landed: `run` without `--greenhouse-board` searches the catalog, and NVIDIA Build is the code's default provider.
+**Current first step:** build the search from your profile and fix the location filter (ticket 45b). The board catalog (45a) and the removal of the JobSpy/Indeed search (45a2) have landed: Greenhouse is the only search source, `run` without `--greenhouse-board` searches the catalog, and NVIDIA Build is the code's default provider.
 
 ## Roadmap to v1
 
@@ -31,7 +31,7 @@ Each step ships on its own branch with tests and a live check on NVIDIA.
 | --- | --- | --- |
 | Scope | v1 is NVIDIA only, Greenhouse only, with Submit as your choice per run | 45 |
 | Reach | Done: 294 catalog boards instead of 5; descriptions downloaded only for postings that pass the filters | 45a |
-| Lean code | The JobSpy/Indeed search and its scraping dependency removed | 45a2 |
+| Lean code | Done: the JobSpy/Indeed search and its scraping dependency removed | 45a2 |
 | Relevance | The search comes from your profile; Canadian onsite, hybrid and North-America remote postings are no longer dropped | 45b |
 | Cost | Postings you cannot qualify for cost 0 model calls; no posting is handled twice | 45c |
 | Autonomy | One run loops in small capped cycles until nothing eligible is left | 45d |
@@ -58,7 +58,7 @@ Each step ships on its own branch with tests and a live check on NVIDIA.
 **Moved away from:**
 - **Three interchangeable providers with Ollama as the default.** v1 is measured and tuned on one provider.
 - **Synthetic replay benchmark suites** (removed 2026-12-16): a replayed answer scored perfectly while the live model failed. Quality is measured on live runs instead.
-- **JobSpy / Indeed search** and typing a title by hand: replaced by the Greenhouse catalog and the profile-built search.
+- **JobSpy / Indeed search** (removed) and typing a title by hand: replaced by the Greenhouse catalog and the profile-built search.
 - **Bounded runs without history** (`--max-postings`): replaced by one run with history and resume.
 - **Approving every résumé and letter by hand:** the Document Gate checks facts in code; you review the filled form before Submit.
 

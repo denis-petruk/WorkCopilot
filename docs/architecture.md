@@ -13,7 +13,7 @@ We prevent that by splitting the codebase into four concentric layers:
 1. **Domain (`<context>/domain/`)**: Pure Python and Pydantic models, validation rules, scoring, grounding, and field policies. **Zero** SQLite, HTTP, LangChain, LangGraph, Patchright, JobSpy, or filesystem imports.
 2. **Application (`<context>/application/` & `ports.py`)**: Use-case services that coordinate workflows. They talk to the outside world *only* through narrow `Protocol` interfaces defined in `ports.py` (like `LLMPort`, `PagePort`, `MailPort`, `CredentialStore`).
 3. **Orchestration (`orchestration/`)**: LangGraph state graphs that manage durable pauses/resumes (`run_graph.py`) and the bounded browser tool loop (`form_graph.py`). Even here, routing decisions live in pure stdlib/DTO functions (`run_edges.py`).
-4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, JobSpy, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
+4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, Greenhouse HTTP, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
 
 These boundaries let tests exercise business rules without running a live model or an employer site. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
 
@@ -32,7 +32,7 @@ flowchart LR
     RUN --> DIARY["Run Diary<br/>(anonymized Markdown, docs/run-diary/)"]
     RUN --> KC["OS Keychain<br/>(KeyringStore)"]
     RUN --> LLM["LLMPort<br/>(NVIDIA Build; Ollama and Groq paused)"]
-    RUN --> JS["Job Boards<br/>(Greenhouse API; JobSpy until 45k)"]
+    RUN --> JS["Job Boards<br/>(Greenhouse API)"]
     RUN --> BR["Chrome via Patchright<br/>(infrastructure/browser/)"]
     RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP, frozen for v1)"]
 ```
@@ -92,7 +92,7 @@ src/job_automation/
 │   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0007), atomic file repos
 │   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
 │   ├── browser/             # Patchright JD reader & windowed Chrome form controller
-│   ├── search/              # Greenhouse JSON, process-isolated JobSpy (removed in 45k) and employer text fetch
+│   ├── search/              # Greenhouse JSON, description sanitizing and employer text fetch
 │   ├── mail/                # MCP mail adapter + IMAP fallback (frozen for v1: Greenhouse needs no sign-in)
 │   ├── secrets/             # OS Keychain credential adapter (single `job-automation` service)
 │   ├── locking/             # Cross-process advisory locks (SerializedLLMPort, AsyncSearchLease)

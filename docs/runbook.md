@@ -31,7 +31,7 @@ Use `start` when you want the full bounded Greenhouse route. A live form can sto
 .venv/bin/python -m job_automation sources
 ```
 
-This is an offline inventory, not a connectivity check. With JobSpy 1.5.0 it lists ten upstream site names, not ten working WorkCopilot providers. WorkCopilot's JobSpy adapter maps Indeed and LinkedIn; the legacy terminal search uses Indeed, and LinkedIn is not a supported application destination. The one-command `start` route uses the direct public Greenhouse API. Discovery alone does not mean a form can be filled.
+This is an offline inventory, not a connectivity check. It lists one source, the public Greenhouse Job Board API. Discovery alone does not mean a form can be filled. The Indeed search was removed: the legacy `search` and `resume-search` commands stop with `search:indeed_removed` (exit 2).
 
 ### Pick a public Greenhouse board
 
@@ -171,6 +171,7 @@ For the separate `run` command, only resume a known checkpoint. A stored board i
 What to expect:
 - **Checkpoint recovery:** Completed stages can be restored from `<app_data_root>/run-state.db`. A step interrupted before its checkpoint may need to run again.
 - **Single-run lock:** Only one `run` or `run --resume` can execute at a time (`run:locked`).
+- **Indeed-era runs:** a run started before the Indeed search was removed (its saved query names no Greenhouse board) cannot be resumed. `run --resume` stops with `run:indeed_removed` (exit 2) before any search or model call; start a fresh run.
 - **Tamper check:** If a tailored PDF or text file was edited on disk after it was recorded, resume fails that posting (`artifact_mismatch`) instead of uploading an unverified file.
 - **Common status codes:**
   - `run:no_unfinished` — no pending checkpoint is waiting to resume.
