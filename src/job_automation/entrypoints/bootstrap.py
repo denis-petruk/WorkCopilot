@@ -60,6 +60,7 @@ from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
+from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
@@ -86,6 +87,7 @@ from job_automation.jobs.domain.policies import (
     normalize_label,
 )
 from job_automation.jobs.ports import (
+    CATALOG_BOARDS,
     JobModelExtractor,
     JobSearchPort,
     SearchQuery,
@@ -848,10 +850,10 @@ def build_pipeline_ports(
     if documents_only and run_id is not None:
         raise ValueError("run:documents_not_resumable")
     stored_query = _stored_query(output / run_id) if run_id is not None else None
+    # A fresh run without a board searches the catalog, never Indeed; a resume keeps its stored query.
+    board = greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS
     query = document_run_query(title, location, greenhouse_board, max_postings) if max_postings is not None else (
-        stored_query or _pipeline_query(
-            title or settings.run_title, location or settings.run_location, greenhouse_board
-        )
+        stored_query or _pipeline_query(title or settings.run_title, location or settings.run_location, board)
     )
     if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
         raise ValueError("run:board_mismatch")
@@ -941,6 +943,7 @@ def build_pipeline_ports(
         created = GreenhouseAdapter(
             timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
             page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
+            catalog=SQLiteBoardCatalog(database), concurrency=settings.greenhouse_concurrency,
         )  # fmt: skip
         adapters.append(created)
         return created

@@ -34,6 +34,7 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, candidate: Candidate)
     path = tmp_path / "Example Resume.PDF"
     path.write_bytes(b"%PDF-1.5")
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model start path (the default is nvidia)
     monkeypatch.setenv("JOB_AGENT_OLLAMA_HOST", "http://127.0.0.1:11434")
     monkeypatch.setenv("JOB_AGENT_MODEL_EXTRACT", "local:test")
     monkeypatch.setenv("JOB_AGENT_GREENHOUSE_BOARDS", "example")
@@ -130,6 +131,20 @@ def test_drop_pdf_preserves_case_and_uses_configured_query(
     assert seen == ["Platform Engineer"]
 
 
+def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = _load(monkeypatch, tmp_path, Candidate(candidate_id="test"))
+    monkeypatch.delenv("JOB_AGENT_GREENHOUSE_BOARDS")
+    seen: list[str | None] = []
+
+    def run(args: Any, **kwargs: Any) -> int:
+        seen.append(args.greenhouse_board)
+        return 0
+
+    monkeypatch.setattr(_job_search, "run", run)
+    assert app.main(["start", str(path)]) == 0
+    assert seen == [None]  # no --greenhouse-board flag: the run resolves the catalog itself
+
+
 @pytest.mark.parametrize("key,value", [
     ("OLLAMA_HOST", "https://example.test"),
     ("OLLAMA_HOST", "http://127.0.0.1:11434@example.test"),
@@ -148,7 +163,7 @@ def test_start_rejects_remote_models_before_loading(
 
 
 def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "data").for_public_start()
+    settings = AppSettings(app_data_root=tmp_path / "data", llm_provider="ollama").for_public_start()
     resume = tmp_path / "sample.txt"
     resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python")
     initial = app.load_resume(settings, resume, llm_port=_FakeExtractPort())
@@ -176,7 +191,9 @@ async def _pause(reason: str) -> bool:
 
 
 def test_public_start_model_transport(tmp_path: Path) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "data", ollama_host="http://localhost:11434").for_public_start()
+    settings = AppSettings(
+        app_data_root=tmp_path / "data", llm_provider="ollama", ollama_host="http://localhost:11434"
+    ).for_public_start()
     for role in _job_search.ROLES:
         adapter = bootstrap._ollama(settings, role)
         options = adapter._chat_ollama_kwargs(

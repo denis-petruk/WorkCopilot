@@ -148,6 +148,7 @@ def test_bounded_documents(
             bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=httpx.MockTransport(dispatch))
         )
     else:
+        monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # unmetered path; nvidia (the default) needs a trace
         monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: Model())
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Software Engineer")
     monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
