@@ -38,8 +38,9 @@ Each ticket ships on its own branch with tests and a live check on NVIDIA.
 | 45g | Questions asked inline during form fill, three answer levels (legal profile facts, reusable answers, company answers), strict yes/no, numbered options, sponsorship never defaulted |
 | 45h | Hand over the Chrome tab with the list of unfilled fields (City type-ahead, missing field), CAPTCHA alert with a skip key |
 | 45i | Tailoring quality: requirement meaning over word overlap, timing and location facts, letters that answer the posting |
+| 45i2 | Document polish: a full page, a third-person summary, a posting-specific opening, résumé and letter that agree, clean skills |
 | 45j | Live evaluation on NVIDIA: intake, matching, tailoring and form metrics plus prompt A/B, with a leak scan of the run diary |
-| 45k | One entry point (`python -m job_automation` with no arguments); JobSpy, the Indeed path and the commands that fed it removed |
+| 45k | One entry point (`python -m job_automation` with no arguments, resumes on its own); JobSpy, the Indeed path and the commands that fed it removed |
 | 45l | Simplification: settings only from the environment, no unused helper, module or test; paused features kept frozen |
 | 45m | v1 acceptance: one no-argument run across the catalog, final live evaluation, README results |
 
