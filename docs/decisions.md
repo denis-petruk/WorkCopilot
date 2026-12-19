@@ -6,13 +6,15 @@ This document summarizes the key active product and architectural decisions behi
 
 ---
 
-## 1. Local Terminal App With 3 Pluggable LLM Providers
+## 1. Local Terminal App, NVIDIA Build Only for v1
 
-**Decision (December 17, 2026):** Support three working inference providers behind the single `LLMPort` / `LLMToolPort` boundary—**Ollama** (default, local), **NVIDIA Build**, and **Groq**—selectable via `LLM_PROVIDER` or `--provider ollama|nvidia|groq`. Keep the single-user terminal app, SQLite, PDFs, ranking, form controls, and private files local. No new web or desktop shell.
+**Decision (December 19, 2026, replaces the three-provider decision of December 17):** v1 runs on **NVIDIA Build** only, over the `httpx` chat-completions adapter behind `LLMPort` / `LLMToolPort`. **Ollama** and **Groq** are paused: their adapters stay in the code, frozen and not expanded, and return after v1. Until ticket 45a changes the code default, `LLM_PROVIDER` still defaults to `ollama`, so v1 runs set `LLM_PROVIDER=nvidia`. The single-user terminal app, SQLite, PDFs, ranking, form controls and private files stay local. No web or desktop shell.
 
-**Why:** Local Ollama (`qwen3.5:9b`) keeps data on localhost with zero API cost, while NVIDIA Build and Groq provide fast hosted chat-completions inference over `httpx` with zero extra SDK dependencies when local latency or token ceilings get in the way.
+**Why:** Groq's free tier allows 8,000 tokens per minute, and one multi-page `load` needs more than that, so it fails with HTTP 429. Local `qwen3.5:9b` is slow on this machine and drops the education and credential sections on `load`. Tuning prompts, budgets and acceptance numbers on three providers tripled the live checks without improving any one of them. NVIDIA passed every live check so far (`load` in 4 calls, documents within 4 calls per posting, forms through `NO_SUBMIT`).
 
-**Boundary:** Hard-PII scrubbing, the 3-level form field policy, OS Keychain / `SecretVault`, and manual submission gates are enforced in Python identically across all three providers. See [security](security.md#2-hard-pii-and-model-data).
+**Trade-off:** with NVIDIA, the scrubbed résumé, job descriptions and form questions leave the machine (see [security](security.md#2-hard-pii-and-model-data)). Hard-PII scrubbing, the field policy and `SubmissionGate` are enforced in Python whatever the provider.
+
+**Rejected alternatives:** keeping Ollama as the default (too slow, incomplete profiles); dropping the paused adapters (they are the path back to a fully local run after v1).
 
 ---
 
@@ -136,3 +138,34 @@ This document summarizes the key active product and architectural decisions behi
 **Decision:** `load` makes at most five model calls per résumé, retries included: one per section, plus one retry of the experience section at half the output cap. Entries under a leadership or community heading are stored as projects, never as roles. Their organization, location and date range go into the project description, because projects carry no date fields. A project named inside a leadership entry, or returned by two section calls, is stored once.
 
 **Why:** A volunteer or leadership entry recorded as a role changes eligibility and tailoring. A duplicated or split row then flows into ranking, documents and form answers. Four calls is one per section (profile, skills, experience, projects); retries count against it, so a slow or failing section falls back to deterministic recovery instead of adding calls. Each provider is compared on the same counts: roles, projects, education, credentials, duplicate rows, calls and cap hits.
+
+---
+
+## 14. v1 Is an Autonomous Greenhouse Loop With a Human Submit
+
+**Decision (December 19, 2026):** v1 is one command, `python -m job_automation`, that runs until every matching Greenhouse posting has been handled. It stops only for an answer it does not have and for the human Submit click. The choices behind it, each picked for the most automation without giving up a safety rule:
+
+| Question | Decision | Rejected |
+| --- | --- | --- |
+| Which boards | A catalog of public Greenhouse board slugs in SQLite, seeded in the repo (a community list only if its license allows redistribution, else a curated seed plus a local import); a board that answers 404 is disabled automatically | Search-engine discovery of slugs (fragile, terms-of-service risk); the 5-board limit |
+| What to search | A search plan built from the confirmed profile with 0 model calls: role families from all positions and skill clusters, a seniority band from resolved years, home-country scopes, excluded functions; shown once and confirmed | A typed title; one model call for title synonyms |
+| Region-wide remote | "Remote – North America", "Americas", "Global", "Anywhere" count as open to a Canadian profile; the job description's country and sponsorship facts still decide eligibility | Only "Remote" plus the exact country name, which dropped onsite and hybrid postings and returned 0 results on about 10 live runs |
+| Model-call caps | 25 extractions and 3 forms per cycle; the loop keeps running cycles; a provider 429 or outage pauses with backoff instead of failing postings | Caps that end the run |
+| Document review | No approval step. A hard Document Gate flag gets one automatic revision; if it survives, the master résumé PDF is sent without a cover letter (it is the candidate's own document); the posting is parked only when the form requires a letter | Prompting for every draft; parking every flagged posting |
+| Unfillable field | The Chrome tab is handed to the user with the list of unfilled fields; the user fills them and submits, or presses `s` to skip | Parking the posting |
+| Repeated questions | Three answer levels: legal facts in the profile, reusable answers (notice period, relocation, links, EEO choice) shared by all companies, company-specific answers | Every answer scoped to one employer |
+| Unknown sponsorship | Asked inline once per country and saved; the posting is parked only while it stays unanswered | Answering "Yes" or "No" by default (a legal fact must not be guessed) |
+| After the user's Submit | Watch read-only for the confirmation page or text, record `applied`, open the next posting; `a`/`s`/`p` keys when unclear; a closed tab is never treated as applied | One keypress after every form |
+| Nothing left | Print a summary and exit | Polling the boards forever |
+| Submit | The user clicks Submit. No model gets a submit tool | Automatic clicking |
+| Concurrency | One posting at a time; background preparation of the next posting is deferred | Prefetch in the first version |
+
+**Why:** the pipeline after search already works on NVIDIA; the losses were at the front (5 boards, a typed title, a location filter that dropped most postings) and in the human stops (approval of every draft, a crash when the user pressed Submit). A long loop runs as an outer supervisor of small graph cycles, so run state, checkpoints and memory stay bounded.
+
+---
+
+## 15. Live Evaluation Instead of Replay Suites; One App Without Legacy Paths
+
+**Decision (December 19, 2026):** agent and prompt quality is measured on live NVIDIA runs (planned ticket 45j: intake, matching, tailoring and form metrics, prompt A/B, and a leak scan of the run diary before anything is committed). After the loop works, the legacy search (JobSpy, Indeed) and the commands that fed it are removed, every setting comes from the environment, and no helper, module or test stays without a use (45k, 45l). Paused features (Ollama, Groq, other sites, custom MCP mail, sign-in and registration) stay frozen in the code for later.
+
+**Why:** see decision 12; a smaller codebase with one entry point is easier to check, explain and keep safe.

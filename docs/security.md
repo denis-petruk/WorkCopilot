@@ -18,12 +18,10 @@ Prompt instructions can drift or be attacked by untrusted text inside a job desc
 
 ## 2. Hard PII and Model Data
 
-- **Three selectable providers behind `LLMPort`:**
-  - **Ollama (default):** Local-only inference on `http://127.0.0.1:11434`. Prompts never leave the machine.
-  - **NVIDIA Build (`--provider nvidia` / `LLM_PROVIDER=nvidia`):** chat-completions HTTPS via `httpx` using `NVIDIA_API_KEY`. Scrubbed prompts are sent to NVIDIA's endpoint when explicitly selected.
-  - **Groq (`--provider groq` / `LLM_PROVIDER=groq`):** chat-completions HTTPS via `httpx` using `GROQ_API_KEY`. Scrubbed prompts are sent to Groq's endpoint when explicitly selected.
-  - Scrubbing removes contact details and hard identifiers only. With a cloud provider selected, the rest of the résumé (work history, projects, skills, education), job descriptions, and form questions are sent to that provider. This is an explicit opt-in choice; keep the default Ollama provider when résumé content must stay on the machine.
-  - Across all three providers, storage, eligibility matching, PDF rendering, Keychain secrets, and form submission controls remain strictly local, and API keys are held in `SecretStr` and never logged or echoed in error messages.
+- **v1 provider: NVIDIA Build only.** Model calls go over HTTPS (`httpx`) to NVIDIA's chat-completions endpoint with `NVIDIA_API_KEY`. Set `LLM_PROVIDER=nvidia`; the code default is still `ollama` until ticket 45a.
+  - **What leaves the machine:** after scrubbing, the rest of the résumé (work history, projects, skills, education), the job descriptions and the form questions and options are sent to NVIDIA. Contact details and hard identifiers are removed first (below). There is no fully local mode in v1.
+  - **Paused providers:** the local Ollama adapter (prompts stay on `127.0.0.1`) and the Groq adapter remain in the code, frozen, and come back after v1. Selecting them still works but is not checked in v1.
+  - Whatever the provider, storage, eligibility matching, PDF rendering, Keychain secrets and submission controls stay local, and API keys are held in `SecretStr` and never logged or echoed in error messages.
 - **Pre-LLM scrubbing:** `candidate/domain/privacy.py` (`extract_and_scrub_local_pii` and `redact_hard_pii`) strips contact details and sensitive identifiers—SSN/SIN, date of birth, passport or government IDs, criminal history, credit checks, drug tests, and security clearances—before text reaches any prompt.
 - **Zero-call form bypass:** On application forms, `hard_pii` fields are detected deterministically in Python (`forms/domain/fill.py`). They are filled privately from confirmed facts or parked for the user (`0` LLM calls). `LLMFormAnswerer` raises `HardPiiBlocked` if a hard-PII field is ever passed to it.
 - **Private storage permissions:** Local databases, tailored PDFs, browser profiles, and JSONL traces live outside Git under `<app_data_root>` with user-only permissions (`0700` dirs, `0600` files) and atomic symlink-safe writes. The one exception is the anonymized run diary (see [section 6](#6-untrusted-content--sanitized-observability)), which is meant to be reviewed and committed.
@@ -49,6 +47,7 @@ Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or 
 - **Terminal stop:** `start`, `run`, `run --resume` and interactive runs stop before the final submit reservation and click, even if a saved preference disables final review. `--no-submit` documents that choice explicitly. Review the browser, then press Enter in the terminal to release the session. This is not an offline mode: form fields and uploads can reach a site earlier. Use `--no-form` to avoid filling. A bounded `run --max-postings` form run is refused before any port, search or model call unless `--no-submit` is set, and the pipeline rejects bounded form ports without it as a second check.
 - **Zero submit tools for models:** Neither `FormToolbox` nor `LangGraphFormToolLoop` registers any submit tool. The gate runs purely in Python at click time and fails closed.
 - **Internal submit ledger:** For a separately authorized lower-level submission, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
+- **Planned for v1 (45f): watching for the human Submit.** After the user clicks Submit in the filled form, the app only reads the page (confirmation URL or confirmation text) to record `applied` and move on; it never clicks, and it never treats a closed tab as applied. Still `0` submit tools.
 - **CAPTCHA human pause:** When a CAPTCHA or anti-bot challenge appears, the entire run pauses on the live Chrome tab (`900 s` timeout) so the user can solve it manually or park the posting. No solver tools or automated bypasses exist. An invisible reCAPTCHA badge alone (no visible challenge) does not pause the run; a visible challenge frame, a checkbox widget or another challenge provider still does.
 
 ---

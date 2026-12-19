@@ -6,6 +6,8 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- Documentation now describes v1 as it will ship: NVIDIA Build is the only v1 provider (Ollama and Groq are paused, their code kept), and v1 is one command that works through every matching Greenhouse posting and stops only for missing answers and the human Submit click. The README lists the v1 roadmap, the decisions deferred and the approaches moved away from; known issues name the ticket that fixes each one, and paused-provider issues moved to a deferred section. `.env.example` sets `LLM_PROVIDER=nvidia`. No code changed.
+
 - Live results for bounded runs on 2026-12-19: a form dropdown or type-ahead that cannot be filled (`form:option_not_found`), a field the page cannot locate (`form:field_missing`) and a writing step that fails twice (`tailor:schema_invalid`) each park only their posting, and the run exits normally. The tailoring draft is retried exactly once. The Location (City) type-ahead itself still does not fill and is tracked as a known issue.
 
 - Live check of park-and-continue: a bounded `run --max-postings 3` with the model timeout forced to one second parked all three postings as `extract:timeout` and exited normally, where the same run before the change stopped with an error after the first posting. `docs/runbook.md` now describes how to repeat this check.

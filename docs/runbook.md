@@ -6,32 +6,22 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 
 ## Before You Start (Preflight Checklist)
 
-1. **Choose your LLM provider (`LLM_PROVIDER` or `--provider`):**
-   - **Ollama (default, local):** ensure Ollama is running at `http://127.0.0.1:11434` with `MODEL_EXTRACT` pulled (and `MODEL_WRITER` / `MODEL_FORM` configured when running `run`).
-   - **NVIDIA Build:** set `NVIDIA_API_KEY` in `.env` (or shell export) and pass `--provider nvidia` (or set `LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
-   - **Groq:** set `GROQ_API_KEY` in `.env` (or shell export) and pass `--provider groq` (or set `LLM_PROVIDER=groq`). Default model: `llama-3.3-70b-versatile` (`GROQ_MODEL`).
-   - **Known limits for `load` (2026-12-17):**
-     - **Groq free tier:** the key allows 8,000 tokens per minute for each model. A full multi-page résumé needs about 9,600 tokens in its first two section calls, so the third call can get HTTP 429, reported as `resume:transport`; rerunning hits the same limit. Use a higher Groq tier or another provider for `load`. A 429-aware retry is planned separately.
-     - **Ollama `qwen3.5:9b`:** `load` returns no education or credentials from the profile section, so the profile can be incomplete. NVIDIA returned both on the same résumé.
+1. **NVIDIA Build (the only v1 provider):** set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY` in `.env` (or shell exports). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`). The code default is still `ollama` until ticket 45a, so without `LLM_PROVIDER=nvidia` (or `--provider nvidia`) a command tries a local Ollama server.
+   - **Paused providers (not checked in v1):** Ollama and Groq still run with `--provider ollama|groq`, but known limits make them unfit for v1: on the Groq free tier (8,000 tokens per minute) a multi-page `load` gets HTTP 429, reported as `resume:transport`; local `qwen3.5:9b` returns no education or credentials on `load`. They come back after v1.
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
 ### One-command application
 
 ```bash
-# Default local Ollama
-.venv/bin/python -m job_automation start /path/to/resume.pdf
-
-# Or explicitly pick NVIDIA / Groq
 .venv/bin/python -m job_automation start /path/to/resume.pdf --provider nvidia
-.venv/bin/python -m job_automation start /path/to/resume.pdf --provider groq
 ```
 
 Use `start` when you want the full bounded Greenhouse route. A live form can store answers or receive files before submission. For a document-only check, use `load` + `run --no-form` below.
 
 - **Search terms:** `JOB_AGENT_RUN_TITLE` takes precedence. Otherwise use the most recent position without leading seniority, falling back to no title filter. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country. The fallback is `CA` for remote search. A search location is never evidence of work authorization.
 - **Sources:** `JOB_AGENT_GREENHOUSE_BOARDS` can override the default list with 1–5 comma-separated public board slugs, with no spaces. The default is `affirm,tailscale,thanx`. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
-- **Inference:** Uses the selected provider (`ollama`, `nvidia`, or `groq`) behind `LLMPort` / `LLMToolPort`. Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
+- **Inference:** Uses NVIDIA Build behind `LLMPort` / `LLMToolPort` (paused providers still selectable). Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
 - **Eligibility:** On `load`, when the résumé address names a recognizable country, that home country is recorded as authorized to work with no sponsorship required (the `load` summary shows, for example, `Work auth: CA:yes/no-spon`). No other country is ever inferred, neither from the résumé nor from the search location, and a résumé without a recognizable country records nothing. Check this default and correct it in **2. View / edit profile** (or `profile`) if it is wrong; an answer you enter there always wins and is kept across later `load` calls. If work authorization or sponsorship for the chosen country is still unconfirmed, only provisional drafts are generated and no form opens. Denied or expired authorization stops the run. You review every answer before any Submit.
 - **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
 
@@ -123,6 +113,12 @@ Two more real failures you can produce on purpose, with the same expectations (e
 If a posting is recieved by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
+
+---
+
+### What changes as v1 lands
+
+The commands above are today's. v1 replaces them step by step (see the roadmap in the README): the board catalog removes the 5-board limit (45a), the profile-built search removes `--title` and the remote-only `--location` rule (45b), one run mode replaces `--max-postings` bounded runs (45d), document review and the Enter handoff are replaced by Submit detection (45e, 45f), and `python -m job_automation` with no arguments becomes the one entry (45k). This runbook is updated with each ticket.
 
 ---
 
