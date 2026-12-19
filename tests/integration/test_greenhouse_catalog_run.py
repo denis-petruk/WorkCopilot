@@ -66,14 +66,13 @@ def test_run_without_board_searches_catalog_not_indeed(
         ]  # fmt: skip
         return httpx.Response(200, json={"jobs": rows if index % 25 == 0 else []})
 
-    def jobspy(*args: object, **kwargs: object) -> None:
-        pytest.fail("JobSpy (Indeed) constructed for a run without a board")
+    def no_form(*args: object, **kwargs: object) -> None:
+        pytest.fail("form stage attached to a --no-form run")
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)
-    monkeypatch.setattr(bootstrap, "JobSpyAdapter", jobspy)
     monkeypatch.setattr(bootstrap, "ChromeJDPage", lambda: None)  # deferred rows use the detail GET, never a page
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: _Model())
-    monkeypatch.setattr(_job_search, "attach_form_stage", jobspy)
+    monkeypatch.setattr(_job_search, "attach_form_stage", no_form)
 
     assert app.main(["run", "--title", "Software Engineer", "--location", "CA", "--no-form"]) == 0
     report_path = Path(json.loads(capsys.readouterr().out.splitlines()[-1])["report"])

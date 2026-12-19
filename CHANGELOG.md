@@ -6,6 +6,9 @@ A concise, human-readable record of notable changes to `job_automation`—explai
 
 ## Unreleased
 
+- **Indeed search removed:** Greenhouse is now the only search source. The JobSpy/Indeed adapter, its subprocess isolation and the `python-jobspy` dependency are gone (with `beautifulsoup4`, `curl-cffi`, `markdownify` and `soupsieve`; about 870 lines of `src`). Resuming a run started by the Indeed search stops with `run:indeed_removed` (exit 2), and the legacy `search` / `resume-search` commands stop with `search:indeed_removed` (exit 2). The paging settings are renamed: set `JOB_AGENT_SEARCH_MAX_REQUESTS` and `JOB_AGENT_SEARCH_BACKOFF_SECONDS` instead of `JOB_AGENT_JOBSPY_MAX_REQUESTS` and `JOB_AGENT_JOBSPY_BACKOFF_SECONDS`, whose values are no longer read. Greenhouse runs behave as before.
+  - *Why:* v1 searches Greenhouse only; a second search path doubled the code to review and kept a scraping dependency in the repository.
+
 - **Board catalog:** `run` without `--greenhouse-board` now searches a shipped catalog of 294 public Greenhouse boards instead of Indeed. Boards are listed without job descriptions (bounded concurrency, at most 3 tries on HTTP 429/5xx), and a description is downloaded only when a posting reaches the job-description step; a failed download parks that posting as `jd_unavailable` for the next run. The run diary shows boards listed, boards failed and descriptions fetched. `--greenhouse-board` and `JOB_AGENT_GREENHOUSE_BOARDS` are now debug overrides; `JOB_AGENT_GREENHOUSE_CONCURRENCY` is new. NVIDIA Build is now the code's default provider.
   - *Why:* five typed boards found too few postings, and downloading every description up front cost time on postings the filters drop anyway.
 

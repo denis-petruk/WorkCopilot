@@ -15,7 +15,7 @@ from typing import Literal
 import httpx
 import pycountry
 
-from job_automation.infrastructure.search.jobspy_adapter import sanitize_description
+from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.storage.board_catalog import BOARD_SLUG, shipped_boards
 from job_automation.jobs.domain.models import (
     JobAlias,
