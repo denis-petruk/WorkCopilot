@@ -1,88 +1,94 @@
 # WorkCopilot (`job_automation`)
 
-Local-first job application assistant built as a hexagonal modular monolith in Python. You load your résumé once; WorkCopilot searches public Greenhouse job boards, decides in plain Python which postings you qualify for, writes a fact-checked 1-page résumé and cover letter for each one, fills the application form in Chrome and stops so that **you** click Submit.
+Applying for jobs means reading hundreds of postings, rewriting the same résumé and retyping the same form answers. WorkCopilot does that work on your machine: it reads public Greenhouse job boards through their public Job Board API, decides in plain Python which postings you actually qualify for, writes a fact-checked one-page résumé and cover letter for each, and fills the application form in Chrome. **You** review each filled form and click Submit.
 
-## v1 in one paragraph
+An LLM (NVIDIA Build) reads job descriptions and writes prose; every eligibility rule and every legal answer (work authorization, sponsorship, EEO, consent) is decided by deterministic code or by you, never by a model.
 
-**v1 runs on NVIDIA Build only and on Greenhouse only.** The goal is one command, `python -m job_automation`: the first time it reads your résumé and asks you to confirm the profile; then it builds the job search from that profile (no title typed), goes through a catalog of public Greenhouse boards, and works through every matching posting in a loop. It stops only when a form needs an answer it does not have, or when a filled form is waiting for your Submit click; after you submit, it opens the next posting. When no matching posting is left, it prints a summary and exits. No model ever gets a submit tool.
+**Privacy:** your résumé text and the job descriptions are scrubbed of personal identifiers before they are sent to NVIDIA's API; hard identifiers and legal answers never reach a model. Everything else stays in local SQLite. See [security](docs/security.md).
 
-The pieces after search (extraction, matching, tailoring, form fill that stops before Submit) work today on NVIDIA. The front of the loop (board catalog, profile-built search) and the loop itself are the v1 roadmap below.
+## v1: one command, one posting at a time
+
+**v1 runs on NVIDIA Build and Greenhouse only.** The goal is one command, `python -m job_automation`. The first time, it reads your résumé and asks you to confirm the profile. Then it builds the search from that profile (no title to type), goes through a catalog of public Greenhouse boards and works through eligible postings one at a time. It stops only when a form needs an answer it does not have, or when a filled form is waiting for your Submit; after you submit, it opens the next posting. When nothing eligible is left, it prints a summary and exits.
 
 ### Where v1 stands (2026-12-19)
 
-| Works today | Planned for v1 |
+| Built and working on NVIDIA | Next |
 | --- | --- |
-| `load` a résumé (NVIDIA, at most 5 model calls) | Board catalog instead of at most 5 boards per run (45a) |
-| Greenhouse search on 1–5 named boards, title typed or taken from the last role | Search built from the profile; location filter that keeps onsite, hybrid and region-wide remote postings (45b) |
-| Deterministic matching and ranking, fact-cited tailoring, Document Gate, 1-page PDFs | Years check before extraction, seen-posting history, per-cycle caps (45c) |
-| Chrome form fill that stops before Submit; one bad posting parks and the run goes on (`--max-postings 1–3`) | One loop until no matching posting is left (45d) |
-| Anonymized run diary for every `load` and `run` | No résumé/letter approval step (45e), Submit detection (45f), inline questions (45g), tab handover for unfillable fields (45h) |
+| Résumé intake in at most 5 model calls, with PII scrubbing | A catalog of 200+ boards instead of up to 5 typed ones |
+| Greenhouse search on up to 5 named boards | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
+| Deterministic eligibility and ranking | A years check before any model call; no posting handled twice |
+| Fact-cited tailoring, a Document Gate, one-page PDFs | One run that loops until nothing eligible is left |
+| Form fill in Chrome; one bad posting parks and the run goes on | No approval step for documents; questions asked inline |
+| Anonymized run diary for every run | Your own Submit click detected; today the app can still click Submit after a terminal "yes", and v1 removes that path |
 
-### Current first step
+**Current first step:** the board catalog (ticket 45a). Until it lands, the code's default provider is still `ollama`; set `LLM_PROVIDER=nvidia` in `.env` (see Quick start).
 
-Ticket **45a — board catalog and scalable fetch**. Until 45a lands, the code default provider is still `ollama`; set `LLM_PROVIDER=nvidia` in `.env` (see Quick Start).
+## Roadmap to v1
 
-## v1 roadmap
+Each step ships on its own branch with tests and a live check on NVIDIA.
 
-Each ticket ships on its own branch with tests and a live check on NVIDIA.
-
-| Ticket | What it adds |
-| --- | --- |
-| 45 | This docs pass: NVIDIA-only v1, decisions, known issues grouped by ticket |
-| 45a | Board catalog (SQLite, dead boards disabled), list boards without job content, fetch a description only for postings that pass the filters, bounded concurrency and backoff; NVIDIA becomes the code default |
-| 45b | Search plan from the confirmed profile with 0 model calls (role families, seniority band, exclusions, scopes); one location classifier (country alone, city, "Remote – Canada", "Remote – North America", lists) |
-| 45c | Years check before extraction, record of postings already seen (a posting stopped before Submit is never picked again), point lookups, per-cycle caps |
-| 45d | One run mode: an outer loop of small run cycles, a bad posting parked in every mode, provider backoff instead of failed postings, exit with a summary when nothing is left |
-| 45e | No document approval step; a hard Document Gate flag that survives one revision falls back to the master résumé without a letter |
-| 45f | Submit detection after your click (confirmation page or text, `a`/`s`/`p` keys when unclear), `grnh.se` short links, closed-tab handling |
-| 45g | Questions asked inline during form fill, three answer levels (legal profile facts, reusable answers, company answers), strict yes/no, numbered options, sponsorship never defaulted |
-| 45h | Hand over the Chrome tab with the list of unfilled fields (City type-ahead, missing field), CAPTCHA alert with a skip key |
-| 45i | Tailoring quality: requirement meaning over word overlap, timing and location facts, letters that answer the posting |
-| 45i2 | Document polish: a full page, a third-person summary, a posting-specific opening, résumé and letter that agree, clean skills |
-| 45j | Live evaluation on NVIDIA: intake, matching, tailoring and form metrics plus prompt A/B, with a leak scan of the run diary |
-| 45k | One entry point (`python -m job_automation` with no arguments, resumes on its own); JobSpy, the Indeed path and the commands that fed it removed |
-| 45l | Simplification: settings only from the environment, no unused helper, module or test; paused features kept frozen |
-| 45m | v1 acceptance: one no-argument run across the catalog, final live evaluation, README results |
+| Milestone | Result | Ticket |
+| --- | --- | --- |
+| Scope | v1 is NVIDIA only, Greenhouse only, with a human Submit | 45 |
+| Reach | 200+ boards instead of 5; descriptions downloaded only for postings that pass the filters | 45a |
+| Lean code | The JobSpy/Indeed search and its scraping dependency removed | 45a2 |
+| Relevance | The search comes from your profile; Canadian onsite, hybrid and North-America remote postings are no longer dropped | 45b |
+| Cost | Postings you cannot qualify for cost 0 model calls; no posting is handled twice | 45c |
+| Autonomy | One run loops in small capped cycles until nothing eligible is left | 45d |
+| Resilience | Rate limits pause instead of failing; Ctrl-C and crashes resume; checks never touch real history | 45d2 |
+| No approvals | Checked documents go straight to the form; the original résumé is the fallback | 45e |
+| Human Submit | The automatic click path is removed; your click is detected and the next posting opens | 45f |
+| Fewer stops | Each missing answer is asked once, inline, and reused; sponsorship is never guessed | 45g |
+| Hand-over | Fields the app cannot fill are handed to you in the open tab | 45h |
+| Quality | Letters answer what each posting asks; true rewritten bullets survive the fact check | 45i |
+| Polish | A full page, a strong summary, a specific opening, résumé and letter that agree | 45i2 |
+| Evaluation | Every live run measured per stage (quality, calls, tokens, latency), with prompt A/B and a privacy check | 45j |
+| One app | `python -m job_automation` is the only command you need (28 commands → 4) | 45k |
+| Simplicity | Only the code v1 uses; every setting from the environment | 45l |
+| Acceptance | One real run with measured results, a demo, trade-offs and limits here | 45m |
 
 ## Decisions deferred and approaches moved away from
 
 **Paused for v1 (code kept, frozen, not expanded):**
-- **Ollama (local) and Groq.** Groq's free tier allows 8,000 tokens per minute, and a multi-page résumé needs more within a single `load`; local `qwen3.5:9b` on this machine is slow and drops profile sections. Both adapters stay behind the same `LLMPort` and come back after v1.
+- **Ollama (local) and Groq.** Groq's free tier allows 8,000 tokens per minute, and a multi-page résumé needs more within a single `load`; a local 9B model on this machine is slow and drops profile sections. Both adapters stay behind the same `LLMPort` and come back after v1.
 - **Sign-in, registration and email codes** (Keychain, MCP/IMAP mail). Public Greenhouse forms need no account.
 - **Other sites** (Lever, Workday, Ashby) and a desktop or web UI.
 - **Preparing the next posting in the background** while you review the current form. v1 handles one posting at a time.
 
 **Moved away from:**
 - **Three interchangeable providers with Ollama as the default.** v1 is measured and tuned on one provider.
-- **Synthetic replay benchmark suites** (removed 2026-12-16): a replayed answer scored perfectly while the live model failed. Quality is measured on live NVIDIA runs instead (45j).
-- **JobSpy / Indeed search** and the title typed by hand: replaced by the Greenhouse catalog and the profile-built search (45a, 45b, removal in 45k).
-- **Bounded runs without history** (`--max-postings`): replaced by one run mode with history and resume (45d).
-- **Approving every résumé and letter by hand:** the Document Gate checks facts in code; you review the filled form before Submit (45e).
+- **Synthetic replay benchmark suites** (removed 2026-12-16): a replayed answer scored perfectly while the live model failed. Quality is measured on live runs instead.
+- **JobSpy / Indeed search** and typing a title by hand: replaced by the Greenhouse catalog and the profile-built search.
+- **Bounded runs without history** (`--max-postings`): replaced by one run with history and resume.
+- **Approving every résumé and letter by hand:** the Document Gate checks facts in code; you review the filled form before Submit.
 
-**Never changing:** you click Submit; no model gets a submit tool. Legal answers (work authorization, sponsorship, EEO, consent) come from your confirmed profile or from you, never from a model or a guess. Documents never state a fact that is not in your profile.
+**Never changing:** a person clicks Submit, and no model gets a submit tool. Legal answers come from your confirmed profile or from you, never from a model or a guess. Documents never state a fact that is not in your profile.
 
 ## Architecture at a glance
 
 ```mermaid
 flowchart LR
-    PDF["Résumé PDF/DOCX"] --> INTAKE["Intake & PII scrubbing<br/>(SQLite WAL)"]
-    INTAKE --> PLAN["Search plan from profile<br/>(0 model calls, planned 45b)"]
-    PLAN --> SEARCH["Greenhouse board catalog<br/>(public API, planned 45a)"]
-    SEARCH --> EXTRACT["JD chunker & extraction<br/>(NVIDIA Build)"]
-    EXTRACT --> MATCH["Deterministic eligibility<br/>& W3 ranking"]
-    MATCH --> TAILOR["Fact-grounded tailoring<br/>& 1-page PDF"]
-    TAILOR --> FORM["Chrome form fill (Patchright)<br/>stops before Submit"]
-    FORM --> YOU["You click Submit"]
+    PDF["Résumé PDF/DOCX"] --> INTAKE["Intake & PII scrubbing<br/>(≤ 5 calls per résumé)"]
+    INTAKE --> PLAN["Search plan from profile<br/>(0 calls)"]
+    PLAN --> SEARCH["Greenhouse board catalog<br/>(public Job Board API)"]
+    SEARCH --> EXTRACT["Requirement extraction<br/>(1 call per description, cached)"]
+    EXTRACT --> MATCH["Eligibility & ranking<br/>(0 calls, plain Python)"]
+    MATCH --> TAILOR["Fact-checked résumé & letter<br/>(≤ 4 calls per posting)"]
+    TAILOR --> FORM["Form fill in Chrome<br/>(≤ 10 calls, no submit tool)"]
+    FORM --> YOU["You review and click Submit"]
     YOU --> SEARCH
 ```
 
+Every model call is counted against these budgets and recorded in a private, metadata-only trace. Details: [architecture](docs/architecture.md).
+
 ## Engineering highlights
 
-- **Strict hexagonal boundaries:** domain packages (`candidate`, `skills`, `jobs`, `tailoring`, `forms`, `resolve`) are pure Python + Pydantic with no database, HTTP, LangGraph or browser imports, enforced by `tests/architecture/test_import_boundaries.py`.
-- **Deterministic first:** eligibility (work authorization, sponsorship, clearance, years, `any_of` skill groups over a cycle-free skill DAG), ranking, the Document Gate and every legal form field are plain Python. The model extracts job requirements and writes prose; it decides nothing.
-- **Budgeted model calls:** at most 5 calls per résumé on `load`, 1 extraction call per job description (cached by content hash), at most 4 document calls and 10 form calls per posting, each recorded in a private metadata-only trace.
-- **Human in the loop where it matters:** LangGraph `SqliteSaver` checkpoints for resume, an idempotent submit ledger, CAPTCHA pause, and no submit tool for any model.
-- **Lean provider layer:** an `httpx` chat-completions adapter with strict `json_schema` output and `json_object` fallback, no vendor SDK.
+- **Models extract and write; code decides.** Work authorization, sponsorship, clearance, years of experience and required skill groups are checked in Python against a skill graph, so an eligibility decision is reproducible and never a model's guess.
+- **Every claim is traceable.** Each tailored résumé bullet cites a fact from your confirmed profile, and a Document Gate in code checks the résumé and letter against that profile before any file is written.
+- **Cost is designed, not observed.** Fixed per-stage call budgets, content-hash caching of extractions, and (next) a years check that rejects postings before any call.
+- **Safety by construction.** No model is given a submit tool; legal fields and hard identifiers never reach a model; a CAPTCHA pauses the run for you instead of being bypassed.
+- **Clean boundaries.** Domain packages are plain Python and Pydantic with no database, HTTP, LangGraph or browser imports, enforced by an architecture test; LangGraph checkpoints in SQLite let an interrupted run resume.
+- **Small provider layer.** One `httpx` chat-completions adapter with strict JSON-schema output, no vendor SDK.
 
 ## Quick start (NVIDIA Build)
 

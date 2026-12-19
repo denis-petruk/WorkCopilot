@@ -157,7 +157,7 @@ This document summarizes the key active product and architectural decisions behi
 | Unknown sponsorship | Asked inline once per country and saved; the posting is parked only while it stays unanswered | Answering "Yes" or "No" by default (a legal fact must not be guessed) |
 | After the user's Submit | Watch read-only for the confirmation page or text, record `applied`, open the next posting; `a`/`s`/`p` keys when unclear; a closed tab is never treated as applied | One keypress after every form |
 | Nothing left | Print a summary and exit | Polling the boards forever |
-| Submit | The user clicks Submit. No model gets a submit tool | Automatic clicking |
+| Submit | The user clicks Submit. No model gets a submit tool. Today Python can still click Submit after a terminal "yes" (or with no confirmation when final review is off); 45f deletes that path | Automatic clicking, by a model or by Python |
 | Concurrency | One posting at a time; background preparation of the next posting is deferred | Prefetch in the first version |
 
 **Why:** the pipeline after search already works on NVIDIA; the losses were at the front (5 boards, a typed title, a location filter that dropped most postings) and in the human stops (approval of every draft, a crash when the user pressed Submit). A long loop runs as an outer supervisor of small graph cycles, so run state, checkpoints and memory stay bounded.
