@@ -65,12 +65,13 @@ def _postings() -> list[dict[str, Any]]:
 def _rig(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid", extract: str = "ok",
     fail: str = "Amber", birch: str = "short", opened: list[str] | None = None,
+    wire: list[tuple[str, str]] | None = None,
 ) -> Path:
     """A bounded offline run: public board, scripted model wire, a fake page. Returns the diary directory.
 
     The ``draft``/``extract`` knobs and ``page`` apply to the posting named by ``fail`` only; every other posting
     gets a fresh, clean page. ``birch="pass"`` gives Birch a letter that passes the document gate. ``opened``
-    collects the apply URL of every form page the run opens.
+    collects the apply URL of every form page the run opens; ``wire`` collects (posting marker, schema) per model call.
     """
     root, diary = tmp_path / "data", tmp_path / "diary"
     for name, value in (("APP_DATA_ROOT", str(root)), ("TRACE", "1"), ("NVIDIA_API_KEY", _SECRET),
@@ -101,6 +102,8 @@ def _rig(
             schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
                       else "_LetterDTO" if props == {"letter"} else "form")
         failing = marker == fail
+        if wire is not None:
+            wire.append((marker, schema))
         if schema == "JobModelExtraction" and extract == "timeout" and failing:
             raise httpx.ReadTimeout("scripted timeout", request=req)
         if schema == "JobModelExtraction":

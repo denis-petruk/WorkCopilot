@@ -85,7 +85,8 @@ def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
 ) -> None:  # S44E-01, S44E-03 (fresh navigation, no graph limit, nothing applied)
     knobs, code, reason, node, _ = _CASES[case]
     opened: list[str] = []
-    diary = _rig(monkeypatch, tmp_path, _page(code), fail=fail, birch="pass", opened=opened, **knobs)
+    wire: list[tuple[str, str]] = []
+    diary = _rig(monkeypatch, tmp_path, _page(code), fail=fail, birch="pass", opened=opened, wire=wire, **knobs)
     assert app.main(_ARGS) == 0
     report = _report(capsys)
     amber, birch, cedar = report["postings"]  # discovery order
@@ -97,6 +98,9 @@ def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
     assert report["counts"]["applied"] == 0 and all(p["status"] != "applied" for p in report["postings"])
     assert report["counts"]["tailored"] == (1 if node == "extract" else 2)
     assert f"{failing['key']} ({reason})" in report["next_step"]
+    other_marker = "Birch" if fail == "Amber" else "Amber"
+    drafts = 0 if node == "extract" else 2 if case == "tailor_schema" else 1  # a schema failure: one retry, then park
+    assert (wire.count((fail, "_DraftDTO")), wire.count((other_marker, "_DraftDTO"))) == (drafts, 1)
     base = f"https://job-boards.greenhouse.io/{_SLUG}/jobs/"
     failing_url, other_url = (f"{base}1", f"{base}2") if fail == "Amber" else (f"{base}2", f"{base}1")
     assert opened.count(other_url) == 1  # the other posting navigates to its own page

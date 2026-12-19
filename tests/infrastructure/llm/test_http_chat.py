@@ -35,7 +35,13 @@ from job_automation.shared.llm import (
     ToolCallItem,
     ToolSpec,
 )
-from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS, AttemptBoundaryError, PostingAttempts
+from job_automation.shared.llm_trace import (
+    DRAFT_RETRY,
+    RUN_TRACE,
+    RUN_TRACE_KEYS,
+    AttemptBoundaryError,
+    PostingAttempts,
+)
 
 
 class _SampleOut(BaseModel):
@@ -345,6 +351,35 @@ def test_metered_dispatch_requires_attribution_and_durable_evidence(tmp_path: Pa
     finally:
         RUN_TRACE_KEYS.reset(keys)
         RUN_TRACE.reset(token)
+
+
+def test_draft_retry_spends_its_own_slot_outside_the_four_regular_dispatches() -> None:
+    rows: list[dict[str, Any]] = []
+    attempts = PostingAttempts("synthetic-run", 1, rows.append)
+    keys = RUN_TRACE_KEYS.set({"posting_ordinal": 1})
+
+    def charge(node: str, *, retry: bool = False) -> None:
+        token, flag = RUN_TRACE.set((node, "synthetic-run")), DRAFT_RETRY.set(retry)
+        try:
+            attempts.charge()
+        finally:
+            DRAFT_RETRY.reset(flag)
+            RUN_TRACE.reset(token)
+
+    try:
+        for node, retry in [("extract", False), ("extract", False), ("tailor", False), ("tailor", True),
+                            ("tailor", False)]:  # extract + its fallback, failed draft, retry, revise
+            charge(node, retry=retry)
+        assert (attempts.counts, attempts.retries) == ([4], [1])
+        assert [(r["node"], r["attempt"]) for r in rows] == [
+            ("extract", 1), ("extract", 2), ("tailor", 3), ("tailor", 4), ("tailor", 5)]
+        with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
+            charge("tailor")  # a 5th regular dispatch
+        with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
+            charge("tailor", retry=True)  # a second retry for the same posting
+        assert len(rows) == 5 and (attempts.counts, attempts.retries) == ([4], [1])
+    finally:
+        RUN_TRACE_KEYS.reset(keys)
 
 
 def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
