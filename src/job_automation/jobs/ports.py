@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, Self
+from datetime import datetime
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
@@ -126,7 +127,12 @@ class JobSearchRun(DomainModel):
     expected_queue_count: int = Field(ge=0)
 
 
-GreenhouseBoards = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}(,[A-Za-z0-9_-]{1,100}){0,4}$")]
+CATALOG_BOARDS: Final = "*"
+"""Board value meaning "every active board of the shipped catalog"; a comma list stays a 1-5 slug debug list."""
+
+GreenhouseBoards = Annotated[
+    str, Field(pattern=r"^(\*|[A-Za-z0-9_-]{1,100}(,[A-Za-z0-9_-]{1,100}){0,4})$")
+]
 
 
 class SearchQuery(DomainModel):
@@ -148,18 +154,44 @@ class SearchQuery(DomainModel):
         return self
 
 
+CoverageStatus = Literal[
+    "exhausted_supported_search",
+    "timeout",
+    "rate_limited",
+    "needs_human",
+    "unavailable",
+    "bad_response",
+    "coverage_unknown",
+]
+
+
 class LookupCoverage(DomainModel):
     query_ordinal: int = Field(ge=0)
     provider: Literal["indeed", "linkedin", "greenhouse"]
-    status: Literal[
-        "exhausted_supported_search",
-        "timeout",
-        "rate_limited",
-        "needs_human",
-        "unavailable",
-        "bad_response",
-        "coverage_unknown",
-    ]
+    status: CoverageStatus
+
+
+class BoardListing(DomainModel):
+    """One board's listing outcome in a run; ``http_status`` 404 disables the board."""
+
+    slug: str
+    status: CoverageStatus
+    http_status: int | None
+    jobs: int = Field(0, ge=0)
+
+
+class SearchStats(DomainModel):
+    boards_listed: int = Field(0, ge=0)
+    boards_failed: int = Field(0, ge=0)
+    descriptions_fetched: int = Field(0, ge=0)
+
+
+class BoardCatalogPort(Protocol):
+    def seed(self, slugs: Sequence[str]) -> int: ...
+
+    def active(self) -> tuple[str, ...]: ...
+
+    def record(self, listings: Sequence[BoardListing], at: datetime) -> None: ...
 
 
 class BoardSearchResult(DomainModel):

@@ -31,6 +31,7 @@ from job_automation.entrypoints._run_driver import (
     track_revisions,
 )
 from job_automation.entrypoints.bootstrap import (
+    INDEED_REMOVED,
     FormsContainer,
     JobSearchContainer,
     RunCounters,
@@ -49,7 +50,6 @@ from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary,
 from job_automation.forms.application.service import FormError
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.infrastructure.search.jobspy_adapter import discovery_inventory
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.jobs.application.pipeline import (
     PipelinePorts,
@@ -146,7 +146,7 @@ def add_commands(actions: Any) -> None:
     run.add_argument("--title")
     run.add_argument(
         "--greenhouse-board", metavar="TOKEN",
-        help="Search 1–5 public Greenhouse boards instead of Indeed; use comma-separated slugs, not URLs.",
+        help="Debug: search 1–5 public Greenhouse boards instead of the catalog; comma-separated slugs, not URLs.",
     )
     run.add_argument("--location", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
     run.add_argument(
@@ -578,8 +578,14 @@ def _extract(
     return 0
 
 
+_SOURCES = {
+    "sources": [{"source": "greenhouse", "discovery": "public_api_start"}],
+    "note": "Discovery support is separate from form support. No live checks were run by this command.",
+}
+
+
 class _NoSearch:
-    """``tailor`` reads saved results only; a search here would be a bug, and no JobSpy adapter is built."""
+    """``tailor`` reads saved results only; a search here would be a bug."""
 
     async def search(self, query: SearchQuery) -> BoardSearchResult:
         raise RuntimeError("tailor:search_unused")
@@ -613,7 +619,7 @@ def run(
     container: JobSearchContainer | None = None
     try:
         if args.action == "sources":
-            print(json.dumps(discovery_inventory()))
+            print(json.dumps(_SOURCES))
             return 0
         settings = start_settings or AppSettings()
         if args.action == "final-review":
@@ -630,7 +636,7 @@ def run(
         if args.action == "tailor":
             return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
         if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
-            try:  # S35 D3: validated before any port, JobSpy or model call; the flag overrides the env
+            try:  # S35 D3: validated before any port, search or model call; the flag overrides the env
                 form_sites = parse_form_sites(args.form_site or settings.run_form_sites)
             except FormSiteConfigError:
                 print("config:form_site_invalid", file=sys.stderr)
@@ -656,9 +662,15 @@ def run(
             inputs: dict[str, Any] = {**earlier, **site_inputs}
             if args.max_postings is not None:
                 inputs["max_postings"] = args.max_postings
-            pipeline = build_pipeline_ports(
-                settings, title=title, location=location, greenhouse_board=args.greenhouse_board, **inputs
-            )
+            try:
+                pipeline = build_pipeline_ports(
+                    settings, title=title, location=location, greenhouse_board=args.greenhouse_board, **inputs
+                )
+            except ValueError as exc:
+                if str(exc) != INDEED_REMOVED:
+                    raise
+                print(INDEED_REMOVED, file=sys.stderr)  # a run folder from the removed Indeed search
+                return 2
             session: BrowserRunSession | None = None
             if settings.public_start and args.no_form and args.max_postings is None:
                 # Never create a durable checkpoint that a later interactive run could resume into a live form.
@@ -667,7 +679,7 @@ def run(
                 pipeline, session = attach_form_stage(
                     settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
                 )
-            limit, backoff = settings.jobspy_max_requests, settings.jobspy_backoff_seconds
+            limit, backoff = settings.search_max_requests, settings.search_backoff_seconds
             report = asyncio.run(
                 _drive(
                     pipeline, session, max_requests=limit, backoff=backoff,
@@ -684,6 +696,9 @@ def run(
             }  # fmt: skip
             print(json.dumps(summary))
             return 1 if report.stopped == "error" else 0
+        if args.action in ("search", "resume-search") and ports is None:
+            print("search:indeed_removed", file=sys.stderr)  # the preference search was Indeed-only; use `run`
+            return 2
         if ports is None:
             container = build_job_search_container(settings)
         else:

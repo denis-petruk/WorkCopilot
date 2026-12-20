@@ -239,7 +239,7 @@ class ProviderPosting(DomainModel):
     alias: JobAlias
     facts: JobPostingFacts
     description: str | None = None
-    description_issue: Literal["missing", "oversize", "incomplete", "needs_human"] | None = None
+    description_issue: Literal["missing", "oversize", "incomplete", "needs_human", "deferred"] | None = None
     apply_url: str | None = None
     requisition_id: str | None = None
 
@@ -247,6 +247,8 @@ class ProviderPosting(DomainModel):
     def validate_description(self) -> Self:
         if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
             raise ValueError("invalid_greenhouse_apply_url")
+        if self.description_issue == "deferred" and self.alias.source.provider != "greenhouse":
+            raise ValueError("invalid_description_state")  # only a board listing can defer its detail fetch
         if (self.description is None) == (self.description_issue is None):
             raise ValueError("invalid_description_state")
         if self.description is not None and (
@@ -418,6 +420,7 @@ SkipReason = Literal[
     "jd_unreachable",
     "jd_blocked",
     "jd_not_found",
+    "jd_unavailable",
     "extraction_invalid",
     "hard_country",
     "hard_visa",

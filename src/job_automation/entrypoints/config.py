@@ -132,12 +132,12 @@ class AppSettings(BaseSettings):
     max_job_model_chars: int = Field(default=12_000, ge=1)
     job_extraction_max_tokens: int = Field(default=1500, ge=1)
     job_lookup_timeout_s: float = Field(default=120.0, gt=0)
-    jobspy_max_requests: int = Field(default=3, ge=1)
-    jobspy_backoff_seconds: float = Field(default=2.0, ge=0)
+    search_max_requests: int = Field(default=3, ge=1)
+    search_backoff_seconds: float = Field(default=2.0, ge=0)
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
     llm_provider: LLMProvider = Field(
-        default="ollama",
+        default="nvidia",
         validation_alias=AliasChoices("JOB_AGENT_LLM_PROVIDER", "LLM_PROVIDER"),
     )
     nvidia_api_key: SecretStr = Field(
@@ -257,7 +257,8 @@ class AppSettings(BaseSettings):
         default="",
         validation_alias=AliasChoices("JOB_AGENT_MODEL_FORM", "MODEL_FORM"),
     )
-    greenhouse_boards: GreenhouseBoards = "affirm,tailscale,thanx"
+    greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
+    greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
     run_title: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_TITLE", "RUN_TITLE"))
     run_location: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_LOCATION", "RUN_LOCATION"))
     run_max_postings: int | None = Field(

@@ -208,9 +208,10 @@ def _start_pdf(settings: AppSettings, path: Path) -> int:
         print("start:work_authorization_denied_or_expired", file=sys.stderr)
         return 1
     run = [
-        "run", f"--title={title}", f"--location={location}", f"--greenhouse-board={settings.greenhouse_boards}",
-        "--form-site=greenhouse", "--no-submit",
+        "run", f"--title={title}", f"--location={location}", "--form-site=greenhouse", "--no-submit",
     ]
+    if settings.greenhouse_boards is not None:  # unset = the whole board catalog
+        run.insert(3, f"--greenhouse-board={settings.greenhouse_boards}")
     if fact is None or fact.requires_sponsorship is None:
         run.append("--no-form")
         print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
@@ -380,8 +381,8 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         _job_search._drive(
             pipeline,
             session,
-            max_requests=settings.jobspy_max_requests,
-            backoff=settings.jobspy_backoff_seconds,
+            max_requests=settings.search_max_requests,
+            backoff=settings.search_backoff_seconds,
             resume=resuming,
             run_id=unfinished if resuming else None,
             diary=build_run_diary(settings),
@@ -541,7 +542,7 @@ def _add_provider_flag(parser: argparse.ArgumentParser) -> None:
         "--provider",
         choices=("ollama", "nvidia", "groq"),
         default=None,
-        help="LLM provider for résumé processing and pipeline calls (default: LLM_PROVIDER or ollama).",
+        help="LLM provider for résumé processing and pipeline calls (default: LLM_PROVIDER or nvidia).",
     )
 
 

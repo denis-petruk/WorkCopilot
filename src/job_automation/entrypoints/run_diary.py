@@ -25,6 +25,7 @@ from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VE
 from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
 from job_automation.infrastructure.tracing.trace_sink import append_private
 from job_automation.jobs.application.pipeline import PipelinePorts, PostingOutcome, RunReport
+from job_automation.jobs.ports import CATALOG_BOARDS
 from job_automation.orchestration.run_edges import GRAPH_VERSION
 from job_automation.shared.errors import CandidateNotReadyError, source_frames
 from job_automation.shared.llm import LLMSchemaError, SchemaFailure
@@ -83,7 +84,9 @@ def did_from_run_args(args: argparse.Namespace) -> Did:
     if isinstance(provider, str) and _SLUG.fullmatch(provider):
         flags.append(f"--provider {provider}")
     board = getattr(args, "greenhouse_board", None)
-    if isinstance(board, str) and board:
+    if board == CATALOG_BOARDS:
+        flags.append("--greenhouse-board catalog")
+    elif isinstance(board, str) and board:
         slugs = board.split(",")
         flags.append(f"--greenhouse-board {board}" if all(_SLUG.fullmatch(s) for s in slugs) else
                      "--greenhouse-board=<set>")
@@ -117,6 +120,8 @@ def did_for_load(provider: object) -> Did:
 def posting_source(greenhouse_board: str | None) -> str:
     """One board slug labels its postings; several boards or a search provider use the provider name."""
     board = (greenhouse_board or "").strip()
+    if board == CATALOG_BOARDS:
+        return "catalog"
     if board and "," not in board and _SLUG.fullmatch(board):
         return board
     return "greenhouse" if board else "search"
@@ -410,6 +415,8 @@ class RunDiary:
             f"- **Actual:** {actual}.",
             f"  - Counts: {counts}; postings {len(report.postings)}; model calls {report.model_calls};"
             f" documents written {len(report.documents)}.",
+            f"  - Search: boards listed {report.search.boards_listed}; boards failed {report.search.boards_failed};"
+            f" descriptions fetched {report.search.descriptions_fetched}.",
             f"  - Versions: tailoring `{TAILORING_VERSION}`, job model `{version}`, graph `{GRAPH_VERSION}`,"
             f" résumé extraction `{RESUME_EXTRACTION_VERSION}`.",
         ]

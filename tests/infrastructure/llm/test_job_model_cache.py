@@ -97,7 +97,7 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
 
 
 def test_different_runtime_settings_miss_same_input(tmp_path: Path) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "app")
+    settings = AppSettings(app_data_root=tmp_path / "app", llm_provider="ollama")  # Ollama knobs key the cache
     digest = job_model_input_digest(JobChunks(requirements="Experience with Python."))
     original = bootstrap.build_pipeline_ports(settings, title="Software Engineer", location="CA")
     assert original.cache is not None

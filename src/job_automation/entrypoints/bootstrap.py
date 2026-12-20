@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -56,9 +57,9 @@ from job_automation.infrastructure.mail.imap import ImapMail
 from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
 from job_automation.infrastructure.search.employer_text import HttpEmployerText
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.search.jobspy_adapter import JobSpyAdapter, LookupRunner
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
+from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
@@ -74,7 +75,7 @@ from job_automation.infrastructure.tracing.trace_sink import (
 )
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, PrescreenProfile
 from job_automation.jobs.application.service import JobSearchService
-from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting
+from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting, SkipReason
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
     AuthorizationFact,
@@ -85,9 +86,12 @@ from job_automation.jobs.domain.policies import (
     normalize_label,
 )
 from job_automation.jobs.ports import (
+    CATALOG_BOARDS,
+    BoardSearchResult,
     JobModelExtractor,
     JobSearchPort,
     SearchQuery,
+    SearchStats,
 )
 from job_automation.orchestration.form_graph import LangGraphFormToolLoop
 from job_automation.orchestration.run_edges import VersionStamp
@@ -368,6 +372,16 @@ def _ready(
     return ready
 
 
+INDEED_REMOVED = "run:indeed_removed"
+
+
+class _IndeedRemoved:
+    """The preference search was Indeed-only; Greenhouse is the only search source (``run``)."""
+
+    async def search(self, query: SearchQuery) -> BoardSearchResult:
+        raise ValueError(INDEED_REMOVED)
+
+
 def build_job_search_container(
     settings: AppSettings,
     *,
@@ -375,7 +389,6 @@ def build_job_search_container(
     trace_publisher: TracePublisher | None = None,
     search_port: JobSearchPort | None = None,
     extractor: JobModelExtractor | None = None,
-    search_runner: LookupRunner | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> JobSearchContainer:
     database = SQLiteDatabase(settings.app_data_root / "application.db")
@@ -384,17 +397,7 @@ def build_job_search_container(
     model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
-    search: JobSearchPort
-    close: Callable[[], None]
-    if search_port is not None:
-        search, close = search_port, lambda: None  # the caller owns its search port
-    else:
-        adapter = JobSpyAdapter(
-            timeout_s=settings.job_lookup_timeout_s,
-            max_description_bytes=settings.max_job_description_bytes,
-            runner=search_runner,
-        )
-        search, close = adapter, adapter.close
+    search: JobSearchPort = search_port or _IndeedRemoved()  # the caller owns its search port
     catalog = SQLiteSkillRepository(database).load_catalog()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     extractor = extractor or LLMJobModelExtractor(
@@ -428,7 +431,7 @@ def build_job_search_container(
         repo=repo,
         search=search,
         db=database,
-        close=close,
+        close=lambda: None,
     )
 
 
@@ -588,8 +591,10 @@ def build_tailoring_container(
     return TailoringContainer(service, repo)
 
 
-def _pipeline_query(title: str, location: str, greenhouse_board: str | None = None) -> SearchQuery:
-    """``CC`` searches remote; ``City, Region, CC`` searches onsite there. LinkedIn is never a source."""
+def _pipeline_query(title: str, location: str, greenhouse_board: str | None) -> SearchQuery:
+    """``CC`` searches remote; ``City, Region, CC`` searches onsite there. Greenhouse is the only source."""
+    if greenhouse_board is None:  # a query without a board was an Indeed search
+        raise ValueError(INDEED_REMOVED)
     parts = [part.strip() for part in location.split(",")]
     if not title.strip() or not parts[-1] or len(parts) not in (1, 3):
         raise ValueError("run:title_and_location_required")
@@ -601,7 +606,7 @@ def _pipeline_query(title: str, location: str, greenhouse_board: str | None = No
         city=parts[0] if onsite else None,
         region=parts[1] if onsite else None,
         work_mode="onsite" if onsite else "remote",
-        providers=("greenhouse",) if greenhouse_board is not None else ("indeed",),
+        providers=("greenhouse",),
         greenhouse_board=greenhouse_board,
     )
 
@@ -799,7 +804,9 @@ def _stored_query(root: Path) -> SearchQuery | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return _pipeline_query(data["title"], data["location"], data.get("greenhouse_board"))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if str(exc) == INDEED_REMOVED:  # an Indeed-era run folder: refused, not reported as corrupt
+            raise
         raise ValueError("run:invalid_stored_query") from None
 
 
@@ -846,10 +853,10 @@ def build_pipeline_ports(
     if documents_only and run_id is not None:
         raise ValueError("run:documents_not_resumable")
     stored_query = _stored_query(output / run_id) if run_id is not None else None
+    # A fresh run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
+    board = greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS
     query = document_run_query(title, location, greenhouse_board, max_postings) if max_postings is not None else (
-        stored_query or _pipeline_query(
-            title or settings.run_title, location or settings.run_location, greenhouse_board
-        )
+        stored_query or _pipeline_query(title or settings.run_title, location or settings.run_location, board)
     )
     if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
         raise ValueError("run:board_mismatch")
@@ -929,37 +936,36 @@ def build_pipeline_ports(
             return None
         return str(path.resolve())
 
-    adapters: list[JobSpyAdapter | GreenhouseAdapter] = []  # one per run, created on the first search
+    adapters: list[GreenhouseAdapter] = []  # at most one per run, created on the first search or describe
+
+    def greenhouse() -> GreenhouseAdapter:
+        """The run's one Greenhouse adapter (listing cache, stats, detail GETs), created on first use."""
+        if adapters:
+            return adapters[0]
+        created = GreenhouseAdapter(
+            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
+            page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
+            catalog=SQLiteBoardCatalog(database), concurrency=settings.greenhouse_concurrency,
+        )  # fmt: skip
+        adapters.append(created)
+        return created
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
-        if not adapters:
-            timeout, limit = settings.job_lookup_timeout_s, settings.max_job_description_bytes
-            if request.greenhouse_board:
-                adapters.append(
-                    GreenhouseAdapter(
-                        timeout_s=timeout, max_description_bytes=limit, page_size=GREENHOUSE_CANDIDATE_LIMIT
-                    )
-                )
-            else:
-                adapters.append(JobSpyAdapter(timeout_s=timeout, max_description_bytes=limit))
-        result = await adapters[0].search(request)
+        result = await greenhouse().search(request)  # refuses a query without a board
         statuses = {item.status for item in result.coverage}
-        if request.greenhouse_board and (incomplete := statuses - {"exhausted_supported_search"}):
+        if incomplete := statuses - {"exhausted_supported_search"}:
             cause = ",".join(sorted(incomplete))
             print(f"Greenhouse search incomplete ({cause}).", file=sys.stderr)
             if not result.postings:
                 raise ValueError(f"run:greenhouse_search_incomplete:{cause}")
-        if not request.greenhouse_board:
-            legacy_issues = [
-                f"{coverage.provider}:{coverage.status}" for coverage in result.coverage
-                if coverage.status != "exhausted_supported_search"
-            ]
-            if legacy_issues:
-                cause = ",".join(legacy_issues)
-                print(f"Board search incomplete ({cause}).", file=sys.stderr)
-                if not result.postings and request.offset == 0:
-                    raise ValueError(f"run:search_unavailable:{cause}")
         return result.postings
+
+    async def describe(posting: ProviderPosting) -> str | SkipReason:
+        # D3: never a jd_not_found stub here (not re-evaluable); a resume may reach the JD step before any search
+        return await greenhouse().describe(posting)
+
+    def search_stats() -> SearchStats:
+        return adapters[0].stats() if adapters else SearchStats()
 
     def close() -> None:
         for adapter in adapters:
@@ -1000,6 +1006,8 @@ def build_pipeline_ports(
         run_id=run_id,
         query=query,
         search=search,
+        describe=describe,
+        search_stats=search_stats,
         seen=history.seen,
         record=None if documents_only else history.record,
         applied=applied,

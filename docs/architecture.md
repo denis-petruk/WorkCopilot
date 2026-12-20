@@ -13,7 +13,7 @@ We prevent that by splitting the codebase into four concentric layers:
 1. **Domain (`<context>/domain/`)**: Pure Python and Pydantic models, validation rules, scoring, grounding, and field policies. **Zero** SQLite, HTTP, LangChain, LangGraph, Patchright, JobSpy, or filesystem imports.
 2. **Application (`<context>/application/` & `ports.py`)**: Use-case services that coordinate workflows. They talk to the outside world *only* through narrow `Protocol` interfaces defined in `ports.py` (like `LLMPort`, `PagePort`, `MailPort`, `CredentialStore`).
 3. **Orchestration (`orchestration/`)**: LangGraph state graphs that manage durable pauses/resumes (`run_graph.py`) and the bounded browser tool loop (`form_graph.py`). Even here, routing decisions live in pure stdlib/DTO functions (`run_edges.py`).
-4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, JobSpy, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
+4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, Greenhouse HTTP, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
 
 These boundaries let tests exercise business rules without running a live model or an employer site. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
 
@@ -21,7 +21,7 @@ These boundaries let tests exercise business rules without running a live model 
 
 ## High-Level System View
 
-See [model data policy](security.md#2-hard-pii-and-model-data) for how résumé and job data flow across local Ollama and cloud NVIDIA/Groq providers.
+v1 runs on NVIDIA Build only; the Ollama and Groq adapters are paused (kept, frozen). See [model data policy](security.md#2-hard-pii-and-model-data) for what reaches NVIDIA.
 
 ```mermaid
 flowchart LR
@@ -31,11 +31,36 @@ flowchart LR
     RUN --> FS["Private Files<br/>(tailored PDFs, traces, locks)"]
     RUN --> DIARY["Run Diary<br/>(anonymized Markdown, docs/run-diary/)"]
     RUN --> KC["OS Keychain<br/>(KeyringStore)"]
-    RUN --> LLM["LLM Providers via LLMPort<br/>(Ollama local | NVIDIA Build | Groq)"]
-    RUN --> JS["Job Boards<br/>(Greenhouse API or JobSpy)"]
+    RUN --> LLM["LLMPort<br/>(NVIDIA Build; Ollama and Groq paused)"]
+    RUN --> JS["Job Boards<br/>(Greenhouse API)"]
     RUN --> BR["Chrome via Patchright<br/>(infrastructure/browser/)"]
-    RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP fallback)"]
+    RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP, frozen for v1)"]
 ```
+
+---
+
+## The v1 Loop (target, tickets 45a–45m)
+
+Today a `run` is one LangGraph graph over a bounded set of postings. v1 wraps small runs of that graph in an outer supervisor loop, so one command can work through every matching Greenhouse posting without the run state, the checkpoint database or memory growing with it. Boxes marked *planned* do not exist yet.
+
+```mermaid
+flowchart TD
+    START["python -m job_automation (planned 45k)"] --> PROF{"Confirmed profile?"}
+    PROF -- no --> LOAD["load résumé + one inline confirm"]
+    LOAD --> PLAN
+    PROF -- yes --> PLAN["Search plan from profile, 0 model calls (planned 45b)"]
+    PLAN --> LIST["Board catalog, list without content"]
+    LIST --> GATE["Cheap gates: seen/applied, title family, location, age, years (planned 45b, 45c)"]
+    GATE --> EMPTY{"Anything left?"}
+    EMPTY -- no --> DONE["Summary, exit"]
+    EMPTY -- yes --> CYCLE["One small graph cycle: extract, match, tailor (planned 45d, 45e)"]
+    CYCLE --> FILL["Fill form; ask inline for missing answers (planned 45g); hand over the tab for unfillable fields (planned 45h)"]
+    FILL --> WAIT["Submit by mode chosen at run start: wait for your click, or one gated click (planned 45f)"]
+    WAIT --> RECORD["Record applied / skipped / parked"]
+    RECORD --> GATE
+```
+
+Rules the loop keeps: one posting at a time; a failure of one posting parks that posting only; a provider failure (429, outage, authentication) pauses the loop with backoff instead of failing postings; every outcome, including a form left at `NO_SUBMIT`, is recorded so a posting is never picked twice; `Ctrl-C` finishes recording the current posting before exiting.
 
 ---
 
@@ -64,11 +89,11 @@ src/job_automation/
 │   └── form_graph.py        # Ephemeral bounded LangGraph ToolNode loop for Auth + Form
 ├── infrastructure/
 │   ├── llm/                 # Model transports, token budget helper, versioned prompts
-│   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0006), atomic file repos
+│   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0007), atomic file repos
 │   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
 │   ├── browser/             # Patchright JD reader & windowed Chrome form controller
-│   ├── search/              # Greenhouse JSON, process-isolated JobSpy and employer text fetch
-│   ├── mail/                # MCP mail adapter (stdio/HTTP JSON-RPC 2.0) + IMAP fallback
+│   ├── search/              # Greenhouse JSON, description sanitizing and employer text fetch
+│   ├── mail/                # MCP mail adapter + IMAP fallback (frozen for v1: Greenhouse needs no sign-in)
 │   ├── secrets/             # OS Keychain credential adapter (single `job-automation` service)
 │   ├── locking/             # Cross-process advisory locks (SerializedLLMPort, AsyncSearchLease)
 │   ├── tracing/             # User-only (0600) JSONL trace sink & TracingLLMPort
@@ -78,7 +103,7 @@ src/job_automation/
 
 ### Extension points
 
-`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It retrieves a board snapshot, filters title and location locally and returns pages as `BoardSearchResult`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
+`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It lists boards from the stored catalog (or a debug board list) without content, with bounded concurrency and retries, filters title and location locally and returns pages as `BoardSearchResult`; `describe` downloads one posting's description only at the job-description step and reports `SearchStats`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
 
 Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
 
@@ -131,7 +156,7 @@ Keep these practical conventions in mind whenever you write or review code here:
 - **Runtime and layout:** Python 3.13 inside `.venv`. `src/job_automation/` root holds only `__init__.py` and `__main__.py`. There is one CLI parser in `entrypoints/app.py`, one composition root in `entrypoints/bootstrap.py`, and one settings model in `entrypoints/config.py`.
 - **Strict import direction:** `domain/` imports no `application`, `infrastructure`, `entrypoints`, `sqlite3`, `langchain*`, `langgraph`, or browser libraries. `langgraph` is imported *only* by `orchestration/run_graph.py`, `orchestration/form_graph.py`, and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` uses stdlib and `jobs.application` DTOs only.
 - **Composition without magic:** Concrete adapters are constructed in `entrypoints/bootstrap.py` and passed via constructors. No generic `BaseRepository`, no service locator, no DI container framework, and no catch-all `utils.py`.
-- **LangChain / LangGraph + lean HTTP adapters:** Use `ChatOllama` for local Ollama, `HttpChatLLMAdapter` over `httpx` for NVIDIA Build and Groq, and LangGraph (`StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`) for durable orchestration.
+- **LangChain / LangGraph + lean HTTP adapters:** Use `HttpChatLLMAdapter` over `httpx` for NVIDIA Build (the paused Groq path shares it; paused local Ollama uses `ChatOllama`), and LangGraph (`StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`) for durable orchestration.
 - **Least code, root-cause fixes:** Reuse stdlib or installed dependencies before adding new abstractions. Keep functions readable and low-complexity; avoid speculative options or unused wrappers.
 - **Strict typing & clean lint:** Annotate every function. `ruff check src tests` (120-char line length) and strict `mypy --no-incremental src tests` (with the Pydantic plugin) must pass with zero warnings. Avoid bare `Any`; input DTOs use `extra="forbid", strict=True`; patch semantics check `model_fields_set` instead of truthiness (`x or current`).
 - **Typed, value-free errors:** Never swallow exceptions silently, and never catch `asyncio.CancelledError`. Translate third-party library errors (browser, HTTP, model SDK) into typed `DomainError`, `LLMError`, or `PageError` carrying sanitized reason codes—never raw vendor text that might echo typed form values or personal data.

@@ -69,6 +69,7 @@ def _load(
     monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(diary))
     monkeypatch.setenv("JOB_AGENT_TRACE", "1" if trace else "0")
     monkeypatch.setenv("JOB_AGENT_MAX_EXTRACT_RETRIES", "0")
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda settings, role: port)
     source = tmp_path / f"{_FILE}-resume.txt"
     source.write_text(_RESUME, encoding="utf-8")
