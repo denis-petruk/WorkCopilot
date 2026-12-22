@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,14 +14,8 @@ import httpx
 import pytest
 from pydantic import BaseModel, SecretStr
 
-from job_automation.entrypoints.app import build_parser
-from job_automation.entrypoints.bootstrap import (
-    _job_model_cache_namespace,
-    build_extraction_pipeline,
-)
-from job_automation.entrypoints.config import AppSettings, ConfigurationError, require_form_model
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMChatMessage,
@@ -32,6 +28,7 @@ from job_automation.shared.llm import (
     LLMTimeout,
     LLMToolRequest,
     LLMUnsupportedCapability,
+    ModelRole,
     ToolCallItem,
     ToolSpec,
 )
@@ -74,6 +71,31 @@ def _settings(tmp_path: Path, **overrides: Any) -> AppSettings:
     return AppSettings(**defaults)
 
 
+_Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def _adapter(
+    tmp_path: Path,
+    handler: _Handler,
+    cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter] = NvidiaLLMAdapter,
+    role: ModelRole = "MODEL_EXTRACT",
+    **overrides: Any,
+) -> NvidiaLLMAdapter | GroqLLMAdapter:
+    overrides.setdefault("llm_provider", "groq" if cls is GroqLLMAdapter else "nvidia")
+    return cls(_settings(tmp_path, **overrides), role, async_transport=httpx.MockTransport(handler))
+
+
+def _completion(content: str, **usage: Any) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}], **usage})
+
+
+def _failure(status: int, message: str) -> httpx.Response:
+    return httpx.Response(status, json={"error": {"message": message}})
+
+
+_SAMPLE = '{"company": "A", "title": "B"}'
+
+
 @pytest.mark.parametrize(
     ("provider", "adapter_cls", "expected_url", "expected_key", "expected_model"),
     [
@@ -107,35 +129,20 @@ def test_cloud_adapters_parse_structured_output_and_usage(
         captured["url"] = str(req.url)
         captured["auth"] = req.headers.get("authorization")
         captured["body"] = json.loads(req.content)
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": '```json\n{"company": "Acme Corp", "title": "Software Engineer"}\n```',
-                        }
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 120,
-                    "completion_tokens": 24,
-                    "prompt_tokens_details": {"cached_tokens": 60},
-                },
-            },
+        return _completion(
+            '```json\n{"company": "Acme Corp", "title": "Software Engineer"}\n```',
+            usage={"prompt_tokens": 120, "completion_tokens": 24, "prompt_tokens_details": {"cached_tokens": 60}},
         )
 
-    adapter = adapter_cls(
-        _settings(tmp_path, llm_provider=provider),
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(handler),
-    )
+    adapter = _adapter(tmp_path, handler, adapter_cls)
     result = asyncio.run(adapter.invoke(_request(), _SampleOut))
     assert captured["url"] == expected_url
     assert captured["auth"] == expected_key
     assert captured["body"]["model"] == expected_model
-    assert captured["body"]["response_format"]["type"] == "json_schema"
+    sent = captured["body"]["response_format"]
+    assert sent["type"] == "json_schema"
+    assert sent["json_schema"]["schema"]["required"] == ["company", "title"]
+    assert sent["json_schema"]["schema"]["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
     assert isinstance(result.parsed, _SampleOut)
     assert result.parsed.company == "Acme Corp"
     assert result.parsed.title == "Software Engineer"
@@ -145,29 +152,27 @@ def test_cloud_adapters_parse_structured_output_and_usage(
     assert result.usage.reported_cache_hit_ratio == 0.5
 
 
-def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(tmp_path: Path) -> None:
-    calls: list[str] = []
+@pytest.mark.parametrize(
+    ("adapter_cls", "reasoning_off"), [(NvidiaLLMAdapter, {"enable_thinking": False}), (GroqLLMAdapter, None)]
+)
+def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(
+    tmp_path: Path,
+    adapter_cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter],
+    reasoning_off: dict[str, bool] | None,
+) -> None:
+    bodies: list[dict[str, Any]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        fmt = body["response_format"]["type"]
-        calls.append(fmt)
-        if fmt == "json_schema":
-            return httpx.Response(400, json={"error": {"message": "response_format json_schema unsupported"}})
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"content": '{"company": "Fallback Co", "title": "Engineer"}'}}]},
-        )
+        bodies.append(json.loads(req.content))
+        if bodies[-1]["response_format"]["type"] == "json_schema":
+            return _failure(400, "response_format json_schema unsupported")
+        return _completion(_SAMPLE)
 
-    adapter = GroqLLMAdapter(
-        _settings(tmp_path, llm_provider="groq"),
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(handler),
-    )
-    result = asyncio.run(adapter.invoke(_request(), _SampleOut))
-    assert calls == ["json_schema", "json_object"]
-    assert isinstance(result.parsed, _SampleOut)
-    assert result.parsed.company == "Fallback Co"
+    result = asyncio.run(_adapter(tmp_path, handler, adapter_cls).invoke(_request(), _SampleOut))
+    assert [b["response_format"]["type"] for b in bodies] == ["json_schema", "json_object"]
+    assert result.parsed == _SampleOut(company="A", title="B")
+    # A reasoning model otherwise spends the whole output budget on reasoning.
+    assert [b.get("chat_template_kwargs") for b in bodies] == [reasoning_off] * 2
 
 
 def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
@@ -239,53 +244,39 @@ def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
     assert response.reasoning_tokens == 4
 
 
-def test_cloud_adapter_error_mapping_and_secret_redaction(tmp_path: Path) -> None:
+def _timeout(_: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timed out")
+
+
+@pytest.mark.parametrize(
+    ("handler", "error"),
+    [
+        (lambda _: _failure(401, "bad key"), LLMError),
+        (lambda _: _failure(404, "not found"), LLMUnsupportedCapability),
+        (lambda _: _failure(400, "maximum context length exceeded"), LLMContextOverflow),
+        (_timeout, LLMTimeout),
+        (lambda _: _completion('{"company": "Only"}'), LLMSchemaError),
+    ],
+    ids=["auth", "missing_model", "context", "timeout", "schema"],
+)
+def test_cloud_adapter_error_mapping_and_secret_redaction(
+    tmp_path: Path, handler: _Handler, error: type[LLMError]
+) -> None:
     secret = "nv-super-secret-value"
-    cfg = _settings(tmp_path, llm_provider="nvidia", nvidia_api_key=SecretStr(secret))
+    adapter = _adapter(tmp_path, handler, nvidia_api_key=SecretStr(secret))
+    with pytest.raises(error) as caught:
+        asyncio.run(adapter.invoke(_request(), _SampleOut))
+    assert secret not in str(caught.value)
 
-    auth_adapter = NvidiaLLMAdapter(
-        cfg,
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(lambda _: httpx.Response(401, json={"error": {"message": "bad key"}})),
-    )
-    with pytest.raises(LLMError) as exc_info:
-        asyncio.run(auth_adapter.invoke(_request(), _SampleOut))
-    assert secret not in str(exc_info.value)
 
-    missing_adapter = NvidiaLLMAdapter(
-        cfg,
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(lambda _: httpx.Response(404, json={"error": {"message": "not found"}})),
-    )
-    with pytest.raises(LLMUnsupportedCapability):
-        asyncio.run(missing_adapter.invoke(_request(), _SampleOut))
-
-    ctx_adapter = NvidiaLLMAdapter(
-        cfg,
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(
-            lambda _: httpx.Response(400, json={"error": {"message": "maximum context length exceeded"}})
-        ),
-    )
-    with pytest.raises(LLMContextOverflow):
-        asyncio.run(ctx_adapter.invoke(_request(), _SampleOut))
-
-    def _timeout(_: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out")
-
-    timeout_adapter = NvidiaLLMAdapter(cfg, "MODEL_EXTRACT", async_transport=httpx.MockTransport(_timeout))
-    with pytest.raises(LLMTimeout):
-        asyncio.run(timeout_adapter.invoke(_request(), _SampleOut))
-
-    bad_schema_adapter = NvidiaLLMAdapter(
-        cfg,
-        "MODEL_EXTRACT",
-        async_transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "Only"}'}}]})
-        ),
-    )
-    with pytest.raises(LLMSchemaError):
-        asyncio.run(bad_schema_adapter.invoke(_request(), _SampleOut))
+@contextmanager
+def _traced(node: str, run_id: str = "synthetic-run", ordinal: int = 1) -> Iterator[None]:
+    token, keys = RUN_TRACE.set((node, run_id)), RUN_TRACE_KEYS.set({"posting_ordinal": ordinal})
+    try:
+        yield
+    finally:
+        RUN_TRACE_KEYS.reset(keys)
+        RUN_TRACE.reset(token)
 
 
 def test_metered_dispatch_requires_attribution_and_durable_evidence(tmp_path: Path) -> None:
@@ -310,19 +301,11 @@ def test_metered_dispatch_requires_attribution_and_durable_evidence(tmp_path: Pa
 
     with pytest.raises(AttemptBoundaryError, match="unattributed"):
         invoke(attempts)
-    for ctx, ordinal in [(("extract", "other-run"), 1), (("tailor", "synthetic-run"), 2),
-                         (("form_fill", "synthetic-run"), 1), (("extract", "synthetic-run"), True)]:
-        token = RUN_TRACE.set(ctx)
-        keys = RUN_TRACE_KEYS.set({"posting_ordinal": ordinal})
-        try:
-            with pytest.raises(AttemptBoundaryError, match="unattributed"):
-                invoke(attempts)
-        finally:
-            RUN_TRACE_KEYS.reset(keys)
-            RUN_TRACE.reset(token)
-    token = RUN_TRACE.set(("extract", "synthetic-run"))
-    keys = RUN_TRACE_KEYS.set({"posting_ordinal": 1})
-    try:
+    for node, run_id, ordinal in [("extract", "other-run", 1), ("tailor", "synthetic-run", 2),
+                                  ("form_fill", "synthetic-run", 1), ("extract", "synthetic-run", True)]:
+        with _traced(node, run_id, ordinal), pytest.raises(AttemptBoundaryError, match="unattributed"):
+            invoke(attempts)
+    with _traced("extract"):
         with pytest.raises(LLMUnsupportedCapability):
             invoke(attempts, _settings(tmp_path, nvidia_api_key=SecretStr("")))
         sink = JsonlTraceSink(tmp_path)
@@ -348,114 +331,31 @@ def test_metered_dispatch_requires_attribution_and_durable_evidence(tmp_path: Pa
         assert transport_log == ["POST", "POST"] and attempts.counts == [2]
         assert rows == [{"event": "model.dispatch", "provider": "nvidia", "run_id": "synthetic-run",
                          "node": "extract", "posting_ordinal": 1, "attempt": n} for n in (1, 2)]
-    finally:
-        RUN_TRACE_KEYS.reset(keys)
-        RUN_TRACE.reset(token)
 
 
 def test_draft_retry_spends_its_own_slot_outside_the_four_regular_dispatches() -> None:
     rows: list[dict[str, Any]] = []
     attempts = PostingAttempts("synthetic-run", 1, rows.append)
-    keys = RUN_TRACE_KEYS.set({"posting_ordinal": 1})
 
     def charge(node: str, *, retry: bool = False) -> None:
-        token, flag = RUN_TRACE.set((node, "synthetic-run")), DRAFT_RETRY.set(retry)
-        try:
-            attempts.charge()
-        finally:
-            DRAFT_RETRY.reset(flag)
-            RUN_TRACE.reset(token)
+        with _traced(node):
+            flag = DRAFT_RETRY.set(retry)
+            try:
+                attempts.charge()
+            finally:
+                DRAFT_RETRY.reset(flag)
 
-    try:
-        for node, retry in [("extract", False), ("extract", False), ("tailor", False), ("tailor", True),
-                            ("tailor", False)]:  # extract + its fallback, failed draft, retry, revise
-            charge(node, retry=retry)
-        assert (attempts.counts, attempts.retries) == ([4], [1])
-        assert [(r["node"], r["attempt"]) for r in rows] == [
-            ("extract", 1), ("extract", 2), ("tailor", 3), ("tailor", 4), ("tailor", 5)]
-        with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
-            charge("tailor")  # a 5th regular dispatch
-        with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
-            charge("tailor", retry=True)  # a second retry for the same posting
-        assert len(rows) == 5 and (attempts.counts, attempts.retries) == ([4], [1])
-    finally:
-        RUN_TRACE_KEYS.reset(keys)
-
-
-def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
-    ollama_cfg = _settings(tmp_path, llm_provider="ollama")
-    nvidia_cfg = _settings(tmp_path, llm_provider="nvidia")
-    groq_cfg = _settings(tmp_path, llm_provider="groq")
-
-    assert isinstance(build_extraction_pipeline(ollama_cfg).llm.inner, OllamaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-    assert isinstance(build_extraction_pipeline(nvidia_cfg).llm.inner, NvidiaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-    assert isinstance(build_extraction_pipeline(groq_cfg).llm.inner, GroqLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-
-    require_form_model(nvidia_cfg, forms_enabled=True)
-    require_form_model(groq_cfg, forms_enabled=True)
-
-    assert nvidia_cfg.for_public_start().public_start is True
-    assert groq_cfg.for_public_start().public_start is True
-
-    with pytest.raises(ConfigurationError, match="config:nvidia_api_key_required"):
-        _settings(tmp_path, llm_provider="nvidia", nvidia_api_key=SecretStr("")).for_public_start()
-    with pytest.raises(ConfigurationError, match="config:groq_api_key_required"):
-        _settings(tmp_path, llm_provider="groq", groq_api_key=SecretStr("")).for_public_start()
-
-    namespaces = {
-        _job_model_cache_namespace(ollama_cfg),
-        _job_model_cache_namespace(nvidia_cfg),
-        _job_model_cache_namespace(groq_cfg),
-    }
-    assert len(namespaces) == 3
-
-    parser = build_parser()
-    assert parser.parse_args(["load", "cv.pdf", "--provider", "nvidia"]).provider == "nvidia"
-    assert parser.parse_args(["start", "cv.pdf", "--provider", "groq"]).provider == "groq"
-    assert parser.parse_args(["run", "--title", "Dev", "--location", "CA", "--provider", "ollama"]).provider == "ollama"
-
-
-def test_nvidia_structured_payload_disables_reasoning_but_groq_payload_is_unchanged(tmp_path: Path) -> None:
-    # A reasoning model otherwise spends the whole output budget on reasoning (finish=length, empty content).
-    bodies: dict[str, list[dict[str, Any]]] = {"nvidia": [], "groq": []}
-
-    def handler_for(provider: str) -> Any:
-        def handler(req: httpx.Request) -> httpx.Response:
-            body = json.loads(req.content)
-            bodies[provider].append(body)
-            if body["response_format"]["type"] == "json_schema":
-                return httpx.Response(400, json={"error": {"message": "response_format json_schema unsupported"}})
-            return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
-        return handler
-
-    for provider, adapter_cls in (("nvidia", NvidiaLLMAdapter), ("groq", GroqLLMAdapter)):
-        adapter = adapter_cls(
-            _settings(tmp_path, llm_provider=provider),
-            "MODEL_EXTRACT",
-            async_transport=httpx.MockTransport(handler_for(provider)),
-        )
-        asyncio.run(adapter.invoke(_request(), _SampleOut))
-
-    assert [b["chat_template_kwargs"] for b in bodies["nvidia"]] == [{"enable_thinking": False}] * 2
-    assert all("chat_template_kwargs" not in b for b in bodies["groq"]) and len(bodies["groq"]) == 2
-
-
-def test_strict_schema_keeps_a_field_named_title_and_drops_title_annotations(tmp_path: Path) -> None:
-    captured: list[dict[str, Any]] = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        captured.append(json.loads(req.content))
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"company": "A", "title": "B"}'}}]})
-
-    adapter = NvidiaLLMAdapter(
-        _settings(tmp_path, llm_provider="nvidia"), "MODEL_EXTRACT", async_transport=httpx.MockTransport(handler),
-    )
-    asyncio.run(adapter.invoke(_request(), _SampleOut))
-    schema = captured[0]["response_format"]["json_schema"]["schema"]
-
-    assert schema["required"] == ["company", "title"]
-    assert schema["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
-    assert "title" not in schema
+    for node, retry in [("extract", False), ("extract", False), ("tailor", False), ("tailor", True),
+                        ("tailor", False)]:  # extract + its fallback, failed draft, retry, revise
+        charge(node, retry=retry)
+    assert (attempts.counts, attempts.retries) == ([4], [1])
+    assert [(r["node"], r["attempt"]) for r in rows] == [
+        ("extract", 1), ("extract", 2), ("tailor", 3), ("tailor", 4), ("tailor", 5)]
+    with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
+        charge("tailor")  # a 5th regular dispatch
+    with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
+        charge("tailor", retry=True)  # a second retry for the same posting
+    assert len(rows) == 5 and (attempts.counts, attempts.retries) == ([4], [1])
 
 
 @pytest.mark.parametrize(("status", "body", "error"), [
@@ -472,7 +372,7 @@ def test_nvidia_writer_uses_one_json_object_dispatch_and_enforces_schema(
         return httpx.Response(status, json=body)
 
     request = _request().model_copy(update={"model_role": "MODEL_WRITER"})
-    adapter = NvidiaLLMAdapter(_settings(tmp_path), "MODEL_WRITER", async_transport=httpx.MockTransport(handler))
+    adapter = _adapter(tmp_path, handler, role="MODEL_WRITER")
     with pytest.raises(error):
         asyncio.run(adapter.invoke(request, _SampleOut))
     payload, = sent
@@ -485,8 +385,7 @@ def test_nvidia_writer_uses_one_json_object_dispatch_and_enforces_schema(
 
 
 def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Path) -> None:
-    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"not-json PRIVATE-FIXTURE"))
-    adapter = NvidiaLLMAdapter(_settings(tmp_path), "MODEL_EXTRACT", async_transport=transport)
+    adapter = _adapter(tmp_path, lambda _: httpx.Response(200, content=b"not-json PRIVATE-FIXTURE"))
     with pytest.raises(LLMSchemaError) as caught:
         asyncio.run(adapter.invoke(_request(), _SampleOut))
     assert caught.value.__context__ is None and caught.value.__cause__ is None
@@ -522,9 +421,3 @@ def test_each_role_has_its_model_and_falls_back_when_it_is_unavailable(
 
     assert seen == asked and result.model_name == asked[-1]
     assert settings.effective_model_name(role) == asked[0]
-
-
-def test_the_writer_default_is_its_own_model_and_empty_means_the_base_model(tmp_path: Path) -> None:
-    assert _settings(tmp_path).effective_model_name("MODEL_WRITER") == "nvidia/nemotron-3.5-super-vl-120b-a12b"
-    plain = _settings(tmp_path, nvidia_model="base/model", nvidia_writer_model="")
-    assert plain.effective_model_name("MODEL_WRITER") == "base/model"

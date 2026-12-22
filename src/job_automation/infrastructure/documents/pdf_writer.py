@@ -13,14 +13,15 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import groupby
 from typing import Any, Final, Literal
 
-from reportlab import rl_config  # type: ignore[import-untyped]
-from reportlab.lib.colors import HexColor  # type: ignore[import-untyped]
-from reportlab.lib.pagesizes import LETTER  # type: ignore[import-untyped]
-from reportlab.lib.styles import ParagraphStyle  # type: ignore[import-untyped]
-from reportlab.lib.units import inch  # type: ignore[import-untyped]
-from reportlab.platypus import (  # type: ignore[import-untyped]
+from reportlab import rl_config
+from reportlab.lib.colors import HexColor
+from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import (
     HRFlowable,
     ListFlowable,
     ListItem,
@@ -209,45 +210,49 @@ def _trim(sections: tuple[_Section, ...], tier: TrimTier) -> tuple[_Section, ...
     return tuple(out)
 
 
+def _heading_line(line: str, styles: _Styles) -> list[object]:
+    return [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
+
+
+def _line_story(key: str, line: str, width: float, styles: _Styles) -> list[object]:
+    """One non-bullet line, laid out by the section it is in."""
+    label, sep, items = line.partition(": ")
+    if key == "skills" and sep:
+        return [Paragraph(f"<b>{_esc(label)}:</b> {_esc(items)}", styles["body"])]
+    if role := _ROLE.match(line):
+        left = f"{_esc(role['title'])} · {_esc(role['company'])}"
+        return [Spacer(1, 3), _row(left, _esc(role["dates"]), width, styles)]
+    if key == "education" and (edu := _EDU_DATE.match(line)):
+        return [_row(_esc(edu["left"]), _esc(edu["date"]), width, styles)]
+    if key == "certifications" and (cert := _CERT_DATE.match(line)):
+        return [_row(_esc(cert["left"] + (cert["rest"] or "")), _esc(cert["date"]), width, styles)]
+    bold = line.startswith("**") and line.endswith("**")
+    if key == "projects":
+        if bold and line.count("**") == 2:
+            return _heading_line(line, styles)
+        return [Paragraph(_inline(line), styles["body"])]
+    return _heading_line(line, styles) if bold else [Paragraph(_esc(line), styles["body"])]
+
+
+def _section_story(section: _Section, width: float, styles: _Styles) -> list[object]:
+    story = _heading(section.title, styles)
+    key = section.title.casefold()
+    if key == "summary":
+        return [*story, Paragraph(_esc(" ".join(section.lines)), styles["body"])]
+    for block_is_bullets, lines in groupby(section.lines, lambda line: line.startswith("- ")):
+        if block_is_bullets:
+            story.append(_bullets([line[2:].strip() for line in lines], styles, inline=key == "projects"))
+        else:
+            for line in lines:
+                story += _line_story(key, line, width, styles)
+    return story
+
+
 def _resume_story(name: str, contact: str, sections: list[_Section], size: float, width: float) -> list[object]:
     styles = _styles(size)
     story = _header(name, contact, styles)
     for section in sections:
-        story += _heading(section.title, styles)
-        key = section.title.casefold()
-        if key == "summary":
-            story.append(Paragraph(_esc(" ".join(section.lines)), styles["body"]))
-            continue
-        pending: list[str] = []
-        for line in section.lines:
-            if line.startswith("- "):
-                pending.append(line[2:].strip())
-                continue
-            if pending:
-                story.append(_bullets(pending, styles, inline=key == "projects"))
-                pending = []
-            label, sep, items = line.partition(": ")
-            role = _ROLE.match(line)
-            edu, cert = _EDU_DATE.match(line), _CERT_DATE.match(line)
-            if key == "skills" and sep:
-                story.append(Paragraph(f"<b>{_esc(label)}:</b> {_esc(items)}", styles["body"]))
-            elif role:
-                left = f"{_esc(role['title'])} · {_esc(role['company'])}"
-                story += [Spacer(1, 3), _row(left, _esc(role["dates"]), width, styles)]
-            elif key == "education" and edu:
-                story.append(_row(_esc(edu["left"]), _esc(edu["date"]), width, styles))
-            elif key == "certifications" and cert:
-                story.append(_row(_esc(cert["left"] + (cert["rest"] or "")), _esc(cert["date"]), width, styles))
-            elif key == "projects" and line.startswith("**") and line.endswith("**") and line.count("**") == 2:
-                story += [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
-            elif key == "projects":
-                story.append(Paragraph(_inline(line), styles["body"]))
-            elif line.startswith("**") and line.endswith("**"):
-                story += [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
-            else:
-                story.append(Paragraph(_esc(line), styles["body"]))
-        if pending:
-            story.append(_bullets(pending, styles, inline=key == "projects"))
+        story += _section_story(section, width, styles)
     return story
 
 
