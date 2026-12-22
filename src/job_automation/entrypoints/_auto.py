@@ -340,7 +340,7 @@ def _summary(report: RunReport) -> str:
     skipped = sum(p.status == "skipped" for p in report.postings)
     parked = sum(p.status == "parked" for p in report.postings)
     text = f"Prepared {report.counts.tailored}, submitted {report.counts.applied}, set aside {parked}"
-    text += f", skipped {skipped} that did not match."
+    text += f", skipped {skipped}."
     if report.search.boards_failed:
         text += f" {report.search.boards_failed} job boards could not be read this time."
     return text

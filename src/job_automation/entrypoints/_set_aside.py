@@ -13,6 +13,7 @@ from typing import Final, Literal
 
 from job_automation.entrypoints.bootstrap import build_posting_history
 from job_automation.entrypoints.config import AppSettings
+from job_automation.forms.domain.fill import question_text
 from job_automation.infrastructure.storage.outcome_repo import REOPENED, SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import Job
@@ -77,9 +78,10 @@ def _id(key: str) -> str:
 
 
 def _why(reason: str) -> str:
+    if reason.startswith("MISSING:"):  # a question may hold commas of its own
+        label = question_text(reason.removeprefix("MISSING:").split(",MISSING:")[0])
+        return f"The form needs an answer only you can give: {label}"
     first = reason.split(",")[0]
-    if first.startswith("MISSING:"):
-        return f"The form needs an answer only you can give: {first.removeprefix('MISSING:')}"
     if first.startswith("DOCS:"):
         return "The documents did not pass their checks."
     return _WHY.get(first, f"The form could not be completed ({first or 'no reason recorded'}).")
