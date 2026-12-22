@@ -7,7 +7,7 @@ WorkCopilot is one local Python program. The package is called `job_automation`.
 ```mermaid
 flowchart TB
     E["entrypoints: terminal, local web page, wiring in bootstrap.py"]
-    O["orchestration: run_graph, run_edges, form_graph"]
+    O["orchestration: run_graph, node modules, run_edges, form_graph"]
     I["infrastructure: NVIDIA, SQLite, Chrome, Greenhouse, PDF, traces"]
     A["application services and ports.py"]
     D["domain: rules in plain Python and Pydantic"]
@@ -23,7 +23,7 @@ flowchart TB
 - **Infrastructure** implements those protocols.
 - **Entrypoints** start the program. `bootstrap.py` is the only place that connects concrete adapters, so the whole object graph is readable in one file.
 
-`tests/architecture/` scans imports and fails the build when a rule is broken. LangGraph may be imported in three files only: `run_graph.py`, `form_graph.py` and `bootstrap.py`. Browser automation is Patchright, never Playwright.
+`tests/architecture/` scans imports and fails the build when a rule is broken. LangGraph may be imported only by the graph assembly (`run_graph.py`), the node files that pause for a person (`document_nodes.py`, `form_nodes.py`, `resolve_nodes.py`, which import `interrupt` and nothing else), `form_graph.py` and `bootstrap.py`. Browser automation is Patchright, never Playwright.
 
 | Package | Owns |
 | --- | --- |
@@ -58,7 +58,7 @@ The loop talks to the person through one protocol, `OwnerPrompts`, with five met
 
 ## The run graph
 
-`orchestration/run_graph.py` has 13 nodes. Orange nodes make model calls and green nodes stop for the person.
+`orchestration/run_graph.py` assembles 13 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its checkpoint. Orange nodes make model calls and green nodes stop for the person.
 
 ```mermaid
 flowchart TD

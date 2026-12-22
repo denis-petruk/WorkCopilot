@@ -35,7 +35,9 @@ def test_langgraph_dependency_pinned() -> None:
 # --- S31-02: import boundary for the orchestration package (D1, R2) ---
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"
-LANGGRAPH_ALLOWED = {
+# the assembly, the node files that pause for a person, the form tool loop and the composition root
+INTERRUPT_NODES = {Path("orchestration") / f"{name}_nodes.py" for name in ("document", "form", "resolve")}
+LANGGRAPH_ALLOWED = INTERRUPT_NODES | {
     Path("orchestration") / "run_graph.py",
     Path("orchestration") / "form_graph.py",
     Path("entrypoints") / "bootstrap.py",
@@ -77,6 +79,18 @@ def test_langgraph_import_boundary() -> None:
     assert (SOURCE / EDGES_FILE).is_file(), "orchestration/run_edges.py must exist (S31-02)"
     assert (SOURCE / "orchestration" / "form_graph.py").is_file(), "orchestration/form_graph.py must exist (S36-04, D1)"
     assert _boundary_violations(SOURCE) == []
+
+
+def test_node_files_import_only_interrupt_from_langgraph() -> None:
+    for rel in INTERRUPT_NODES:
+        tree = ast.parse((SOURCE / rel).read_text(encoding="utf-8"))
+        imported = [
+            f"{node.module}.{alias.name}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module and _is_under(node.module, "langgraph")
+            for alias in node.names
+        ]
+        assert imported == ["langgraph.types.interrupt"], rel
 
 
 def test_boundary_rule_reports_domain_langgraph_import(tmp_path: Path) -> None:
