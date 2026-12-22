@@ -2,30 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from job_automation.candidate.domain.models import ApplicationProfile, WorkAuthorization
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.domain.fill import expected, is_sensitive, route_page
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.domain.profile_answers import PostingContext, classify_question, profile_facts, resolve_field
-from tests.support.forms_rig import _form, _Rig, _sync
+from tests.support.forms_rig import _authorization, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
 
 _YN = ("Yes", "No")
 
 
-def _rig(tmp_path: Path, *entries: dict[str, object]) -> _Rig:
+def _rig(tmp_path: Path, *entries: dict[str, Any]) -> _Rig:
     rig = _Rig(tmp_path)
-    auths = [
-        WorkAuthorization.model_validate({"confirmed_at": datetime(2026, 12, 18, tzinfo=UTC), **e}) for e in entries
-    ]
-    rig.candidate = rig.candidate.model_copy(
-        update={"application_profile": ApplicationProfile(work_authorizations=auths, notice_period_days=14)}
-    )
+    rig.confirm(*(_authorization(**e) for e in entries), notice_period_days=14)
     return rig
 
 
@@ -50,12 +44,12 @@ def _answer(rig: _Rig, label: str, options: tuple[str, ...] = _YN, country: str 
     ],
 )
 def test_country_without_a_confirmed_entry_is_left_to_the_user(tmp_path: Path, label: str) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": True, "requires_sponsorship": False})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": True, "sponsorship": False})
     assert _answer(rig, label, country="US") is None
 
 
 def test_unset_sponsorship_is_never_answered_no(tmp_path: Path) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": False})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": False})
     assert _answer(rig, "Will you require sponsorship to work in Canada?") is None
     assert _answer(rig, "Will you require sponsorship?") is None
 
@@ -67,7 +61,7 @@ def test_unset_sponsorship_is_never_answered_no(tmp_path: Path) -> None:
 def test_authorized_without_sponsorship_combines_both_facts(
     tmp_path: Path, authorized: bool, sponsorship: bool | None, answer: str | None
 ) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": authorized, "requires_sponsorship": sponsorship})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": authorized, "sponsorship": sponsorship})
     for label in (
         "Are you legally authorized to work in Canada without sponsorship?",
         "Are you legally authorized to work without requiring sponsorship?",
@@ -84,12 +78,12 @@ def test_authorized_without_sponsorship_combines_both_facts(
     ],
 )
 def test_two_questions_or_a_status_question_are_left_to_the_user(tmp_path: Path, label: str) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": True, "requires_sponsorship": False})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": True, "sponsorship": False})
     assert _answer(rig, label) is None
 
 
 def test_plain_sponsorship_to_keep_authorization_is_still_answered(tmp_path: Path) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": True, "requires_sponsorship": False})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": True, "sponsorship": False})
     assert _answer(rig, "Will you require visa sponsorship to maintain work authorization in Canada?") == "No"
 
 
@@ -151,7 +145,7 @@ async def test_the_model_cannot_set_a_checkbox_or_radio(tmp_path: Path) -> None:
 
 
 def test_radio_group_member_is_never_answered_by_code_and_one_choice_answers_the_group(tmp_path: Path) -> None:
-    rig = _rig(tmp_path, {"country_code": "CA", "authorized": True, "requires_sponsorship": False})
+    rig = _rig(tmp_path, {"code": "CA", "authorized": True, "sponsorship": False})
     yes, no = (
         FormField(id=i, label=f"Are you authorized to work in Canada? — {o}", kind="checkbox", required=True,
                   value=v, group="q")

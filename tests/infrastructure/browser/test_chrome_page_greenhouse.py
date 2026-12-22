@@ -83,32 +83,14 @@ def test_cloned_node_with_copied_ja_id_gets_new_id() -> None:
     assert [f.id for f in second if f.label == "Nickname"][0] == _by_label(first, "Nickname").id
 
 
-def _labels() -> dict[str, str]:
-    async def scenario(tab: Any, page: ChromePage) -> dict[str, str]:
-        return {f.id: f.label for f in (await page.snapshot()).fields}
+def test_labels_on_the_greenhouse_fixture_follow_aria_labelledby() -> None:
+    """S33-02: one id resolves, several join in order, dangling ids fall back, and no field is left unnamed."""
 
-    return _run(scenario)
+    async def scenario(tab: Any, page: ChromePage) -> list[str]:
+        return [f.label for f in (await page.snapshot()).fields]
 
-
-def test_aria_labelledby_single_id_resolves_label() -> None:
-    """S33-02"""
-    assert "First name" in _labels().values()
-
-
-def test_aria_labelledby_multi_id_joins_in_order() -> None:
-    """S33-02"""
-    assert "Why us? (max 100 words)" in _labels().values()
-
-
-def test_aria_labelledby_dangling_ids_fall_back() -> None:
-    """S33-02"""
-    assert "Email" in _labels().values()
-
-
-def test_greenhouse_fixture_has_no_empty_labels() -> None:
-    """S33-02"""
-    labels = _labels()
-    assert labels and [i for i, label in labels.items() if not label] == []
+    labels = _run(scenario)
+    assert {"First name", "Why us? (max 100 words)", "Email"} <= set(labels) and all(labels)
 
 
 def test_native_controls_unchanged_on_greenhouse_fixture() -> None:

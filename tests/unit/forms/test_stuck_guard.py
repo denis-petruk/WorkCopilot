@@ -1,14 +1,11 @@
 """S41-06: repeated form snapshots fail closed without leaking page content."""
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
 from job_automation.forms.application import service
 from job_automation.forms.domain.page import FormField, PageSnapshot
-from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.forms_rig import _field, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
 
@@ -29,10 +26,8 @@ class _Stuck(HtmlPage):
 @pytest.mark.parametrize(("banner", "reason"), [(False, "stuck_no_progress"), (True, "cookie_blocked")])
 @_sync
 async def test_stuck_form_parks_within_two_pages(tmp_path: Path, banner: bool, reason: str) -> None:
-    rig, page = _Rig(tmp_path), _Stuck(banner)
-    doc = SimpleNamespace(basis=None, text="", revision=1)
-    pair = cast(DocumentPair, SimpleNamespace(resume=doc, letter=doc))
-    result = await rig.service.fill(page, rig.job, pair, None, resume_path="synthetic")
+    page = _Stuck(banner)
+    result = await _Rig(tmp_path).fill(page)
     assert result.status == "parked" and result.reasons == (reason,)
     assert result.details and page.advances == 2
 
@@ -50,9 +45,7 @@ async def test_progress_resets_stuck_counter(tmp_path: Path, changed: str) -> No
             return snap
 
     rig, page = _Rig(tmp_path), Changing()
-    doc = SimpleNamespace(basis=None, text="", revision=1)
-    pair = cast(DocumentPair, SimpleNamespace(resume=doc, letter=doc))
-    result = await rig.service.fill(page, rig.job, pair, None, resume_path="synthetic")
+    result = await rig.fill(page)
     assert result.status == "parked" and result.reasons == ("stuck_no_progress",)
     assert page.advances == 4
     assert "private.invalid" not in str(rig.trace) and "secret heading" not in str(rig.trace)

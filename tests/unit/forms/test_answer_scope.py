@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from job_automation.forms.domain.fill import GENERAL, answer_scope, saved_answer
-from job_automation.resolve.application.service import ResolveService
 from job_automation.resolve.domain.models import Parked
 from tests.support.forms_rig import _Rig
 from tests.support.sample_data import make_pair
@@ -37,16 +35,6 @@ def test_other_questions_stay_with_the_employer(label: str) -> None:
     assert answer_scope(_EMPLOYER, label) == _EMPLOYER
 
 
-def _resolver(rig: _Rig) -> ResolveService:
-    def save_profile(profile: Any) -> None:
-        rig.candidate = rig.candidate.model_copy(update={"application_profile": profile})
-
-    return ResolveService(
-        forms=rig.service, repository=rig.repo, candidate=lambda: rig.candidate, save_profile=save_profile,
-        port=None, outcomes=None,  # type: ignore[arg-type]  # neither is used to ask or save
-    )  # fmt: skip
-
-
 def _parked(rig: _Rig, company: str, *questions: str) -> Parked:
     job = rig.job.model_copy(update={
         "job_id": company, "posting": rig.job.posting.model_copy(update={"company": company}),
@@ -56,7 +44,7 @@ def _parked(rig: _Rig, company: str, *questions: str) -> Parked:
 
 def test_a_general_question_is_asked_once_and_reaches_every_employer(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    resolver = _resolver(rig)
+    resolver = rig.resolver()
     both = [_parked(rig, "Example Corp", _SALARY), _parked(rig, "Example Works", _SALARY)]
 
     [question] = resolver.questions(both)
@@ -75,7 +63,7 @@ def test_a_general_answer_that_did_not_fit_is_asked_for_that_employer_only(tmp_p
     rig = _Rig(tmp_path)
     rig.repo.save_answer(GENERAL, _SALARY, "90,000 CAD")
 
-    [question] = _resolver(rig).questions([_parked(rig, "Example Works", _SALARY)])
+    [question] = rig.resolver().questions([_parked(rig, "Example Works", _SALARY)])
 
     assert question["scope"] == "Example Works"
 
@@ -88,7 +76,7 @@ def test_a_sponsorship_question_is_asked_even_when_the_owner_is_not_authorized(t
     rig.candidate = rig.candidate.model_copy(
         update={"application_profile": profile.model_copy(update={"work_authorizations": [refused]})}
     )
-    resolver = _resolver(rig)
+    resolver = rig.resolver()
     asks = _parked(rig, "Example Corp", "Will you require visa sponsorship to work in Canada?")
 
     [question] = resolver.questions([asks])

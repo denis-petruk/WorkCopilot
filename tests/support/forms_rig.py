@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.account import AccountService
-from job_automation.forms.application.service import FormService
+from job_automation.forms.application.service import ApplyResult, FillStep, FormCursor, FormService
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.domain.profile_answers import PostingContext
 from job_automation.forms.ports import MailNotAuthorized, ProfileWriteError, Purpose
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.jobs.domain.models import Job
+from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.llm_counting import CountingLLMPort
-from tests.support.sample_data import Recorded, build_candidate, build_job, sample_forms_candidate
+from tests.support.html_page import HtmlPage
+from tests.support.sample_data import Recorded, build_candidate, build_job, make_pair, sample_forms_candidate
 
 _DATA: dict[str, Any] = {"candidate": sample_forms_candidate()}
 
@@ -42,6 +46,24 @@ def _form(*parts: str, final: bool = False, auth: bool = False, extra: str = "")
 
 
 _KNOWN = (_field("fn", "First name"), _field("em", "Email"), _field("ph", "Phone"))
+
+
+def _select(field_id: str, label: str, options: Sequence[str], *, blank: str | None = None) -> str:
+    """A required dropdown; ``blank`` adds an unchosen first option showing that text."""
+    first = "" if blank is None else f'<option value="">{blank}</option>'
+    rest = "".join(f'<option value="{o}">{o}</option>' for o in options)
+    return f'<label for="{field_id}">{label}</label><select id="{field_id}" required>{first}{rest}</select>'
+
+
+def _authorization(code: str, authorized: bool = True, sponsorship: bool | None = None, **extra: Any) -> (
+    WorkAuthorization
+):
+    facts = {"country_code": code, "authorized": authorized, "requires_sponsorship": sponsorship}
+    return WorkAuthorization.model_validate({**facts, "confirmed_at": datetime.now(UTC), **extra})
+
+
+async def _values(page: HtmlPage) -> dict[str, str]:
+    return {f.id: f.value for f in (await page.snapshot()).fields}
 
 
 class _Keys:
@@ -128,6 +150,28 @@ class _Rig:
             trace=lambda name, data: self.trace.append((name, dict(data))),
             pronoun_prompt=self.prompt, profile_writer=_Writer(self, fails=writer_fails),
         )  # fmt: skip
+
+    def confirm(self, *entries: WorkAuthorization, **profile: Any) -> None:
+        """Replace the application profile with these confirmed authorizations."""
+        confirmed = ApplicationProfile(work_authorizations=list(entries), **profile)
+        self.candidate = self.candidate.model_copy(update={"application_profile": confirmed})
+
+    def resolver(self) -> ResolveService:
+        def save_profile(profile: ApplicationProfile) -> None:
+            self.candidate = self.candidate.model_copy(update={"application_profile": profile})
+
+        return ResolveService(
+            forms=self.service, repository=self.repo, candidate=lambda: self.candidate, save_profile=save_profile,
+            port=None, outcomes=None,  # type: ignore[arg-type]  # neither is used to ask or save
+        )  # fmt: skip
+
+    async def apply(self, page: HtmlPage, job: Job | None = None) -> ApplyResult:
+        job = job or self.job
+        return await self.service.apply(job, make_pair(job.job_id), page, "r.docx")
+
+    async def fill(self, page: HtmlPage, job: Job | None = None, cursor: FormCursor | None = None) -> FillStep:
+        job = job or self.job
+        return await self.service.fill(page, job, make_pair(job.job_id), cursor, resume_path="resume.pdf")
 
     async def _pause(self, reason: str) -> bool:
         self.pauses.append(reason)

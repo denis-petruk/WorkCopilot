@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from job_automation.forms.domain.fill import askable, expected
+from job_automation.forms.domain.fill import askable, expected, is_non_legal_model_target, is_person_name
 from job_automation.forms.domain.page import FormField
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
@@ -31,16 +31,12 @@ def test_other_text_fields_stay_askable() -> None:
 
 @pytest.mark.parametrize("label", ["Preferred Name", "Name Pronunciation", "Nickname"])
 def test_the_tool_loop_never_offers_a_name_field_as_editable(label: str) -> None:
-    from job_automation.forms.domain.fill import is_non_legal_model_target
-
     candidate = build_candidate(sample_forms_candidate())
     assert not is_non_legal_model_target(FormField(id="f", label=label, kind="text"), candidate)
 
 
 @pytest.mark.parametrize("label", ["Current Company", "Company name", "Name of your school"])
 def test_a_company_or_school_name_is_a_fact_for_the_owner_not_a_person_name(label: str) -> None:
-    from job_automation.forms.domain.fill import is_non_legal_model_target, is_person_name
-
     candidate = build_candidate(sample_forms_candidate())
     assert not is_person_name(label)
     assert not is_non_legal_model_target(FormField(id="f", label=label, kind="text"), candidate)

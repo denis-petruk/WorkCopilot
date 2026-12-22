@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import traceback
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -134,18 +135,18 @@ class _BoomLoc(_Loc):
 
 
 @pytest.mark.parametrize("name", ["settle", "inner_text", "count"])
-def test_auth_maps_every_call(name: str) -> None:
+@pytest.mark.parametrize(
+    ("call", "step"),
+    [(lambda page: page.auth("login", "", ""), "login"), (lambda page: page.enter_code("123"), "code_entry")],
+    ids=["auth", "enter_code"],
+)
+def test_every_auth_call_is_mapped(
+    call: Callable[[ChromePage], Coroutine[Any, Any, Any]], step: str, name: str
+) -> None:
     """CR1-3: _settle, inner_text and count raise PageError, not a raw vendor Error."""
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom(name)).auth("login", "", ""))  # type: ignore[arg-type]
-    assert info.value.step == "login" and info.value.__context__ is None
-
-
-@pytest.mark.parametrize("name", ["settle", "inner_text", "count"])
-def test_enter_code_maps_every_call(name: str) -> None:
-    with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom(name)).enter_code("123"))  # type: ignore[arg-type]
-    assert info.value.step == "code_entry" and info.value.__context__ is None
+        asyncio.run(call(ChromePage(_Boom(name))))  # type: ignore[arg-type]
+    assert info.value.step == step and info.value.__context__ is None
 
 
 def test_submitted_closed_page_is_page_error() -> None:

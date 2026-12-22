@@ -8,7 +8,6 @@ from typing import Any
 import pytest
 
 from job_automation.forms.domain.fill import is_one_time
-from job_automation.resolve.application.service import ResolveService
 from job_automation.resolve.domain.models import Parked
 from tests.support.forms_rig import _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
@@ -42,11 +41,11 @@ async def test_a_yes_to_an_attestation_reaches_its_own_posting_only(tmp_path: Pa
     rig = _Rig(tmp_path)
     rig.service.answers = rig.repo.answer  # wired this way by `bootstrap`
     other = rig.job.model_copy(update={"job_id": "job-1"})  # the same employer
-    await rig.service.apply(rig.job, make_pair("job-0"), _page(), "/tmp/resume.pdf")
+    await rig.apply(_page())
     rig.repo.save_answer(rig.job.posting.company, _ASKED, "yes")
 
     first, second = _page(), _page()
-    await rig.service.apply(rig.job, make_pair("job-0"), first, "/tmp/resume.pdf")
+    await rig.apply(first)
     result = await rig.service.apply(other, make_pair("job-1"), second, "/tmp/resume.pdf")
 
     assert first.values["c"] == "true" and "c" not in second.values
@@ -64,10 +63,7 @@ def test_an_attestation_saved_by_an_earlier_version_is_not_used(tmp_path: Path) 
 
 def test_the_same_attestation_is_a_new_question_on_each_posting(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    resolver = ResolveService(
-        forms=rig.service, repository=rig.repo, candidate=lambda: rig.candidate, save_profile=lambda _: None,
-        port=None, outcomes=None,  # type: ignore[arg-type]  # neither is used to ask
-    )  # fmt: skip
+    resolver = rig.resolver()
     asked: list[Any] = []
     for job_id in ("job-0", "job-1"):
         job = rig.job.model_copy(update={"job_id": job_id})

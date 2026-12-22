@@ -59,59 +59,75 @@ def _postings() -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize("pages", ["clean", "missing"])
-def test_bounded_form_run_stops_at_no_submit(
-    pages: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = tmp_path / "fiction"
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
-    monkeypatch.setenv("JOB_AGENT_TRACE", "1")
-    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "fiction-secret")
-    monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Software Engineer")
-    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
+def _completion(message: dict[str, Any]) -> httpx.Response:
+    usage = {"prompt_tokens": 8, "completion_tokens": 5}
+    return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
+
+
+def _tool_turn(body: dict[str, Any]) -> httpx.Response:
+    """The form tool loop: draft the open answer once, then finish."""
+    assert "park_application" in {t["function"]["name"] for t in body["tools"]}
+    if any(m.get("role") == "tool" for m in body["messages"]):
+        return _completion({"content": "Done."})
+    draft = {"name": "draft_open_response", "arguments": json.dumps({"field_ids": ["why"]})}
+    return _completion({"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": draft}]})
+
+
+def _schema_name(body: dict[str, Any]) -> str:
+    """Which stage asks, from the response format or the schema quoted in the system message."""
+    fmt = body.get("response_format") or {}
+    if fmt.get("type") == "json_schema":
+        return str(fmt["json_schema"]["name"])
+    shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
+    props = set(shape["properties"])
+    if "required_skills" in props:
+        return "JobModelExtraction"
+    if "resume" in props:
+        return "_DraftDTO"
+    return "_LetterDTO" if props == {"letter"} else "form"
+
+
+def _scripted_content(schema: str, marker: str) -> dict[str, Any]:
+    if schema == "JobModelExtraction":
+        skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
+        return {"required_skills": [{"name": s} for s in skills]}
+    if schema == "_DraftDTO":
+        draft: dict[str, Any] = sample_tailor_case()["responses"][0]
+        if marker == "Birch":
+            draft["letter"] = "Too short."
+        return draft
+    if schema == "_LetterDTO":
+        return {"letter": "Still short."}
+    return {"answers": [{"id": "why", "value": "I enjoy building reliable services."}]}  # one open answer, no submit
+
+
+def _nvidia(wire: list[tuple[str, str]], req: httpx.Request) -> httpx.Response:
+    body = json.loads(req.content)
+    if "tools" in body:
+        wire.append(("", "tools"))
+        return _tool_turn(body)
+    text = json.dumps(body["messages"])
+    marker = next((w for w in ("Amber", "Birch") if w in text), "")
+    schema = _schema_name(body)
+    wire.append((marker, schema))
+    return _completion({"content": json.dumps(_scripted_content(schema, marker))})
+
+
+def _seed_app(root: Path, monkeypatch: pytest.MonkeyPatch) -> SQLiteDatabase:
+    for name, value in (
+        ("APP_DATA_ROOT", str(root)), ("TRACE", "1"), ("NVIDIA_API_KEY", "fiction-secret"),
+        ("RUN_TITLE", "Software Engineer"), ("RUN_LOCATION", "CA"),
+    ):  # fmt: skip
+        monkeypatch.setenv(f"JOB_AGENT_{name}", value)
     db = SQLiteDatabase(root / "application.db")
     db.apply_migrations()
     seed_candidate(db)
     SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
+    return db
 
-    wire: list[tuple[str, str]] = []
 
-    def dispatch(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        text = json.dumps(body["messages"])
-        if "tools" in body:  # the form tool loop: draft the open answer once, then finish
-            assert "park_application" in {t["function"]["name"] for t in body["tools"]}
-            first = not any(m.get("role") == "tool" for m in body["messages"])
-            wire.append(("", "tools"))
-            call = {"id": "c1", "type": "function",
-                    "function": {"name": "draft_open_response", "arguments": json.dumps({"field_ids": ["why"]})}}
-            message = {"content": "", "tool_calls": [call]} if first else {"content": "Done."}
-            return httpx.Response(200, json={"choices": [{"message": message}],
-                                             "usage": {"prompt_tokens": 8, "completion_tokens": 5}})
-        marker = next((w for w in ("Amber", "Birch") if w in text), "")
-        fmt = body.get("response_format") or {}
-        if fmt.get("type") == "json_schema":
-            schema = fmt["json_schema"]["name"]
-        else:
-            shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
-            props = set(shape["properties"])
-            schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
-                      else "_LetterDTO" if props == {"letter"} else "form")
-        wire.append((marker, schema))
-        if schema == "JobModelExtraction":
-            skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
-            content = json.dumps({"required_skills": [{"name": s} for s in skills]})
-        elif schema == "_DraftDTO":
-            draft = sample_tailor_case()["responses"][0]
-            if marker == "Birch":
-                draft["letter"] = "Too short."
-            content = json.dumps(draft)
-        elif schema == "_LetterDTO":
-            content = json.dumps({"letter": "Still short."})
-        else:  # the form stage: one open answer, never a submit
-            content = json.dumps({"answers": [{"id": "why", "value": "I enjoy building reliable services."}]})
-        return httpx.Response(200, json={"choices": [{"message": {"content": content}}],
-                                         "usage": {"prompt_tokens": 8, "completion_tokens": 5}})
+def _script_network(monkeypatch: pytest.MonkeyPatch, wire: list[tuple[str, str]]) -> None:
+    """A public board and a scripted model; nothing that could apply, checkpoint or resolve may be built."""
 
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, checkpoint or resolve capability constructed")
@@ -119,35 +135,54 @@ def test_bounded_form_run_stops_at_no_submit(
     for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _board(_postings()))
-    wired = httpx.MockTransport(dispatch)  # the form tool loop posts synchronously, extract/tailor asynchronously
+    wired = httpx.MockTransport(partial(_nvidia, wire))  # the tool loop posts synchronously, the rest asynchronously
     monkeypatch.setattr(
         bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=wired, sync_transport=wired)
     )
-    form = _form(*_KNOWN, _CV, _WHY, final=True) if pages == "clean" else _form(
-        *_KNOWN, _CV, '<label for="ssn">Social security number</label><input id="ssn" type="text" required>'
-    )
-    page = _Page([form])
-    opened: list[str] = []
 
-    @asynccontextmanager
-    async def browser(settings: object, job: object, text: str, *, resume_pdf: Path | None = None
-                      ) -> AsyncIterator[tuple[_Page, str]]:
-        opened.append(str(resume_pdf))
-        yield page, str(resume_pdf)
 
-    reviews: list[str] = []
-    handoffs: list[int] = []
+@dataclass
+class _Owner:
+    """The browser and the terminal: what was opened, reviewed and handed over."""
 
-    async def review(pair: object) -> Decision:
-        reviews.append("doc_review")
-        return Decision("approve")
+    page: _Page
+    opened: list[str] = field(default_factory=list)
+    reviews: list[str] = field(default_factory=list)
+    handoffs: list[int] = field(default_factory=list)
 
-    def handoff() -> None:
-        handoffs.append(page.clicks)
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        @asynccontextmanager
+        async def browser(settings: object, job: object, text: str, *, resume_pdf: Path | None = None
+                          ) -> AsyncIterator[tuple[_Page, str]]:
+            self.opened.append(str(resume_pdf))
+            yield self.page, str(resume_pdf)
 
-    monkeypatch.setattr(_job_search, "_browser", browser)
-    monkeypatch.setattr(_job_search, "_terminal_review", review)
-    monkeypatch.setattr(_job_search, "_manual_handoff", handoff)
+        async def review(pair: object) -> Decision:
+            self.reviews.append("doc_review")
+            return Decision("approve")
+
+        monkeypatch.setattr(_job_search, "_browser", browser)
+        monkeypatch.setattr(_job_search, "_terminal_review", review)
+        monkeypatch.setattr(_job_search, "_manual_handoff", lambda: self.handoffs.append(self.page.clicks))
+
+
+def _form_for(pages: str) -> str:
+    if pages == "clean":
+        return _form(*_KNOWN, _CV, _WHY, final=True)
+    return _form(*_KNOWN, _CV, '<label for="ssn">Social security number</label><input id="ssn" type="text" required>')
+
+
+@pytest.mark.parametrize("pages", ["clean", "missing"])
+def test_bounded_form_run_stops_at_no_submit(
+    pages: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "fiction"
+    db = _seed_app(root, monkeypatch)
+    wire: list[tuple[str, str]] = []
+    _script_network(monkeypatch, wire)
+    owner = _Owner(_Page([_form_for(pages)]))
+    owner.install(monkeypatch)
+    page = owner.page
 
     args = ["run", "--provider", "nvidia", "--greenhouse-board", "example", "--form-site", "greenhouse",
             "--no-submit", "--max-postings", "3"]
@@ -155,34 +190,42 @@ def test_bounded_form_run_stops_at_no_submit(
     summary = json.loads(capsys.readouterr().out.splitlines()[-1])
     path = Path(summary["report"])
     report = json.loads(path.read_text())
-    run_id = path.parent.name
     keys = [hashlib.sha256(f"greenhouse:example:{n}".encode()).hexdigest()[:12] for n in range(1, 4)]
     rows = report["postings"]
     assert [r["key"] for r in rows] == keys
 
     # Only the proceed posting (Amber) reached the form; the gate-parked one (Birch) never opened a page.
-    assert reviews == ["doc_review"] and len(opened) == 1 and page.clicks == 0
+    assert owner.reviews == ["doc_review"] and len(owner.opened) == 1 and page.clicks == 0
     amber, birch, cedar = rows
     assert birch["status"] == "parked" and birch["reason"] == "DOCS:letter_length"
     assert cedar["reason"] == "jd_not_found"
     assert page.uploads and all(Path(p).is_absolute() and Path(p).is_file() for p in page.uploads)
     assert Path(page.uploads[0]).parent == path.parent / keys[0]
-    if pages == "clean":
-        assert handoffs == [0]
-        assert amber["status"] == "cancelled" and "NO_SUBMIT" in amber["detail"]
-        assert report["form_status"] == "cancelled" and report["form_reasons"] == ["NO_SUBMIT"]
-        assert "Stopped before Submit" in report["next_step"]
-        assert page.values["why"] == "I enjoy building reliable services."
-    else:
-        assert handoffs == []
-        assert amber["status"] == "parked" and amber["reason"] == "MISSING:Social security number"
-        assert "MISSING:Social security number" in amber["detail"]
+    check = _check_stopped if pages == "clean" else _check_parked
+    check(owner, amber, report)
     assert report["counts"]["tailored"] == 2
     assert not (root / "run-state.db").exists()
     with db.transaction(write=False) as conn:
         for table in ("pipeline_postings", "posting_outcomes", "submit_attempts"):
             assert not conn.execute(f"SELECT 1 FROM {table}").fetchone()
+    _check_traces(root, path.parent.name, wire, clean=pages == "clean")
 
+
+def _check_stopped(owner: _Owner, amber: dict[str, Any], report: dict[str, Any]) -> None:
+    assert owner.handoffs == [0]
+    assert amber["status"] == "cancelled" and "NO_SUBMIT" in amber["detail"]
+    assert report["form_status"] == "cancelled" and report["form_reasons"] == ["NO_SUBMIT"]
+    assert "Stopped before Submit" in report["next_step"]
+    assert owner.page.values["why"] == "I enjoy building reliable services."
+
+
+def _check_parked(owner: _Owner, amber: dict[str, Any], report: dict[str, Any]) -> None:
+    assert owner.handoffs == []
+    assert amber["status"] == "parked" and amber["reason"] == "MISSING:Social security number"
+    assert "MISSING:Social security number" in amber["detail"]
+
+
+def _check_traces(root: Path, run_id: str, wire: list[tuple[str, str]], *, clean: bool) -> None:
     traces = [json.loads(line) for file in (root / "traces").glob("*.jsonl") for line in file.read_text().splitlines()]
     dispatches = [r for r in traces if r.get("run_id") == run_id and r.get("event") == "model.dispatch"]
     per_ordinal: dict[int, int] = {}
@@ -192,6 +235,6 @@ def test_bounded_form_run_stops_at_no_submit(
     assert per_ordinal and all(n <= 4 for n in per_ordinal.values())
     form_rows = [r for r in traces if r.get("workflow") == "forms"]
     assert len(form_rows) == sum(schema in ("form", "tools") for _, schema in wire)
-    if pages == "clean":
+    if clean:
         assert form_rows
     assert all(r["run_id"] == run_id and r["posting_ordinal"] == 1 and r["node"] for r in form_rows)

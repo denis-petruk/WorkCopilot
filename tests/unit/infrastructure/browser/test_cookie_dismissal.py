@@ -4,6 +4,7 @@ import asyncio
 import re
 from typing import Any, cast
 
+import pytest
 from patchright.async_api import Page
 
 from job_automation.infrastructure.browser.chrome_page import ChromePage
@@ -54,26 +55,21 @@ class FakePage:
         return {"buttons": [], "fields": [], "frames": [], "markers": []}
 
 
-def test_cookie_banner_dismissed_after_read_only_snapshot() -> None:
-    page = FakePage("Accept all")
+_DISMISSED = ["snapshot", "click", "snapshot"]
+
+
+@pytest.mark.parametrize(
+    ("label", "survives", "events"),
+    [
+        ("Accept all", False, _DISMISSED),  # dismissed only after a read-only snapshot
+        ("Got it", False, _DISMISSED),
+        ("", False, ["snapshot"]),
+        ("Accept", True, _DISMISSED),
+    ],
+)
+def test_a_cookie_banner_is_dismissed_once_and_reported_when_it_survives(
+    label: str, survives: bool, events: list[str]
+) -> None:
+    page = FakePage(label, survives)
     snap = asyncio.run(ChromePage(cast(Page, page)).snapshot())
-    assert page.events == ["snapshot", "click", "snapshot"]
-    assert not snap.cookie_banner_survived
-
-
-def test_cookie_got_it_dismissed() -> None:
-    page = FakePage("Got it")
-    assert not asyncio.run(ChromePage(cast(Page, page)).snapshot()).cookie_banner_survived
-    assert page.events == ["snapshot", "click", "snapshot"]
-
-
-def test_cookie_no_banner_noop() -> None:
-    page = FakePage()
-    assert not asyncio.run(ChromePage(cast(Page, page)).snapshot()).cookie_banner_survived
-    assert page.events == ["snapshot"]
-
-
-def test_surviving_banner_sets_cookie_banner_survived() -> None:
-    page = FakePage("Accept", survives=True)
-    assert asyncio.run(ChromePage(cast(Page, page)).snapshot()).cookie_banner_survived
-    assert page.events == ["snapshot", "click", "snapshot"]
+    assert page.events == events and snap.cookie_banner_survived is survives

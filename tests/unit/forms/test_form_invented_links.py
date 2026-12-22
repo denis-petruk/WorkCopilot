@@ -11,7 +11,7 @@ from job_automation.forms.domain.fill import invented_contact
 from job_automation.forms.ports import FormToolLoopOutcome, FormToolLoopRequest, FormToolToolboxPort
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
-from tests.support.sample_data import build_candidate, make_pair, sample_forms_candidate
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _OWN_LINK = "https://linkedin.example.invalid/in/mina"  # the synthetic candidate's only link
 _INVENTED = {"tw": "@example", "pf": "https://example.com/portfolio", "ol": "https://example.com/other"}
@@ -40,7 +40,7 @@ async def test_the_tool_loop_never_fills_optional_link_fields_with_invented_valu
     rig = _Rig(tmp_path)
     rig.service.tool_loop = loop
     page = HtmlPage([_form(*_KNOWN, _field("why", "Why this team?"), *_OPTIONAL_LINKS, final=True)])
-    await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    await rig.fill(page)
     for field_id in _INVENTED:
         assert not page.values.get(field_id), field_id
     assert page.values.get("why") == "I enjoy building reliable services."

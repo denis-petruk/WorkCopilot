@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import pytest
 
-from job_automation.candidate.domain.models import WorkAuthorization
 from job_automation.forms.domain.fill import expected, legal_question
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, profile_facts, resolve_field
+from tests.support.forms_rig import _authorization
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 AUTH, SPONSOR, WITHOUT, OWNER = "authorization", "sponsorship", "without_sponsorship", None
@@ -94,13 +92,7 @@ _CASES = [
 
 def _candidate(requires_sponsorship: bool):  # type: ignore[no-untyped-def]  # Candidate, built from the sample
     candidate = build_candidate(sample_forms_candidate())
-    entries = [
-        WorkAuthorization(
-            country_code=code, authorized=True, requires_sponsorship=requires_sponsorship,
-            confirmed_at=datetime.now(UTC),
-        )
-        for code in ("CA", "US", "GB")
-    ]  # fmt: skip
+    entries = [_authorization(code, True, requires_sponsorship) for code in ("CA", "US", "GB")]
     profile = candidate.application_profile.model_copy(update={"work_authorizations": entries})
     return candidate.model_copy(update={"application_profile": profile})
 

@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from job_automation.candidate.domain.models import ApplicationProfile, WorkAuthorization
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.domain.fill import askable, is_non_legal_model_target
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext
 from job_automation.forms.ports import OpenResponseRequest
 from job_automation.jobs.domain.models import Job, JobLocation
-from job_automation.resolve.application.service import ResolveService
 from job_automation.resolve.domain.models import Parked
-from tests.support.forms_rig import _field, _form, _Rig, _sync
+from tests.support.forms_rig import _authorization, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import make_pair
 
@@ -132,15 +129,8 @@ async def test_the_models_tools_cannot_write_to_an_owner_question(tmp_path: Path
     assert writer.asked == [] and page.values == {}
 
 
-def _entry(code: str, authorized: bool) -> WorkAuthorization:
-    return WorkAuthorization(
-        country_code=code, authorized=authorized, requires_sponsorship=not authorized, confirmed_at=datetime.now(UTC)
-    )
-
-
 def _choice(question: str) -> str:
-    options = "<option></option><option>Yes</option><option>No</option>"
-    return _form(f'<label for="q">{question}</label><select id="q" required>{options}</select>', final=True)
+    return _form(_select("q", question, ("Yes", "No"), blank=""), final=True)
 
 
 @dataclass
@@ -150,14 +140,10 @@ class _Two:
     rig: _Rig
 
     def __post_init__(self) -> None:
-        profile = ApplicationProfile(work_authorizations=[_entry("CA", True), _entry("US", False)])
-        self.rig.candidate = self.rig.candidate.model_copy(update={"application_profile": profile})
+        self.rig.confirm(_authorization("CA", True, False), _authorization("US", False, True))
         self.rig.service.answers = self.rig.repo.answer
         self.rig.service.hand_over = True
-        self.resolver = ResolveService(
-            forms=self.rig.service, repository=self.rig.repo, candidate=lambda: self.rig.candidate,
-            save_profile=lambda p: None, port=None, outcomes=None,  # type: ignore[arg-type]  # unused here
-        )  # fmt: skip
+        self.resolver = self.rig.resolver()
 
     def job(self, job_id: str, country: str | None) -> Job:
         job = self.rig.job
@@ -217,12 +203,7 @@ async def test_an_attestation_is_never_reused(question: str, tmp_path: Path) -> 
 @_sync
 async def test_past_employment_is_answered_only_about_the_applicant(question: str, tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    html = _form(
-        f'<label for="q">{question}</label><select id="q" required><option></option><option>Yes</option>'
-        "<option>No</option></select>",
-        final=True,
-    )
-    page = HtmlPage([html])
+    page = HtmlPage([_choice(question)])
     route = await rig.service.fill_page(rig.job, page)
     assert page.values == {} and route.reasons == (f"MISSING:{question}",)
 
@@ -233,7 +214,7 @@ async def test_the_list_says_later_pages_were_not_checked(tmp_path: Path) -> Non
     rig.service.hand_over = True
     page = HtmlPage([_form(_field("city", "Location (City)")), _form(_field("p", "Phone"), final=True)])
     page.fill_error = "option_not_found"
-    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="r.pdf")
+    step = await rig.fill(page)
     assert any("Later pages were not checked" in name and "legal" in name for name in step.manual), step.manual
 
 
@@ -241,11 +222,10 @@ async def test_the_list_says_later_pages_were_not_checked(tmp_path: Path) -> Non
 async def test_the_list_names_an_unticked_box_and_a_file_the_app_lacks(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
     rig.service.hand_over = True
-    profile = ApplicationProfile(work_authorizations=[_entry("CA", False)])
-    rig.candidate = rig.candidate.model_copy(update={"application_profile": profile})
+    rig.confirm(_authorization("CA", False, True))
     box = "Are you authorized to work in Canada without sponsorship?"
     html = _form(_field("c", box, typ="checkbox"), _field("t", "Transcript", typ="file"), final=True)
-    step = await rig.service.fill(HtmlPage([html]), rig.job, make_pair("job-0"), None, resume_path="r.pdf")
+    step = await rig.fill(HtmlPage([html]))
     assert step.status == "review" and set(step.manual) == {box, "Transcript"}, (step.reasons, step.manual)
 
 

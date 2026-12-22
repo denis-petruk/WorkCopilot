@@ -7,7 +7,6 @@ from pathlib import Path
 from job_automation.forms.ports import FormToolLoopOutcome, FormToolLoopRequest, FormToolToolboxPort
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
-from tests.support.sample_data import make_pair
 
 
 class _ParkingLoop:
@@ -38,7 +37,7 @@ async def test_the_loop_does_not_run_when_only_optional_fields_are_empty(tmp_pat
     loop = _ParkingLoop()
     rig = _rig(tmp_path, loop)
     page = HtmlPage([_form(*_KNOWN, _field("co", "Current Company", req=False), final=True)])
-    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    step = await rig.fill(page)
     assert loop.runs == 0
     assert step.status != "parked"
 
@@ -48,7 +47,7 @@ async def test_a_model_park_on_a_complete_page_is_rechecked_not_trusted(tmp_path
     loop = _ParkingLoop(fill={"why": "I enjoy building reliable services."})
     rig = _rig(tmp_path, loop)
     page = HtmlPage([_form(*_KNOWN, _field("why", "Why this team?"), final=True)])
-    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    step = await rig.fill(page)
     assert loop.runs == 1
     assert step.status != "parked"
     assert "required_field_unfillable" not in step.reasons
@@ -59,7 +58,7 @@ async def test_a_model_park_with_a_truly_empty_required_field_still_parks_and_na
     loop = _ParkingLoop()
     rig = _rig(tmp_path, loop)
     page = HtmlPage([_form(*_KNOWN, _field("why", "Why this team?"), final=True)])
-    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    step = await rig.fill(page)
     assert loop.runs == 1
     assert step.status == "parked"
     assert "MISSING:Why this team?" in step.reasons

@@ -10,7 +10,7 @@ import pytest
 from job_automation.forms.domain.page import PageSnapshot, detect_challenge
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
-from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync
+from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, _values
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import Recorded, build_job, make_pair
 
@@ -20,10 +20,6 @@ _RC = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
 @pytest.fixture
 def rig(tmp_path: Path) -> _Rig:
     return _Rig(tmp_path)
-
-
-async def _values(page: HtmlPage) -> dict[str, str]:
-    return {f.id: f.value for f in (await page.snapshot()).fields}
 
 
 @_sync
@@ -50,7 +46,7 @@ async def test_upload_autofill_conflict_is_corrected_and_the_actual_value_read_b
 @_sync
 async def test_resume_is_not_uploaded_to_a_cover_letter_field(rig: _Rig) -> None:
     page = HtmlPage([_form(_field("letter", "Cover letter", typ="file", req=False), *_KNOWN, final=True)])
-    step = await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="resume.pdf")
+    step = await rig.fill(page)
     assert not step.cursor.uploaded and (await _values(page))["letter"] == "" and page.clicks == 0
 
 
@@ -68,11 +64,10 @@ async def test_challenge_appearing_during_fill_returns_pause_without_advancing(r
             return snapshot.model_copy(update={"markers": ("captcha-challenge",)}) if self.shown else snapshot
 
     page = LateChallenge([_form(*_KNOWN, final=True)])
-    pair = make_pair("job-0")
-    paused = await rig.service.fill(page, rig.job, pair, None, resume_path="resume.pdf")
+    paused = await rig.fill(page)
     assert paused.status == "captcha" and paused.cursor.page_index == 0 and page.advanced == page.clicks == 0
     page.shown = False
-    ready = await rig.service.fill(page, rig.job, pair, paused.cursor, resume_path="resume.pdf")
+    ready = await rig.fill(page, cursor=paused.cursor)
     assert ready.status == "review" and ready.cursor.page_index == 0 and page.advanced == page.clicks == 0
 
 
@@ -119,7 +114,7 @@ async def test_rejected_fields_are_the_owners_and_a_missing_identifier_still_par
             )
         ]
     )
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "parked" and result.reasons == ("MISSING:Social security number",)
     assert page.advanced == 0 and page.clicks == 0
 
@@ -128,7 +123,7 @@ async def test_rejected_fields_are_the_owners_and_a_missing_identifier_still_par
 async def test_page_with_all_required_fields_valid_continues_to_the_next_page(rig: _Rig) -> None:
     """S04-01"""
     page = HtmlPage([_form(*_KNOWN), _form(*_KNOWN, final=True)])
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert page.advanced == 1 and result.status == "applied"
 
 
@@ -138,17 +133,14 @@ async def test_legal_answers_use_confirmed_scoped_facts_and_private_data_never_r
 ) -> None:
     """S04-09"""
     rig = _Rig(tmp_path, [{"answers": [{"id": "why", "value": "Backend work."}]}])
-    yn = '<option value="Yes">Yes</option><option value="No">No</option>'
     page = HtmlPage(
         [
             _form(
                 *_KNOWN,
                 _field("dob", "Date of birth"),
                 _field("ssn", "Social security number"),
-                f'<label for="ca">Are you legally authorized to work in Canada?</label>'
-                f'<select id="ca" required>{yn}</select>',
-                f'<label for="us">Are you legally authorized to work in the United States?</label>'
-                f'<select id="us" required>{yn}</select>',
+                _select("ca", "Are you legally authorized to work in Canada?", ("Yes", "No")),
+                _select("us", "Are you legally authorized to work in the United States?", ("Yes", "No")),
                 '<label for="why">Why us?</label><textarea id="why" required></textarea>',
             )
         ]
@@ -194,7 +186,7 @@ async def test_captcha_freezes_the_run_and_resumes_the_same_posting_only_on_conf
     """S04-06, S04-12"""
     rig.answers = [True, True]
     page = HtmlPage([_form(*_KNOWN, extra=_RC), _form(*_KNOWN, final=True)], progress=["unclear", "success"])
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert rig.pauses == ["CAPTCHA", "CAPTCHA"] and result.status == "applied"
     assert page.filled and set(page.filled) <= {"fn", "em", "ph"} and page.clicks == 1
 
@@ -204,7 +196,7 @@ async def test_captcha_timeout_parks_the_posting_with_its_resume_step(rig: _Rig)
     """S04-12"""
     rig.answers = [False]
     page = HtmlPage([_form(*_KNOWN, extra=_RC)])
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "parked" and result.reasons == ("CAPTCHA_TIMEOUT",)
     saved = rig.repo.parked("job-0")
     assert saved is not None and saved["step"] == 0 and saved["documents"] == {"resume": 1, "letter": 1}
@@ -218,7 +210,7 @@ _AUTH_PAGES = [_form(_field("em", "Email"), auth=True), _form(*_KNOWN, final=Tru
 async def test_new_account_keeps_the_password_in_the_keychain_only(rig: _Rig) -> None:
     """S04-02, S04-05"""
     page = HtmlPage(_AUTH_PAGES, auth_results={"register": ["verify"]})
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "applied" and page.codes == ["482913"]
     secret = page.auth_calls[0][2]
     ref = rig.repo.account("example.test") or rig.repo.account("www.indeed.com")
@@ -235,7 +227,7 @@ async def test_transient_error_retries_once_then_rejected_credentials_recover_an
     rig.repo.save_account("www.indeed.com", "mina@example.test", "ref-1")
     rig.keys.set("ref-1", "old-secret")
     page = HtmlPage(_AUTH_PAGES, auth_results={"login": ["transient", "rejected", "ok"]})
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     steps = [c[0] for c in page.auth_calls]
     assert steps == ["login", "login", "reset_request", "reset", "login"] and result.status == "applied"
     assert rig.keys.store["ref-1"] != "old-secret" and rig.keys.store["ref-1"] == page.auth_calls[3][2]
@@ -257,7 +249,7 @@ async def test_first_mailbox_authorization_pauses_then_resumes_the_same_step_for
 
     rig.account.pause = authorize
     page = HtmlPage(_AUTH_PAGES, auth_results={"login": ["rejected"]})
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert rig.pauses == ["MAIL_AUTHORIZATION"] and result.status == "applied"
     assert {site for site, _ in rig.mail.asked} == {"www.indeed.com"}
 
@@ -268,7 +260,7 @@ async def test_sign_in_mfa_skips_this_run_only(rig: _Rig) -> None:
     rig.repo.save_account("www.indeed.com", "mina@example.test", "ref-1")
     rig.keys.set("ref-1", "secret")
     page = HtmlPage(_AUTH_PAGES, auth_results={"login": ["mfa"]})
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert (result.status, result.reasons) == ("skipped", ("MFA",)) and rig.repo.parked("job-0") is None
     assert rig.mail.asked == []
 
@@ -281,9 +273,9 @@ async def test_final_review_defaults_on_and_yes_submit_authorizes_one_click_afte
     seen: list[str | None] = []
     page = HtmlPage([_form(*_KNOWN, final=True)], on_submit=lambda: seen.append(rig.repo.attempt("job-0")))
     assert rig.gate.reviewing() is True
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "applied" and seen == ["dispatched"] and rig.repo.attempt("job-0") == "applied"
-    again = await rig.service.apply(rig.job, make_pair("job-0"), HtmlPage([_form(*_KNOWN, final=True)]), "r.docx")
+    again = await rig.apply(HtmlPage([_form(*_KNOWN, final=True)]))
     assert again.status == "blocked" and page.clicks == 1
 
 
@@ -301,7 +293,7 @@ async def test_change_request_returns_to_filling_and_review_runs_again(tmp_path:
 
     rig.service.review = review
     page = HtmlPage([_form(*_KNOWN, final=True)])
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert shown == [3, 3] and result.status == "applied" and page.clicks == 1
 
 
@@ -314,7 +306,7 @@ async def test_automatic_authorization_persists_shows_a_notice_and_is_revoked_be
     page = HtmlPage([_form(*_KNOWN, final=True)])
     rig.gate.set_review(True)
     rig.reviews = ["changes"] * 5
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "parked" and page.clicks == 0 and rig.gate.dispatch("job-0") is False
 
 
@@ -323,7 +315,7 @@ async def test_automatic_mode_submits_without_review_and_unconfirmed_is_not_coun
     """S04-10, S04-11"""
     rig.gate.set_review(False)
     page = HtmlPage([_form(*_KNOWN, final=True)], confirms=False)
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "unconfirmed" and rig.gate.applied("job-0") is False and rig.reviews == ["submit"]
     assert rig.gate.dispatch("job-0") is False  # never replayed
 
@@ -359,7 +351,7 @@ async def test_a_field_the_resolver_refuses_is_left_to_the_owner(tmp_path: Path)
     """S07-04: a required field the resolver refuses is named for the owner, and nothing is clicked."""
     rig = _Rig(tmp_path, [{"answers": [{"id": "why", "error": _REFUSAL}]}])
     page = HtmlPage([_form(*_KNOWN, _WHY, final=True)])
-    result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
+    result = await rig.apply(page)
     assert result.status == "parked" and result.reasons == ("ERROR:Why us?",)
     assert page.clicks == 0 and rig.llm.dispatched_calls == 1
 
