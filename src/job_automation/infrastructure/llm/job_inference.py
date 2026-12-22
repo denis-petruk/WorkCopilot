@@ -24,7 +24,14 @@ from job_automation.jobs.domain.models import (
     SkillReq,
     VerifiedSponsorship,
 )
-from job_automation.jobs.domain.policies import REQUIREMENT_HEADING, evidence_lines, inherit_country, supports_name
+from job_automation.jobs.domain.policies import (
+    REQUIREMENT_HEADING,
+    evidence_lines,
+    inherit_country,
+    stated_countries,
+    supports_name,
+    without_instructions,
+)
 from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId, stable_id
@@ -44,7 +51,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v9"
+JOB_MODEL_VERSION: Final = "job-model-extract-v10"
 
 
 class NonSkillExtraction(BaseModel):
@@ -219,7 +226,7 @@ _DENIAL_LINE_MAX_CHARS: Final = 2000
 DENIAL_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(
         r"\b(?:unable|not able|cannot|can['\u2019]t|will not|won['\u2019]t|do not|does not|don['\u2019]t)"
-        r"\s+(?:\w+\s+){0,2}(?:sponsor|provide visa|offer sponsorship|provide sponsorship)",
+        r"\s+(?:\w+\s+){0,3}(?:sponsor|provide visa|offer sponsorship|provide sponsorship)",
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:no|without)\s+(?:visa\s+)?sponsorship\b", re.IGNORECASE),
@@ -250,19 +257,27 @@ def is_metadata_footer(line: str) -> bool:
     return _METADATA_FOOTER.match(line) is not None
 
 
+_OFFER: Final = re.compile(
+    r"\b(?:we|company|employer)\b[^.\n]{0,30}\b(?:sponsor|offers?|provides?)\b[^.\n]{0,30}\b(?:visa|work permit)"
+    r"|\b(?:visa|work permit) sponsorship\b[^.\n]{0,20}\b(?:is )?(?:available|offered|provided)\b"
+    r"|\bwe (?:can|will|do) sponsor\b",
+    re.IGNORECASE,
+)
+_ABOUT_VISAS: Final = re.compile(r"visa|sponsorship|work permit", re.IGNORECASE)
+
+
 def verify_sponsorship(value: str, jd_text: str) -> VerifiedSponsorship:
-    """Keep not_offered only when a finite denial pattern matches within 2,000-char lines; else unknown."""
+    """The posting decides, not the model: a denial line wins, "offered" needs an offer line, and a claimed
+    denial with no such line is unknown."""
+    lines = [line[:_DENIAL_LINE_MAX_CHARS] for line in without_instructions(jd_text).splitlines()]
+    denied = [line for line in lines if any(pattern.search(line) for pattern in DENIAL_PATTERNS)]
+    if value == "not_offered":
+        return "not_offered" if denied else "unknown"
+    if any(_ABOUT_VISAS.search(line) for line in denied):
+        return "not_offered"
     if value == "offered":
-        return "offered"
-    if value == "unknown":
-        return "unknown"
-    if value != "not_offered":
-        return ""
-    for raw in jd_text.splitlines():
-        line = raw[:_DENIAL_LINE_MAX_CHARS]
-        if any(pattern.search(line) for pattern in DENIAL_PATTERNS):
-            return "not_offered"
-    return "unknown"
+        return "offered" if any(_OFFER.search(line) for line in lines) else ""
+    return "unknown" if value == "unknown" else ""
 
 
 def verbatim_keyword_recall(
@@ -282,6 +297,20 @@ def verbatim_keyword_recall(
     return (*skills, *added), len(added)
 
 
+def catalog_recall(names: Sequence[str], lines: Sequence[str], existing: Sequence[str]) -> tuple[str, ...]:
+    """Catalog skills written on a requirement line that the model left out. An acronym must match its case."""
+    have = [name.casefold() for name in existing]
+    found: list[str] = []
+    for name in names:
+        flags = 0 if name.isupper() else re.IGNORECASE
+        pattern = re.compile(rf"(?<![\w+#.]){re.escape(name)}(?![\w+#]|\.\w)", flags)
+        folded = name.casefold()
+        if not any(folded in h or h in folded for h in have) and any(pattern.search(line) for line in lines):
+            found.append(name)
+            have.append(folded)
+    return tuple(found)
+
+
 def is_jd_heading(line: str) -> bool:
     mapped, heading = _jd_heading(line.strip())
     return bool(mapped or heading)
@@ -292,6 +321,7 @@ def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
     sections: dict[str, list[str]] = {}
     key: str | None = "unheaded"
     footer_dropped = 0
+    text = without_instructions(text)
     for raw in escaped(text).splitlines():
         line = raw.strip()
         if not line:
@@ -637,6 +667,7 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     model = evidenced.model_copy(
         update={
             "sponsorship": verified_sponsorship,
+            "countries": stated_countries(evidenced.countries, chunk_text),
             "required_skills": (*evidenced.required_skills, *recalled_required),
             "requirements": requirements,
             "duties": duties,
@@ -646,6 +677,13 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     model_preferred = [v for t in parsed.preferred_lines if (v := verified_line(t, unlabeled))]
     block = preferred_block_lines(chunks.requirements.splitlines() + chunks.unlabeled.splitlines())
     preferred = frozenset((*model_preferred, *block))
+    optional = {_norm(line) for line in preferred}
+    stated = [line for line in _chunk_lines(chunks, "requirements") if _norm(line) not in optional]
+    existing = (*(s.name for s in model.required_skills), *model.preferred_skills)
+    missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], stated, existing)
+    model = model.model_copy(
+        update={"required_skills": (*model.required_skills, *(SkillReq(name=n) for n in missed))}
+    )
     model, refined = refine_skills(
         model,
         duties=frozenset(duties),
@@ -665,7 +703,7 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         "non_skill_n": len(model.non_skill_requirements),
         "footer_dropped": footer_dropped,
         "sponsorship_reset": sponsorship_reset,
-        "keyword_recalled": keyword_recalled,
+        "keyword_recalled": keyword_recalled + len(missed),
     }
     usable = bool(
         base.required_skills
