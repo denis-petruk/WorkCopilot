@@ -34,23 +34,14 @@ def _capture(monkeypatch: pytest.MonkeyPatch, report: RunReport | None = None) -
     return seen
 
 
-def test_site_filter_invalid_value_exits_2(  # S35-01 (failure)
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("site", ["greenhous", "ats"])  # S35-01: a typo; S39-01: an ATS kind is not a choice
+def test_an_unknown_form_site_exits_2(
+    site: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
     monkeypatch.setattr(_job_search, "run_pipeline", _block)
     monkeypatch.setattr(bootstrap, "build_pipeline_ports", _block)
-    assert app.main(["run", "--no-form", "--form-site", "greenhous"]) == 2
-    assert "config:form_site_invalid" in capsys.readouterr().err
-
-
-def test_ats_kind_not_a_form_site_choice_cli(  # S39-01 (failure)
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(_job_search, "build_pipeline_ports", _block)
-    monkeypatch.setattr(_job_search, "run_pipeline", _block)
-    monkeypatch.setattr(bootstrap, "build_pipeline_ports", _block)
-    assert app.main(["run", "--no-form", "--form-site", "ats"]) == 2
+    assert app.main(["run", "--no-form", "--form-site", site]) == 2
     assert "config:form_site_invalid" in capsys.readouterr().err
 
 

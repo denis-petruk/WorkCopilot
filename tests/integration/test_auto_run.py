@@ -8,17 +8,15 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
-from job_automation.entrypoints import _auto, _job_search, app, bootstrap
+from job_automation.entrypoints import _auto, _job_search, app
 from job_automation.entrypoints._prompts import HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -31,6 +29,7 @@ from tests.support.forms_rig import _KNOWN, _form
 from tests.support.html_page import HtmlPage
 from tests.support.offline import seed_candidate
 from tests.support.sample_data import make_pair, sample_tailor_case
+from tests.support.scripted_wire import draft_open_answer, install, reply, schema_of
 
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
@@ -60,26 +59,18 @@ class _Wire:
         self.requests: list[str] = []
         self.limit: Callable[[int], bool] = lambda number: False
         self.letter_too_short = False
+        self.status = 200
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
         self.requests.append(req.content.decode())
+        if self.status != 200:
+            return httpx.Response(self.status, json={})
         if self.limit(len(self.requests)):
             return httpx.Response(429, headers={"Retry-After": "7"})
         if "tools" in body:
-            first = not any(m.get("role") == "tool" for m in body["messages"])
-            call = {"id": "c1", "type": "function",
-                    "function": {"name": "draft_open_response", "arguments": json.dumps({"field_ids": ["why"]})}}
-            message = {"content": "", "tool_calls": [call]} if first else {"content": "Done."}
-            return _reply(message)
-        fmt = body.get("response_format") or {}
-        if fmt.get("type") == "json_schema":
-            schema = fmt["json_schema"]["name"]
-        else:
-            shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
-            props = set(shape["properties"])
-            schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
-                      else "_LetterDTO" if props == {"letter"} else "form")
+            return draft_open_answer(body)
+        schema = schema_of(body)
         if schema == "JobModelExtraction":
             content: Any = {"required_skills": [{"name": "Python"}]}
         elif schema == "_DraftDTO":
@@ -90,12 +81,7 @@ class _Wire:
             content = {"letter": "Still short."}
         else:
             content = {"answers": [{"id": "why", "value": "I enjoy building reliable services."}]}
-        return _reply({"content": json.dumps(content)})
-
-
-def _reply(message: dict[str, Any]) -> httpx.Response:
-    usage = {"prompt_tokens": 8, "completion_tokens": 5}
-    return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
+        return reply({"content": json.dumps(content)})
 
 
 class _Owner:
@@ -187,17 +173,12 @@ def _rig(
         for n in range(1, jobs + 1)
     ]  # fmt: skip
 
-    async def board(self: object, request: httpx.Request) -> httpx.Response:
+    def board(request: httpx.Request) -> list[dict[str, Any]]:
         assert request.method == "GET" and str(request.url).startswith("https://boards-api.greenhouse.io/")
-        return httpx.Response(200, json={"jobs": rows})
+        return rows
 
     wire, waits = _Wire(), list[float]()
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)
-    transport = httpx.MockTransport(wire)
-    monkeypatch.setattr(
-        bootstrap, "NvidiaLLMAdapter",
-        partial(NvidiaLLMAdapter, async_transport=transport, sync_transport=transport),
-    )
+    install(monkeypatch, wire, board)
 
     async def no_wait(seconds: float) -> None:
         waits.append(seconds)
@@ -357,11 +338,7 @@ def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_lette
 
 def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1)
-    transport = httpx.MockTransport(lambda request: httpx.Response(400, json={}))
-    monkeypatch.setattr(
-        bootstrap, "NvidiaLLMAdapter",
-        partial(NvidiaLLMAdapter, async_transport=transport, sync_transport=transport),
-    )
+    rig.wire.status = 400
     code = rig.run()
     assert sum(e.kind == "cycle" for e in rig.events) <= _auto.STALL_LIMIT + 2
     assert rig.owner.reviews == [] and code in (0, 1)

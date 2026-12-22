@@ -7,6 +7,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from tests.support.import_scan import SOURCE, absolute_modules, is_under
+
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 PIN = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)>=(?P<low>\d+)\.(?P<minor>\d+),<(?P<high>\d+)$")
 
@@ -34,7 +36,6 @@ def test_langgraph_dependency_pinned() -> None:
 
 # --- S31-02: import boundary for the orchestration package (D1, R2) ---
 
-SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"
 # the assembly, the node files that pause for a person, the form tool loop and the composition root
 INTERRUPT_NODES = {Path("orchestration") / f"{name}_nodes.py" for name in ("document", "form", "resolve")}
 LANGGRAPH_ALLOWED = INTERRUPT_NODES | {
@@ -46,30 +47,15 @@ EDGES_FILE = Path("orchestration") / "run_edges.py"
 EDGES_FORBIDDEN = ("langgraph", "langchain", "job_automation.infrastructure.llm")
 
 
-def _imported_modules(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            found.append(node.module)
-    return found
-
-
-def _is_under(name: str, prefix: str) -> bool:
-    return name == prefix or name.startswith(prefix + ".")
-
-
 def _boundary_violations(root: Path) -> list[str]:
     violations: list[str] = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
-        for module in _imported_modules(path):
-            if _is_under(module, "langgraph") and rel not in LANGGRAPH_ALLOWED:
+        for module in absolute_modules(path):
+            if is_under(module, "langgraph") and rel not in LANGGRAPH_ALLOWED:
                 violations.append(f"{rel}: imports {module}")
             root_name = module.split(".")[0]
-            forbidden = any(_is_under(module, p) for p in EDGES_FORBIDDEN)
+            forbidden = is_under(module, *EDGES_FORBIDDEN)
             if rel == EDGES_FILE and (forbidden or root_name.startswith("langchain")):
                 violations.append(f"{rel}: imports {module}")
     return violations
@@ -87,7 +73,7 @@ def test_node_files_import_only_interrupt_from_langgraph() -> None:
         imported = [
             f"{node.module}.{alias.name}"
             for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module and _is_under(node.module, "langgraph")
+            if isinstance(node, ast.ImportFrom) and node.module and is_under(node.module, "langgraph")
             for alias in node.names
         ]
         assert imported == ["langgraph.types.interrupt"], rel

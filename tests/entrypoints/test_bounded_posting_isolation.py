@@ -78,6 +78,41 @@ def _issue_blocks(text: str, key: str) -> list[str]:
     return [b for b in blocks if f"- Posting: `{label}`" in b]
 
 
+def _assert_only_it_parked(report: dict[str, Any], fail: str, reason: str, node: str) -> str:
+    """The failing posting parked, the other went on to NO_SUBMIT, nothing applied; returns the failing key."""
+    amber, birch, cedar = report["postings"]  # discovery order
+    failing, other = (amber, birch) if fail == "Amber" else (birch, amber)
+    assert report["stopped"] != "error" and report["error"] == ""  # no run:graph_limit either
+    assert (failing["status"], failing["reason"]) == ("parked", reason)
+    assert (other["status"], other["reason"]) == ("cancelled", None)  # the other posting reached NO_SUBMIT
+    assert (cedar["status"], cedar["reason"]) == ("skipped", "jd_not_found")  # its normal end, not an error skip
+    assert report["counts"]["applied"] == 0 and all(p["status"] != "applied" for p in report["postings"])
+    assert report["counts"]["tailored"] == (1 if node == "extract" else 2)
+    assert f"{failing['key']} ({reason})" in report["next_step"]
+    return str(failing["key"])
+
+
+def _assert_pages(opened: list[str], fail: str, node: str) -> None:
+    urls = [f"https://job-boards.greenhouse.io/{_SLUG}/jobs/{n}" for n in (1, 2)]
+    failing_url, other_url = urls if fail == "Amber" else urls[::-1]
+    assert opened.count(other_url) == 1  # the other posting navigates to its own page
+    if node != "form":
+        assert failing_url not in opened  # a step park never opens a form
+        return
+    assert opened.count(failing_url) == 1
+    if fail == "Birch":  # parked first: the page after the park is a fresh navigation, not the half-filled one
+        assert opened == [failing_url, other_url]
+
+
+def _assert_one_issue(text: str, key: str, case: str, node: str, code: str | None) -> None:
+    [issue] = _issue_blocks(text, key)  # exactly one diary issue for the parked posting
+    assert re.search(rf"^### Issue `[0-9a-f]{{8}}` · `[^`]+` at `{node}`$", issue, flags=re.MULTILINE)
+    if node == "form":
+        assert f"· `{code}` at `form`" in issue and 'id "why"' in issue and "- Exception: `PageError`" in issue
+    if case == "pdf_charset":
+        assert "· `run:pdf_failed:charset` at `tailor`" in issue
+
+
 @pytest.mark.parametrize("fail", ["Amber", "Birch"])  # Birch ranks first: it parks, then Amber goes on
 @pytest.mark.parametrize("case", list(_CASES))
 def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
@@ -89,35 +124,15 @@ def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
     diary = _rig(monkeypatch, tmp_path, _page(code), fail=fail, birch="pass", opened=opened, wire=wire, **knobs)
     assert app.main(_ARGS) == 0
     report = _report(capsys)
-    amber, birch, cedar = report["postings"]  # discovery order
-    failing, other = (amber, birch) if fail == "Amber" else (birch, amber)
-    assert report["stopped"] != "error" and report["error"] == ""  # no run:graph_limit either
-    assert (failing["status"], failing["reason"]) == ("parked", reason)
-    assert (other["status"], other["reason"]) == ("cancelled", None)  # the other posting reached NO_SUBMIT
-    assert (cedar["status"], cedar["reason"]) == ("skipped", "jd_not_found")  # its normal end, not an error skip
-    assert report["counts"]["applied"] == 0 and all(p["status"] != "applied" for p in report["postings"])
-    assert report["counts"]["tailored"] == (1 if node == "extract" else 2)
-    assert f"{failing['key']} ({reason})" in report["next_step"]
+    failing = _assert_only_it_parked(report, fail, reason, node)
+    other = next(p["key"] for p in report["postings"][:2] if p["key"] != failing)
     other_marker = "Birch" if fail == "Amber" else "Amber"
     drafts = 0 if node == "extract" else 2 if case == "tailor_schema" else 1  # a schema failure: one retry, then park
     assert (wire.count((fail, "_DraftDTO")), wire.count((other_marker, "_DraftDTO"))) == (drafts, 1)
-    base = f"https://job-boards.greenhouse.io/{_SLUG}/jobs/"
-    failing_url, other_url = (f"{base}1", f"{base}2") if fail == "Amber" else (f"{base}2", f"{base}1")
-    assert opened.count(other_url) == 1  # the other posting navigates to its own page
-    if node == "form":
-        assert opened.count(failing_url) == 1
-        if fail == "Birch":  # parked first: the page after the park is a fresh navigation, not the half-filled one
-            assert opened == [failing_url, other_url]
-    else:
-        assert failing_url not in opened  # a step park never opens a form
+    _assert_pages(opened, fail, node)
     text = _text(diary)
-    [issue] = _issue_blocks(text, failing["key"])  # exactly one diary issue for the parked posting
-    assert re.search(rf"^### Issue `[0-9a-f]{{8}}` · `[^`]+` at `{node}`$", issue, flags=re.MULTILINE)
-    if node == "form":
-        assert f"· `{code}` at `form`" in issue and 'id "why"' in issue and "- Exception: `PageError`" in issue
-    if case == "pdf_charset":
-        assert "· `run:pdf_failed:charset` at `tailor`" in issue
-    assert not _issue_blocks(text, other["key"])  # the posting that went on has no issue
+    _assert_one_issue(text, failing, case, node, code)
+    assert not _issue_blocks(text, other)  # the posting that went on has no issue
     _assert_private(text)
 
 

@@ -9,7 +9,7 @@ import re
 import stat
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import partial
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,6 @@ from job_automation.entrypoints import _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import RunDiary, build_run_diary, did_from_run_args
 from job_automation.forms.ports import PageError
-from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import RunReport
@@ -32,6 +31,7 @@ from tests.support.forms_rig import _KNOWN, _form
 from tests.support.html_page import HtmlPage
 from tests.support.offline import seed_candidate
 from tests.support.sample_data import sample_forms_candidate, sample_tailor_case
+from tests.support.scripted_wire import draft_open_answer, install, reply, schema_of
 
 _SLUG = "zeroboard"
 _COMPANY, _TITLE_MARK, _RESPONSE, _LABEL = "Quillon Dynamics", "Vantorix", "Xyloquent", "Brindlemoor"
@@ -64,6 +64,52 @@ def _postings() -> list[dict[str, Any]]:
     ]
 
 
+@dataclass
+class _ScriptedModel:
+    """The model wire of a bounded run; the knobs act on the posting named by ``fail`` only."""
+
+    draft: str
+    extract: str
+    fail: str
+    birch: str
+    wire: list[tuple[str, str]] | None
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        if "tools" in body:
+            return draft_open_answer(body, f"Done {_RESPONSE}.")
+        text = json.dumps(body["messages"])
+        marker = next((w for w in ("Amber", "Birch") if w in text), "")
+        schema = schema_of(body)
+        if self.wire is not None:
+            self.wire.append((marker, schema))
+        if schema == "JobModelExtraction":
+            if self.extract == "timeout" and marker == self.fail:
+                raise httpx.ReadTimeout("scripted timeout", request=req)
+            skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
+            content = json.dumps({"required_skills": [{"name": s} for s in skills]})
+        elif schema == "_DraftDTO":
+            if marker == self.fail and self.draft == "unavailable":
+                return httpx.Response(503, json={"error": "scripted outage"})
+            content = self._draft(marker)
+        elif schema == "_LetterDTO":
+            content = json.dumps({"letter": f"Still short {_RESPONSE}."})
+        else:
+            content = json.dumps({"answers": [{"id": "why", "value": f"I enjoy building {_RESPONSE} services."}]})
+        return reply({"content": content})
+
+    def _draft(self, marker: str) -> str:
+        failing = self.draft if marker == self.fail else ""
+        if failing == "invalid":
+            return f"not json {_RESPONSE}"
+        response = sample_tailor_case()["responses"][0]
+        if marker == "Birch" and self.birch == "short":
+            response["letter"] = f"Too short {_RESPONSE}."
+        if failing == "charset":
+            response["letter"] += " \u6f22"  # a CJK glyph: outside WinAnsi, the PDF writer refuses it
+        return json.dumps(response)
+
+
 def _rig(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: HtmlPage, *, draft: str = "valid", extract: str = "ok",
     fail: str = "Amber", birch: str = "short", opened: list[str] | None = None,
@@ -84,64 +130,16 @@ def _rig(
     seed_candidate(db)
     SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
 
-    def dispatch(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        usage = {"prompt_tokens": 8, "completion_tokens": 5}
-        if "tools" in body:  # the form tool loop: draft the open answer once, then finish
-            first = not any(m.get("role") == "tool" for m in body["messages"])
-            call = {"id": "c1", "type": "function",
-                    "function": {"name": "draft_open_response", "arguments": json.dumps({"field_ids": ["why"]})}}
-            message = {"content": "", "tool_calls": [call]} if first else {"content": f"Done {_RESPONSE}."}
-            return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
-        text = json.dumps(body["messages"])
-        marker = next((w for w in ("Amber", "Birch") if w in text), "")
-        fmt = body.get("response_format") or {}
-        if fmt.get("type") == "json_schema":
-            schema = fmt["json_schema"]["name"]
-        else:
-            shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
-            props = set(shape["properties"])
-            schema = ("JobModelExtraction" if "required_skills" in props else "_DraftDTO" if "resume" in props
-                      else "_LetterDTO" if props == {"letter"} else "form")
-        failing = marker == fail
-        if wire is not None:
-            wire.append((marker, schema))
-        if schema == "JobModelExtraction" and extract == "timeout" and failing:
-            raise httpx.ReadTimeout("scripted timeout", request=req)
-        if schema == "JobModelExtraction":
-            skills = ["Python", "SQL"] if marker == "Birch" else ["Python"]
-            content = json.dumps({"required_skills": [{"name": s} for s in skills]})
-        elif schema == "_DraftDTO" and draft == "invalid" and failing:
-            content = f"not json {_RESPONSE}"
-        elif schema == "_DraftDTO" and draft == "unavailable" and failing:
-            return httpx.Response(503, json={"error": "scripted outage"})
-        elif schema == "_DraftDTO":
-            response = sample_tailor_case()["responses"][0]
-            if marker == "Birch" and birch == "short":
-                response["letter"] = f"Too short {_RESPONSE}."
-            if draft == "charset" and failing:
-                response["letter"] += " \u6f22"  # a CJK glyph: outside WinAnsi, the PDF writer refuses it
-            content = json.dumps(response)
-        elif schema == "_LetterDTO":
-            content = json.dumps({"letter": f"Still short {_RESPONSE}."})
-        else:
-            content = json.dumps({"answers": [{"id": "why", "value": f"I enjoy building {_RESPONSE} services."}]})
-        return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": usage})
-
-    async def board(self: object, request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
-        return httpx.Response(200, json={"jobs": _postings()})
-
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, checkpoint or resolve capability constructed")
 
+    def board(request: httpx.Request) -> list[dict[str, Any]]:
+        assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
+        return _postings()
+
     for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)
-    wired = httpx.MockTransport(dispatch)
-    monkeypatch.setattr(
-        bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=wired, sync_transport=wired)
-    )
+    install(monkeypatch, _ScriptedModel(draft, extract, fail, birch, wire), board)
 
     @asynccontextmanager
     async def browser(settings: object, job: Job, text: str, *, resume_pdf: Path | None = None

@@ -6,33 +6,16 @@ import ast
 from importlib.util import resolve_name
 from pathlib import Path
 
-_SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"
-
-
-def _imports(path: Path, tree: ast.AST) -> set[str]:
-    package = ".".join(("job_automation", *path.parent.relative_to(_SOURCE).parts))
-    imports: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if node.level:
-                module = resolve_name("." * node.level + module, package)
-            imports.add(module)
-            imports.update(f"{module}.{alias.name}" for alias in node.names)
-    return imports
+from tests.support.import_scan import SOURCE as _SOURCE
+from tests.support.import_scan import absolute_modules, import_names, is_under, package_of
 
 
 def _imports_rooted_at(path: Path, root: str) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and not node.level:
-            found.append(node.module or "")
-    return [name for name in found if name.split(".", maxsplit=1)[0] == root]
+    return [name for name in absolute_modules(path) if name.split(".", maxsplit=1)[0] == root]
+
+
+def _imports(path: Path) -> set[str]:
+    return import_names(path.read_text(encoding="utf-8"), package_of(path))
 
 
 def test_import_scan_detects_playwright_import(tmp_path: Path) -> None:  # PR-06
@@ -50,63 +33,45 @@ def test_src_never_imports_playwright() -> None:  # PR-06
     assert not offenders, offenders
 
 
+_STORAGE_AND_FRAMEWORKS = (
+    "job_automation.infrastructure", "sqlite3", "langchain", "langchain_ollama", "langgraph", "patchright"
+)
+# what a file may not import, by the leading parts of its path under src/job_automation
+_BLOCKED: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("candidate",), (*_STORAGE_AND_FRAMEWORKS, "langchain_core", "pypdf", "docx")),
+    (("skills",), (*_STORAGE_AND_FRAMEWORKS, "ollama")),
+    (("skills", "domain", "models.py"), ("job_automation.candidate",)),
+    (("skills", "domain", "seed.py"), ("job_automation.candidate",)),
+    (("skills", "ports.py"), ("job_automation.candidate",)),
+    (("candidate", "domain", "models.py"), ("job_automation.candidate.ports",)),
+    (("candidate", "domain", "privacy.py"), ("job_automation.candidate.domain.models",)),
+    (("infrastructure", "llm"), ("job_automation.candidate.domain.models",
+                                 "job_automation.candidate.domain.extraction")),
+)
+_DEFERRED = {"Evidence", "SourceFragment"}
+_RETIRED = {"Outcome", "NestedAchievement", "SocialLink", "ProjectType", "Interests", "LegacyMigrationNotice"}
+
+
+def _layering_violations(path: Path) -> list[str]:
+    relative = path.relative_to(_SOURCE)
+    blocked = [name for parts, names in _BLOCKED if relative.parts[: len(parts)] == parts for name in names]
+    found: list[str] = []
+    for imported in _imports(path):
+        if is_under(imported, *blocked):
+            found.append(f"{relative} imports {imported}")
+        single_adapter = relative == Path("infrastructure/llm/ollama.py")
+        if imported.split(".", maxsplit=1)[0] in {"ollama", "langchain_ollama"} and not single_adapter:
+            found.append(f"{relative} imports {imported} outside the single LLM adapter")
+    found.extend(
+        f"{relative} defines {node.name}"
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(relative)))
+        if isinstance(node, ast.ClassDef) and node.name in _DEFERRED | _RETIRED
+    )
+    return found
+
+
 def test_source_respects_inward_layering_and_deferred_boundaries() -> None:
-    violations: list[str] = []
-    for path in sorted(_SOURCE.rglob("*.py")):
-        relative = path.relative_to(_SOURCE)
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
-        blocked: set[str] = set()
-        if relative.parts[0] == "candidate":
-            blocked.update(
-                {
-                    "job_automation.infrastructure",
-                    "sqlite3",
-                    "langchain",
-                    "langchain_core",
-                    "langchain_ollama",
-                    "langgraph",
-                    "patchright",
-                    "pypdf",
-                    "docx",
-                }
-            )
-        if relative.parts[0] == "skills":
-            blocked.update(
-                {
-                    "job_automation.infrastructure",
-                    "sqlite3",
-                    "langchain",
-                    "langchain_ollama",
-                    "ollama",
-                    "langgraph",
-                    "patchright",
-                }
-            )
-        if relative.parts in (
-            ("skills", "domain", "models.py"),
-            ("skills", "domain", "seed.py"),
-            ("skills", "ports.py"),
-        ):
-            blocked.add("job_automation.candidate")
-        if relative.parts == ("candidate", "domain", "models.py"):
-            blocked.add("job_automation.candidate.ports")
-        if relative.parts == ("candidate", "domain", "privacy.py") or relative.parts[:2] == ("infrastructure", "llm"):
-            blocked.add("job_automation.candidate.domain.models")
-        if relative.parts[:2] == ("infrastructure", "llm"):
-            blocked.add("job_automation.candidate.domain.extraction")
-        for imported in _imports(path, tree):
-            if any(imported == name or imported.startswith(name + ".") for name in blocked):
-                violations.append(f"{relative} imports {imported}")
-            root = imported.split(".", maxsplit=1)[0]
-            if root in {"ollama", "langchain_ollama"} and relative != Path("infrastructure/llm/ollama.py"):
-                violations.append(f"{relative} imports {imported} outside the single LLM adapter")
-        deferred = {"Evidence", "SourceFragment"}
-        retired = {"Outcome", "NestedAchievement", "SocialLink", "ProjectType", "Interests", "LegacyMigrationNotice"}
-        violations.extend(
-            f"{relative} defines {node.name}"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ClassDef) and node.name in deferred | retired
-        )
+    violations = [found for path in sorted(_SOURCE.rglob("*.py")) for found in _layering_violations(path)]
     for migration in (_SOURCE / "infrastructure" / "storage" / "migrations").glob("000[12]*.sql"):
         assert "job_preferences" not in migration.read_text(encoding="utf-8").casefold()
     adapter = (_SOURCE / "infrastructure" / "llm" / "ollama.py").read_text(encoding="utf-8")
@@ -139,9 +104,8 @@ def test_jobs_domain_does_not_import_io_or_concrete_adapters() -> None:
         "job_automation.candidate",
     }
     for path in (_SOURCE / "jobs").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for imported in _imports(path, tree):
-            assert not any(imported == name or imported.startswith(name + ".") for name in blocked), imported
+        for imported in _imports(path):
+            assert not is_under(imported, *blocked), imported
 
 
 _CONTEXTS = ("candidate", "jobs", "skills", "tailoring", "forms", "resolve")
@@ -157,21 +121,9 @@ _DOMAIN_BLOCKED_PREFIXES = (
 
 
 def _domain_violations(imported: set[str]) -> list[str]:
-    found = [name for name in imported if any(name == p or name.startswith(p + ".") for p in _DOMAIN_BLOCKED_PREFIXES)]
+    found = [name for name in imported if is_under(name, *_DOMAIN_BLOCKED_PREFIXES)]
     found += [name for name in imported if name.split(".", maxsplit=1)[0].startswith("langchain")]
     return sorted(set(found))
-
-
-def _import_names(source: str, package: str) -> set[str]:
-    imports: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            module = resolve_name("." * node.level + (node.module or ""), package) if node.level else node.module or ""
-            imports.add(module)
-            imports.update(f"{module}.{alias.name}" for alias in node.names)
-    return imports
 
 
 def test_domain_purity_scan_detects_outward_imports() -> None:
@@ -184,7 +136,7 @@ def test_domain_purity_scan_detects_outward_imports() -> None:
         "import patchright\n"
         "from job_automation.entrypoints import app\n"
     )
-    found = _domain_violations(_import_names(source, "job_automation.jobs.domain"))
+    found = _domain_violations(import_names(source, "job_automation.jobs.domain"))
     assert "sqlite3" in found and "patchright" in found
     assert "langchain_core.messages" in found and "job_automation.entrypoints.bootstrap" in found
     assert "job_automation.jobs.application" in found and "job_automation.entrypoints.app" in found
@@ -193,7 +145,7 @@ def test_domain_purity_scan_detects_outward_imports() -> None:
         "job_automation.jobs.ports",
     ]
     assert any(name.startswith("job_automation.infrastructure") for name in found)
-    assert _domain_violations(_import_names("from job_automation.shared.ids import stable_id\n", "x")) == []
+    assert _domain_violations(import_names("from job_automation.shared.ids import stable_id\n", "x")) == []
 
 
 def test_each_context_domain_package_is_pure() -> None:
@@ -202,12 +154,8 @@ def test_each_context_domain_package_is_pure() -> None:
     violations: list[str] = []
     for domain in domains:
         for path in sorted(domain.rglob("*.py")):
-            package = ".".join(("job_automation", *path.parent.relative_to(_SOURCE).parts))
             relative = path.relative_to(_SOURCE).as_posix()
-            violations.extend(
-                f"{relative} imports {name}"
-                for name in _domain_violations(_import_names(path.read_text(encoding="utf-8"), package))
-            )
+            violations.extend(f"{relative} imports {name}" for name in _domain_violations(_imports(path)))
     assert not violations, violations
 
 
@@ -221,11 +169,10 @@ def test_only_entrypoints_import_entrypoints() -> None:
         relative = path.relative_to(_SOURCE)
         if relative.parts[0] in _ENTRYPOINT_CLIENTS:
             continue
-        package = ".".join(("job_automation", *relative.parent.parts))
         offenders.extend(
             f"{relative} imports {name}"
-            for name in _import_names(path.read_text(encoding="utf-8"), package)
-            if name == "job_automation.entrypoints" or name.startswith("job_automation.entrypoints.")
+            for name in _imports(path)
+            if is_under(name, "job_automation.entrypoints")
         )
     assert not offenders, offenders
 
@@ -240,16 +187,16 @@ def _application_imports(imported: set[str]) -> list[str]:
 
 def test_application_import_scan_detects_adapter_to_use_case_imports() -> None:
     source = "from job_automation.forms.application.service import FormRequest\n"
-    found = _application_imports(_import_names(source, "x"))
+    found = _application_imports(import_names(source, "x"))
     assert found == ["job_automation.forms.application.service", "job_automation.forms.application.service.FormRequest"]
-    assert _application_imports(_import_names("from job_automation.forms.ports import FormRequest\n", "x")) == []
+    assert _application_imports(import_names("from job_automation.forms.ports import FormRequest\n", "x")) == []
 
 
 def test_infrastructure_adapters_never_import_application_use_cases() -> None:
     offenders = [
         f"{path.relative_to(_SOURCE)} imports {name}"
         for path in sorted((_SOURCE / "infrastructure").rglob("*.py"))
-        for name in _application_imports(_import_names(path.read_text(encoding="utf-8"), "job_automation.infra"))
+        for name in _application_imports(import_names(path.read_text(encoding="utf-8"), "job_automation.infra"))
     ]
     assert not offenders, offenders
 
@@ -319,8 +266,6 @@ def test_no_module_imports_a_private_name_from_another_module() -> None:
     offenders = [
         f"{path.relative_to(_SOURCE).as_posix()} imports {name}"
         for path in sorted(_SOURCE.rglob("*.py"))
-        for name in _private_imports(
-            path.read_text(encoding="utf-8"), ".".join(("job_automation", *path.parent.relative_to(_SOURCE).parts))
-        )
+        for name in _private_imports(path.read_text(encoding="utf-8"), package_of(path))
     ]
     assert not offenders, offenders
