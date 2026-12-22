@@ -5,11 +5,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
 from job_automation.candidate.domain.models import WorkAuthorization
-from job_automation.jobs.domain.models import JobModel, MatchResult, NonSkillRequirement, SkillReq
+from job_automation.jobs.domain.models import (
+    DegreeLevel,
+    JobModel,
+    MatchResult,
+    NonSkillKind,
+    NonSkillRequirement,
+    SkillReq,
+)
 from job_automation.jobs.domain.policies import RANK_SCHEMES, CandidateBackground, Qualification, match_job, rank_key
 
 YEARS = {"python": 5, "sql": 2}
@@ -41,12 +49,12 @@ def job(skills: str = "", **fields: object) -> JobModel:
 
 def have(months: int | None = 36, *education: str) -> CandidateBackground:
     """Months of dated experience and degrees, ``"bachelor"`` or ``"bachelor?"`` for one still expected."""
-    held = tuple((name.rstrip("?"), name.endswith("?")) for name in education)
-    return CandidateBackground(months, held)  # type: ignore[arg-type]
+    held = tuple((cast(DegreeLevel, name.rstrip("?")), name.endswith("?")) for name in education)
+    return CandidateBackground(months, held)
 
 
-def alt(*any_of: str, kind: str = "degree") -> NonSkillRequirement:
-    return NonSkillRequirement(kind=kind, line=" or ".join(any_of), any_of=any_of)  # type: ignore[arg-type]
+def alt(*any_of: str, kind: NonSkillKind = "degree") -> NonSkillRequirement:
+    return NonSkillRequirement(kind=kind, line=" or ".join(any_of), any_of=any_of)
 
 
 def run(model: JobModel, background: CandidateBackground | None = None, *auths: WorkAuthorization) -> MatchResult:

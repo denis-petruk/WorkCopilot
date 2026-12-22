@@ -313,9 +313,9 @@ def test_board_list_rules(board: str) -> None:
 
 def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     catalog = _catalog(tmp_path, monkeypatch, ())
-    for kwargs, error in (({}, "unavailable"), ({"catalog": catalog}, "empty")):
+    for given, error in ((None, "unavailable"), (catalog, "empty")):
         with pytest.raises(ValueError, match=f"jobs:board_catalog_{error}"):
-            asyncio.run(GreenhouseAdapter(**kwargs).search(_query(greenhouse_board="*")))  # type: ignore[arg-type]
+            asyncio.run(GreenhouseAdapter(catalog=given).search(_query(greenhouse_board="*")))
 
 
 def test_a_listed_posting_without_a_detail_reader_fails_closed() -> None:
