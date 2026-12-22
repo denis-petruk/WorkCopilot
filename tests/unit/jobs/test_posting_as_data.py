@@ -144,3 +144,51 @@ def test_stated_lines_leave_out_the_preferred_block() -> None:
     model, _, _ = _post_processed(chunk_jd(posting, ()), JobModelExtraction())
     assert any("PhD" in line for line in model.stated_lines)
     assert not any("law" in line for line in model.stated_lines)
+
+
+_STABLE = """Developer
+Requirements:
+- 3 years with Python and SQL
+- Docker in production
+- Terraform would be helpful
+Nice to have:
+- Redis
+"""
+
+
+@pytest.mark.parametrize(
+    ("required", "preferred"),
+    [
+        (("Python",), ()),
+        (("Python",), ("SQL", "Docker", "Redis", "Terraform")),
+        (("Python", "SQL", "Docker"), ("Redis", "Terraform")),
+    ],
+)
+def test_a_skill_on_a_required_line_is_required_however_the_model_listed_it(
+    required: tuple[str, ...], preferred: tuple[str, ...]
+) -> None:
+    chunks = chunk_jd(_STABLE, ("Python", "SQL", "Docker", "Redis", "Terraform"))
+    parsed = JobModelExtraction(
+        required_skills=tuple(SkillReq(name=n) for n in required), preferred_skills=preferred
+    )
+
+    model, _, _ = _post_processed(chunks, parsed)
+
+    assert {s.name for s in model.required_skills} == {"Python", "SQL", "Docker"}
+    # A soft line stays where the model put it: code promotes only what a required line states.
+    assert set(model.preferred_skills) == set(preferred) - {"SQL", "Docker"}
+
+
+@pytest.mark.parametrize(
+    ("heading", "firm"),
+    [("Skills:", True), ("Preferred skills:", False), ("Tech stack:", False)],
+)
+def test_a_skills_list_is_required_unless_it_is_optional_or_only_describes_the_stack(
+    heading: str, firm: bool
+) -> None:
+    chunks = chunk_jd(f"Writer\n{heading}\n- SEO\n- Copywriting\n", ("SEO", "Copywriting"))
+    parsed = JobModelExtraction(preferred_skills=("SEO", "Copywriting"))
+
+    model, _, _ = _post_processed(chunks, parsed)
+
+    assert {s.name for s in model.required_skills} == ({"SEO", "Copywriting"} if firm else set())

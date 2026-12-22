@@ -53,7 +53,7 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 from job_automation.skills.domain.mentions import mention_pattern
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v12"
+JOB_MODEL_VERSION: Final = "job-model-extract-v13"
 
 
 class NonSkillExtraction(BaseModel):
@@ -165,6 +165,12 @@ _REQUIRED_CUES = ("required", "must", "minimum", "at least", "essential", "manda
 _PREFERRED_CUES = (
     "preferred", "nice to have", "bonus", "a plus", "desired", "desirable", "asset", "advantage", "considered an",
 )  # fmt: skip
+
+
+# Soft wording that is no preferred heading: it keeps code from making a skill required on such a line.
+_SOFT_WORDING = re.compile(
+    r"\b(?:helpful|ideally|optional(?:ly)?|not (?:required|essential|necessary))\b", re.IGNORECASE
+)
 
 
 def escaped(text: str) -> str:
@@ -397,6 +403,20 @@ def _chunk_lines(chunks: JobChunks, *keys: str) -> tuple[str, ...]:
     """Non-heading lines of the named chunks, verbatim, posting order."""
     lines = (raw.strip() for key in keys for raw in getattr(chunks, key).splitlines())
     return tuple(line for line in lines if line and not is_jd_heading(line))
+
+
+def _listed_skill_lines(chunks: JobChunks) -> tuple[str, ...]:
+    """Lines under a "Skills" heading that is not optional; a "Tech stack" list only describes the team."""
+    lines: list[str] = []
+    firm = False
+    for line in (raw.strip() for raw in chunks.skills.splitlines()):
+        folded = line.casefold()
+        optional = any(cue in folded for cue in _PREFERRED_CUES)
+        if is_jd_heading(line):
+            firm = "skill" in folded and not optional
+        elif firm and line and not optional:
+            lines.append(line)
+    return tuple(lines)
 
 
 def qualification_lines(chunks: JobChunks) -> tuple[str, ...]:
@@ -693,10 +713,17 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     model = model.model_copy(
         update={"stated_lines": tuple(line for line in model.requirements if _norm(line) in asked_for)}
     )
-    existing = (*(s.name for s in model.required_skills), *model.preferred_skills)
-    missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], stated, existing)
+    # The posting's required lines decide, not one answer: a skill named there is required even when this
+    # sample left it out or filed it as preferred.
+    firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
+    have = [s.name for s in model.required_skills]
+    missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], firm, have)
+    promoted = {name.casefold() for name in missed}
     model = model.model_copy(
-        update={"required_skills": (*model.required_skills, *(SkillReq(name=n) for n in missed))}
+        update={
+            "required_skills": (*model.required_skills, *(SkillReq(name=n) for n in missed)),
+            "preferred_skills": tuple(n for n in model.preferred_skills if n.casefold() not in promoted),
+        }
     )
     model, refined = refine_skills(
         model,

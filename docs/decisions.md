@@ -4,7 +4,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 1. A local app with one model provider
 
-**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. The Ollama and Groq adapters are frozen.
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers. The Ollama and Groq adapters are frozen.
 **Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
 **Rejected:** Ollama as the default, because the local model dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
 **Costs:** Work history leaves the machine, and one service can stop a run.
@@ -42,7 +42,7 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 
 ## 6. Split the posting, keep its exact words
 
-**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. Results are cached by text and prompt version.
+**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
 **Why:** Most of a posting is not about requirements, and a model can invent one.
 **Rejected:** Sending the raw page, and one call per section.
 **Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.

@@ -16,7 +16,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 
 ## Before You Start (Preflight Checklist)
 
-1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
+1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`). Résumés and letters use `nvidia/nemotron-3.5-super-vl-120b-a12b` (`NVIDIA_WRITER_MODEL`); reading postings can be moved with `NVIDIA_EXTRACT_MODEL`. An empty value, or a model that answers 403, 404 or 5xx, means `NVIDIA_MODEL` is used.
    - **Paused providers (not checked in v1):** Ollama and Groq still run with `--provider ollama|groq`, but known limits make them unfit for v1: on the Groq free tier (8,000 tokens per minute) a multi-page `load` gets HTTP 429, reported as `resume:transport`; local `qwen3.5:9b` returns no education or credentials on `load`. They come back after v1.
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.

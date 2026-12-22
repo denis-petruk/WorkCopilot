@@ -33,6 +33,7 @@ class _Settings:  # only what the adapter reads
     writer_temperature = 0.0
     nvidia_base_url = "https://example.test/v1"
     nvidia_model = "example/model"
+    nvidia_writer_model = nvidia_extract_model = ""
     groq_base_url = groq_model = ""
 
     nvidia_api_key = groq_api_key = SecretStr("synthetic-key")
