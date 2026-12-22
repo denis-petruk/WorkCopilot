@@ -41,7 +41,7 @@ It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP
 
 - **Search terms:** `--title` and `--location`, else `JOB_AGENT_RUN_TITLE` / `JOB_AGENT_RUN_LOCATION`, else the profile. Titles come from the profile with 0 model calls: role families from your position titles and skill clusters, your own titles, and none more senior than your experience supports. A search location is never evidence of work authorization.
 - **Sources:** by default the shipped catalog of public Greenhouse boards, stored in the app database on first use. Each round reads it again. Boards are listed without job descriptions. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests; `JOB_AGENT_GREENHOUSE_BOARDS` or `--greenhouse-board` replaces the catalog with 1–5 public board slugs for debugging. The Indeed search was removed.
-- **Eligibility:** on `load`, when the résumé address names a recognizable country, that country is recorded as authorized with no sponsorship required. Check it in **2. View / edit profile** (or `profile`); your answer always wins. Denied or expired authorization stops `start`.
+- **Eligibility:** on `load`, when the résumé address names a recognizable country, that country is offered as a suggestion. It answers nothing until you choose yes or no yourself, on the web profile page, in **2. View / edit profile** (or `profile`), or when `auto` asks. Denied or expired authorization stops `start`.
 - **One run at a time:** `auto` holds the run lock across rounds. It keeps no checkpoint; run it again and settled postings are not offered twice.
 
 ### Pick a public Greenhouse board

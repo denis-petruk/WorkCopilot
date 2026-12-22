@@ -31,6 +31,7 @@ import pycountry
 
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints import _auto, _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
     RunCounters,
@@ -114,6 +115,7 @@ def format_profile_summary(candidate: Candidate | None) -> str:
     auths = ", ".join(
         f"{a.country_code}:{'yes' if a.authorized else 'no'}"
         + ("" if a.requires_sponsorship is None else ("/spon" if a.requires_sponsorship else "/no-spon"))
+        + (" (suggested from your résumé, not confirmed)" if a.source == "resume_default" else "")
         for a in candidate.application_profile.work_authorizations
     ) or "(not set)"
     roles = sum(len(emp.positions) for emp in candidate.employment)
@@ -218,7 +220,7 @@ def _start_pdf(settings: AppSettings, path: Path, owner_name: str | None = None)
     title = settings.run_title.strip() or _start_title(candidate)
     location = settings.run_location.strip() or _start_location(candidate)
     country = location.rsplit(",", 1)[-1].strip().upper()
-    facts = candidate.application_profile.work_authorizations
+    facts = confirmed_authorizations(candidate.application_profile)
     fact = next((f for f in facts if f.country_code == country), None)
     today = datetime.now(UTC).date().isoformat()
     if fact and (not fact.authorized or (fact.valid_until and fact.valid_until < today[:len(fact.valid_until)])):

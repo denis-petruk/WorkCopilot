@@ -25,6 +25,7 @@ from job_automation.candidate.application.service import CandidateIntakeService,
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, ReviewPatchCommand
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
@@ -313,7 +314,7 @@ def _candidate_evidence(
             months = result.experience.min_months
             return months is not None and Decimal(months) >= item.minimum_years * 12
 
-        return supported, tuple(candidate.application_profile.work_authorizations)
+        return supported, tuple(confirmed_authorizations(candidate.application_profile))
 
     return evidence
 

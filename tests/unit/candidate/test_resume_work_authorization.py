@@ -12,13 +12,16 @@ import pytest
 from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.candidate.domain.intake import DecodedDocument, ExtractedResume, IntakeReviewState, PendingArtifact
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location, WorkAuthorization
-from job_automation.candidate.domain.work_auth import with_home_work_authorization
+from job_automation.candidate.domain.work_auth import confirmed_authorizations, with_home_work_authorization
 from job_automation.candidate.ports import (
     ArtifactStorePort,
     CandidateRepository,
     DocumentDecoderPort,
     ResumeExtractionPort,
 )
+from job_automation.forms.domain.fill import expected
+from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.profile_answers import profile_facts
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _NOW = datetime(2026, 12, 18, 12, tzinfo=UTC)
@@ -177,3 +180,13 @@ def test_load_records_home_default_and_later_load_keeps_override() -> None:  # S
     )
     again = _load(repo, _RESUME + "SKILLS\nPython\n", saved.revision)  # a different document
     assert _facts(again) == [("CA", True, True, "human_confirmed")]
+
+
+def test_the_resume_country_is_a_suggestion_that_nothing_uses() -> None:
+    candidate = with_home_work_authorization(_candidate("Canada"), _NOW)
+    field = FormField(id="f", label="Are you legally authorized to work in Canada?", kind="select",
+                      options=("Yes", "No"), required=True)  # fmt: skip
+
+    assert confirmed_authorizations(candidate.application_profile) == []
+    assert expected(candidate, field) is None and profile_facts(candidate).authorizations == ()
+    assert [e.country_code for e in candidate.application_profile.work_authorizations] == ["CA"]  # still offered

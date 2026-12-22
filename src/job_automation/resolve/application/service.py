@@ -13,6 +13,7 @@ import pycountry
 
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.application.service import FormError, FormService
 from job_automation.forms.domain.fill import (
     choices_of,
@@ -103,7 +104,7 @@ class ResolveService:
     def _ask_country(self, code: str, ask: Callable[[Question], str], sponsorship: bool = False) -> None:
         """Ask only the missing country facts and save each answer to the profile as soon as it is given."""
         profile = self._profile()
-        entry = next((e for e in profile.work_authorizations if e.country_code == code), None)
+        entry = next((e for e in confirmed_authorizations(profile) if e.country_code == code), None)
         if (country := pycountry.countries.get(alpha_2=code)) is None:
             return  # an unknown code is not a question anyone can answer
         name = country.name
@@ -124,7 +125,7 @@ class ResolveService:
 
     def _ask_labels(self, item: Parked, labels: Sequence[str], ask: Callable[[Question], str]) -> dict[str, bool]:
         """Ask employer-scoped questions; country questions are returned for the profile batch."""
-        entries = self._profile().work_authorizations
+        entries = confirmed_authorizations(self._profile())
         employer, countries = _plan_labels(item.job.posting.company, labels, entries)
         for company, label in employer:
             posting = item.job.job_id if is_one_time(label) else ""
@@ -169,7 +170,7 @@ class ResolveService:
         for item in items:
             if item is None:
                 continue
-            entries = self._profile().work_authorizations
+            entries = confirmed_authorizations(self._profile())
             employer, named = _plan_labels(item.job.posting.company, item.questions, entries)
             for code, sponsorship in named.items():
                 countries[code] = countries.get(code, False) or sponsorship
@@ -178,7 +179,7 @@ class ResolveService:
         for code in sorted(countries):
             if (country := pycountry.countries.get(alpha_2=code)) is None:
                 continue
-            entry = next((e for e in self._profile().work_authorizations if e.country_code == code), None)
+            entry = next((e for e in confirmed_authorizations(self._profile()) if e.country_code == code), None)
             if (profile_label := _country_question(entry, country.name, countries[code])) is not None:
                 add(PROFILE, profile_label)
         return out
@@ -187,7 +188,7 @@ class ResolveService:
         """The next work authorization fact the profile lacks for a country: only the owner can give it."""
         if (country := pycountry.countries.get(alpha_2=code)) is None:
             return None
-        entry = next((e for e in self._profile().work_authorizations if e.country_code == code), None)
+        entry = next((e for e in confirmed_authorizations(self._profile()) if e.country_code == code), None)
         if (label := _country_question(entry, country.name)) is None:
             return None
         return QuestionItem(
@@ -203,7 +204,7 @@ class ResolveService:
         label = question["label"]
         profile = self._profile()
         for country in pycountry.countries:
-            entry = next((e for e in profile.work_authorizations if e.country_code == country.alpha_2), None)
+            entry = next((e for e in confirmed_authorizations(profile) if e.country_code == country.alpha_2), None)
             if label == _country_question(None, country.name) and entry is None:
                 self._store(
                     profile,

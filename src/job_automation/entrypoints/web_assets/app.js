@@ -192,11 +192,15 @@ function authRow(row = { country: "", authorized: "yes", sponsorship: "unknown" 
     node.value = row[name];
     return el("label", {}, label, node);
   };
+  const unchosen = row.suggested ? [["", "Choose"]] : [];
   const box = el("div", { className: "auth" },
     el("label", {}, "Country", el("input", { name: "country", value: row.country })),
-    select("authorized", "Allowed to work there", [["yes", "Yes"], ["no", "No"]]),
+    select("authorized", "Allowed to work there", [...unchosen, ["yes", "Yes"], ["no", "No"]]),
     select("sponsorship", "Needs sponsorship", [["unknown", "Not sure"], ["no", "No"], ["yes", "Yes"]]));
   box.append(button("Remove", () => box.remove(), "quiet"));
+  if (row.suggested) {
+    box.append(el("p", { className: "hint" }, "Suggested from the address on your résumé. Please answer yourself."));
+  }
   return box;
 }
 

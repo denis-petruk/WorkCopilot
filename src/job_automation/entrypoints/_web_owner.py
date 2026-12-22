@@ -153,6 +153,16 @@ def _pending(review: IntakeReviewState | None) -> list[dict[str, Any]]:
     return items
 
 
+def _authorization_row(entry: WorkAuthorization) -> dict[str, Any]:
+    if entry.source == "resume_default":  # only a suggestion from the résumé address: the owner chooses
+        return {"country": entry.country_code, "authorized": "", "sponsorship": "unknown", "suggested": True}
+    return {
+        "country": entry.country_code,
+        "authorized": "yes" if entry.authorized else "no",
+        "sponsorship": {True: "yes", False: "no", None: "unknown"}[entry.requires_sponsorship],
+    }
+
+
 def profile() -> dict[str, Any]:
     found = _state()
     if found is None:
@@ -169,12 +179,7 @@ def profile() -> dict[str, Any]:
             {"key": key, "label": label, "value": str(values[key] or "")} for key, label in _intake._FIELDS
         ],
         "work_authorizations": [
-            {
-                "country": a.country_code,
-                "authorized": "yes" if a.authorized else "no",
-                "sponsorship": {True: "yes", False: "no", None: "unknown"}[a.requires_sponsorship],
-            }
-            for a in facts.work_authorizations
+            _authorization_row(a) for a in facts.work_authorizations
         ],
         "notice_period_days": facts.notice_period_days,
         "available_from": facts.available_from or "",
@@ -198,7 +203,7 @@ def _authorizations(rows: list[dict[str, str]], current: list[WorkAuthorization]
         except LookupError:
             raise NotAllowed("Work authorization: that country was not recognized.") from None
         if row["authorized"] not in ("yes", "no"):
-            raise NotAllowed("Work authorization: choose yes or no.")
+            raise NotAllowed("Work authorization: choose yes or no for each country, or remove it.")
         old = known.get(code)
         out[code] = WorkAuthorization(
             country_code=code,

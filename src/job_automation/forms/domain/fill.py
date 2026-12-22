@@ -10,6 +10,7 @@ from typing import Literal
 import pycountry
 
 from job_automation.candidate.domain.models import Candidate, WorkAuthorization
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.shared.egress import has_placeholder
@@ -216,7 +217,7 @@ def country_codes(label: str) -> list[str]:
 def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None:
     """The confirmed entry whose country the question names. A question that names no country matches none."""
     named = country_codes(label)
-    return next((e for e in candidate.application_profile.work_authorizations if e.country_code in named), None)
+    return next((e for e in confirmed_authorizations(candidate.application_profile) if e.country_code in named), None)
 
 
 def _known(candidate: Candidate, label: str) -> str | None:

@@ -32,6 +32,7 @@ from job_automation.candidate.domain.models import (
     WorkAuthorization,
     plausible_person_name,
 )
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.bootstrap import IntakeContainer, build_intake_container
 from job_automation.entrypoints.config import AppSettings
 from job_automation.shared.errors import (
@@ -272,7 +273,9 @@ def _ask_yes_no(text: str, *, optional: bool = False) -> bool | None:
 
 def _show_auths(prefix: str, entries: Sequence[WorkAuthorization]) -> None:
     for entry in entries:
-        print(f"{prefix} {entry.country_code}: authorized={entry.authorized} sponsorship={entry.requires_sponsorship}")
+        note = " (suggested from your résumé: enter the country to answer)" if entry.source == "resume_default" else ""
+        print(f"{prefix} {entry.country_code}: authorized={entry.authorized} "
+              f"sponsorship={entry.requires_sponsorship}{note}")
 
 
 def _ask_work_auths(current: list[WorkAuthorization]) -> list[WorkAuthorization]:
@@ -366,7 +369,7 @@ def _run_interactive_gaps(container: IntakeContainer, expected_revision: int | N
         raise StaleRevisionError("candidate:stale_revision")
     gaps = review.gaps if review is not None else []
     profile = candidate.application_profile
-    ask_auths = not (profile is not None and profile.work_authorizations)
+    ask_auths = not (profile is not None and confirmed_authorizations(profile))
     if not gaps and not ask_auths:
         _show_state(state)
         return 0

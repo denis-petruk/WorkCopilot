@@ -13,6 +13,7 @@ from typing import Literal
 import pycountry
 
 from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.fill import (
     asks_without_sponsorship,
     country_codes,
@@ -154,7 +155,7 @@ def profile_facts(candidate: Candidate) -> ProfileFacts:
     location = info.location
     profile = candidate.application_profile
     auths = tuple(
-        AuthFact(e.country_code, e.requires_sponsorship, e.authorized) for e in profile.work_authorizations
+        AuthFact(e.country_code, e.requires_sponsorship, e.authorized) for e in confirmed_authorizations(profile)
     )
     return ProfileFacts(
         first_name=info.first_name,

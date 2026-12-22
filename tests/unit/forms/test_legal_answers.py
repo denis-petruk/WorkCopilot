@@ -118,8 +118,8 @@ def _only(rig: _Rig, **facts: object) -> None:
 
 
 @_sync
-async def test_resume_default_answers_countryless_labels_from_posting_country(tmp_path: Path) -> None:
-    """S44B-01"""
+async def test_a_resume_default_answers_nothing_until_the_owner_confirms_it(tmp_path: Path) -> None:
+    """S44B-01, tightened: the résumé country is a suggestion only."""
     rig = _Rig(tmp_path, posting=_posting("CA"))
     _only(rig, authorized=True, requires_sponsorship=False, source="resume_default")
     page = HtmlPage(
@@ -131,8 +131,8 @@ async def test_resume_default_answers_countryless_labels_from_posting_country(tm
         ]
     )
     route = await rig.service.fill_page(rig.job, page, rig.posting)
-    assert await _values(page) == {"s1": "No", "w1": "Yes"}
-    assert route.route == "continue" and rig.llm.dispatched_calls == 0
+    assert page.filled == [] and route.route == "park" and len(route.reasons) == 2
+    assert rig.llm.dispatched_calls == 0
 
 
 @_sync

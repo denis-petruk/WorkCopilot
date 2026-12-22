@@ -65,7 +65,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** One prompt that asks the model to be careful.
 **Costs:** More questions for the person.
 
-One default remains: the country of the résumé address is recorded as one where the owner can work without sponsorship. Without it, almost every form stopped. The owner sees it before confirming and can change it.
+One suggestion remains: the country of the résumé address is offered as a place where the owner can work. Nothing uses it until the owner answers for that country, on the profile page or at the terminal, because an address is not a work permit.
 
 ## 10. Outcomes are added, never rewritten
 

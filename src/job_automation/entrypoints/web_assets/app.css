@@ -56,3 +56,4 @@ dd { margin: 0; font-size: 1.4rem; font-weight: 700; }
 ol { padding-left: 2.6rem; max-height: 22rem; overflow: auto; }
 .auth { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0 0.6rem; align-items: end; }
 .auth button { justify-self: start; }
+.auth p { grid-column: 1 / -1; }
