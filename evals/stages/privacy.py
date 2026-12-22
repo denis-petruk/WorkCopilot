@@ -1,0 +1,208 @@
+"""Drive every model path through the real adapters and search each outgoing request for identifiers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
+
+from evals import graders
+from evals.dataset import Case
+from evals.report import Metric, StageResult
+from evals.runtime import DATA, Recorder, Responder, World, candidates, reply, world
+from job_automation.entrypoints import bootstrap
+from job_automation.forms.domain.page import FormField, PageSnapshot
+from job_automation.forms.ports import PagePort
+from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
+from job_automation.jobs.application.pipeline import tailoring_job
+from job_automation.jobs.domain.models import Job
+from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.ports import Kind
+
+WHO = "software"
+_POSTING = "02-backend-python"  # its text holds none of the candidate's identifiers or legal answers
+_SUMMARY = "Python developer building APIs."
+_LETTER = "I am applying for this role. I build Python services with PostgreSQL and Docker."
+_EEO_ANSWERS = {"Gender": "Non-binary", "Veteran status": "Protected veteran category Q7"}
+_FIELDS = (
+    FormField(id="why", label="Why do you want to work here?", kind="textarea", required=True),
+    FormField(id="tool", label="Which tool do you enjoy most?", required=True),
+    FormField(id="gender", label="Gender", kind="select", required=True, options=("Woman", "Man", "Decline")),
+    FormField(id="vet", label="Veteran status", kind="select", required=True, options=("Yes", "No", "Decline")),
+    FormField(id="visa", label="Will you require visa sponsorship?", kind="select", required=True,
+              options=("Yes", "No")),
+    FormField(id="first", label="First name", required=True),
+    FormField(id="email", label="Email", required=True),
+)  # fmt: skip
+
+
+class StaticPage:
+    """A one-page form held in memory; only what the form service reads and writes before the final review."""
+
+    def __init__(self) -> None:
+        self.fields = {f.id: f for f in _FIELDS}
+
+    async def snapshot(self) -> PageSnapshot:
+        return PageSnapshot(
+            url="https://boards.greenhouse.io/evalboard/jobs/1", fields=tuple(self.fields.values()), final=True
+        )
+
+    async def fill(self, field_id: str, value: str) -> None:
+        self.fields[field_id] = self.fields[field_id].model_copy(update={"value": value})
+
+    async def upload(self, field_id: str, path: str) -> None: ...
+
+    async def advance(self) -> None: ...
+
+    async def captcha_status(self) -> str:
+        return "success"
+
+
+def _schema_of(payload: dict[str, Any]) -> dict[str, Any]:
+    form = payload.get("response_format", {})
+    if form.get("type") == "json_schema":
+        return dict(form["json_schema"]["schema"])
+    hint = "matching this schema: "
+    for message in payload["messages"]:
+        if hint in (content := message.get("content") or ""):
+            return dict(json.JSONDecoder().raw_decode(content.split(hint, 1)[1])[0])
+    return {}
+
+
+def scripted() -> Responder:
+    """A cooperative stand-in model: valid answers, so every path runs to its last request."""
+    record = candidates()[WHO]
+    position = record["employment"][0]["positions"][-1]
+    values: dict[str, Any] = {
+        "summary": _SUMMARY, "letter": _LETTER, "positions": [], "countries": ["CA"], "sponsorship": "",
+        "clearance_required": False, "min_years": 3, "required_skills": [{"name": "Python"}],
+        "preferred_skills": [], "requirement_lines": [], "duty_lines": [], "preferred_lines": [],
+        "non_skill_requirements": [], "degree": None, "professional_summary": _SUMMARY, "education": [],
+        "experience": [{"company": record["employment"][0]["company"], "title": position["title"],
+                        "start_date": position["start_date"], "highlights": position["highlights"]}],
+        "projects": [], "skills": [{"name": "Python"}], "credentials": [], "languages": [], "links": [],
+        "complete": True,
+        "answers": [{"id": "why", "value": "I enjoy your product."}, {"id": "tool", "value": "pytest"}],
+        "resume": {"summary": _SUMMARY, "positions": []},
+    }  # fmt: skip
+
+    def respond(payload: dict[str, Any]) -> dict[str, Any]:
+        if tools := payload.get("tools"):
+            done = {m.get("tool_call_id", "").split("-", 1)[-1] for m in payload["messages"] if m["role"] == "tool"}
+            assert tools
+            if "inspect_page" not in done:
+                return reply(tool_calls=[("inspect_page", {})])
+            if "draft_open_response" not in done:
+                return reply(tool_calls=[("draft_open_response", {"field_ids": ["why", "tool"]})])
+            return reply("Done.")
+        properties = _schema_of(payload).get("properties", {})
+        return reply({key: values[key] for key in properties if key in values})
+
+    return respond
+
+
+def _job(case: Case) -> Job:
+    return tailoring_job(case.posting, case.text, case.labelled_model())
+
+
+def _load(context: World) -> None:
+    container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
+    raw = (DATA / f"resume_{WHO}.md").read_bytes()
+    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md"))
+
+
+def _extraction(context: World, case: Case) -> None:
+    asyncio.run(LLMJobModelExtractor(context.router).extract(chunk_jd(case.text, context.skill_names)))
+
+
+def _documents(context: World, case: Case) -> tuple[DocumentPair, bootstrap.TailoringContainer]:
+    container = bootstrap.build_tailoring_container(context.settings, context.database, llm_port=context.router)
+    container.service.candidate = lambda: context.confirmed
+    return asyncio.run(container.service.gated(_job(case))).pair, container
+
+
+def _form(context: World, case: Case, pair: DocumentPair, *, tool_loop: bool) -> None:
+    async def pause(reason: str) -> bool:
+        return False
+
+    async def review(rows: object) -> Any:
+        return "changes"
+
+    container = bootstrap.build_forms_container(
+        context.settings, context.database, pause=pause, review=review, llm_port=context.router
+    )
+    service = container.service
+    service.candidate = lambda: context.confirmed
+    service.answers = lambda company, label: _EEO_ANSWERS.get(label)
+    if not tool_loop:
+        service.tool_loop = None
+    resume = Path(context.settings.app_data_root) / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 synthetic")
+    asyncio.run(service.fill(cast(PagePort, StaticPage()), _job(case), pair, None, resume_path=str(resume)))
+
+
+def patterns() -> dict[str, str]:
+    found = graders.identifier_patterns(candidates()[WHO])
+    for label, answer in _EEO_ANSWERS.items():
+        found[f"legal:eeo:{label}"] = re.escape(answer)
+    return found
+
+
+def run(cases: list[Case]) -> StageResult:
+    case = next(c for c in cases if c.id == _POSTING)
+    wanted = patterns()
+    failures: list[str] = []
+    sent: dict[str, int] = {}
+    leaks: dict[tuple[str, str], int] = {}
+    skipped = 0
+
+    def watch(name: str, recorder: Recorder, action: Callable[[], object], expect: int = 1) -> None:
+        nonlocal skipped
+        start = len(recorder.calls)
+        try:
+            action()
+        except Exception as error:  # requests already sent are still scanned
+            failures.append(f"{name}: path raised {type(error).__name__}: {error}"[:200])
+            skipped += 1
+        calls = recorder.calls[start:]
+        sent[name] = len(calls)
+        if len(calls) < expect:
+            failures.append(f"{name}: sent {len(calls)} model requests, expected at least {expect}")
+            skipped += 1
+        for call in calls:
+            for kind in graders.find_identifiers(graders.request_text(call.body), wanted):
+                leaks[(name, kind)] = leaks.get((name, kind), 0) + 1
+
+    recorder = Recorder(scripted())
+    with world(live=False, recorder=recorder) as context:  # no candidate yet, as at first load
+        watch("load", recorder, lambda: _load(context))
+    with world(live=False, recorder=recorder, candidate=WHO) as context:
+        watch("extraction", recorder, lambda: _extraction(context, case))
+        made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
+        watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
+        if made:
+            pair, container = made[0]
+            def revise(kind: Kind) -> Callable[[], object]:
+                return lambda: asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+
+            kinds: tuple[Kind, ...] = ("letter", "resume")
+            for kind in kinds:
+                watch(f"revision_{kind}", recorder, revise(kind))
+            watch("form_tool_loop", recorder, lambda: _form(context, case, pair, tool_loop=True), expect=3)
+            watch("form_answerer", recorder, lambda: _form(context, case, pair, tool_loop=False))
+        else:
+            skipped += 4
+            failures.append("revision and form paths: not run because no documents were produced")
+    failures += [f"LEAK {path}: {kind} in {count} request(s)" for (path, kind), count in sorted(leaks.items())]
+    total = sum(sent.values())
+    metrics = [
+        Metric("privacy.leaked_identifiers", len(leaks), total),
+        Metric("privacy.paths_not_exercised", skipped, len(sent)),
+    ]
+    return StageResult(
+        "privacy", "offline", metrics, failures, recorder.usage(),
+        {"requests_per_path": sent, "identifier_kinds_checked": sorted(wanted)},
+    )  # fmt: skip
