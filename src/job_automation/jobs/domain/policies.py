@@ -43,7 +43,7 @@ from job_automation.jobs.domain.models import (
 )
 from job_automation.skills.domain.mentions import mention_pattern
 
-MATCHER_VERSION: Final[str] = "matcher-v7"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v8"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.

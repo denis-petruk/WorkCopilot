@@ -57,7 +57,7 @@ The first run had only tuned postings, so compare it with `--set tuned`. An offl
 
 ## Which model does what
 
-On 2026-12-22 I compared the three NVIDIA models my key can reach, on the same fictional data: 14 postings for extraction and 8 letters each. 102 requests, no failures and no HTTP 429. All three returned valid structured output.
+On 2026-12-22 I compared three Nemotron models on NVIDIA Build, on the same fictional data: 14 postings for extraction and 8 letters each. 102 requests, no failures and no HTTP 429. All three returned valid structured output.
 
 | | lightning 30b | super 120b | ultra 550b |
 | --- | --- | --- | --- |
