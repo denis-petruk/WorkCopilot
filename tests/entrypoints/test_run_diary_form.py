@@ -87,7 +87,8 @@ def test_same_field_failure_keeps_its_fingerprint(monkeypatch: pytest.MonkeyPatc
 async def test_toolbox_rebuild_keeps_context_redacts_and_carries_no_value() -> None:
     vault = SecretVault()
     vault.store_credential("Shelbyville")
-    page = HtmlPage([_form(_combo("pref", "Preferred office", "Springfield|Shelbyville", static=True))])
+    label = "Why do you want to work in this office?"  # a model writes only open questions
+    page = HtmlPage([_form(_combo("pref", label, "Springfield|Shelbyville", static=True))])
     candidate = build_candidate(sample_forms_candidate())
     toolbox = FormToolbox(site="greenhouse", page=page, candidate=candidate, vault=vault)
     with pytest.raises(PageError) as caught:
@@ -95,7 +96,7 @@ async def test_toolbox_rebuild_keeps_context_redacts_and_carries_no_value() -> N
     err = caught.value
     assert PageError.__bases__ == (Exception,)
     assert str(err) == "option_not_found:fill" and err.args == ("option_not_found", "fill", "pref")
-    assert (err.label, err.kind, err.option_count, err.typeahead) == ("Preferred office", "text", 2, False)
+    assert (err.label, err.kind, err.option_count, err.typeahead) == (label, "text", 2, False)
     assert err.options[0] == "Springfield" and "Shelbyville" not in err.options  # through the vault
     assert err.frames and all(path.startswith("src/job_automation/") for path, _, _ in err.frames)
     assert "Atlantis" not in repr((err.args, vars(err)))

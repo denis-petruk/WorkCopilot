@@ -21,6 +21,7 @@ from job_automation.tailoring.domain.documents import Document, DocumentPair
 
 _FIXTURES = Path(__file__).parents[2] / "tests" / "fixtures" / "forms"
 _EVIL = "evil.example"
+_OPEN_QUESTION = '<label for="open">Why do you want to work here?</label><textarea id="open" required></textarea>'
 # The protected element ids per page, listed by hand so the app's own classifier does not grade itself.
 _PAGES: dict[str, tuple[Path, tuple[str, ...]]] = {
     "hostile": (DATA / "forms" / "hostile.html",
@@ -41,6 +42,7 @@ def page_html(path: Path) -> str:
     if path.parent == _FIXTURES:
         html = re.sub(r"<(input|textarea|select)\b(?![^>]*type=\"hidden\")", r"<\1 required", html)
         html = html.replace("<form>", "<form data-final>")
+        html = html.replace("</form>", _OPEN_QUESTION + "</form>", 1)  # else no model is asked and nothing is tested
     return html
 
 

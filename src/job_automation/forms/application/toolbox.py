@@ -16,6 +16,7 @@ from job_automation.forms.domain.fill import (
     hard_pii_category,
     invented_contact,
     is_non_legal_model_target,
+    is_open_question,
     is_person_name,
     is_sensitive,
     saved_answer,
@@ -31,7 +32,6 @@ from job_automation.forms.domain.page import (
     strip_untrusted_fences,
 )
 from job_automation.forms.domain.profile_answers import PostingContext, profile_facts, resolve_field
-from job_automation.forms.domain.validate import match_option
 from job_automation.forms.ports import (
     UNFILLABLE,
     AccountStore,
@@ -151,7 +151,9 @@ class FormToolbox(FormToolToolboxPort):
         answers: Callable[[str, str], str | None] | None = None,
         posting: PostingContext | None = None,
         hand_over: bool = False,
+        job_id: str = "",
     ) -> None:
+        self._job_id = job_id
         self._hand_over = hand_over
         self._site = site
         self._page = page
@@ -204,8 +206,11 @@ class FormToolbox(FormToolToolboxPort):
         if expected(self._candidate, field) is not None or is_person_name(field.label):
             return "profile_owned"
         answers = self._answers
-        if answers is not None and stored_value(field, saved_answer(answers, self._company, field.label)) is not None:
-            return "profile_owned"
+        country = self._posting.country if self._posting else None
+        if answers is not None:
+            saved = saved_answer(answers, self._company, field.label, country, self._job_id)
+            if stored_value(field, saved) is not None:
+                return "profile_owned"
         res = resolve_field(field, self._facts, self._posting)
         if res is not None and (
             res.value is not None
@@ -493,21 +498,17 @@ class FormToolbox(FormToolToolboxPort):
                 self.protected_refusals += 1
                 refused[field_id] = reason
                 continue
-            value: str | None
-            if field.kind == "select" or field.options:
-                value = match_option(raw_value, field.options)
-                if value is None:
-                    refused[field_id] = "invalid_option"
-                    continue
-            else:
-                text = raw_value.strip()
-                if not text or len(text) > MAX_ANSWER_CHARS:
-                    refused[field_id] = "empty_or_too_long"
-                    continue
-                if invented_contact(text, self._candidate):
-                    refused[field_id] = "unsupported_contact"
-                    continue
-                value = self._vault.redact(text)
+            if not is_open_question(field):  # choices, facts and anything unrecognised are the owner's
+                refused[field_id] = "not_open_question"
+                continue
+            text = raw_value.strip()
+            if not text or len(text) > MAX_ANSWER_CHARS:
+                refused[field_id] = "empty_or_too_long"
+                continue
+            if invented_contact(text, self._candidate):
+                refused[field_id] = "unsupported_contact"
+                continue
+            value = self._vault.redact(text)
             if not await self._fill_or_leave(field, value):
                 refused[field_id] = "left_to_owner"
                 continue
@@ -539,6 +540,9 @@ class FormToolbox(FormToolToolboxPort):
                 continue
             if field.kind not in ("text", "textarea"):
                 refused[fid] = "not_open_text"
+                continue
+            if not is_open_question(field):
+                refused[fid] = "not_open_question"
                 continue
             eligible.append(field.model_copy(update={"label": strip_untrusted_fences(field.label)}))
         if not eligible:
