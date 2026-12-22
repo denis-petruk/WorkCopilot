@@ -9,6 +9,7 @@ import pytest
 
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
+from tests.support.offline_chrome import OFFLINE_ARGS
 
 _HTML = (Path(__file__).parents[2] / "fixtures" / "forms" / "greenhouse_form.html").read_text(encoding="utf-8")
 _EMBED = "https://job-boards.greenhouse.io/embed/job_app?for=example&token=42"
@@ -20,7 +21,7 @@ def _open(expected: str, landed: str) -> None:
 
     async def go() -> None:
         async with start_runtime() as runtime:
-            browser = await runtime.chromium.launch(channel="chrome")
+            browser = await runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
             try:
                 tab = await browser.new_page()
                 await tab.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=_HTML))

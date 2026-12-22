@@ -14,6 +14,7 @@ from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 from tests.support.forms_rig import _Rig
+from tests.support.offline_chrome import OFFLINE_ARGS
 from tests.support.sample_data import make_pair
 
 _HTML = (Path(__file__).parents[2] / "fixtures" / "forms" / "greenhouse_form.html").read_text(encoding="utf-8")
@@ -27,7 +28,7 @@ def _run(scenario: Callable[[Any, ChromePage], Awaitable[T]], html: str = _HTML)
     async def go() -> T:
         async with start_runtime() as runtime:
             try:
-                browser = await runtime.chromium.launch(channel="chrome")
+                browser = await runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
             except Error:
                 pytest.skip("Chrome is not installed")
             tab = await browser.new_page()

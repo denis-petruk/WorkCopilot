@@ -14,6 +14,7 @@ import pytest
 from patchright.sync_api import sync_playwright as start_runtime
 
 from job_automation.entrypoints import _web_owner, app
+from tests.support.offline_chrome import OFFLINE_ARGS
 from tests.support.web_rig import HOSTILE, KEY, PDF_HEADERS, ScriptedRun, SyntheticExtract, resume_pdf, serving
 
 
@@ -28,7 +29,7 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
     run.rewrites_once = True
 
     with serving(monkeypatch, run) as running, start_runtime() as runtime:
-        browser = runtime.chromium.launch(channel="chrome")
+        browser = runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
         tab = browser.new_page(viewport={"width": 1100, "height": 860}, device_scale_factor=2)
         problems: list[str] = []
         tab.on("pageerror", lambda error: problems.append(str(error)))
