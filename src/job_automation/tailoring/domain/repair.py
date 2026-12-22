@@ -116,8 +116,11 @@ def assemble_letter(
             flags.extend(claims)
             if any(p.search(trimmed) for p in _UNWANTED):
                 continue
+            told = {i for i, fact in enumerate(facts) if covers(trimmed, fact)}
             if unconfirmed_words(trimmed, source):  # say what the profile says instead, or nothing
-                candidates = _restated(trimmed, facts, evidence)
+                candidates = _restated(trimmed, facts, evidence, said)
+            elif told & said and told - said:  # half old news: keep only the new half
+                candidates = _restated(trimmed, facts, evidence, said)
             else:
                 candidates = () if rejected else (trimmed,)
             for sentence in candidates:
@@ -140,7 +143,7 @@ def assemble_letter(
     closing = _CLOSINGS[form].format(company=company)
     room = len(opening.split()) + len(closing.split())
     body = _without_puffery(body, _BODY_FLOOR)
-    extra: list[str] = []
+    extra: list[str] = []  # read by _other_facts as it grows, so nothing is listed twice
     for position in evidence.positions:
         for highlight in position.highlights:
             if room + _words(body) + _words([extra]) >= _FILL:
@@ -152,7 +155,7 @@ def assemble_letter(
             if not sentence_flags(line, grounding)[1]:
                 said.add(index)
                 extra.append(line)
-    for line in _other_facts(evidence, said, facts, body, grounding.asks):
+    for line in _other_facts(evidence, said, facts, [*body, extra], grounding.asks):
         if room + _words(body) + _words([extra]) >= _FILL:
             break
         if not sentence_flags(line, grounding)[1]:
@@ -169,11 +172,13 @@ def assemble_letter(
     return "\n\n".join((*paragraphs, closing)), tuple(dict.fromkeys(flags))
 
 
-def _restated(sentence: str, facts: tuple[str, ...], evidence: TailoringFacts) -> tuple[str, ...]:
-    """The confirmed facts an unsupported sentence was rewording, in the candidate's own words."""
+def _restated(
+    sentence: str, facts: tuple[str, ...], evidence: TailoringFacts, said: set[int]
+) -> tuple[str, ...]:
+    """The not yet told facts a sentence was rewording, in the candidate's own words."""
     out: list[str] = []
-    for fact in facts:
-        if not covers(sentence, fact):
+    for index, fact in enumerate(facts):
+        if index in said or not covers(sentence, fact):
             continue
         if _PAST.match(fact):
             out.append(f"I {fact[0].lower()}{fact[1:].rstrip('.')}.")
@@ -191,18 +196,20 @@ def _own_project(name: str, highlight: str) -> str:
 
 def _name_asks(body: list[list[str]], asks: tuple[str, ...]) -> list[list[str]]:
     """Put "You ask for X:" before the first "I ..." sentence that shows X, for two requirements at most."""
-    named = 0
+    found: dict[tuple[int, int], str] = {}  # (paragraph, sentence) -> requirement it shows
     for ask in asks:
-        if named == 2:
+        if len(found) == 2:
             break
-        for paragraph in body:
-            at = next((i for i, s in enumerate(paragraph)
-                       if s.startswith(("I ", "At ", "In ")) and has_word(ask, s)), None)  # fmt: skip
-            if at is not None:
-                said = paragraph[at] if paragraph[at].startswith("I ") else paragraph[at][0].lower() + paragraph[at][1:]
-                paragraph[at] = f"You {'also ' if named else ''}ask for {ask}: {said}"
-                named += 1
-                break
+        spot = next(
+            ((p, i) for p, paragraph in enumerate(body) for i, s in enumerate(paragraph)
+             if (p, i) not in found and s.startswith(("I ", "At ", "In ")) and has_word(ask, s)), None
+        )  # fmt: skip
+        if spot is not None:
+            found[spot] = ask
+    for order, ((p, i), ask) in enumerate(sorted(found.items())):
+        sentence = body[p][i]
+        sentence = sentence if sentence.startswith("I ") else sentence[0].lower() + sentence[1:]
+        body[p][i] = f"You {'also ' if order else ''}ask for {ask}: {sentence}"
     return body
 
 

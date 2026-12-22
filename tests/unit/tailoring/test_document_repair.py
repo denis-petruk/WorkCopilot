@@ -379,3 +379,23 @@ def test_a_bullet_with_an_added_object_becomes_the_fact() -> None:
     fact = BriefFact(fact_id="F1", position_id="P1", text=HIGHLIGHTS[3])
     bullet = FactBullet(fact_id="F1", text="Added SQL reporting dashboards to PostgreSQL used by the finance team")
     assert not bullet_supported(bullet, fact, True, GROUNDING)
+
+
+def test_a_sentence_joining_a_told_fact_to_a_new_one_keeps_only_the_new_one() -> None:
+    body = f"{HIGHLIGHTS[0]}. {HIGHLIGHTS[2]}. {HIGHLIGHTS[0]}, and {HIGHLIGHTS[1][0].lower()}{HIGHLIGHTS[1][1:]}."
+    text, _ = _letter(body)
+    assert text.count("retrieval assistant") == 1 and text.count("Moved services".lower()[1:]) == 1
+
+
+def test_a_plural_the_profile_does_not_hold_is_a_bigger_claim() -> None:
+    body = BODY.replace("for a billing API", "for billing APIs").replace("the finance team", "finance teams")
+    text, _ = _letter(body)
+    assert "billing APIs" not in text and "finance teams" not in text
+
+
+def test_also_follows_the_first_requirement_and_asked_skills_are_said_once() -> None:
+    facts = FACTS.model_copy(update={"skills": ("Python", "Docker")})
+    grounding = dataclasses.replace(GROUNDING, allowed=facts.full_text(), asks=("PostgreSQL", "Docker"))
+    text, _ = assemble_letter(BODY, grounding, facts, title="Engineer")
+    assert text.index("You ask for Docker") < text.index("You also ask for PostgreSQL")
+    assert "My skills also include" not in text

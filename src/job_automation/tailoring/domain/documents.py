@@ -1017,9 +1017,17 @@ def _roots(text: str) -> frozenset[str]:
     return frozenset(w[:-1] if len(w) > 3 and w.endswith("e") else w for w in out)
 
 
+# "teams" where the profile says "the team" claims more than it holds.
+_COUNTED: Final = re.compile(
+    r"\b(?:teams|apis|assistants|agents|services|campaigns|stores|reports|guides|apps|pipelines|tools|systems|clients|"
+    r"users|projects|products|companies|suites)\b"
+)
+
+
 def unconfirmed_words(text: str, source: str) -> frozenset[str]:
     """Content words of ``text`` that ``source`` never says: an activity, object, outcome or scale of its own."""
-    return _roots(text) - _roots(source) - _roots(_FRAMING)
+    more = set(_COUNTED.findall(text.casefold())) - set(_COUNTED.findall(source.casefold()))
+    return _roots(text) - _roots(source) - _roots(_FRAMING) | more
 
 
 def _canonical(text: str) -> str:
