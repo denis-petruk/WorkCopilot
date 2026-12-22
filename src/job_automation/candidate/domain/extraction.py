@@ -19,7 +19,15 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
     parse_partial_date,
 )
-from job_automation.candidate.domain.intake import ExtractedResume, ExtractedSkill, IntakeReviewState
+from job_automation.candidate.domain.intake import (
+    ExtractedCredential,
+    ExtractedEducation,
+    ExtractedExperience,
+    ExtractedProject,
+    ExtractedResume,
+    ExtractedSkill,
+    IntakeReviewState,
+)
 from job_automation.candidate.domain.models import (
     SKILL_REF_FIELDS,
     Candidate,
@@ -32,6 +40,7 @@ from job_automation.candidate.domain.models import (
     Position,
     PositionLocation,
     Project,
+    intake_gap,
     is_http_url,
     is_prose_employment_type,
     plausible_person_name,
@@ -162,6 +171,11 @@ def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _plain_line(raw: str) -> str:
+    """A résumé line without its bullet, heading and bold markers."""
+    return strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+
+
 def _strings(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -250,56 +264,62 @@ def _role_heading_parts(line: str) -> set[str]:
     }
 
 
+def _header_dates(lines: tuple[str, ...], i: int, title: str, company: str) -> tuple[re.Match[str] | None, int] | None:
+    """When ``lines[i]`` heads this role: the dates on the header lines, and the last header line."""
+    line = lines[i]
+    inline = ROLE_DATES.search(line)
+    if line.startswith(ROLE_BULLETS) or resume_heading(line):
+        return None
+    header = line[:inline.start()].rstrip(" (") if inline else line
+    parts = _role_heading_parts(header)
+    if {title, company} <= parts or (
+        len(header) <= 120 and len(parts) > 1
+        and _mentions_role_identity(header, _role_identity(title))
+        and _mentions_role_identity(header, _role_identity(company))
+    ):
+        return inline, i
+    # Some layouts put the title and company on their own adjacent lines.
+    if len(line) > 100 or title not in parts or i + 1 >= len(lines):
+        return None
+    following = lines[i + 1]
+    if len(following) > 100 or resume_heading(following) or following.startswith(ROLE_BULLETS):
+        return None
+    if company not in _role_heading_parts(following):
+        return None
+    return role_metadata_dates(following), i + 1
+
+
+def _role_range(dates: re.Match[str]) -> tuple[str, str] | None:
+    try:
+        start = parse_partial_date(dates[1])
+        end = parse_partial_date(dates[2])
+    except (ValidationError, CandidateInvariantError):
+        return None
+    if not start.year or end.kind == "unknown" or not start.precedes_or_equals(end):
+        return None
+    start_text = format_partial_date(start)
+    end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
+    if start_text is None or end_text is None:
+        return None
+    return start_text, end_text
+
+
 def _restore_position_evidence(entry: dict[str, object], lines: tuple[str, ...]) -> None:
     """Restore a unique range from the exact role header or its adjacent metadata."""
     title, company = match_text(_text(entry.get("title")) or ""), match_text(_text(entry.get("company")) or "")
     if not title or not company:  # redaction may have removed a required field before validation
         return
     matches: dict[tuple[str, str], list[str]] = {}
-    for i, line in enumerate(lines):
-        inline = ROLE_DATES.search(line)
-        if line.startswith(ROLE_BULLETS) or resume_heading(line):
+    for i in range(len(lines)):
+        if (header := _header_dates(lines, i, title, company)) is None:
             continue
-        header = line[:inline.start()].rstrip(" (") if inline else line
-        parts = _role_heading_parts(header)
-        meta_i = i
-        if not (
-            {title, company} <= parts
-            or (
-                len(header) <= 120 and len(parts) > 1
-                and _mentions_role_identity(header, _role_identity(title))
-                and _mentions_role_identity(header, _role_identity(company))
-            )
-        ):
-            # Some layouts put the title and company on their own adjacent lines.
-            if len(line) > 100 or title not in parts or i + 1 >= len(lines):
-                continue
-            following = lines[i + 1]
-            if len(following) > 100 or resume_heading(following) or following.startswith(ROLE_BULLETS):
-                continue
-            if company not in _role_heading_parts(following):
-                continue
-            inline = role_metadata_dates(following)
-            meta_i += 1
-        if inline is None and meta_i + 1 < len(lines):
-            inline = role_metadata_dates(lines[meta_i + 1])
-            if inline:
-                meta_i += 1
-        if inline is None:
+        dates, last = header
+        if dates is None and last + 1 < len(lines) and (dates := role_metadata_dates(lines[last + 1])):
+            last += 1
+        if dates is None or (role_range := _role_range(dates)) is None:
             continue
-        try:
-            start = parse_partial_date(inline[1])
-            end = parse_partial_date(inline[2])
-        except (ValidationError, CandidateInvariantError):
-            continue
-        if not start.year or end.kind == "unknown" or not start.precedes_or_equals(end):
-            continue
-        start_text = format_partial_date(start)
-        end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
-        if start_text is None or end_text is None:
-            continue
-        bullets = matches.setdefault((start_text, end_text), [])
-        for following in lines[meta_i + 1:]:
+        bullets = matches.setdefault(role_range, [])
+        for following in lines[last + 1:]:
             if not following.startswith(ROLE_BULLETS):
                 break
             if (bullet := sanitize_redacted_values(following[2:].strip())) and bullet not in bullets:
@@ -337,6 +357,17 @@ def _resolve_education_end_status(
     return detected
 
 
+def _reject_dates(
+    entry: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice], stated: str,
+) -> None:
+    """Drop dates that cannot be right and ask the owner to check them."""
+    entry["start_date"] = None
+    entry["end_date"] = None
+    if kind == "education":
+        entry["end_date_status"] = None
+    notices.append(ExtractionNotice(kind, index, "end_date", "date_consistency_requires_review", True, stated))
+
+
 def _normalize_entry_dates(
     entry: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice]
 ) -> None:
@@ -346,25 +377,11 @@ def _normalize_entry_dates(
         start = parse_partial_date(start_raw)
         end = parse_partial_date(end_raw)
     except (ValidationError, CandidateInvariantError):
-        entry["start_date"] = None
-        entry["end_date"] = None
-        notices.append(
-            ExtractionNotice(
-                kind, index, "end_date", "date_consistency_requires_review", True, f"{start_raw} .. {end_raw}"
-            )
-        )
-        return
+        return _reject_dates(entry, kind, index, notices, f"{start_raw} .. {end_raw}")
     if start.kind == "ongoing":
         start = parse_partial_date(None)
     if start.year is not None and end.year is not None and not start.precedes_or_equals(end):
-        entry["start_date"] = None
-        entry["end_date"] = None
-        notices.append(
-            ExtractionNotice(
-                kind, index, "end_date", "date_consistency_requires_review", True, f"{start_raw} .. {end_raw}"
-            )
-        )
-        return
+        return _reject_dates(entry, kind, index, notices, f"{start_raw} .. {end_raw}")
     entry["start_date"] = format_partial_date(start)
     entry["end_date"] = "Present" if end.kind == "ongoing" else format_partial_date(end)
 
@@ -376,36 +393,10 @@ def _normalize_education_dates(entry: dict[str, object], index: int, notices: li
         start_iso = format_partial_date(parse_partial_date(start_raw))
         end_iso, detected = parse_education_end_date(end_raw)
     except (ValidationError, CandidateInvariantError):
-        entry["start_date"] = None
-        entry["end_date"] = None
-        entry["end_date_status"] = None
-        notices.append(
-            ExtractionNotice(
-                "education",
-                index,
-                "end_date",
-                "date_consistency_requires_review",
-                True,
-                f"{start_raw} .. {end_raw}",
-            )
-        )
-        return
+        return _reject_dates(entry, "education", index, notices, f"{start_raw} .. {end_raw}")
     if start_iso is not None and end_iso is not None:
         if not parse_iso_partial_date(start_iso).precedes_or_equals(parse_iso_partial_date(end_iso)):
-            entry["start_date"] = None
-            entry["end_date"] = None
-            entry["end_date_status"] = None
-            notices.append(
-                ExtractionNotice(
-                    "education",
-                    index,
-                    "end_date",
-                    "date_consistency_requires_review",
-                    True,
-                    f"{start_raw} .. {end_raw}",
-                )
-            )
-            return
+            return _reject_dates(entry, "education", index, notices, f"{start_raw} .. {end_raw}")
     entry["start_date"] = start_iso
     entry["end_date"] = end_iso
     entry["end_date_status"] = _resolve_education_end_status(end_iso, detected, entry.get("end_date_status"))
@@ -990,7 +981,7 @@ def _split_education_credential(entry: dict[str, object], source_text: str | Non
     if _text(entry.get("credential")) is None and source_text:
         inst = _text(entry.get("institution"))
         for raw in source_text.splitlines():
-            clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+            clean = _plain_line(raw)
             if not clean:
                 continue
             matches_entry = (prog and prog.casefold() in clean.casefold()) or (
@@ -1013,7 +1004,7 @@ def _backfill_position_location(entry: dict[str, object], source_text: str) -> N
     skip_keys = {k for k in (match_text(company or ""), match_text(title or "")) if k}
     lines = source_text.splitlines()
     for idx, raw in enumerate(lines):
-        clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+        clean = _plain_line(raw)
         if not clean:
             continue
         clean_key = match_text(clean)
@@ -1081,7 +1072,7 @@ def _backfill_credential_issuer(entry: dict[str, object], source_text: str) -> N
                 return
     name_key = match_text(name)
     for raw in source_text.splitlines():
-        clean = strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
+        clean = _plain_line(raw)
         if not clean or name_key not in match_text(clean):
             continue
         m = re.search(rf"{re.escape(name)}\s*(?:[—–|·]| - )\s*(?P<rest>.+)$", clean, re.IGNORECASE)
@@ -1180,12 +1171,7 @@ def _is_planned_entry(entry: Mapping[str, object], verified: tuple[str, ...], pl
     return name is not None and is_planned_skill(name, None, verified_lines=verified, unverified_lines=planned)
 
 
-def _filter_entry_skills(
-    entry: dict[str, object],
-    *,
-    verified_lines: tuple[str, ...],
-    unverified_lines: tuple[str, ...],
-) -> None:
+def _filter_entry_skills(entry: dict[str, object], verified: tuple[str, ...], unverified: tuple[str, ...]) -> None:
     raw_skills = entry.get("skills")
     if not isinstance(raw_skills, list):
         return
@@ -1195,36 +1181,27 @@ def _filter_entry_skills(
         for item in cast(list[object], raw_skills)
         if isinstance(item, str)
         and not is_planned_skill(
-            item,
-            None,
-            verified_lines=verified_lines,
-            unverified_lines=unverified_lines,
-            from_planned_entry=planned_entry,
+            item, None, verified_lines=verified, unverified_lines=unverified, from_planned_entry=planned_entry
         )
     ]
 
 
-def validate_and_normalize_extraction(
-    payload: ExtractedResume, *, source_text: str, names: SkillNames = _PLAIN_NAMES
-) -> NormalizedExtraction:
-    """Apply deterministic corrections the model cannot be trusted to make."""
-    data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
-    notices: list[ExtractionNotice] = []
-    verified_lines, unverified_lines = partition_planned_lines(source_text)
-    if not payload.role_evidence_only:  # Partial recovery permits only the rows proved by the role scanner.
-        _recover_leadership_entries(data, source_text)
+def _normalize_experience(
+    data: dict[str, object], source_text: str, verified: tuple[str, ...], unverified: tuple[str, ...],
+    notices: list[ExtractionNotice], *, role_evidence_only: bool,
+) -> None:
     source_key = match_text(source_text).replace("-", " ")
     headings = {
-        _role_identity(h["label"]) for line in verified_lines if (h := resume_heading(line)) and not h["inline"]
+        _role_identity(h["label"]) for line in verified if (h := resume_heading(line)) and not h["inline"]
     }
     experience = [
-        entry for entry in _rows(data.get("experience")) if not _structural_role_echo(entry, headings, verified_lines)
+        entry for entry in _rows(data.get("experience")) if not _structural_role_echo(entry, headings, verified)
     ]
     if "experience" in data:
         data["experience"] = experience
     for index, entry in enumerate(experience):
-        if not payload.role_evidence_only:
-            _restore_position_evidence(entry, verified_lines)
+        if not role_evidence_only:
+            _restore_position_evidence(entry, verified)
         kind = _text(entry.get("employment_type"))
         if kind and (
             _MODEL_NOTE.match(kind) or len(kind) > 300 or match_text(kind).replace("-", " ") not in source_key
@@ -1232,9 +1209,15 @@ def validate_and_normalize_extraction(
             entry["employment_type"] = None
         _recover_employment_type(entry, index, notices)
         _normalize_entry_dates(entry, "position", index, notices)
-        if not payload.role_evidence_only:
+        if not role_evidence_only:
             _backfill_position_location(entry, source_text)
-        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
+        _filter_entry_skills(entry, verified, unverified)
+
+
+def _normalize_projects(
+    data: dict[str, object], source_text: str, verified: tuple[str, ...], unverified: tuple[str, ...],
+    notices: list[ExtractionNotice],
+) -> None:
     status_caveats = _extract_status_caveats(source_text)
     for index, entry in enumerate(_rows(data.get("projects"))):
         raw_name = entry.get("name")
@@ -1242,8 +1225,7 @@ def validate_and_normalize_extraction(
         if isinstance(raw_name, str) and (raw_desc is None or isinstance(raw_desc, str)):
             entry["name"], entry["description"] = split_project_name(raw_name, raw_desc)
         _filter_links(entry, "project", index, notices, source_text)
-        proj_key = match_text(str(entry.get("name", "")))
-        caveat = status_caveats.get(proj_key) or (
+        caveat = status_caveats.get(match_text(str(entry.get("name", "")))) or (
             status_caveats.get(match_text(split_project_name(raw_name, None)[0]))
             if isinstance(raw_name, str)
             else None
@@ -1252,27 +1234,26 @@ def validate_and_normalize_extraction(
             highlights = _strings(entry.get("highlights"))
             if not any(caveat.casefold() in h.casefold() for h in highlights):
                 entry["highlights"] = [*highlights, caveat]
-        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
-    _, planned_lines = partition_planned_lines(source_text, explicit_only=True)
+        _filter_entry_skills(entry, verified, unverified)
+
+
+def _drop_planned_entries(data: dict[str, object], source_text: str, verified: tuple[str, ...]) -> None:
+    """Projects and credentials that are only planned or being studied are not facts yet."""
+    _, planned = partition_planned_lines(source_text, explicit_only=True)
     if "projects" in data:
-        data["projects"] = _merge_projects([
-            entry for entry in _rows(data.get("projects"))
-            if not _is_planned_entry(entry, verified_lines, planned_lines)
-        ])
+        data["projects"] = _merge_projects(
+            [entry for entry in _rows(data.get("projects")) if not _is_planned_entry(entry, verified, planned)]
+        )
     if "credentials" in data:
         data["credentials"] = [
-            entry for entry in _rows(data.get("credentials"))
-            if not _is_planned_entry(entry, verified_lines, planned_lines)
+            entry for entry in _rows(data.get("credentials")) if not _is_planned_entry(entry, verified, planned)
         ]
-    for index, entry in enumerate(_rows(data.get("education"))):
-        _normalize_education_dates(entry, index, notices)
-        _split_education_credential(entry, source_text)
-        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
-    for entry in _rows(data.get("credentials")):
-        _backfill_credential_issuer(entry, source_text)
-        _restore_credential_year(entry, verified_lines)
-        _filter_entry_skills(entry, verified_lines=verified_lines, unverified_lines=unverified_lines)
-    _filter_links(data, "resume", 0, notices, source_text)
+
+
+def _normalize_skill_rows(
+    data: dict[str, object], source_text: str, names: SkillNames, verified: tuple[str, ...],
+    unverified: tuple[str, ...],
+) -> None:
     section = {match_text(name): (name, category) for name, category in section_skills(source_text, names)}
     rows = [
         row
@@ -1280,15 +1261,15 @@ def validate_and_normalize_extraction(
         if not is_planned_skill(
             str(row.get("name", "")),
             _text(row.get("source_category")),
-            verified_lines=verified_lines,
-            unverified_lines=unverified_lines,
+            verified_lines=verified,
+            unverified_lines=unverified,
         )
     ]
     for row in rows:
-        hit = section.get(match_text(str(row.get("name", ""))))
-        if hit is not None:
+        key = match_text(str(row.get("name", "")))
+        if (hit := section.get(key)) is not None:
             row["source_category"] = hit[1]  # the section's category wins over the model's (D1)
-            if sum(match_text(str(r.get("name", ""))) == match_text(str(row.get("name", ""))) for r in rows) > 1:
+            if sum(match_text(str(r.get("name", ""))) == key for r in rows) > 1:
                 row["name"] = hit[0]  # spelling variants of one name collapse to the section's (D5)
     listed = {match_text(str(row.get("name", ""))) for row in rows}  # entry skills merge later
     missing = [
@@ -1296,6 +1277,32 @@ def validate_and_normalize_extraction(
     ]
     if missing or rows or "skills" in data:
         data["skills"] = [*rows, *missing]
+
+
+def validate_and_normalize_extraction(
+    payload: ExtractedResume, *, source_text: str, names: SkillNames = _PLAIN_NAMES
+) -> NormalizedExtraction:
+    """Apply deterministic corrections the model cannot be trusted to make."""
+    data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
+    notices: list[ExtractionNotice] = []
+    verified, unverified = partition_planned_lines(source_text)
+    if not payload.role_evidence_only:  # Partial recovery permits only the rows proved by the role scanner.
+        _recover_leadership_entries(data, source_text)
+    _normalize_experience(
+        data, source_text, verified, unverified, notices, role_evidence_only=payload.role_evidence_only
+    )
+    _normalize_projects(data, source_text, verified, unverified, notices)
+    _drop_planned_entries(data, source_text, verified)
+    for index, entry in enumerate(_rows(data.get("education"))):
+        _normalize_education_dates(entry, index, notices)
+        _split_education_credential(entry, source_text)
+        _filter_entry_skills(entry, verified, unverified)
+    for entry in _rows(data.get("credentials")):
+        _backfill_credential_issuer(entry, source_text)
+        _restore_credential_year(entry, verified)
+        _filter_entry_skills(entry, verified, unverified)
+    _filter_links(data, "resume", 0, notices, source_text)
+    _normalize_skill_rows(data, source_text, names, verified, unverified)
     normalized = salvage(ExtractedResume, data)  # one bad item or field is dropped, not the whole résumé
     if normalized is None or (
         any(data.get(field) for field in (*_ENTRY_FIELDS, "skills"))
@@ -1386,6 +1393,199 @@ def normalize_position_location(raw: str | None) -> tuple[PositionLocation | Non
     return None, True
 
 
+def _map_personal_info(
+    payload: ExtractedResume, local_pii: LocalPIIExtraction | None
+) -> tuple[dict[str, object], list[IntakeGap]]:
+    """Names from the model, contact details and address from the local scan."""
+    gaps: list[IntakeGap] = []
+    personal: dict[str, object] = {}
+    for name in ("first_name", "middle_name", "last_name"):
+        if name in payload.model_fields_set:
+            value: str | None = getattr(payload, name)
+            personal[name] = (value.strip() or None) if value else None
+    location: dict[str, str] = {}
+    if local_pii is not None:
+        for name in ("email", "phone_number"):
+            if contact := getattr(local_pii, name):
+                personal[name] = contact
+        location = {
+            name: value
+            for name in ("street", "unit", "city", "region", "postal_code", "country")
+            if (value := getattr(local_pii, name)) is not None
+        }
+    local_country = location.get("country")
+    model_country = recognize_country_name(payload.location_country) if payload.location_country else None
+    if local_country is not None and model_country is not None:
+        if local_country.casefold() != model_country.casefold():
+            gaps.append(
+                intake_gap(
+                    "personal_info.location.country",
+                    "location_country_conflict",
+                    detail=f"local={local_country}; model={model_country}",
+                )
+            )
+    effective_country = local_country or model_country
+    if effective_country is not None:
+        location["country"] = effective_country
+    if location:
+        personal["location"] = location
+    return personal, gaps
+
+
+class _SkillCollector:
+    """One skill per identity key, with references to the entries that name it."""
+
+    def __init__(self, names: SkillNames, make_id: Callable[[str], str], source_text: str | None) -> None:
+        self.names = names
+        self.make_id = make_id
+        self.source_text = source_text
+        self.lines = partition_planned_lines(source_text) if source_text is not None else ((), ())
+        self.skills: dict[str, dict[str, object]] = {}
+        self.listed: frozenset[str] = frozenset()  # names from the skills list itself
+
+    def _row(self, key: str, name: str) -> dict[str, object]:
+        return self.skills.setdefault(key, {"candidate_skill_id": self.make_id("csk"), "name": name.strip()})
+
+    def add_listed(self, skills: Sequence[ExtractedSkill]) -> None:
+        listed = clean_skills(skills, names=self.names, source_text=self.source_text)
+        self.listed = frozenset(match_text(skill.name) for skill in listed)
+        for skill in listed:
+            target = self._row(self.names.key(skill.name), skill.name)
+            if skill.source_category is not None:
+                target.setdefault("source_category", skill.source_category)
+
+    def add(
+        self, skill_names: list[str] | None, relation: str, row_id: str, *, planned_entry: Mapping[str, object],
+    ) -> None:
+        verified, unverified = self.lines
+        from_planned_entry = _is_planned_entry_dict(planned_entry)
+        for name in skill_names or []:
+            if self.source_text is not None and is_planned_skill(
+                name, None, verified_lines=verified, unverified_lines=unverified,
+                from_planned_entry=from_planned_entry,
+            ):
+                continue
+            if not (key := self.names.key(name)):
+                continue
+            refs = cast(list[str], self._row(key, name).setdefault(relation, []))
+            if row_id not in refs:
+                refs.append(row_id)
+
+
+def _map_position(role: ExtractedExperience, position_id: str, gaps: list[IntakeGap]) -> Position:
+    employment_type = role.employment_type
+    highlights = list(role.highlights or [])
+    if employment_type is not None and is_prose_employment_type(employment_type):
+        highlights.append(employment_type.strip())
+        employment_type = None
+    current = _is_current(role.end_date)
+    location, unparsed = normalize_position_location(role.location)
+    if unparsed and role.location:
+        field_key = f"position:{position_id}.location"
+        gaps.append(intake_gap(field_key, "location_unparsed", detail=role.location.strip()[:200]))
+    return Position(
+        position_id=position_id,
+        title=role.title,
+        employment_type=employment_type,
+        location=location,
+        start_date=_iso_date(role.start_date),
+        end_date=None if current else _iso_date(role.end_date),
+        is_current=current,
+        highlights=highlights,
+    )
+
+
+def _map_employment(
+    roles: Sequence[ExtractedExperience], skills: _SkillCollector, gaps: list[IntakeGap]
+) -> tuple[list[dict[str, object]], tuple[str, ...]]:
+    """Positions grouped by employer, and the position ids in the order the roles were given."""
+    employments: dict[str, dict[str, object]] = {}
+    position_ids: list[str] = []
+    for role in roles:
+        position_id = skills.make_id("pos")
+        position_ids.append(position_id)
+        position = _map_position(role, position_id, gaps)
+        employer = employments.setdefault(
+            match_text(role.company),
+            {"employment_id": skills.make_id("emp"), "company": role.company, "positions": []},
+        )
+        cast(list[Position], employer["positions"]).append(position)
+        skills.add(role.skills, "position_ids", position_id, planned_entry={})
+    return list(employments.values()), tuple(position_ids)
+
+
+def _map_projects(
+    entries: Sequence[ExtractedProject], skills: _SkillCollector, tech_stacks: Mapping[str, str]
+) -> list[Project]:
+    projects: list[Project] = []
+    for entry in entries:
+        project_id = skills.make_id("proj")
+        projects.append(
+            Project(
+                project_id=project_id,
+                name=entry.name,
+                description=entry.description,
+                highlights=list(entry.highlights or []),
+                tech_stack=tech_stacks.get(match_text(entry.name)),
+                links=_map_links([link.model_dump(exclude_unset=True) for link in entry.links or []], skills.make_id),
+            )
+        )
+        skills.add(
+            entry.skills, "project_ids", project_id,
+            planned_entry={"name": entry.name, "description": entry.description},
+        )
+    return projects
+
+
+def _map_education(rows: Sequence[ExtractedEducation], skills: _SkillCollector) -> list[Education]:
+    education: list[Education] = []
+    for row in rows:
+        education_id = skills.make_id("edu")
+        end_iso, detected = _education_end(row.end_date)
+        education.append(
+            Education(
+                education_id=education_id,
+                institution=row.institution,
+                program=row.program,
+                credential=row.credential,
+                location=row.location,
+                start_date=_iso_date(row.start_date),
+                end_date=end_iso,
+                end_date_status=_resolve_education_end_status(end_iso, detected, row.end_date_status),
+                coursework=list(row.coursework or []),
+            )
+        )
+        planned_entry = {"program": row.program}
+        skills.add(row.skills, "education_ids", education_id, planned_entry=planned_entry)
+        if row.coursework:  # D4: a course title is a skill only when also named in the skills section
+            taught = [
+                n for n in coursework_skill_names(row.coursework)
+                if match_text(n) in skills.listed or skills.names.known(n)
+            ]
+            skills.add(taught, "education_ids", education_id, planned_entry=planned_entry)
+    return education
+
+
+def _map_credentials(entries: Sequence[ExtractedCredential], skills: _SkillCollector) -> list[dict[str, object]]:
+    credentials: list[dict[str, object]] = []
+    for entry in entries:
+        credential_id = skills.make_id("cred")
+        credentials.append(
+            {
+                "credential_id": credential_id,
+                "name": entry.name,
+                "issuer": entry.issuer,
+                "date": _iso_date(entry.date),
+                "description": entry.description,
+            }
+        )
+        skills.add(
+            entry.skills, "credential_ids", credential_id,
+            planned_entry={"name": entry.name, "description": entry.description},
+        )
+    return credentials
+
+
 def map_extracted_resume_indexed(
     payload: ExtractedResume,
     local_pii: LocalPIIExtraction | None = None,
@@ -1405,43 +1605,7 @@ def map_extracted_resume_indexed(
             raise CandidateInvariantError("candidate:invalid_extracted_field") from None
     make_id = id_factory or (lambda prefix: f"{prefix}-{uuid4().hex}")
     data: dict[str, object] = {"candidate_id": candidate_id or make_id("cand")}
-    local_gaps: list[IntakeGap] = []
-    personal: dict[str, object] = {}
-    for name in ("first_name", "middle_name", "last_name"):
-        if name in payload.model_fields_set:
-            value: str | None = getattr(payload, name)
-            personal[name] = (value.strip() or None) if value else None
-    location: dict[str, str] = {}
-    if local_pii is not None:
-        for name in ("email", "phone_number"):
-            if contact := getattr(local_pii, name):
-                personal[name] = contact
-        location = {
-            name: value
-            for name in ("street", "unit", "city", "region", "postal_code", "country")
-            if (value := getattr(local_pii, name)) is not None
-        }
-    local_country = location.get("country")
-    model_country = recognize_country_name(payload.location_country) if payload.location_country else None
-    if (
-        local_country is not None
-        and model_country is not None
-        and local_country.casefold() != model_country.casefold()
-    ):
-        local_gaps.append(
-            IntakeGap(
-                gap_id=stable_id("gap", "personal_info.location.country", "location_country_conflict"),
-                field_key="personal_info.location.country",
-                reason="location_country_conflict",
-                blocking=False,
-                detail=f"local={local_country}; model={model_country}",
-            )
-        )
-    effective_country = local_country or model_country
-    if effective_country is not None:
-        location["country"] = effective_country
-    if location:
-        personal["location"] = location
+    personal, gaps = _map_personal_info(payload, local_pii)
     if personal:
         data["personal_info"] = personal
     if "professional_summary" in payload.model_fields_set:
@@ -1449,169 +1613,20 @@ def map_extracted_resume_indexed(
     if payload.interests is not None:
         data["interests"] = [value.strip() for value in payload.interests if value.strip()]
 
-    verified_lines, unverified_lines = (
-        partition_planned_lines(source_text) if source_text is not None else ((), ())
-    )
-    skills: dict[str, dict[str, object]] = {}
-
-    def add_skills(
-        skill_names: list[str] | None,
-        relation: str | None = None,
-        row_id: str = "",
-        *,
-        from_planned_entry: bool = False,
-    ) -> None:
-        for name in skill_names or []:
-            if source_text is not None and is_planned_skill(
-                name,
-                None,
-                verified_lines=verified_lines,
-                unverified_lines=unverified_lines,
-                from_planned_entry=from_planned_entry,
-            ):
-                continue
-            key = names.key(name)
-            if not key:
-                continue
-            target = skills.setdefault(key, {"candidate_skill_id": make_id("csk"), "name": name.strip()})
-            if relation is not None and row_id:
-                refs = cast(list[str], target.setdefault(relation, []))
-                if row_id not in refs:
-                    refs.append(row_id)
-
-    listed_skills = clean_skills(payload.skills or [], names=names, source_text=source_text)
-    named = frozenset(match_text(skill.name) for skill in listed_skills)
-    for skill in listed_skills:
-        key = names.key(skill.name)
-        target = skills.setdefault(key, {"candidate_skill_id": make_id("csk"), "name": skill.name.strip()})
-        if skill.source_category is not None:
-            target.setdefault("source_category", skill.source_category)
-
-    employments: dict[str, dict[str, object]] = {}
-    experience_position_ids: list[str] = []
-    for role in payload.experience or []:
-        position_id = make_id("pos")
-        experience_position_ids.append(position_id)
-        employment_type = role.employment_type
-        highlights = list(role.highlights or [])
-        if employment_type is not None and is_prose_employment_type(employment_type):
-            highlights.append(employment_type.strip())
-            employment_type = None
-        current = _is_current(role.end_date)
-        normalized_loc, unparsed_loc = normalize_position_location(role.location)
-        if unparsed_loc and role.location:
-            field_key = f"position:{position_id}.location"
-            local_gaps.append(
-                IntakeGap(
-                    gap_id=stable_id("gap", field_key, "location_unparsed"),
-                    field_key=field_key,
-                    reason="location_unparsed",
-                    blocking=False,
-                    detail=role.location.strip()[:200],
-                )
-            )
-        position = Position(
-            position_id=position_id,
-            title=role.title,
-            employment_type=employment_type,
-            location=normalized_loc,
-            start_date=_iso_date(role.start_date),
-            end_date=None if current else _iso_date(role.end_date),
-            is_current=current,
-            highlights=highlights,
-        )
-        key = match_text(role.company)
-        employer = employments.setdefault(
-            key,
-            {"employment_id": make_id("emp"), "company": role.company, "positions": []},
-        )
-        positions = cast(list[Position], employer["positions"])
-        positions.append(position)
-        add_skills(role.skills, "position_ids", position_id)
+    skills = _SkillCollector(names, make_id, source_text)
+    skills.add_listed(payload.skills or [])
+    employment, position_ids = _map_employment(payload.experience or [], skills, gaps)
     if payload.experience is not None:
-        data["employment"] = list(employments.values())
-
-    projects: list[Project] = []
-    for entry in payload.projects or []:
-        project_id = make_id("proj")
-        project = Project(
-            project_id=project_id,
-            name=entry.name,
-            description=entry.description,
-            highlights=list(entry.highlights or []),
-            tech_stack=tech_stacks.get(match_text(entry.name)),
-            links=_map_links(
-                [link.model_dump(exclude_unset=True) for link in entry.links or []],
-                make_id,
-            ),
-        )
-        projects.append(project)
-        add_skills(
-            entry.skills,
-            "project_ids",
-            project_id,
-            from_planned_entry=_is_planned_entry_dict({"name": entry.name, "description": entry.description}),
-        )
+        data["employment"] = employment
+    projects = _map_projects(payload.projects or [], skills, tech_stacks)
     if payload.projects is not None:
         data["projects"] = projects
-
-    education: list[Education] = []
-    for row in payload.education or []:
-        education_id = make_id("edu")
-        end_iso, detected = _education_end(row.end_date)
-        status = _resolve_education_end_status(end_iso, detected, row.end_date_status)
-        education.append(
-            Education(
-                education_id=education_id,
-                institution=row.institution,
-                program=row.program,
-                credential=row.credential,
-                location=row.location,
-                start_date=_iso_date(row.start_date),
-                end_date=end_iso,
-                end_date_status=status,
-                coursework=list(row.coursework or []),
-            )
-        )
-        add_skills(
-            row.skills,
-            "education_ids",
-            education_id,
-            from_planned_entry=_is_planned_entry_dict({"program": row.program}),
-        )
-        if row.coursework:
-            add_skills(  # D4: a course title is a skill only when also named in the skills section
-                [n for n in coursework_skill_names(row.coursework) if match_text(n) in named or names.known(n)],
-                "education_ids",
-                education_id,
-                from_planned_entry=_is_planned_entry_dict({"program": row.program}),
-            )
+    education = _map_education(payload.education or [], skills)
     if payload.education is not None:
         data["education"] = education
-
-    credentials: list[dict[str, object]] = []
-    for credential_entry in payload.credentials or []:
-        credential_id = make_id("cred")
-        credentials.append(
-            {
-                "credential_id": credential_id,
-                "name": credential_entry.name,
-                "issuer": credential_entry.issuer,
-                "date": _iso_date(credential_entry.date),
-                "description": credential_entry.description,
-            }
-        )
-        add_skills(
-            credential_entry.skills,
-            "credential_ids",
-            credential_id,
-            from_planned_entry=_is_planned_entry_dict(
-                {"name": credential_entry.name, "description": credential_entry.description}
-            ),
-        )
+    credentials = _map_credentials(payload.credentials or [], skills)
     if payload.credentials is not None:
         data["credentials"] = credentials
-
     if payload.languages is not None:
         data["languages"] = [
             {"language_id": make_id("lang"), "name": row.name, "proficiency": row.proficiency}
@@ -1619,10 +1634,10 @@ def map_extracted_resume_indexed(
         ]
     if payload.links is not None:
         data["links"] = _map_links([link.model_dump(exclude_unset=True) for link in payload.links], make_id)
-    if payload.skills is not None or skills:
-        data["skills"] = list(skills.values())
+    if payload.skills is not None or skills.skills:
+        data["skills"] = list(skills.skills.values())
     try:
-        return Candidate.model_validate(data), tuple(experience_position_ids), tuple(local_gaps)
+        return Candidate.model_validate(data), position_ids, tuple(gaps)
     except (ValidationError, CandidateInvariantError):
         raise CandidateInvariantError("candidate:invalid_extracted_field") from None
 
@@ -1653,13 +1668,7 @@ def bind_extraction_notices(
             if not 0 <= notice.item_index < len(ids):
                 continue
             field_key = f"{notice.entity_kind}:{ids[notice.item_index]}.{notice.field_name}"
-        gap = IntakeGap(
-            gap_id=stable_id("gap", field_key, notice.reason),
-            field_key=field_key,
-            reason=notice.reason,
-            blocking=notice.blocking,
-            detail=notice.detail,
-        )
+        gap = intake_gap(field_key, notice.reason, blocking=notice.blocking, detail=notice.detail)
         gaps.setdefault(gap.gap_id, gap)
     return tuple(gaps.values())
 

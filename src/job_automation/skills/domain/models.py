@@ -32,7 +32,9 @@ def normalize_skill_name(value: str) -> str:
     return " ".join(value.casefold().split()).strip(_NORMALIZE_STRIP)
 
 
-class _SkillModel(BaseModel):
+class ClosedModel(BaseModel):
+    """Unknown fields are refused without naming them, and input is never echoed in an error."""
+
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     @model_validator(mode="wrap")
@@ -46,7 +48,7 @@ class _SkillModel(BaseModel):
             raise
 
 
-class CandidateSkill(_SkillModel):
+class CandidateSkill(ClosedModel):
     """One candidate-owned skill and the entries that support it."""
 
     candidate_skill_id: NonBlank
@@ -58,7 +60,7 @@ class CandidateSkill(_SkillModel):
     credential_ids: list[str] = Field(default_factory=list)
 
 
-class CanonicalSkill(_SkillModel):
+class CanonicalSkill(ClosedModel):
     skill_id: NonBlank
     canonical_name: NonBlank
     aliases: tuple[NonBlank, ...] = ()
@@ -73,7 +75,7 @@ class CanonicalSkill(_SkillModel):
         return self
 
 
-class SkillRelation(_SkillModel):
+class SkillRelation(ClosedModel):
     source_skill_id: NonBlank
     target_skill_id: NonBlank
     relation_type: SkillRelationType
@@ -130,7 +132,7 @@ def _has_cycle(nodes: set[str], edges: list[tuple[str, str]]) -> bool:
     return False
 
 
-class SkillCatalog(_SkillModel):
+class SkillCatalog(ClosedModel):
     """A validated alias map and directed relation DAG."""
 
     skills: tuple[CanonicalSkill, ...] = ()

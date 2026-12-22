@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import (
@@ -21,20 +20,15 @@ from job_automation.candidate.domain.models import (
     MergeConflict,
     NonBlank,
     PersonalInfo,
-    hide_unknown_fields,
 )
+from job_automation.skills.domain.models import ClosedModel
 
 ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"
 ROLE_EVIDENCE_REVIEW_CODE = "candidate:role_review_required"
 
 
-class _ExtractionDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _hide_unknown_fields(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        return hide_unknown_fields(data, handler)
+class _ExtractionDTO(ClosedModel):
+    model_config = ConfigDict(strict=True)
 
 
 class ExtractedSkill(_ExtractionDTO):

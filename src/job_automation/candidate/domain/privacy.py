@@ -169,6 +169,8 @@ _CONTACT_ALIASES = {
 }
 _ADDRESS_FIELDS = frozenset({"address", "location"})
 _CONTACT_HEADINGS = frozenset({"contact", "contact information", "contact & profile"})
+_LEADING_SEPARATORS = " \t•·*-–—|:;,"
+_SEGMENT_SEPARATORS = ("|", ";", "·", "•")
 
 
 def _not_a_number(match: re.Match[str]) -> bool:
@@ -294,16 +296,10 @@ def _url_view_is_sensitive(view: str) -> bool:
         or any(pattern.search(view) for pattern in _HARD_PII_PATTERNS)
     ):
         return True
-    if any(
-        not match.group().isdigit()
-        or _numeric_identifier_is_sensitive(view, match.start(), match.end())
-        for match in _URL_LONG_NUMERIC.finditer(view)
-    ):
-        return True
     return any(
-        not match.group().isdigit()
-        or _numeric_identifier_is_sensitive(view, match.start(), match.end())
-        for match in _PHONE.finditer(view)
+        not match.group().isdigit() or _numeric_identifier_is_sensitive(view, match.start(), match.end())
+        for pattern in (_URL_LONG_NUMERIC, _PHONE)
+        for match in pattern.finditer(view)
     )
 
 
@@ -341,68 +337,85 @@ def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
     return "".join(pieces), changed
 
 
-def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
+def _decoded_label(label_text: str) -> str:
+    """The line with its percent-encoded URLs decoded, so a label inside one is found."""
+    decoded = label_text
+    for start, end in reversed(url_spans(label_text)):
+        token = label_text[start:end]
+        while (unquoted := unquote_plus(token)) != token:
+            token = unquoted
+        decoded = decoded[:start] + token + decoded[end:]
+    return decoded
+
+
+def _wrapped_label(lines: list[str], index: int, label_text: str) -> tuple[re.Match[str], str, int] | None:
+    """A private label that starts at the end of this line and ends on one of the next two: the match, the
+    joined text and how many of those lines it takes."""
+    anchor = label_text[-64:]
+    segments = [anchor]
+    for offset, next_line in enumerate(lines[index + 1 : index + 3], start=1):
+        stripped = next_line.strip()
+        if not stripped or resume_heading(next_line) is not None:
+            break
+        segments.append(stripped)
+        joined = " ".join(segments)
+        wrapped = _PRIVATE_LABEL.search(joined)
+        if wrapped is not None and wrapped.start() < len(anchor) < wrapped.end():
+            return wrapped, joined, offset
+    return None
+
+
+def _hides_what_follows(label_text: str, matches: list[re.Match[str]]) -> bool:
+    """A label that ends its text, or is followed by a separator, has its value on the lines below."""
+    return any(
+        not (tail := label_text[item.end():].lstrip()).rstrip(" \t>\"')]}.,;:/=") or tail.startswith((":", "#", "|"))
+        for item in matches
+    )
+
+
+def _redact_private_blocks(text: str) -> tuple[str, bool]:
+    """Drop the lines under a private label up to the next heading; true when a title-like line was dropped."""
     kept: list[str] = []
     private = False
-    flags: list[str] = []
     uncertain = False
     lines = text.splitlines(keepends=True)
     index = 0
     while index < len(lines):
         line = lines[index]
-        stripped_line = line.strip()
-        heading = stripped_line.strip(" \t#*•-—–:|")
-        label_text = stripped_line.lstrip(" \t#*•-—–:|")
+        stripped = line.strip()
+        heading = stripped.strip(" \t#*•-—–:|")
+        label_text = stripped.lstrip(" \t#*•-—–:|")
         if resume_heading(line) is not None:
             private = False
-        decoded_label = label_text
-        for start, end in reversed(url_spans(label_text)):
-            token = label_text[start:end]
-            while (unquoted := unquote_plus(token)) != token:
-                token = unquoted
-            decoded_label = decoded_label[:start] + token + decoded_label[end:]
-        match = _PRIVATE_LABEL.search(decoded_label)
-        source_text = decoded_label
-        anchor_offset = 0
+        label_text_decoded = _decoded_label(label_text)
+        match = _PRIVATE_LABEL.search(label_text_decoded)
         absorbed_lines = 0
-        if match is None and label_text:
-            lookahead_anchor = label_text[-64:]
-            anchor_offset = len(label_text) - len(lookahead_anchor)
-            segments = [lookahead_anchor]
-            for offset, next_line in enumerate(lines[index + 1 : index + 3], start=1):
-                stripped = next_line.strip()
-                if not stripped or resume_heading(next_line) is not None:
-                    break
-                segments.append(stripped)
-                joined = " ".join(segments)
-                wrapped = _PRIVATE_LABEL.search(joined)
-                if wrapped is not None and wrapped.start() < len(lookahead_anchor) < wrapped.end():
-                    match = wrapped
-                    source_text = joined
-                    absorbed_lines = offset
-                    break
+        starts_line = match is not None and match.start() == 0
+        hides = match is not None and _hides_what_follows(
+            label_text_decoded, list(_PRIVATE_LABEL.finditer(label_text_decoded))
+        )
+        if match is None and label_text and (wrapped := _wrapped_label(lines, index, label_text)):
+            match, joined, absorbed_lines = wrapped
+            starts_line = len(label_text) <= 64 and match.start() == 0
+            hides = _hides_what_follows(joined, [match])
         if match is not None:
             if not private:
                 kept.append(PLACEHOLDER_HARD_PII + "\n")
-            matches = list(_PRIVATE_LABEL.finditer(source_text)) if absorbed_lines == 0 else [match]
-            starts_at_line_start = anchor_offset == 0 and match.start() == 0
-            private = (
-                private
-                or starts_at_line_start
-                or any(
-                    not (tail := source_text[item.end():].lstrip()).rstrip(" \t>\"')]}.,;:/=")
-                    or tail.startswith((":", "#", "|"))
-                    for item in matches
-                )
-            )
+            private = private or starts_line or hides
         elif not private:
             kept.append(line)
         elif heading:
             uncertain = True
         index += 1 + absorbed_lines
-    value, url_redacted = _scrub_url_identifiers("".join(kept))
+    return "".join(kept), uncertain
+
+
+def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
+    blocked, uncertain = _redact_private_blocks(text)
+    value, url_redacted = _scrub_url_identifiers(blocked)
     for pattern in _HARD_PII_PATTERNS:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
+    flags: list[str] = []
     if value != text:
         flags.append("hard_pii_redacted")
     value, count = _sub_outside_urls(_UNCERTAIN_IDENTIFIER, value, PLACEHOLDER_HARD_PII)
@@ -422,16 +435,327 @@ def _line_ending(line: str) -> str:
     return line[len(line.rstrip("\r\n")):]
 
 
-def _extract_and_scrub_local_pii(
-    decoded_text: str, *, allow_header_location: bool,
-) -> LocalPIIExtraction:
-    text, flags = redact_hard_pii(decoded_text)
-    contacts: dict[str, str] = {}
+def _body(line: str) -> str:
+    return line[: len(line) - len(_line_ending(line))]
 
-    def apply_locality(line: str) -> bool:
+
+def _strip_markers(text: str) -> str:
+    cleaned = text.replace(PLACEHOLDER_HARD_PII, " ").replace(PLACEHOLDER_CONTACT, " ")
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip(" \t|,;·•")
+
+
+def _strip_leading_separators(text: str) -> str:
+    return text.lstrip(_LEADING_SEPARATORS)
+
+
+def _clean_contact_probe(text: str) -> str:
+    cleaned = text.strip()
+    while True:
+        updated = cleaned.lstrip(_LEADING_SEPARATORS + "_")
+        for marker in ("**", "__", "*", "_"):
+            if len(updated) > len(marker) * 2 and updated.startswith(marker) and updated.endswith(marker):
+                updated = updated[len(marker) : -len(marker)].strip()
+        updated = updated.rstrip("*_ \t")
+        if updated == cleaned:
+            return updated
+        cleaned = updated
+
+
+def _strip_leading_markers(text: str) -> str:
+    cleaned = text
+    while True:
+        trimmed = _strip_leading_separators(cleaned)
+        if trimmed.startswith(PLACEHOLDER_HARD_PII):
+            cleaned = trimmed[len(PLACEHOLDER_HARD_PII) :]
+        elif trimmed.startswith(PLACEHOLDER_CONTACT):
+            cleaned = trimmed[len(PLACEHOLDER_CONTACT) :]
+        else:
+            return trimmed.rstrip(" \t|;*•·_")
+
+
+def _scrubbed_line(had_hard_pii: bool) -> str:
+    return f"{PLACEHOLDER_HARD_PII} {PLACEHOLDER_CONTACT}" if had_hard_pii else PLACEHOLDER_CONTACT
+
+
+def _contact_field(match: re.Match[str]) -> str:
+    label = match["label"].lower()
+    return _CONTACT_ALIASES.get(label, label.replace(" ", "_"))
+
+
+def _is_split(text: str) -> bool:
+    return any(separator in text for separator in _SEGMENT_SEPARATORS)
+
+
+def _probe_candidates(working: str) -> tuple[list[tuple[str, str, str]], bool]:
+    """(probe, text before it, separator) for a label that the next line may complete, and whether a trimmed
+    tail held hard PII."""
+    tokens = re.split(r"([ \t]*[|;·•][ \t]*)", working)
+    trailing_had_hard = False
+    while tokens and not _strip_leading_markers(tokens[-1]):
+        trailing_had_hard = trailing_had_hard or (PLACEHOLDER_HARD_PII in tokens[-1])
+        del tokens[-2:]
+    probe = _strip_leading_markers("".join(tokens))
+    candidates: list[tuple[str, str, str]] = []
+    if probe and _CONTACT_LINE.fullmatch(probe) is None:
+        candidates.append((probe, "", ""))
+        if len(tokens) >= 3:
+            tail = tokens[-1]
+            if heading := resume_heading(tail):
+                tail = heading["inline"]
+            tail_probe = _strip_leading_markers(tail)
+            if tail_probe and _CONTACT_LINE.fullmatch(tail_probe) is None:
+                candidates.append((tail_probe, "".join(tokens[:-2]), tokens[-2]))
+    return candidates, trailing_had_hard
+
+
+def _value_line(lines: list[str], index: int) -> tuple[int, bool] | None:
+    """The first line after ``index`` that is more than a redaction marker, and whether hard PII lay between."""
+    intervening_hard_pii = False
+    for position in range(index + 1, len(lines)):
+        body = _body(lines[position])
+        if body.strip() and not _strip_markers(body) and PLACEHOLDER_HARD_PII in body:
+            intervening_hard_pii = True
+            continue
+        return position, intervening_hard_pii
+    return None
+
+
+class _ContactScrubber:
+    """Walks the lines once: it removes the contact details and remembers what it removed."""
+
+    def __init__(self, lines: list[str], *, allow_header_location: bool) -> None:
+        self.lines = lines
+        self.contacts: dict[str, str] = {}
+        self.processed: list[str] = []
+        self.in_address_block = False
+        self.in_contact_heading = False
+        self.in_header = allow_header_location
+        self.header_nonempty_lines = 0
+
+    def scrub(self) -> str:
+        index = 0
+        while index < len(self.lines):
+            index = self._line(index)
+        return "".join(self.processed)
+
+    def _line(self, index: int) -> int:
+        """Scrub the line at ``index``, with the next one when they belong together; return where to go on."""
+        line = self.lines[index]
+        ending = _line_ending(line)
+        body = _body(line)
+        if not body.strip():
+            if self.contacts or self.in_address_block or self.in_contact_heading:
+                self.in_header = False
+            self.in_address_block = False
+            self.in_contact_heading = False
+            self.processed.append(line)
+            return index + 1
+        if not _strip_markers(body):
+            self.processed.append(line)
+            return index + 1
+
+        target, prefix = body, ""
+        heading = resume_heading(body)
+        if heading is not None:
+            self.in_address_block = False
+            self.in_contact_heading = heading["label"].lower() in _CONTACT_HEADINGS
+            if not self.in_contact_heading:
+                self.in_header = False
+            target = heading["inline"]
+            if not _strip_markers(target):
+                self.processed.append(line)
+                return index + 1
+            prefix = body[: len(body) - len(target)] if body.endswith(target) else f"{heading['label']}: "
+
+        if self.in_header:
+            self.header_nonempty_lines += 1
+        in_header_line = (
+            self.in_header and self.header_nonempty_lines <= 8 and (len(self.lines) > 1 or _is_split(body))
+        )
+        has_hard_pii = PLACEHOLDER_HARD_PII in body
+        candidates, trailing_had_hard = _probe_candidates(self._scrub_email_phone(target))
+        if candidates and (
+            resumed := self._continuation(index, candidates, prefix, has_hard_pii, trailing_had_hard)
+        ):
+            return resumed
+
+        was_in_address = self.in_address_block
+        scrubbed, matched_address = self._fragment(
+            target, contact_heading=self.in_contact_heading, header_line=in_header_line,
+        )
+        if not matched_address and was_in_address:
+            if heading is None and body[0] in (" ", "\t"):
+                scrubbed = _scrubbed_line(has_hard_pii)
+            else:
+                self.in_address_block = False
+
+        if scrubbed == target:
+            self.processed.append(line)
+        elif not _strip_markers(scrubbed):
+            self.processed.append(_scrubbed_line(has_hard_pii or PLACEHOLDER_HARD_PII in scrubbed) + ending)
+        else:
+            self.processed.append(prefix + scrubbed + ending)
+        return index + 1
+
+    def _continuation(
+        self, index: int, candidates: list[tuple[str, str, str]], prefix: str, has_hard_pii: bool,
+        trailing_had_hard: bool,
+    ) -> int | None:
+        """A contact label whose value is on the next line: scrub both, or return None."""
+        found = _value_line(self.lines, index)
+        if found is None:
+            return None
+        position, intervening_hard_pii = found
+        body, ending = _body(self.lines[position]), _line_ending(self.lines[position])
+        probe = _strip_markers(body)
+        if not probe or resume_heading(body) is not None:
+            return None
+        tail_had_hard = intervening_hard_pii or trailing_had_hard or (PLACEHOLDER_HARD_PII in body)
+        for candidate, head, separator in candidates:
+            match = _CONTACT_LINE.fullmatch(candidate + "\n" + probe)
+            if match is None or _not_a_number(match):
+                continue
+            field = _contact_field(match)
+            self._record(field, _clean_contact_probe(match["value"]))
+            had_hard = has_hard_pii or tail_had_hard
+            if head:
+                scrubbed_head, _ = self._fragment(head, contact_heading=self.in_contact_heading)
+                if _strip_leading_separators(_strip_markers(scrubbed_head)):
+                    self.processed.append(
+                        f"{prefix}{scrubbed_head}{separator}{_scrubbed_line(tail_had_hard)}{ending}"
+                    )
+                else:
+                    self.processed.append(_scrubbed_line(had_hard or PLACEHOLDER_HARD_PII in scrubbed_head) + ending)
+            else:
+                self.processed.append(_scrubbed_line(had_hard) + ending)
+            self.in_address_block = field in _ADDRESS_FIELDS
+            return position + 1
+        return None
+
+    def _record(self, field: str, value: str) -> None:
+        if PLACEHOLDER_HARD_PII in value or PLACEHOLDER_CONTACT in value:
+            return
+        if field not in ("email", "phone_number"):
+            self.contacts.setdefault(field, value)
+        elif found := (_EMAIL.search(value) if field == "email" else _search_outside_urls(_PHONE, value)):
+            self.contacts.setdefault(field, found[0])
+
+    def _scrub_email_phone(self, text: str) -> str:
+        result = text
+        if match := _EMAIL.search(result):
+            self.contacts.setdefault("email", match[0])
+            result = _EMAIL.sub(PLACEHOLDER_CONTACT, result)
+        numbers: list[str] = []  # certificate and patent numbers are not phone numbers
+        for start, end in reversed(reference_spans(result)):
+            numbers.insert(0, result[start:end])
+            result = f"{result[:start]}\x00{result[end:]}"
+        result, count = _sub_outside_urls(_PHONE, result, PLACEHOLDER_CONTACT)
+        if count and "phone_number" not in self.contacts:
+            if match := _search_outside_urls(_PHONE, blank_references(text)):
+                self.contacts.setdefault("phone_number", match[0])
+        restored = iter(numbers)
+        return re.sub("\x00", lambda _: next(restored), result)
+
+    def _fragment(
+        self, fragment: str, *, allow_split: bool = True, contact_heading: bool = False, header_line: bool = False,
+    ) -> tuple[str, bool]:
+        """A line or part of one: the scrubbed text, and whether it was a contact or address field."""
+        had_hard_pii = PLACEHOLDER_HARD_PII in fragment
+        probe = _strip_markers(fragment)
+        if not probe:
+            return fragment, False
+        if self._labelled_contact(_clean_contact_probe(probe)):
+            return _scrubbed_line(had_hard_pii), True
+
+        heading = resume_heading(fragment)
+        marker_heading = None if heading is not None or not had_hard_pii else resume_heading(probe)
+        if (found := heading or marker_heading) is not None:
+            inline = found["inline"]
+            if _strip_markers(inline) and len(inline) < len(fragment):
+                prefix = f"{found['label']}: "
+                if heading is not None and fragment.endswith(inline):
+                    prefix = fragment[: len(fragment) - len(inline)]
+                return self._after_heading(
+                    fragment, found, prefix, keeps_marker=marker_heading is not None, allow_split=allow_split,
+                    contact_heading=contact_heading, header_line=header_line,
+                )
+
+        working = self._scrub_email_phone(fragment)
+        probe = _clean_contact_probe(_strip_markers(working))
+        if not _strip_markers(working):
+            return _scrubbed_line(had_hard_pii), False
+        if not probe:
+            return (_scrubbed_line(had_hard_pii), False) if working != fragment else (fragment, False)
+        if self._address(probe, contact_heading=contact_heading, header_line=header_line):
+            return _scrubbed_line(had_hard_pii), True
+        if allow_split and _is_split(working):
+            return self._segments(fragment, working, contact_heading=contact_heading, header_line=header_line)
+        return working, False
+
+    def _labelled_contact(self, probe: str) -> bool:
+        """A "Phone: ..." line: record the value."""
+        match = _CONTACT_LINE.fullmatch(probe) if probe else None
+        if match is None or _not_a_number(match):
+            return False
+        field = _contact_field(match)
+        self._record(field, _clean_contact_probe(match["value"]))
+        self.in_address_block = field in _ADDRESS_FIELDS
+        return True
+
+    def _after_heading(
+        self, fragment: str, heading: re.Match[str], prefix: str, *, keeps_marker: bool, allow_split: bool,
+        contact_heading: bool, header_line: bool,
+    ) -> tuple[str, bool]:
+        """Scrub the text after a heading on the same line, and keep the heading."""
+        inline = heading["inline"]
+        scrubbed, matched_address = self._fragment(
+            inline,
+            allow_split=allow_split,
+            contact_heading=contact_heading or heading["label"].lower() in _CONTACT_HEADINGS,
+            header_line=header_line,
+        )
+        if scrubbed == inline and not matched_address:
+            return fragment, False
+        had_hard_pii = PLACEHOLDER_HARD_PII in fragment
+        if not _strip_leading_separators(_strip_markers(scrubbed)):
+            return _scrubbed_line(had_hard_pii), matched_address
+        marker = f"{PLACEHOLDER_HARD_PII} " if keeps_marker and PLACEHOLDER_HARD_PII not in scrubbed else ""
+        return f"{marker}{prefix}{scrubbed}", matched_address
+
+    def _address(self, probe: str, *, contact_heading: bool, header_line: bool) -> bool:
+        """A street, unit or locality line; where an address is expected, a bare place too."""
+        if street := _STREET_LINE.fullmatch(probe):
+            self.contacts.setdefault("address", street[0].strip())
+            self.in_address_block = True
+            return True
+        unit = _UNIT_LINE.fullmatch(probe)
+        if unit is not None and (self.in_address_block or any(ch.isdigit() for ch in unit["unit"])):
+            self.contacts.setdefault("apartment", unit["unit"])
+            self.in_address_block = True
+            return True
+        if self._apply_locality(probe):
+            self.in_address_block = True
+            return True
+        expected = self.in_address_block or contact_heading
+        if (expected or header_line) and (city_region := _CITY_REGION_LINE.fullmatch(probe)):
+            for field in ("city", "province", "country"):
+                if city_region[field] is not None:
+                    self.contacts.setdefault(field, city_region[field])
+            return True
+        if not expected:
+            return False
+        if postal := _POSTAL_ONLY_LINE.fullmatch(probe):
+            self.contacts.setdefault("postal_code", postal["postal"])
+            return True
+        if country := recognize_country_name(probe):
+            self.contacts.setdefault("country", country)
+            return True
+        return False
+
+    def _apply_locality(self, line: str) -> bool:
         match = _LOCALITY_LINE.fullmatch(line.strip())
         if match is None or (
-            contacts.get("address") is None
+            self.contacts.get("address") is None
             and not match["province"]
             and not match["country"]
             and match["postal"][0].isdigit()
@@ -441,363 +765,71 @@ def _extract_and_scrub_local_pii(
             ("city", "city"), ("province", "province"), ("postal_code", "postal"), ("country", "country"),
         ):
             if match[group] is not None:
-                contacts.setdefault(field, match[group])
+                self.contacts.setdefault(field, match[group])
         return True
 
-    def record_contact(field: str, value: str) -> None:
-        if PLACEHOLDER_HARD_PII in value or PLACEHOLDER_CONTACT in value:
-            return
-        if field in ("email", "phone_number"):
-            if field == "email":
-                found = _EMAIL.search(value)
-            else:
-                found = _search_outside_urls(_PHONE, value)
-            if found:
-                contacts.setdefault(field, found[0])
-        else:
-            contacts.setdefault(field, value)
-
-    _leading_separators = " \t•·*-–—|:;,"
-
-    def strip_markers(text_line: str) -> str:
-        cleaned = text_line.replace(PLACEHOLDER_HARD_PII, " ").replace(PLACEHOLDER_CONTACT, " ")
-        return re.sub(r"[ \t]{2,}", " ", cleaned).strip(" \t|,;·•")
-
-    def strip_leading_separators(text_value: str) -> str:
-        return text_value.lstrip(_leading_separators)
-
-    def clean_contact_probe(text_value: str) -> str:
-        cleaned = text_value.strip()
-        while True:
-            updated = cleaned.lstrip(_leading_separators + "_")
-            for marker in ("**", "__", "*", "_"):
-                if len(updated) > len(marker) * 2 and updated.startswith(marker) and updated.endswith(marker):
-                    updated = updated[len(marker) : -len(marker)].strip()
-            updated = updated.rstrip("*_ \t")
-            if updated == cleaned:
-                return updated
-            cleaned = updated
-
-    def strip_leading_markers(text_value: str) -> str:
-        cleaned = text_value
-        while True:
-            trimmed = strip_leading_separators(cleaned)
-            if trimmed.startswith(PLACEHOLDER_HARD_PII):
-                cleaned = trimmed[len(PLACEHOLDER_HARD_PII) :]
-            elif trimmed.startswith(PLACEHOLDER_CONTACT):
-                cleaned = trimmed[len(PLACEHOLDER_CONTACT) :]
-            else:
-                return trimmed.rstrip(" \t|;*•·_")
-
-    def scrub_email_phone(text_value: str) -> str:
-        result = text_value
-        if match := _EMAIL.search(result):
-            contacts.setdefault("email", match[0])
-            result = _EMAIL.sub(PLACEHOLDER_CONTACT, result)
-        numbers: list[str] = []  # certificate and patent numbers are not phone numbers
-
-        for start, end in reversed(reference_spans(result)):
-            numbers.insert(0, result[start:end])
-            result = f"{result[:start]}\x00{result[end:]}"
-        result, count = _sub_outside_urls(_PHONE, result, PLACEHOLDER_CONTACT)
-        if count and "phone_number" not in contacts:
-            if match := _search_outside_urls(_PHONE, blank_references(text_value)):
-                contacts.setdefault("phone_number", match[0])
-        restored = iter(numbers)
-        return re.sub("\x00", lambda _: next(restored), result)
-
-    def scrubbed_line(had_hard_pii: bool) -> str:
-        return f"{PLACEHOLDER_HARD_PII} {PLACEHOLDER_CONTACT}" if had_hard_pii else PLACEHOLDER_CONTACT
-
-    in_address_block = False
-    in_contact_heading = False
-    in_header = allow_header_location
-    header_nonempty_lines = 0
-
-    def scrub_fragment(
-        fragment: str, *, allow_split: bool = True, contact_heading: bool = False, header_line: bool = False,
+    def _segments(
+        self, fragment: str, working: str, *, contact_heading: bool, header_line: bool,
     ) -> tuple[str, bool]:
-        nonlocal in_address_block
+        """Scrub each ``|`` or ``·`` separated part of a line on its own."""
         had_hard_pii = PLACEHOLDER_HARD_PII in fragment
-        probe = strip_markers(fragment)
-        if not probe:
-            return fragment, False
-
-        clean_probe = clean_contact_probe(probe)
-        if clean_probe and (contact_match := _CONTACT_LINE.fullmatch(clean_probe)) and not _not_a_number(contact_match):
-            label = contact_match["label"].lower()
-            field = _CONTACT_ALIASES.get(label, label.replace(" ", "_"))
-            record_contact(field, clean_contact_probe(contact_match["value"]))
-            in_address_block = field in _ADDRESS_FIELDS
-            return scrubbed_line(had_hard_pii), True
-
-        embedded_heading = resume_heading(fragment)
-        prefix_hard_pii = False
-        if embedded_heading is not None:
-            inline_source = embedded_heading["inline"]
-            seg_prefix = (
-                fragment[: len(fragment) - len(inline_source)]
-                if fragment.endswith(inline_source)
-                else f"{embedded_heading['label']}: "
-            )
-        elif had_hard_pii and (embedded_heading := resume_heading(probe)) is not None:
-            inline_source = embedded_heading["inline"]
-            seg_prefix = f"{embedded_heading['label']}: "
-            prefix_hard_pii = True
-        else:
-            inline_source = ""
-            seg_prefix = ""
-
-        if embedded_heading is not None and strip_markers(inline_source) and len(inline_source) < len(fragment):
-            inline_contact_heading = contact_heading or embedded_heading["label"].lower() in _CONTACT_HEADINGS
-            scrubbed_inline, matched_addr = scrub_fragment(
-                inline_source,
-                allow_split=allow_split,
-                contact_heading=inline_contact_heading,
-                header_line=header_line,
-            )
-            if scrubbed_inline != inline_source or matched_addr:
-                if not strip_leading_separators(strip_markers(scrubbed_inline)):
-                    return scrubbed_line(had_hard_pii), matched_addr
-                hard_prefix = (
-                    f"{PLACEHOLDER_HARD_PII} "
-                    if prefix_hard_pii and PLACEHOLDER_HARD_PII not in scrubbed_inline
-                    else ""
-                )
-                return f"{hard_prefix}{seg_prefix}{scrubbed_inline}", matched_addr
-            return fragment, False
-
-        working = scrub_email_phone(fragment)
-        probe = strip_markers(working)
-        if not probe:
-            return scrubbed_line(had_hard_pii), False
-
-        clean_probe = clean_contact_probe(probe)
-        if not clean_probe:
-            return (scrubbed_line(had_hard_pii), False) if working != fragment else (fragment, False)
-
-        if street := _STREET_LINE.fullmatch(clean_probe):
-            contacts.setdefault("address", street[0].strip())
-            in_address_block = True
-            return scrubbed_line(had_hard_pii), True
-
-        unit = _UNIT_LINE.fullmatch(clean_probe)
-        if unit is not None and (in_address_block or any(ch.isdigit() for ch in unit["unit"])):
-            contacts.setdefault("apartment", unit["unit"])
-            in_address_block = True
-            return scrubbed_line(had_hard_pii), True
-
-        if apply_locality(clean_probe):
-            in_address_block = True
-            return scrubbed_line(had_hard_pii), True
-
-        if in_address_block or contact_heading or header_line:
-            if city_region := _CITY_REGION_LINE.fullmatch(clean_probe):
-                contacts.setdefault("city", city_region["city"])
-                contacts.setdefault("province", city_region["province"])
-                if city_region["country"] is not None:
-                    contacts.setdefault("country", city_region["country"])
-                return scrubbed_line(had_hard_pii), True
-        if in_address_block or contact_heading:
-            if postal := _POSTAL_ONLY_LINE.fullmatch(clean_probe):
-                contacts.setdefault("postal_code", postal["postal"])
-                return scrubbed_line(had_hard_pii), True
-            if country_name := recognize_country_name(clean_probe):
-                contacts.setdefault("country", country_name)
-                return scrubbed_line(had_hard_pii), True
-
-        if allow_split and any(sep in working for sep in ("|", ";", "·", "•")):
-            parts = re.split(r"([|;·•])", working)
-            rebuilt: list[str] = []
-            changed = working != fragment
-            any_address = False
-            for idx, part in enumerate(parts):
-                if idx % 2 == 1 or not part.strip():
-                    rebuilt.append(part)
-                    continue
-                seg_clean, seg_addr = scrub_fragment(
-                    part.strip(), allow_split=False, contact_heading=contact_heading, header_line=header_line,
-                )
-                any_address = any_address or seg_addr
-                if seg_clean != part.strip():
-                    changed = True
-                    lead = part[: len(part) - len(part.lstrip())]
-                    trail = part[len(part.rstrip()) :]
-                    rebuilt.append(f"{lead}{seg_clean}{trail}")
-                else:
-                    rebuilt.append(part)
-            if changed:
-                joined = "".join(rebuilt)
-                if not strip_leading_separators(strip_markers(joined)):
-                    return scrubbed_line(had_hard_pii), any_address
-                return joined, any_address
-
-        return working, False
-
-    raw_lines = text.splitlines(keepends=True)
-    processed: list[str] = []
-    index = 0
-    while index < len(raw_lines):
-        line = raw_lines[index]
-        ending = _line_ending(line)
-        body = line[:len(line) - len(ending)]
-        if not body.strip():
-            if contacts or in_address_block or in_contact_heading:
-                in_header = False
-            in_address_block = False
-            in_contact_heading = False
-            processed.append(line)
-            index += 1
-            continue
-        has_hard_pii = PLACEHOLDER_HARD_PII in body
-        if not strip_markers(body):
-            processed.append(line)
-            index += 1
-            continue
-
-        heading_match = resume_heading(body)
-        if heading_match is not None:
-            in_address_block = False
-            is_contact_heading = heading_match["label"].lower() in _CONTACT_HEADINGS
-            in_contact_heading = is_contact_heading
-            if not is_contact_heading:
-                in_header = False
-            inline = heading_match["inline"]
-            if not strip_markers(inline):
-                processed.append(line)
-                index += 1
+        rebuilt: list[str] = []
+        changed = working != fragment
+        any_address = False
+        for index, part in enumerate(re.split(r"([|;·•])", working)):
+            if index % 2 == 1 or not part.strip():
+                rebuilt.append(part)
                 continue
-            target_text = inline
-            prefix = body[: len(body) - len(inline)] if body.endswith(inline) else f"{heading_match['label']}: "
-        else:
-            target_text = body
-            prefix = ""
+            clean, address = self._fragment(
+                part.strip(), allow_split=False, contact_heading=contact_heading, header_line=header_line,
+            )
+            any_address = any_address or address
+            if clean != part.strip():
+                changed = True
+                part = f"{part[: len(part) - len(part.lstrip())]}{clean}{part[len(part.rstrip()) :]}"
+            rebuilt.append(part)
+        if not changed:
+            return working, False
+        joined = "".join(rebuilt)
+        if not _strip_leading_separators(_strip_markers(joined)):
+            return _scrubbed_line(had_hard_pii), any_address
+        return joined, any_address
 
-        if in_header:
-            header_nonempty_lines += 1
-        line_in_header = (
-            in_header
-            and header_nonempty_lines <= 8
-            and (len(raw_lines) > 1 or any(sep in body for sep in ("|", ";", "·", "•")))
+    def extraction(self, text: str, flags: tuple[str, ...]) -> LocalPIIExtraction:
+        """The recorded details as profile fields; a street line also gives its number, unit and locality."""
+        contacts = self.contacts
+        address = contacts.get("address")
+        parts_of_address = _STREET_LINE.fullmatch(address) if address else None
+        location = contacts.get("location")
+        if not location and parts_of_address is not None:
+            location = parts_of_address["locality"]
+        if location and not self._apply_locality(location):
+            parts = [part.strip() for part in location.split(",")]
+            if len(parts) >= 2:
+                contacts.setdefault("city", parts[0])
+                contacts.setdefault("province", parts[1])
+                if len(parts) == 3:
+                    contacts.setdefault("country", parts[2])
+        number = contacts.get("street_number", parts_of_address["number"] if parts_of_address else "")
+        name = contacts.get("street_name", parts_of_address["street"] if parts_of_address else None)
+        return LocalPIIExtraction(
+            email=contacts.get("email"),
+            phone_number=contacts.get("phone_number"),
+            street=" ".join(part for part in (number, name) if part) or address,
+            unit=contacts.get("apartment", parts_of_address["unit"] if parts_of_address else None),
+            city=contacts.get("city"),
+            region=contacts.get("province"),
+            postal_code=contacts.get("postal_code"),
+            country=contacts.get("country"),
+            llm_safe_text=text,
+            sensitivity_flags=flags,
         )
 
-        target_working = scrub_email_phone(target_text)
-        tokens = re.split(r"([ \t]*[|;·•][ \t]*)", target_working)
-        trailing_had_hard = False
-        while tokens and not strip_leading_markers(tokens[-1]):
-            trailing_had_hard = trailing_had_hard or (PLACEHOLDER_HARD_PII in tokens[-1])
-            tokens.pop()
-            if tokens:
-                tokens.pop()
-        trimmed_working = "".join(tokens)
-        trimmed_probe = strip_leading_markers(trimmed_working)
-        probe_candidates: list[tuple[str, str, str]] = []
-        if trimmed_probe and _CONTACT_LINE.fullmatch(trimmed_probe) is None:
-            probe_candidates.append((trimmed_probe, "", ""))
-            if len(tokens) >= 3:
-                tail_seg = tokens[-1]
-                if tail_heading := resume_heading(tail_seg):
-                    tail_seg = tail_heading["inline"]
-                tail_probe = strip_leading_markers(tail_seg)
-                if tail_probe and _CONTACT_LINE.fullmatch(tail_probe) is None:
-                    probe_candidates.append((tail_probe, "".join(tokens[:-2]), tokens[-2]))
 
-        if probe_candidates and index + 1 < len(raw_lines):
-            next_idx = index + 1
-            intervening_hard_pii = False
-            while next_idx < len(raw_lines):
-                next_line = raw_lines[next_idx]
-                next_ending = _line_ending(next_line)
-                next_body = next_line[: len(next_line) - len(next_ending)]
-                if next_body.strip() and not strip_markers(next_body) and PLACEHOLDER_HARD_PII in next_body:
-                    intervening_hard_pii = True
-                    next_idx += 1
-                    continue
-                break
-            if next_idx < len(raw_lines):
-                next_line = raw_lines[next_idx]
-                next_ending = _line_ending(next_line)
-                next_body = next_line[: len(next_line) - len(next_ending)]
-                next_had_hard = (
-                    has_hard_pii or intervening_hard_pii or trailing_had_hard or (PLACEHOLDER_HARD_PII in next_body)
-                )
-                next_probe = strip_markers(next_body)
-                if next_probe and resume_heading(next_body) is None:
-                    matched_continuation = False
-                    for cand_probe, cand_head, cand_sep in probe_candidates:
-                        combined_match = _CONTACT_LINE.fullmatch(cand_probe + "\n" + next_probe)
-                        if combined_match is None or _not_a_number(combined_match):
-                            continue
-                        label = combined_match["label"].lower()
-                        field = _CONTACT_ALIASES.get(label, label.replace(" ", "_"))
-                        record_contact(field, clean_contact_probe(combined_match["value"]))
-                        if cand_head:
-                            scrub_head, _ = scrub_fragment(cand_head, contact_heading=in_contact_heading)
-                            if strip_leading_separators(strip_markers(scrub_head)):
-                                tail_had_hard = (
-                                    intervening_hard_pii or trailing_had_hard or (PLACEHOLDER_HARD_PII in next_body)
-                                )
-                                processed.append(
-                                    f"{prefix}{scrub_head}{cand_sep}{scrubbed_line(tail_had_hard)}{next_ending}"
-                                )
-                            else:
-                                all_had_hard = next_had_hard or (PLACEHOLDER_HARD_PII in scrub_head)
-                                processed.append(scrubbed_line(all_had_hard) + next_ending)
-                        else:
-                            processed.append(scrubbed_line(next_had_hard) + next_ending)
-                        in_address_block = field in _ADDRESS_FIELDS
-                        index = next_idx + 1
-                        matched_continuation = True
-                        break
-                    if matched_continuation:
-                        continue
-
-        was_in_address = in_address_block
-        scrubbed_target, matched_address = scrub_fragment(
-            target_text, contact_heading=in_contact_heading, header_line=line_in_header,
-        )
-        if not matched_address and was_in_address:
-            if heading_match is None and body[0] in (" ", "\t"):
-                scrubbed_target = scrubbed_line(has_hard_pii)
-            else:
-                in_address_block = False
-
-        if scrubbed_target == target_text:
-            processed.append(line)
-        elif not strip_markers(scrubbed_target):
-            processed.append(scrubbed_line(has_hard_pii or PLACEHOLDER_HARD_PII in scrubbed_target) + ending)
-        else:
-            processed.append(prefix + scrubbed_target + ending)
-        index += 1
-
-    text = "".join(processed)
-    address = contacts.get("address")
-    address_parts = _STREET_LINE.fullmatch(address) if address else None
-    location = contacts.get("location")
-    if not location and address_parts is not None:
-        location = address_parts["locality"]
-    if location and not apply_locality(location):
-        parts = [part.strip() for part in location.split(",")]
-        if len(parts) >= 2:
-            contacts.setdefault("city", parts[0])
-            contacts.setdefault("province", parts[1])
-            if len(parts) == 3:
-                contacts.setdefault("country", parts[2])
-    street_number = contacts.get("street_number", address_parts["number"] if address_parts else "")
-    street_name = contacts.get("street_name", address_parts["street"] if address_parts else None)
-    street = " ".join(part for part in (street_number, street_name) if part) or address
-    return LocalPIIExtraction(
-        email=contacts.get("email"),
-        phone_number=contacts.get("phone_number"),
-        street=street,
-        unit=contacts.get("apartment", address_parts["unit"] if address_parts else None),
-        city=contacts.get("city"),
-        region=contacts.get("province"),
-        postal_code=contacts.get("postal_code"),
-        country=contacts.get("country"),
-        llm_safe_text=text,
-        sensitivity_flags=flags,
-    )
+def _extract_and_scrub_local_pii(decoded_text: str, *, allow_header_location: bool) -> LocalPIIExtraction:
+    text, flags = redact_hard_pii(decoded_text)
+    scrubber = _ContactScrubber(text.splitlines(keepends=True), allow_header_location=allow_header_location)
+    return scrubber.extraction(scrubber.scrub(), flags)
 
 
 def extract_and_scrub_local_pii(decoded_text: str) -> LocalPIIExtraction:
