@@ -23,6 +23,7 @@ from job_automation.forms.domain.fill import (
     hard_pii_category,
     invented_contact,
     is_non_legal_model_target,
+    open_label,
     route_page,
     stored_value,
 )
@@ -184,11 +185,13 @@ class FormService:
             raise FormError("forms:no_candidate")
         return found
 
-    def _known(self, candidate: Candidate, job: Job, field: FormField) -> str | None:
+    def _known(
+        self, candidate: Candidate, job: Job, field: FormField, fields: Sequence[FormField]
+    ) -> str | None:
         """Confirmed facts first, then a human answer saved for this employer that still fits the field."""
         value = expected(candidate, field)
         if value is None and self.answers is not None:
-            value = stored_value(field, self.answers(job.posting.company, field.label))
+            value = stored_value(field, self.answers(job.posting.company, open_label(field, fields)))
         return value
 
     @staticmethod
@@ -221,7 +224,7 @@ class FormService:
     ) -> tuple[PageSnapshot, dict[str, str | None], dict[str, Resolution], dict[str, str], set[str], int]:
         """Fill deterministic profile/resolved answers on the current page with zero model calls."""
         snapshot = await page.snapshot()
-        wanted = {f.id: self._known(candidate, job, f) for f in snapshot.fields if f.kind != "file"}
+        wanted = {f.id: self._known(candidate, job, f, snapshot.fields) for f in snapshot.fields if f.kind != "file"}
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
                 await _fill(page, field, str(wanted[field.id]))
@@ -275,7 +278,7 @@ class FormService:
         refilled = False
         for field in after.fields:
             if field.kind != "file" and field.id not in wanted:
-                known = self._known(candidate, job, field)
+                known = self._known(candidate, job, field, after.fields)
                 wanted[field.id] = known
                 if known is not None and field.value != known:
                     await _fill(page, field, known)

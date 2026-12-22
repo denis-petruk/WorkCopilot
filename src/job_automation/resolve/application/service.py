@@ -14,7 +14,7 @@ import pycountry
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormError, FormService
-from job_automation.forms.domain.fill import country_codes, is_country_question
+from job_automation.forms.domain.fill import choices_of, country_codes, is_country_question
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.jobs.ports import OutcomeStore
@@ -140,7 +140,7 @@ class ResolveService:
         def add(scope: str, label: str) -> None:
             if (key := (scope, normalize_label(label))) not in seen:
                 seen.add(key)
-                out.append(QuestionItem(id=f"{scope}|{key[1]}", scope=scope, label=label, choices=[]))
+                out.append(QuestionItem(id=f"{scope}|{key[1]}", scope=scope, label=label, choices=choices_of(label)))
 
         for item in items:
             if item is None:

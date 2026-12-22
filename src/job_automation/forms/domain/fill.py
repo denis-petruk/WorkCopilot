@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -199,10 +200,30 @@ def expected(candidate: Candidate, field: FormField) -> str | None:
     return None if value is None else _choose(field, value)
 
 
+_CHOOSE = " — choose one: "
+
+
+def choices_of(label: str) -> list[str]:
+    """The choices an open question offers its owner, as `open_label` wrote them."""
+    _, found, tail = label.rpartition(_CHOOSE)
+    return tail.split(" / ") if found else []
+
+
+def open_label(field: FormField, fields: Sequence[FormField]) -> str:
+    """What an unanswered field is asked, and its answer saved, under: a radio group is one question."""
+    if field.group:
+        parts = [f.label.rpartition(" — ") for f in fields if f.group == field.group]
+        if parts and parts[0][0] and len({question for question, _, _ in parts}) == 1:
+            return f"{parts[0][0]}{_CHOOSE}{' / '.join(option for _, _, option in parts)}"
+        return field.label
+    return f"{field.label}{_CHOOSE}yes / no" if field.kind == "checkbox" else field.label
+
+
 def stored_value(field: FormField, value: str | None) -> str | None:
     """A human answer saved earlier, used only when it fits this field's current kind and choices."""
-    if field.group:
-        return None
+    if field.group:  # only the button the owner named; the others are left alone
+        option = field.label.rpartition(" — ")[2]
+        return "true" if value is not None and option.casefold() == value.strip().casefold() else None
     if value is not None and field.kind == "checkbox":
         return "true" if value.casefold() in _YES else "false"
     return valid_answer(field, value)
@@ -287,7 +308,9 @@ def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: d
             errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
             details.append(f"{field.label}: {refused[field.id]}")
         elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
-            missing.append(f"MISSING:{field.label}")
+            reason = f"MISSING:{open_label(field, snapshot.fields)}"
+            if reason not in missing:
+                missing.append(reason)
     if errors:
         return PageRoute("skip", tuple(errors), tuple(details))
     return PageRoute("park", tuple(missing)) if missing else PageRoute("continue")
