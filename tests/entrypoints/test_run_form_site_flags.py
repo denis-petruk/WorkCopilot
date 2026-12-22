@@ -129,7 +129,7 @@ def _menu(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
         raise _Stop
 
     monkeypatch.setattr(app, "_active_candidate", lambda settings: object())
-    monkeypatch.setattr(app, "_unfinished_run", lambda settings: None)
+    monkeypatch.setattr(_job_search, "_unfinished_run", lambda settings: None)
     monkeypatch.setattr(app, "_load_state", lambda settings: {})
     monkeypatch.setattr(app, "_save_state", lambda settings, state: None)
     monkeypatch.setattr(app, "build_pipeline_ports", build)

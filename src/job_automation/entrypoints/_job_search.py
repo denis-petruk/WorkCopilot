@@ -7,15 +7,15 @@ import asyncio
 import getpass
 import json
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Literal, TypeVar
+from typing import Any, Final, Literal
 
 import docx
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
 from job_automation.entrypoints import _intake, _set_aside
@@ -66,8 +66,6 @@ from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair
 
-_Command = TypeVar("_Command", bound=BaseModel)
-_INPUT_LIMIT = 1_048_576
 ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
 
 
@@ -340,12 +338,10 @@ def _resume_target(settings: AppSettings, given: str | None) -> str | None:
     return given or _unfinished_run(settings)
 
 
-def _with_interrupts(
-    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
-    prompts: OwnerPrompts | None = None,
-) -> tuple[PipelinePorts, BrowserRunSession]:
-    """The form-on run on the graph: terminal handler, run-scoped browser session, step API and user revise."""
-    box = PairBox()
+def _run_browser(
+    settings: AppSettings, ports: PipelinePorts, forms: FormsContainer, box: PairBox
+) -> BrowserRunSession:
+    """The run's one browser session, opened on the posting the graph is at."""
 
     @asynccontextmanager
     async def launch(key: str, url: str) -> AsyncIterator[PagePort]:
@@ -367,7 +363,13 @@ def _with_interrupts(
             raise FormError(f"form:browser:{code}")
 
     session = BrowserRunSession(launch)
-    show = prompts.review if prompts else _terminal_review
+    return session
+
+
+def _reviewer(
+    documents: TailoringContainer, show: Callable[[DocumentPair], Awaitable[Decision]]
+) -> Callable[[DocumentPair], Awaitable[Decision]]:
+    """The owner's review, warned when the documents predate the last check of the résumé."""
 
     async def review(pair: DocumentPair) -> Decision:
         if not documents.service.outdated(pair):
@@ -377,9 +379,19 @@ def _with_interrupts(
         # old text also reaches the form writer, so approving it writes the documents again instead
         return Decision("revise", decision.kind) if decision.action == "approve" else decision
 
+    return review
+
+
+def _with_interrupts(
+    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
+    prompts: OwnerPrompts | None = None,
+) -> tuple[PipelinePorts, BrowserRunSession]:
+    """The form-on run on the graph: terminal handler, run-scoped browser session, step API and user revise."""
+    box = PairBox()
+    session = _run_browser(settings, ports, forms, box)
     handler = TerminalInterruptHandler(
         pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
-        review=review,
+        review=_reviewer(documents, prompts.review if prompts else _terminal_review),
         box=box,
         session=session,
         select=prompts.select if prompts else _terminal_resolve_select,
@@ -455,21 +467,9 @@ def _extract(
         return 1
     service = build_intake_container(settings, llm_port=llm_port).service
     ask = confirm if sys.stdin.isatty() else None
-    _intake.with_owner_name(
-        lambda name: _intake.with_send_review(
-            lambda private, released: asyncio.run(
-                service.ingest_and_extract_resume(
-                    raw_bytes=raw, filename=args.resume_file.name, owner_name=name,
-                    private_lines=private, released_lines=released,
-                )
-            ),
-            ask,
-        ),
-        args.name,
-        ask,
-    )
+    _intake.ingest_resume(service, raw, args.resume_file.name, None, owner_name=args.name, ask=ask)
     _intake._show_state(service.get_active_state())
-    if not args.yes and confirm("Save profile? [y/N]: ").strip().lower() not in ("y", "yes"):
+    if not args.yes and not _intake.is_yes(confirm("Save profile? [y/N]: ").strip()):
         print("extract: not_saved", file=sys.stderr)
         return 0
     state = service.get_active_state()
@@ -486,6 +486,82 @@ def _extract(
     return 0
 
 
+def _requested_query(args: argparse.Namespace, settings: AppSettings) -> tuple[str, str] | None:
+    """The title and location of this run; None when a bounded run was asked for wrongly."""
+    if args.max_postings is None:
+        return args.title or "", args.location or ""
+    # Only omitted flags inherit configured defaults; an explicit blank is not a valid query.
+    title = (settings.run_title or PROFILE_TITLE) if args.title is None else args.title
+    location = settings.run_location if args.location is None else args.location
+    if args.resume is not None or not (args.no_form or args.no_submit):  # S44B: a form run stops before Submit
+        return None
+    try:
+        document_run_query(title, location, args.greenhouse_board, args.max_postings)
+    except ValueError:
+        return None
+    return title, location
+
+
+def _print_outcome(settings: AppSettings, report: RunReport) -> None:
+    for number, posting in enumerate(report.postings, 1):  # S35: one terminal line per posting, with its site
+        print(f"{number}. site={posting.form_site or 'unknown'} last_step={posting.last_step}")
+    summary = {
+        "report": str(settings.app_data_root / "output" / report.run_id / "report.json"),
+        "stopped": report.stopped, "next_step": report.next_step,
+        "loop_stop": report.loop_stop, "counts": report.counts.model_dump(mode="json"),
+        "nothing_left": report.nothing_left,
+    }  # fmt: skip
+    print(json.dumps(summary))
+
+
+def _run_command(args: argparse.Namespace, settings: AppSettings) -> int:
+    """The bounded pipeline: tailor, then the form stage unless ``--no-form``."""
+    try:  # S35 D3: validated before any port, search or model call; the flag overrides the env
+        form_sites = parse_form_sites(args.form_site or settings.run_form_sites)
+    except FormSiteConfigError:
+        print("config:form_site_invalid", file=sys.stderr)
+        return 2
+    query = _requested_query(args, settings)
+    if query is None:
+        print("run:invalid_document_run", file=sys.stderr)
+        return 2
+    title, location = query
+    resuming = args.resume is not None
+    target = _resume_target(settings, args.resume or None) if resuming else None
+    given = {  # an argument left out keeps the run's default (S35 D13)
+        "run_id": target, "form_sites": form_sites,
+        "no_submit": args.no_submit or None, "max_postings": args.max_postings,
+    }  # fmt: skip
+    inputs: dict[str, Any] = {name: value for name, value in given.items() if value is not None}
+    try:
+        pipeline = build_pipeline_ports(
+            settings, title=title, location=location, greenhouse_board=args.greenhouse_board, **inputs
+        )
+    except ValueError as exc:
+        if str(exc) != INDEED_REMOVED:
+            raise
+        print(INDEED_REMOVED, file=sys.stderr)  # a run folder from the removed Indeed search
+        return 2
+    session: BrowserRunSession | None = None
+    if settings.public_start and args.no_form and args.max_postings is None:
+        # Never create a durable checkpoint that a later interactive run could resume into a live form.
+        pipeline = replace(pipeline, provisional=True, checkpointer=None, resolver=None, no_submit=True)
+    if not args.no_form:
+        pipeline, session = attach_form_stage(
+            settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
+        )
+    report = asyncio.run(
+        _drive(
+            pipeline, session,
+            max_requests=settings.search_max_requests, backoff=settings.search_backoff_seconds,
+            resume=resuming, run_id=target,
+            diary=build_run_diary(settings), did=did_from_run_args(args),
+        )
+    )  # fmt: skip
+    _print_outcome(settings, report)
+    return 1 if report.stopped == "error" else 0
+
+
 def run(
     args: argparse.Namespace, *, ports: CliPorts | None = None, start_settings: AppSettings | None = None
 ) -> int:
@@ -496,68 +572,8 @@ def run(
             return 2
         if args.action == "extract":
             return _extract(args, settings, llm_port=None if ports is None else ports.llm["MODEL_EXTRACT"])
-        if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
-            try:  # S35 D3: validated before any port, search or model call; the flag overrides the env
-                form_sites = parse_form_sites(args.form_site or settings.run_form_sites)
-            except FormSiteConfigError:
-                print("config:form_site_invalid", file=sys.stderr)
-                return 2
-            resuming = args.resume is not None
-            title, location = args.title or "", args.location or ""
-            if args.max_postings is not None:
-                # Only omitted flags inherit configured defaults; an explicit blank is not a valid query.
-                title = (settings.run_title or PROFILE_TITLE) if args.title is None else args.title
-                location = settings.run_location if args.location is None else args.location
-                try:
-                    if resuming or not (args.no_form or args.no_submit):  # S44B: a form run stops before Submit
-                        raise ValueError
-                    document_run_query(title, location, args.greenhouse_board, args.max_postings)
-                except ValueError:
-                    print("run:invalid_document_run", file=sys.stderr)
-                    return 2
-            target = _resume_target(settings, args.resume or None) if resuming else None
-            earlier: dict[str, str] = {} if target is None else {"run_id": target}  # a fresh run adds no argument
-            site_inputs: dict[str, Any] = {} if form_sites is None else {"form_sites": form_sites}  # no filter = absent
-            if args.no_submit:  # the default run adds no argument (S35 D13)
-                site_inputs["no_submit"] = True
-            inputs: dict[str, Any] = {**earlier, **site_inputs}
-            if args.max_postings is not None:
-                inputs["max_postings"] = args.max_postings
-            try:
-                pipeline = build_pipeline_ports(
-                    settings, title=title, location=location, greenhouse_board=args.greenhouse_board, **inputs
-                )
-            except ValueError as exc:
-                if str(exc) != INDEED_REMOVED:
-                    raise
-                print(INDEED_REMOVED, file=sys.stderr)  # a run folder from the removed Indeed search
-                return 2
-            session: BrowserRunSession | None = None
-            if settings.public_start and args.no_form and args.max_postings is None:
-                # Never create a durable checkpoint that a later interactive run could resume into a live form.
-                pipeline = replace(pipeline, provisional=True, checkpointer=None, resolver=None, no_submit=True)
-            if not args.no_form:
-                pipeline, session = attach_form_stage(
-                    settings, pipeline, pronouns=None if settings.public_start else _terminal_pronouns
-                )
-            limit, backoff = settings.search_max_requests, settings.search_backoff_seconds
-            report = asyncio.run(
-                _drive(
-                    pipeline, session, max_requests=limit, backoff=backoff,
-                    resume=resuming, run_id=target,
-                    diary=build_run_diary(settings), did=did_from_run_args(args),
-                )
-            )  # fmt: skip
-            path = settings.app_data_root / "output" / report.run_id / "report.json"
-            for number, posting in enumerate(report.postings, 1):  # S35: one terminal line per posting, with its site
-                print(f"{number}. site={posting.form_site or 'unknown'} last_step={posting.last_step}")
-            summary = {
-                "report": str(path), "stopped": report.stopped, "next_step": report.next_step,
-                "loop_stop": report.loop_stop, "counts": report.counts.model_dump(mode="json"),
-                "nothing_left": report.nothing_left,
-            }  # fmt: skip
-            print(json.dumps(summary))
-            return 1 if report.stopped == "error" else 0
+        if args.action == "run":
+            return _run_command(args, settings)
         raise ValueError("run:unknown_action")
     except DomainError as error:
         print(f"run: {type(error).__name__}", file=sys.stderr)
@@ -565,4 +581,3 @@ def run(
     except (EOFError, getpass.GetPassWarning, OSError, ValidationError, ValueError):
         print("run: invalid_input", file=sys.stderr)
         return 1
-

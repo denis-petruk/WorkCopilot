@@ -21,6 +21,11 @@ LLMProvider = Literal["ollama", "nvidia", "groq"]
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
+def _env(name: str, unprefixed: str | None = None) -> AliasChoices:
+    """A setting read as ``JOB_AGENT_<name>`` or under its plain name."""
+    return AliasChoices(f"JOB_AGENT_{name}", unprefixed or name)
+
+
 def _is_checkout(path: Path) -> bool:
     """A source checkout of this app: a git work tree that holds this settings module."""
     return (path / ".git").exists() and (path / "src/job_automation/entrypoints/config.py").is_file()
@@ -78,30 +83,27 @@ class AppSettings(BaseSettings):
             return chosen.get(role, "").strip() or self.nvidia_model.strip()
         if self.llm_provider == "groq":
             return self.groq_model.strip()
-        if role == "MODEL_EXTRACT":
-            return self.model_extract.strip()
-        if role == "MODEL_WRITER":
-            return self.model_writer.strip()
-        return self.model_form.strip()
+        local = {"MODEL_EXTRACT": self.model_extract, "MODEL_WRITER": self.model_writer}
+        return local.get(role, self.model_form).strip()
 
     def for_public_start(self) -> AppSettings:
         """Validate the active provider before processing a file, without changing saved settings."""
-        if self.llm_provider == "nvidia":
-            if not self.nvidia_api_key.get_secret_value().strip():
-                raise ConfigurationError("config:nvidia_api_key_required")
-            if not self.nvidia_model.strip():
-                raise ConfigurationError("config:nvidia_model_required")
-            settings = self.model_copy()
-            settings._public_start = True
-            return settings
-        if self.llm_provider == "groq":
-            if not self.groq_api_key.get_secret_value().strip():
-                raise ConfigurationError("config:groq_api_key_required")
-            if not self.groq_model.strip():
-                raise ConfigurationError("config:groq_model_required")
-            settings = self.model_copy()
-            settings._public_start = True
-            return settings
+        update = self._local_ollama() if self.llm_provider == "ollama" else self._check_cloud()
+        settings = self.model_copy(update=update)
+        settings._public_start = True
+        return settings
+
+    def _check_cloud(self) -> dict[str, str]:
+        nvidia = self.llm_provider == "nvidia"
+        key, model = (self.nvidia_api_key, self.nvidia_model) if nvidia else (self.groq_api_key, self.groq_model)
+        if not key.get_secret_value().strip():
+            raise ConfigurationError(f"config:{self.llm_provider}_api_key_required")
+        if not model.strip():
+            raise ConfigurationError(f"config:{self.llm_provider}_model_required")
+        return {}
+
+    def _local_ollama(self) -> dict[str, str]:
+        """Only a local Ollama with local models; the settings it is pinned to."""
         host = self.ollama_host.strip().lower()
         local = re.fullmatch(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/?", host)
         if not local or not 1 <= int(local[2] or 11434) <= 65535:
@@ -115,10 +117,7 @@ class AppSettings(BaseSettings):
         for name in roles.values():
             if not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?(?::[\w.-]+)?", name, re.ASCII) or "cloud" in name.lower():
                 raise ConfigurationError("config:local_ollama_required")
-        local_host = host.rstrip("/").replace("localhost", "127.0.0.1")
-        settings = self.model_copy(update={**roles, "ollama_host": local_host})
-        settings._public_start = True
-        return settings
+        return {**roles, "ollama_host": host.rstrip("/").replace("localhost", "127.0.0.1")}
 
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
@@ -143,156 +142,88 @@ class AppSettings(BaseSettings):
     search_backoff_seconds: float = Field(default=2.0, ge=0)
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
-    llm_provider: LLMProvider = Field(
-        default="nvidia",
-        validation_alias=AliasChoices("JOB_AGENT_LLM_PROVIDER", "LLM_PROVIDER"),
-    )
-    nvidia_api_key: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_API_KEY", "NVIDIA_API_KEY"),
-    )
+    llm_provider: LLMProvider = Field(default="nvidia", validation_alias=_env("LLM_PROVIDER"))
+    nvidia_api_key: SecretStr = Field(default=SecretStr(""), validation_alias=_env("NVIDIA_API_KEY"))
     nvidia_base_url: str = Field(
         default="https://integrate.api.nvidia.com/v1",
-        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_BASE_URL", "NVIDIA_BASE_URL"),
+        validation_alias=_env("NVIDIA_BASE_URL"),
     )
     nvidia_model: str = Field(
         default="nvidia/nemotron-3.5-lightning-30b-a3b",
-        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_MODEL", "NVIDIA_MODEL"),
+        validation_alias=_env("NVIDIA_MODEL"),
     )
     # Per role; empty means ``nvidia_model``, which also answers when the role's model is unavailable.
     nvidia_writer_model: str = Field(
         default="nvidia/nemotron-3.5-super-vl-120b-a12b",
-        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_WRITER_MODEL", "NVIDIA_WRITER_MODEL"),
+        validation_alias=_env("NVIDIA_WRITER_MODEL"),
     )
-    nvidia_extract_model: str = Field(
-        default="",
-        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_EXTRACT_MODEL", "NVIDIA_EXTRACT_MODEL"),
-    )
-    groq_api_key: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices("JOB_AGENT_GROQ_API_KEY", "GROQ_API_KEY"),
-    )
+    nvidia_extract_model: str = Field(default="", validation_alias=_env("NVIDIA_EXTRACT_MODEL"))
+    groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias=_env("GROQ_API_KEY"))
     groq_base_url: str = Field(
         default="https://api.groq.com/openai/v1",
-        validation_alias=AliasChoices("JOB_AGENT_GROQ_BASE_URL", "GROQ_BASE_URL"),
+        validation_alias=_env("GROQ_BASE_URL"),
     )
-    groq_model: str = Field(
-        default="llama-3.3-70b-versatile",
-        validation_alias=AliasChoices("JOB_AGENT_GROQ_MODEL", "GROQ_MODEL"),
-    )
+    groq_model: str = Field(default="llama-3.3-70b-versatile", validation_alias=_env("GROQ_MODEL"))
     llm_num_ctx: int = Field(
         default=DEFAULT_LLM_NUM_CTX,
         ge=1,
-        validation_alias=AliasChoices("JOB_AGENT_LLM_NUM_CTX", "OLLAMA_NUM_CTX"),
+        validation_alias=_env("LLM_NUM_CTX", "OLLAMA_NUM_CTX"),
     )
     llm_timeout_s: float = Field(
         default=180.0,
         gt=0,
-        validation_alias=AliasChoices("JOB_AGENT_LLM_TIMEOUT_S", "OLLAMA_TIMEOUT"),
+        validation_alias=_env("LLM_TIMEOUT_S", "OLLAMA_TIMEOUT"),
     )
-    ollama_host: str = Field(
-        default="http://127.0.0.1:11434",
-        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_HOST", "OLLAMA_HOST"),
-    )
-    ollama_keep_alive: str = Field(
-        default="30m",
-        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_KEEP_ALIVE", "OLLAMA_KEEP_ALIVE"),
-    )
+    ollama_host: str = Field(default="http://127.0.0.1:11434", validation_alias=_env("OLLAMA_HOST"))
+    ollama_keep_alive: str = Field(default="30m", validation_alias=_env("OLLAMA_KEEP_ALIVE"))
     ollama_num_predict: int = Field(
         default=DEFAULT_OLLAMA_NUM_PREDICT,
         ge=1,
-        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_NUM_PREDICT", "OLLAMA_NUM_PREDICT"),
+        validation_alias=_env("OLLAMA_NUM_PREDICT"),
     )
-    ollama_temperature: float = Field(
-        default=0.0,
-        ge=0,
-        le=2,
-        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_TEMPERATURE", "OLLAMA_TEMPERATURE"),
-    )
-    ollama_reasoning: bool = Field(
-        default=False,
-        validation_alias=AliasChoices("JOB_AGENT_OLLAMA_REASONING", "OLLAMA_REASONING"),
-    )
-    writer_temperature: float = Field(
-        default=0.3,
-        ge=0,
-        le=2,
-        validation_alias=AliasChoices("JOB_AGENT_WRITER_TEMPERATURE", "WRITER_TEMPERATURE"),
-    )
-    model_extract: str = Field(
-        default="qwen3.5:9b",
-        validation_alias=AliasChoices("JOB_AGENT_MODEL_EXTRACT", "MODEL_EXTRACT"),
-    )
-    model_writer: str = Field(
-        default="",
-        validation_alias=AliasChoices("JOB_AGENT_MODEL_WRITER", "MODEL_WRITER"),
-    )
-    mail_host: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_MAIL_HOST", "MAIL_HOST"))
-    mail_user: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_MAIL_USER", "MAIL_USER"))
-    mcp_mail_enabled: bool = Field(
-        default=False,
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_ENABLED", "MCP_MAIL_ENABLED"),
-    )
+    ollama_temperature: float = Field(default=0.0, ge=0, le=2, validation_alias=_env("OLLAMA_TEMPERATURE"))
+    ollama_reasoning: bool = Field(default=False, validation_alias=_env("OLLAMA_REASONING"))
+    writer_temperature: float = Field(default=0.3, ge=0, le=2, validation_alias=_env("WRITER_TEMPERATURE"))
+    model_extract: str = Field(default="qwen3.5:9b", validation_alias=_env("MODEL_EXTRACT"))
+    model_writer: str = Field(default="", validation_alias=_env("MODEL_WRITER"))
+    mail_host: str = Field(default="", validation_alias=_env("MAIL_HOST"))
+    mail_user: str = Field(default="", validation_alias=_env("MAIL_USER"))
+    mcp_mail_enabled: bool = Field(default=False, validation_alias=_env("MCP_MAIL_ENABLED"))
     mcp_mail_transport: Literal["stdio", "http"] = Field(
         default="stdio",
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_TRANSPORT", "MCP_MAIL_TRANSPORT"),
+        validation_alias=_env("MCP_MAIL_TRANSPORT"),
     )
-    mcp_mail_command: str = Field(
-        default="",
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_COMMAND", "MCP_MAIL_COMMAND"),
-    )
-    mcp_mail_args: tuple[str, ...] = Field(
-        default=(),
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_ARGS", "MCP_MAIL_ARGS"),
-    )
-    mcp_mail_url: str = Field(
-        default="",
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_URL", "MCP_MAIL_URL"),
-    )
+    mcp_mail_command: str = Field(default="", validation_alias=_env("MCP_MAIL_COMMAND"))
+    mcp_mail_args: tuple[str, ...] = Field(default=(), validation_alias=_env("MCP_MAIL_ARGS"))
+    mcp_mail_url: str = Field(default="", validation_alias=_env("MCP_MAIL_URL"))
     mcp_mail_tool_name: str = Field(
         default="search_messages",
         min_length=1,
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_TOOL_NAME", "MCP_MAIL_TOOL_NAME"),
+        validation_alias=_env("MCP_MAIL_TOOL_NAME"),
     )
-    mcp_mail_timeout_s: float = Field(
-        default=15.0,
-        gt=0,
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_TIMEOUT_S", "MCP_MAIL_TIMEOUT_S"),
-    )
-    mcp_mail_poll_attempts: int = Field(
-        default=3,
-        ge=1,
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_POLL_ATTEMPTS", "MCP_MAIL_POLL_ATTEMPTS"),
-    )
+    mcp_mail_timeout_s: float = Field(default=15.0, gt=0, validation_alias=_env("MCP_MAIL_TIMEOUT_S"))
+    mcp_mail_poll_attempts: int = Field(default=3, ge=1, validation_alias=_env("MCP_MAIL_POLL_ATTEMPTS"))
     mcp_mail_poll_interval_s: float = Field(
         default=2.0,
         ge=0,
-        validation_alias=AliasChoices("JOB_AGENT_MCP_MAIL_POLL_INTERVAL_S", "MCP_MAIL_POLL_INTERVAL_S"),
+        validation_alias=_env("MCP_MAIL_POLL_INTERVAL_S"),
     )
-    model_form: str = Field(
-        default="",
-        validation_alias=AliasChoices("JOB_AGENT_MODEL_FORM", "MODEL_FORM"),
-    )
+    model_form: str = Field(default="", validation_alias=_env("MODEL_FORM"))
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
-    run_title: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_TITLE", "RUN_TITLE"))
-    run_location: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_LOCATION", "RUN_LOCATION"))
-    run_max_postings: int | None = Field(
-        default=None, ge=1, validation_alias=AliasChoices("JOB_AGENT_RUN_MAX_POSTINGS", "RUN_MAX_POSTINGS")
-    )
+    run_title: str = Field(default="", validation_alias=_env("RUN_TITLE"))
+    run_location: str = Field(default="", validation_alias=_env("RUN_LOCATION"))
+    run_max_postings: int | None = Field(default=None, ge=1, validation_alias=_env("RUN_MAX_POSTINGS"))
     daily_application_cap: int = Field(  # `auto` stops after this many submitted applications in one day
         default=10, ge=1,
-        validation_alias=AliasChoices("JOB_AGENT_DAILY_APPLICATION_CAP", "DAILY_APPLICATION_CAP"),
+        validation_alias=_env("DAILY_APPLICATION_CAP"),
     )
     run_form_sites: str | None = Field(  # S35 D3: comma list of site kinds; the --form-site flag overrides it
-        default=None, validation_alias=AliasChoices("JOB_AGENT_RUN_FORM_SITES", "RUN_FORM_SITES")
+        default=None, validation_alias=_env("RUN_FORM_SITES")
     )
-    trace_enabled: bool = Field(
-        default=True,
-        validation_alias=AliasChoices("JOB_AGENT_TRACE", "TRACE"),
-    )
+    trace_enabled: bool = Field(default=True, validation_alias=_env("TRACE"))
     run_diary_dir: Path | None = Field(  # None = the checkout's docs/run-diary, else <app_data_root>/run-diary
-        default=None, validation_alias=AliasChoices("JOB_AGENT_RUN_DIARY_DIR", "RUN_DIARY_DIR")
+        default=None, validation_alias=_env("RUN_DIARY_DIR")
     )
 
     def diary_dir(self) -> Path:

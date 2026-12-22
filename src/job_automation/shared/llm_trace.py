@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -19,10 +20,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SerializerFunctionWrapHandler,
     StringConstraints,
     TypeAdapter,
-    model_serializer,
     model_validator,
 )
 
@@ -55,6 +54,17 @@ _RUN_TRACE_ALLOWED = frozenset({"form_site_kind", "posting_ordinal"})  # only ke
 DRAFT_RETRY: ContextVar[bool] = ContextVar("draft_retry", default=False)
 """Set only around the tailoring draft's single retry: its dispatch spends the posting's retry slot, not one of 4."""
 _ENUM_VALUE = re.compile(r"[a-z][a-z_]{0,31}")
+
+
+@contextmanager
+def run_trace(node: str, run_id: str, keys: Mapping[str, str | bool | int]) -> Iterator[None]:
+    """Attribute the model calls made inside the block to a graph node of a run."""
+    context, extra = RUN_TRACE.set((node, run_id)), RUN_TRACE_KEYS.set(keys)
+    try:
+        yield
+    finally:
+        RUN_TRACE_KEYS.reset(extra)
+        RUN_TRACE.reset(context)
 
 
 def run_trace_fields() -> dict[str, str | bool | int]:
@@ -111,15 +121,11 @@ class PostingAttempts:
                 self.counts[index] += 1
 
 
-Outcome = Literal["completed", "cancelled", "failed", "accepted", "rejected", "fallback", "skipped"]
 ErrorCode = Literal[
     "transport", "timeout", "model_unavailable", "malformed_response", "schema_validation",
     "business_validation", "context_limit", "cancelled", "unknown",
     "resume:output_limit_reached", "resume:token_usage_missing", "resume:invalid_structure",
 ]
-ArtifactKind = Literal["request", "raw_response", "parsed_output", "transformation", "validation", "persisted_result"]
-AggregateType = Literal["candidate"]
-PersistenceStatus = Literal["committed", "rejected", "not_attempted"]
 SchemaId = Literal[
     "unregistered",
     "ResumeExtraction",
@@ -138,11 +144,7 @@ PromptId = Literal[
 
 Positive = Annotated[int, Field(gt=0)]
 Nonnegative = Annotated[int, Field(ge=0)]
-RunIdentifier = Annotated[str, StringConstraints(pattern=r"^run-[0-9a-f]{64}-[0-9]+$", max_length=90)]
-Sha256Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 SafeMetadataText = Annotated[str, StringConstraints(min_length=1, max_length=128)]
-CaptureMode = Literal["metadata_only", "redacted_payload", "full_payload"]
-ArtifactAvailability = Literal["not_captured", "available", "redacted", "truncated", "purged"]
 
 _MODEL_TAG_PATTERN = re.compile(
     r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)?(?::[A-Za-z0-9._-]+)?$"
@@ -172,16 +174,8 @@ def _validate_model_tag(value: str) -> str:
     return value
 
 
-def _model_base_name(tag: str) -> str:
-    return tag.split(":", 1)[0].removeprefix("library/")
-
-
-def _matches_requested_model(requested: ModelIdentifier, returned: str, digest: str | None) -> bool:
-    if requested == "unavailable" or returned == "unavailable":
-        return False
-    if returned == requested:
-        return True
-    return digest is not None and _model_base_name(requested) == _model_base_name(returned)
+def _matches_requested_model(requested: str, returned: str) -> bool:
+    return requested == returned != "unavailable"
 
 
 ModelTag = Annotated[str, StringConstraints(min_length=1, max_length=128), AfterValidator(_validate_model_tag)]
@@ -198,11 +192,10 @@ class _StrictModel(BaseModel):
 
 
 class TraceContext(_StrictModel):
-    run_id: RunIdentifier | None
     trace_id: UUID4
     span_id: UUID4
     parent_span_id: UUID4 | None
-    span_kind: Literal["run", "stage", "inference"]
+    span_kind: Literal["stage", "inference"]
     workflow_name: WorkflowName
     node_name: NodeName | None
 
@@ -210,19 +203,9 @@ class TraceContext(_StrictModel):
     def _check_span_relationships(self) -> TraceContext:
         if self.parent_span_id == self.span_id:
             raise ValueError("a span cannot be its own parent")
-        if self.span_kind == "run" and (self.parent_span_id is not None or self.run_id is None):
-            raise ValueError("a run requires a run identifier and no parent")
         if self.span_kind == "inference" and self.parent_span_id is None:
             raise ValueError("an inference span requires a parent stage")
-        if self.span_kind == "stage" and self.parent_span_id is None and self.run_id is not None:
-            raise ValueError("a root stage must be outside an application run")
         return self
-
-
-class CallRef(_StrictModel):
-    call_id: UUID4
-    logical_call_id: UUID4
-    attempt: Positive
 
 
 class RequestedOptions(_StrictModel):
@@ -232,40 +215,21 @@ class RequestedOptions(_StrictModel):
     timeout_ms: Positive | None = None
     seed: int | None = None
 
-    @model_serializer(mode="wrap")
-    def _omit_unknown(self, serialize: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        serialized = serialize(self)
-        if not isinstance(serialized, Mapping):
-            raise TypeError("expected mapping from serializer")
-        return {key: value for key, value in serialized.items() if isinstance(key, str) and value is not None}
-
-
-def _coerce_options(options: RequestedOptions | Mapping[str, Any] | None) -> RequestedOptions | None:
-    if options is None or isinstance(options, RequestedOptions):
-        return options
-    return RequestedOptions(**options)
-
 
 class Identity(_StrictModel):
     provider: Literal["ollama"] = "ollama"
     model_role: ModelRole
     requested_model: ModelIdentifier
     returned_model: ModelTag | None = None
-    model_digest: Sha256Digest | None = None
-    runtime_version: SafeMetadataText | None = None
     prompt_id: PromptId
     prompt_version: SafeMetadataText | None = None
-    template_hash: SafeMetadataText | None = None
-    rendered_hash: SafeMetadataText | None = None
     schema_id: SchemaId
-    schema_version: SafeMetadataText | None = None
     requested_options: RequestedOptions
-    effective_options: RequestedOptions | None = None
 
     @model_validator(mode="after")
     def _screen_model_metadata(self) -> Identity:
         if self.returned_model is not None and not _matches_requested_model(
-            self.requested_model, self.returned_model, self.model_digest
+            self.requested_model, self.returned_model
         ):
             raise ValueError("unverified returned model identifier")
         return self
@@ -294,26 +258,12 @@ class InferenceMetrics(_StrictModel):
     keyword_recalled: Nonnegative | None = None
 
 
-class ArtifactRef(_StrictModel):
-    kind: ArtifactKind
-    capture_mode: CaptureMode = "metadata_only"
-    availability: ArtifactAvailability = "not_captured"
-    payload_ref: UUID4 | None = None
-    redaction_version: SafeMetadataText | None = None
-
-
 class TraceError(_StrictModel):
     code: ErrorCode
 
 
 class _CancelledError(TraceError):
     code: Literal["cancelled"] = "cancelled"
-
-
-class CommitRef(_StrictModel):
-    aggregate_type: AggregateType
-    aggregate_ref: UUID4
-    revision: Positive | None
 
 
 class _Envelope(_StrictModel):
@@ -330,40 +280,31 @@ class _Envelope(_StrictModel):
         return self
 
 
-class _RunStageEvent(_Envelope):
+class _StageEvent(_Envelope):
     @model_validator(mode="after")
-    def _check_scope(self) -> _RunStageEvent:
-        event_type = getattr(self, "event_type", None)
-        if not isinstance(event_type, str):
-            raise ValueError("event_type must be a string")
-        kind = event_type.split(".", 1)[0]  # concrete variants supply the discriminator
-        if self.context.span_kind != kind:
+    def _check_scope(self) -> _StageEvent:
+        if self.context.span_kind != "stage":
             raise ValueError("event and scope kinds differ")
         return self
 
 
-class RunStageStarted(_RunStageEvent):
-    event_type: Literal["run.started", "stage.started"]
+class StageStarted(_StageEvent):
+    event_type: Literal["stage.started", "stage.completed"]
 
 
-class RunStageCompleted(_RunStageEvent):
-    event_type: Literal["run.completed", "stage.completed"]
-    outcome: Outcome | None = None
-
-
-class RunStageFailed(_RunStageEvent):
-    event_type: Literal["run.failed", "stage.failed"]
-    outcome: Outcome | None = None
+class StageFailed(_StageEvent):
+    event_type: Literal["stage.failed"]
     error: TraceError
 
 
-class RunStageCancelled(_RunStageEvent):
-    event_type: Literal["run.cancelled", "stage.cancelled"]
-    outcome: Outcome | None = None
+class StageCancelled(_StageEvent):
+    event_type: Literal["stage.cancelled"]
     error: _CancelledError
 
 
-class _CallEvent(_Envelope, CallRef):
+class _CallEvent(_Envelope):
+    call_id: UUID4
+
     @model_validator(mode="after")
     def _check_scope(self) -> _CallEvent:
         if self.context.span_kind != "inference":
@@ -396,57 +337,8 @@ class CallCancelled(_CallEvent):
     error: _CancelledError
 
 
-class _Validation(_Envelope):
-    status: Literal["accepted", "rejected"]
-    error: TraceError | None = None
-
-    @model_validator(mode="after")
-    def _check_rejection(self) -> _Validation:
-        if (self.status == "rejected") != (self.error is not None):
-            raise ValueError("only rejected checks require an error")
-        return self
-
-
-class CallValidation(_CallEvent, _Validation):
-    event_type: Literal["call.validation"] = "call.validation"
-    source: Literal["adapter", "gateway"]
-    check: Literal["parse", "schema"]
-
-    @model_validator(mode="after")
-    def _check_owner(self) -> CallValidation:
-        if self.source == "gateway" and self.check != "schema":
-            raise ValueError("the gateway only checks schema")
-        return self
-
-
-class StageArtifact(_RunStageEvent):
-    event_type: Literal["stage.artifact"] = "stage.artifact"
-    artifact: ArtifactRef
-    call_ref: CallRef | None = None
-
-
-class StageValidation(_RunStageEvent, _Validation):
-    event_type: Literal["stage.validation"] = "stage.validation"
-    source: Literal["stage"] = "stage"
-    check: Literal["business"] = "business"
-    call_ref: CallRef | None = None
-
-
-class PersistenceOutcome(_Envelope):
-    event_type: Literal["persistence.outcome"] = "persistence.outcome"
-    status: PersistenceStatus
-    commit: CommitRef | None = None
-
-    @model_validator(mode="after")
-    def _check_commit(self) -> PersistenceOutcome:
-        if self.context.span_kind != "stage" or (self.status == "committed") != (self.commit is not None):
-            raise ValueError("only committed stage outcomes require a commit reference")
-        return self
-
-
 TraceEvent = Annotated[
-    RunStageStarted | RunStageCompleted | RunStageFailed | RunStageCancelled | CallStarted | CallCompleted
-    | CallFailed | CallCancelled | CallValidation | StageArtifact | StageValidation | PersistenceOutcome,
+    StageStarted | StageFailed | StageCancelled | CallStarted | CallCompleted | CallFailed | CallCancelled,
     Field(discriminator="event_type"),
 ]
 TRACE_EVENT_ADAPTER: TypeAdapter[TraceEvent] = TypeAdapter(TraceEvent)
@@ -456,12 +348,6 @@ class TraceSink(Protocol):
     """Bounded synchronous consumer of typed metadata within the app process."""
 
     def __call__(self, event: TraceEvent, /) -> None: ...
-
-
-class TracePayloadSink(TraceSink, Protocol):
-    """Extended synchronous trace consumer accepting optional artifact payloads."""
-
-    def append(self, event: TraceEvent, payloads: Sequence[Any] = ()) -> None: ...
 
 
 @dataclass
@@ -485,37 +371,15 @@ class TraceScope:
     publisher: TracePublisher
     _trace: _Trace
     context: TraceContext
-    _outcome: Outcome | None = None
-    _error: ErrorCode | None = None
 
-    def finish(self, outcome: Outcome | None = None, *, error: ErrorCode | None = None) -> None:
-        """Set terminal metadata after a business outcome that the caller observed."""
-        self._outcome = outcome
-        self._error = error
-
-    def artifact(
-        self,
-        kind: ArtifactKind,
-        *,
-        call_ref: CallRef | None = None,
-        payloads: Sequence[Any] = (),
-    ) -> None:
-        self._emit("stage.artifact", payloads=payloads, artifact={"kind": kind}, call_ref=call_ref)
-
-    def _emit(
-        self,
-        event_type: str,
-        *,
-        payloads: Sequence[Any] = (),
-        **fields: object,
-    ) -> None:
-        self.publisher._emit(self._trace, self.context, event_type, payloads=payloads, **fields)
+    def _emit(self, event_type: str, **fields: object) -> None:
+        self.publisher._emit(self._trace, self.context, event_type, **fields)
 
 
 class TracePublisher:
     """One optional sink. Scope, sequence and delivery are independent of app state."""
 
-    def __init__(self, sink: TraceSink | TracePayloadSink | None = None) -> None:
+    def __init__(self, sink: TraceSink | None = None) -> None:
         self._sink = sink
 
     def capture_stage(self) -> TraceScope | None:
@@ -524,119 +388,98 @@ class TracePublisher:
             return scope
         return None
 
+    def _open_stage(
+        self, workflow_name: WorkflowName, node_name: NodeName | None, parent: TraceScope | None
+    ) -> TraceScope | None:
+        if self._sink is None:
+            return None
+        try:
+            trace = parent._trace if parent is not None else _Trace()
+            context = TraceContext(
+                trace_id=trace.trace_id, span_id=uuid4(),
+                parent_span_id=parent.context.span_id if parent is not None else None,
+                span_kind="stage", workflow_name=workflow_name, node_name=node_name,
+            )
+        except Exception:
+            return None
+        return TraceScope(self, trace, context)
+
     @contextmanager
     def scope(
         self,
         workflow_name: WorkflowName,
         node_name: NodeName | None = None,
         *,
-        kind: Literal["run", "stage"] = "stage",
         parent: TraceScope | None = None,
-        run_id: str | None = None,
     ) -> Iterator[TraceScope | None]:
-        resolved_parent = parent if (parent is not None or kind == "run") else self.capture_stage()
-        active: TraceScope | None = None
-        if self._sink is not None:
-            try:
-                trace = resolved_parent._trace if resolved_parent is not None else _Trace()
-                context = TraceContext(
-                    run_id=resolved_parent.context.run_id if resolved_parent is not None else run_id,
-                    trace_id=trace.trace_id, span_id=uuid4(),
-                    parent_span_id=resolved_parent.context.span_id if resolved_parent is not None else None,
-                    span_kind=kind, workflow_name=workflow_name, node_name=node_name,
-                )
-                active = TraceScope(self, trace, context)
-            except Exception:
-                pass
+        parent = parent if parent is not None else self.capture_stage()
+        active = self._open_stage(workflow_name, node_name, parent)
         if active is None:
             yield None
             return
         token = _current_scope.set(active)
-        active._emit(f"{kind}.started")
+        active._emit("stage.started")
+        error: ErrorCode | None = None
         try:
             yield active
         except (asyncio.CancelledError, LLMCancelled):
-            active.finish(active._outcome, error="cancelled")
+            error = "cancelled"
             raise
         except Exception as exc:
-            active.finish(active._outcome, error=active._error or _stage_error_code(exc))
+            error = _stage_error_code(exc)
             raise
         finally:
-            if active._error is None:
-                active._emit(f"{kind}.completed", outcome=active._outcome)
+            if error is None:
+                active._emit("stage.completed")
             else:
-                terminal = "cancelled" if active._error == "cancelled" else "failed"
-                active._emit(f"{kind}.{terminal}", outcome=active._outcome, error={"code": active._error})
+                terminal = "cancelled" if error == "cancelled" else "failed"
+                active._emit(f"stage.{terminal}", error={"code": error})
             _current_scope.reset(token)
 
     @contextmanager
-    def attempt(
-        self, scope: TraceScope | None, number: int = 1, *, logical_call_id: UUID4 | None = None
-    ) -> Iterator[InferenceAttempt | None]:
+    def attempt(self, scope: TraceScope | None) -> Iterator[InferenceAttempt | None]:
         attempt = None
         if scope is not None:
-            try:
+            with contextlib.suppress(Exception):
                 context = TraceContext(
-                    run_id=scope.context.run_id, trace_id=scope.context.trace_id, span_id=uuid4(),
-                    parent_span_id=scope.context.span_id, span_kind="inference",
-                    workflow_name=scope.context.workflow_name, node_name=scope.context.node_name,
+                    trace_id=scope.context.trace_id, span_id=uuid4(), parent_span_id=scope.context.span_id,
+                    span_kind="inference", workflow_name=scope.context.workflow_name,
+                    node_name=scope.context.node_name,
                 )
-                ref = CallRef(call_id=uuid4(), logical_call_id=logical_call_id or uuid4(), attempt=number)
-                attempt = InferenceAttempt(scope, context, ref)
-            except Exception:
-                pass
+                attempt = InferenceAttempt(scope, context, uuid4())
         token = _current_attempt.set(attempt)
         try:
             yield attempt
         finally:
             _current_attempt.reset(token)
 
-    def _emit(
-        self,
-        trace: _Trace,
-        context: TraceContext,
-        event_type: str,
-        *,
-        payloads: Sequence[Any] = (),
-        **fields: object,
-    ) -> None:
-        if self._sink is None:
-            return
-        try:
-            event = TRACE_EVENT_ADAPTER.validate_python({
-                "event_type": event_type, "event_id": uuid4(), "sequence": trace.next_sequence(),
-                "occurred_at_utc": datetime.now(UTC), "context": context, **fields,
-            })
-        except (Exception, asyncio.CancelledError):
-            return
-        try:
-            append_fn = getattr(self._sink, "append", None) if payloads else None
-            if callable(append_fn):
-                append_fn(event, payloads)
-            else:
-                self._sink(event)
-        except (Exception, asyncio.CancelledError):
-            # A sink cannot turn valid inference or persistence into an application failure.
-            return
+    def _emit(self, trace: _Trace, context: TraceContext, event_type: str, **fields: object) -> None:
+        # A sink cannot turn valid inference or persistence into an application failure.
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            if self._sink is not None:
+                self._sink(TRACE_EVENT_ADAPTER.validate_python({
+                    "event_type": event_type, "event_id": uuid4(), "sequence": trace.next_sequence(),
+                    "occurred_at_utc": datetime.now(UTC), "context": context, **fields,
+                }))  # fmt: skip
+
+
+_STAGE_ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
+    (LLMTimeout, "timeout"),
+    (LLMSchemaError, "schema_validation"),
+    (LLMContextOverflow, "context_limit"),
+    (LLMUnsupportedCapability, "model_unavailable"),
+)
 
 
 def _stage_error_code(error: Exception) -> ErrorCode:
-    if isinstance(error, LLMTimeout):
-        return "timeout"
-    if isinstance(error, LLMSchemaError):
-        return "schema_validation"
-    if isinstance(error, LLMContextOverflow):
-        return "context_limit"
-    if isinstance(error, LLMUnsupportedCapability):
-        return "model_unavailable"
-    return "unknown"
+    return next((code for kind, code in _STAGE_ERRORS if isinstance(error, kind)), "unknown")
 
 
 @dataclass
 class InferenceAttempt:
     parent: TraceScope
     context: TraceContext
-    ref: CallRef
+    call_id: UUID4
     _identity: Identity | None = None
     _terminal: bool = False
 
@@ -646,120 +489,64 @@ class InferenceAttempt:
         role: ModelRole,
         model: str,
         *,
-        model_digest: str | None = None,
-        runtime_version: str | None = None,
         prompt_version: str | None = None,
-        template_hash: str | None = None,
-        rendered_hash: str | None = None,
-        schema_version: str | None = None,
-        effective_options: RequestedOptions | Mapping[str, Any] | None = None,
-        payloads: Sequence[Any] = (),
         **options: int | float | None,
     ) -> None:
-        try:
+        with contextlib.suppress(Exception):
             schema_id, prompt_id = _SCHEMA_PROMPTS.get(schema_name, ("unregistered", "unregistered"))
             clean_options = {key: value for key, value in options.items() if value is not None}
             self._identity = Identity(
                 model_role=role,
                 requested_model=safe_model_identifier(model),
-                model_digest=model_digest,
-                runtime_version=runtime_version,
                 prompt_id=prompt_id,
                 prompt_version=prompt_version,
-                template_hash=template_hash,
-                rendered_hash=rendered_hash,
                 schema_id=schema_id,
-                schema_version=schema_version,
                 requested_options=RequestedOptions.model_validate(clean_options),
-                effective_options=_coerce_options(effective_options),
             )
-            self._emit("call.started", payloads=payloads, identity=self._identity)
-        except Exception:
-            pass
+            self._emit("call.started", identity=self._identity)
 
-    def complete(
-        self,
-        model: object,
-        metrics: Mapping[str, int | None],
-        *,
-        model_digest: str | None = None,
-        runtime_version: str | None = None,
-        effective_options: RequestedOptions | Mapping[str, Any] | None = None,
-        verified_digest_match: bool = False,
-        payloads: Sequence[Any] = (),
-    ) -> None:
-        if self._identity is not None and not self._terminal:
-            self._terminal = True
-            identity = self._identity
-            updates: dict[str, Any] = {}
-            if model_digest is not None:
-                updates["model_digest"] = model_digest
-            if runtime_version is not None:
-                updates["runtime_version"] = runtime_version
-            if effective_options is not None:
-                updates["effective_options"] = _coerce_options(effective_options)
-            effective_digest = model_digest if model_digest is not None else identity.model_digest
-            if (
-                type(model) is str
-                and _is_valid_model_tag(model)
-                and _matches_requested_model(
-                    identity.requested_model,
-                    model,
-                    effective_digest if verified_digest_match else None,
-                )
-            ):
-                updates["returned_model"] = model
-            if updates:
-                try:
-                    identity = Identity.model_validate({**identity.model_dump(), **updates})
-                except Exception:
-                    pass
-            self._emit(
-                "call.completed",
-                payloads=tuple(payloads),
-                identity=identity,
-                metrics=dict(metrics),
-            )
+    def complete(self, model: object, metrics: Mapping[str, int | None]) -> None:
+        if self._identity is None or self._terminal:
+            return
+        self._terminal = True
+        identity = self._identity
+        if (
+            type(model) is str
+            and _is_valid_model_tag(model)
+            and _matches_requested_model(identity.requested_model, model)
+        ):
+            identity = identity.model_copy(update={"returned_model": model})
+        self._emit("call.completed", identity=identity, metrics=dict(metrics))
 
     def fail(
         self,
         code: ErrorCode,
         *,
         elapsed_ns: int,
-        payloads: Sequence[Any] = (),
         prompt_eval_count: int | None = None,
         eval_count: int | None = None,
         validation_loc: tuple[str, ...] = (),
         validation_type: tuple[str, ...] = (),
     ) -> None:
-        if self._identity is not None and not self._terminal:
-            self._terminal = True
-            merged_payloads = tuple(payloads)
-            if code == "cancelled":
-                self._emit("call.cancelled", error={"code": code})
-            else:
-                metrics: dict[str, int] = {"client_elapsed_ns": elapsed_ns}
-                if prompt_eval_count is not None:
-                    metrics["prompt_eval_count"] = prompt_eval_count
-                if eval_count is not None:
-                    metrics["eval_count"] = eval_count
-                details: dict[str, tuple[str, ...]] = {}
-                if validation_loc:
-                    details["validation_loc"] = validation_loc
-                if validation_type:
-                    details["validation_type"] = validation_type
-                self._emit(
-                    "call.failed",
-                    payloads=merged_payloads,
-                    identity=self._identity,
-                    error={"code": code},
-                    metrics=metrics,
-                    **details,
-                )
+        if self._identity is None or self._terminal:
+            return
+        self._terminal = True
+        if code == "cancelled":
+            self._emit("call.cancelled", error={"code": code})
+            return
+        metrics = {"client_elapsed_ns": elapsed_ns, "prompt_eval_count": prompt_eval_count, "eval_count": eval_count}
+        self._emit(
+            "call.failed",
+            identity=self._identity,
+            error={"code": code},
+            metrics={name: value for name, value in metrics.items() if value is not None},
+            validation_loc=validation_loc or None,
+            validation_type=validation_type or None,
+        )
 
-    def _emit(self, event_type: str, *, payloads: Sequence[Any] = (), **fields: object) -> None:
+    def _emit(self, event_type: str, **fields: object) -> None:
         self.parent.publisher._emit(
-            self.parent._trace, self.context, event_type, payloads=payloads, **self.ref.model_dump(), **fields
+            self.parent._trace, self.context, event_type, call_id=self.call_id, **fields
         )
 
 

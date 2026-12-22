@@ -89,10 +89,15 @@ def doc_kind(name: str) -> str | None:
     return "writer_raw" if "writer_raw" in stem else None
 
 
+def folder_key(identity: str) -> str:
+    """The short hashed name a posting's files are stored under."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:12]
+
+
 def bounded_key(posting: ProviderPosting) -> str:
     # Different board IDs can share an employer URL; retain each admitted ordinal's own evidence key.
     source = posting.alias.source
-    return hashlib.sha256(f"{source.provider}:{source.provider_job_id}".encode()).hexdigest()[:12]
+    return folder_key(f"{source.provider}:{source.provider_job_id}")
 
 
 class ScratchSession:
@@ -178,6 +183,12 @@ class RunContext:
     eligible: int = 0
     site_filtered: int = 0
     loop_stop: LoopStop | Literal[""] = ""  # why the ranked loop ended
+
+    def activate(self, item: Scored, job: Job, pair: DocumentPair | None) -> None:
+        """Make this posting the active one and tell the caller which documents belong to it."""
+        self.active, self.key, self.job, self.pair = item, item.key, job, pair
+        if self.ports.on_posting is not None:
+            self.ports.on_posting(job, pair)
 
     def count(self, status: str) -> None:
         self.tally[status] = self.tally.get(status, 0) + 1
