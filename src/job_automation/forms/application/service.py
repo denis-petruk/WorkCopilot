@@ -219,36 +219,27 @@ class _StuckGuard:
         return self.repeats >= STUCK_LIMIT
 
 
+@dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
 class FormService:
-    def __init__(
-        self,
-        *,
-        port: FormAnswerPort,
-        candidate: Callable[[], Candidate | None],
-        repository: ParkStore,
-        gate: SubmissionGate,
-        pause: Callable[[str], Awaitable[bool]],
-        review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
-        account: AccountService | None = None,
-        answers: Callable[[str, str], str | None] | None = None,
-        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
-        trace: Callable[[str, Mapping[str, str]], None] | None = None,
-        pronoun_prompt: PronounPrompt | None = None,
-        profile_writer: ProfileWriter | None = None,
-        tool_loop: FormToolLoopPort | None = None,
-        open_writer: FormOpenWriterPort | None = None,
-        hand_over: bool = False,
-    ) -> None:
-        self.hand_over = hand_over  # an owner waits at the browser: a box that cannot be filled is left to them
-        self._left: set[str] | None = None  # this page's fields that could not be filled; None: a failure raises
-        self.term_expander, self.trace = term_expander, trace
-        self.pronoun_prompt, self.profile_writer = pronoun_prompt, profile_writer
-        self.tool_loop, self.open_writer = tool_loop, open_writer
-        self._memo: dict[tuple[str, str], dict[str, str]] = {}  # (job id, page fingerprint) -> raw model answers
-        self._empty: dict[str, int] = {}  # job id -> empty model results
-        self._pronoun_asked: set[str] = set()  # job ids already asked for pronouns (at most once per form)
-        self.port, self.candidate, self.repository, self.gate = port, candidate, repository, gate
-        self.pause, self.review, self.account, self.answers = pause, review, account, answers
+    port: FormAnswerPort
+    candidate: Callable[[], Candidate | None]
+    repository: ParkStore
+    gate: SubmissionGate
+    pause: Callable[[str], Awaitable[bool]]
+    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]]
+    account: AccountService | None = None
+    answers: Callable[[str, str], str | None] | None = None
+    term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None
+    trace: Callable[[str, Mapping[str, str]], None] | None = None
+    pronoun_prompt: PronounPrompt | None = None
+    profile_writer: ProfileWriter | None = None
+    tool_loop: FormToolLoopPort | None = None
+    open_writer: FormOpenWriterPort | None = None
+    hand_over: bool = False  # an owner waits at the browser: a box that cannot be filled is left to them
+    _left: set[str] | None = field(default=None, init=False)  # this page's unfillable fields; None: a failure raises
+    _memo: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict, init=False)  # raw model answers
+    _empty: dict[str, int] = field(default_factory=dict, init=False)  # job id -> empty model results
+    _pronoun_asked: set[str] = field(default_factory=set, init=False)  # job ids asked, at most once per form
 
     def _candidate(self) -> Candidate:
         found = self.candidate()
