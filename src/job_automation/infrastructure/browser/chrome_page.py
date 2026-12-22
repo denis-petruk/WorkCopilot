@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -106,7 +107,13 @@ _SNAPSHOT = """() => {
     seen.add(el.dataset.jaId);
     window.__jaSeq = seq;
     const box = ['checkbox', 'radio'].includes(el.type);
-    const label = fieldLabel(el);
+    // A radio's own label is one answer ("Yes"); the question is its group's legend.
+    const group = el.type === 'radio' && el.closest('fieldset,[role=radiogroup],[role=group]');
+    const legend = group && group.querySelector(':scope > legend');
+    const question = group
+      ? named(group) || clean((legend && legend.innerText) || group.getAttribute('aria-label') || '') : '';
+    const own = fieldLabel(el);
+    const label = question && question !== own ? clean(question.slice(0, 150) + ' — ' + own) : own;
     const meta = (label + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
     if (vis && el.type !== 'file' && el.type !== 'email' && !/e-?mail|username|code|otp|token|passcode/.test(meta)) {
       visibleNonAuthInputs += 1;
@@ -119,6 +126,7 @@ _SNAPSHOT = """() => {
       id: el.dataset.jaId, kind: el.type === 'file' ? 'file' : box ? 'checkbox'
         : el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
       widget: combo ? 'combobox' : 'native',
+      group: el.type === 'radio' ? el.name || '' : '',
       visible: vis,
       cached_options: cached,
       label,
@@ -284,7 +292,9 @@ _AUTH_BUTTON_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "reset": (re.compile(r"\b(reset|save|update|continue|submit)\b", re.IGNORECASE),),
     "code": (re.compile(r"\b(verify|confirm|continue|submit)\b", re.IGNORECASE),),
 }
-_DONE = re.compile(r"thank you|application (was )?(received|submitted|sent)", re.IGNORECASE)
+_DONE = re.compile(r"thank you|application (was |has been )?(received|submitted|sent)", re.IGNORECASE)
+_DONE_URL = re.compile(r"confirm|thank", re.IGNORECASE)
+_CONFIRM_TIMEOUT_S = 15.0
 
 
 T = TypeVar("T")
@@ -400,6 +410,7 @@ class ChromePage:
         self.page = page
         self._expected = _greenhouse_destination(expected_greenhouse_url) if expected_greenhouse_url else None
         self._rejected_navigation = False
+        self._before_submit: tuple[str, frozenset[str]] | None = None
         if expected_greenhouse_url is not None:
             if self._expected is None:
                 raise PageError("unexpected_destination", "navigate")
@@ -668,20 +679,36 @@ class ChromePage:
         await _guard(visible[0].click(), "click")
         await _settle(self.page, "click")
 
+    async def arm_confirmation(self) -> None:
+        """Remember the page before Submit is clicked, by code or by the user, for ``submitted`` to compare."""
+        self._before_submit = (self.page.url, await self._done_lines())
+
+    async def _done_lines(self) -> frozenset[str]:
+        body = await _guard(self.page.inner_text("body"), "snapshot")
+        return frozenset(_norm(line) for line in body.splitlines() if _DONE.search(line))
+
     async def submit(self) -> None:
+        await self.arm_confirmation()
         await self._click(_FINAL)
 
     async def submitted(self) -> bool:
-        failure: PageError | None = None
-        try:
-            await self.page.get_by_text(_DONE).first.wait_for(timeout=15_000)
-        except BrowserTimeoutError:  # no confirmation seen is an answer; a closed page is an error
-            return False
-        except BrowserError as exc:
-            failure = _page_error(exc, "snapshot")
-        if failure is not None:
-            raise failure
-        return True
+        """A confirmation URL or confirmation text that was not there before the click; never a bare "thank you"."""
+        deadline = asyncio.get_running_loop().time() + _CONFIRM_TIMEOUT_S
+        while True:
+            try:
+                lines = await self._done_lines()  # a closed page is an error, not "no"
+            except PageError as exc:
+                if exc.code != "browser_timeout":
+                    raise
+                lines = frozenset()
+            if self._before_submit is not None:
+                url, seen = self._before_submit
+                moved = self.page.url != url and _DONE_URL.search(urlsplit(self.page.url).path)
+                if moved or lines - seen:
+                    return True
+            if self._before_submit is None or asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(min(0.2, _CONFIRM_TIMEOUT_S))
 
     async def captcha_status(self) -> Literal["success", "unclear"]:
         """Success only when no challenge signal remains on the live page; anything else stays paused."""

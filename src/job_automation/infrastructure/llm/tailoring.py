@@ -27,6 +27,7 @@ from job_automation.tailoring.domain.documents import (
     FactBullet,
     PositionBullets,
     ResumeParts,
+    without_contact_header,
 )
 from job_automation.tailoring.ports import Kind, TailorInput
 
@@ -200,7 +201,7 @@ class LLMTailoringWriter:
         self, request: TailorInput, kind: Kind, current: str, feedback: str, *,
         result_meta: Callable[[object], Mapping[str, int]] | None = None,
     ) -> ResumeParts | str:  # fmt: skip
-        blocks = (("facts", self._facts(request)), ("current", current), ("feedback", feedback))
+        blocks = (("facts", self._facts(request)), ("current", without_contact_header(current)), ("feedback", feedback))
 
         def wrap(result: object) -> Mapping[str, int]:
             parsed = result.parsed if isinstance(result, LLMResult) else None

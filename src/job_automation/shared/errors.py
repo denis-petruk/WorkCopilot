@@ -24,6 +24,13 @@ class CandidateNotReadyError(DomainError):
     """The Candidate cannot cross a readiness boundary."""
 
 
+class OwnerNameRequiredError(CandidateNotReadyError):
+    """The owner's name could not be read from the résumé with confidence; nothing was sent to a model."""
+
+    def __init__(self) -> None:
+        super().__init__("candidate:owner_name_required")
+
+
 class SkillCatalogInvariantError(DomainError):
     """The documented skill catalog violates an alias, relation or cycle invariant."""
 

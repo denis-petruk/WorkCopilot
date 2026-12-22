@@ -9,6 +9,10 @@ from urllib.parse import unquote, unquote_plus
 
 import pycountry
 
+from job_automation.shared.egress import EMAIL as _EMAIL
+from job_automation.shared.egress import PHONE as _PHONE
+from job_automation.shared.egress import strip_placeholders
+
 PLACEHOLDER_HARD_PII = "[REDACTED_HARD_PII]"
 PLACEHOLDER_CONTACT = "[REDACTED_CONTACT]"
 
@@ -115,14 +119,6 @@ _URL = re.compile(
     re.IGNORECASE,
 )
 _UNCERTAIN_IDENTIFIER = re.compile(r"(?<![\w.])[0-9]{9}(?!\w|%|\.\w)")
-_EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(
-    r"(?<![\w.])(?:"
-    r"(?:\+|00)[ .(-]*[0-9](?:[ .()\-]*[0-9]){6,14}|"
-    r"(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4})"
-    r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?!\w|\.\w)",
-    re.IGNORECASE,
-)
 _CONTACT_LINE = re.compile(
     r"(?im)^[ \t]*[•*#-]*[ \t]*(?P<label>e-?mail|phone(?: number)?|mobile|telephone|address|"
     r"street address|mailing address|city|province|state|country|postal code|zip(?: code)?|"
@@ -809,7 +805,7 @@ def sanitize_redacted_values(value: object) -> object:
     """Clean wire data recursively while retaining input nulls and empty collections."""
     if isinstance(value, str):
         clean = _extract_and_scrub_local_pii(value, allow_header_location=False).llm_safe_text
-        clean = clean.replace(PLACEHOLDER_HARD_PII, "").replace(PLACEHOLDER_CONTACT, "").strip()
+        clean = strip_placeholders(clean).strip()
         return clean if clean or not value.strip() else None
     if isinstance(value, list):
         return [

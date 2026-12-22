@@ -17,6 +17,7 @@ from job_automation.candidate.domain.dates import parse_iso_partial_date
 from job_automation.candidate.domain.models import Candidate, plausible_person_name
 from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements
 from job_automation.jobs.domain.policies import normalize_label
+from job_automation.shared.egress import has_placeholder
 from job_automation.shared.errors import DomainError
 
 MAX_POSITIONS = 4
@@ -50,7 +51,7 @@ _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "ho
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v9"  # v9: posting team names are not employers (F-P3-7)
+TAILORING_VERSION: Final[str] = "tailoring-draft-v10"  # v10: no contact header in requests; placeholders rejected
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -529,9 +530,13 @@ HARD_FLAGS: Final = frozenset(
         "commute_unconfirmed",
         "ownership_mismatch",
         "unsupported_summary",
+        "placeholder_in_output",
     }
 )
 GATE_TEMPLATES: Final[Mapping[str, str]] = {
+    "placeholder_in_output": (
+        "placeholder_in_output: remove bracketed placeholders such as a name or email slot; write no contact details."
+    ),
     "letter_length": (
         f"letter_length: keep the letter between {LETTER_WORDS[0]} and {LETTER_WORDS[1]} words."
     ),
@@ -907,6 +912,14 @@ def format_credential_line(credential: EvidenceCredential) -> str:
     return f"{line}: {description}" if description else line
 
 
+def without_contact_header(text: str) -> str:
+    """A rendered résumé from its first section on: the name, contact and link header never reaches a model."""
+    if not text.startswith("# "):
+        return text
+    start = text.find("\n## ")
+    return text[start + 1 :] if start >= 0 else ""
+
+
 def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     """Compose the résumé: model text only inside the summary and bullets of known positions."""
     bullets = {p.position_id: p.bullets for p in parts.positions}
@@ -994,7 +1007,7 @@ def _overstates_ownership(text: str, evidence: str) -> bool:
 def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bool, grounding: Grounding) -> bool:
     """A bullet must cite a fact of its own position and add no tool (alias kin allowed) or number."""
     text = writer_prose(bullet.text)
-    if fact is None or not position_ok or _overstates_ownership(text, fact.text):
+    if fact is None or not position_ok or has_placeholder(bullet.text) or _overstates_ownership(text, fact.text):
         return False
     f_tools, f_nums = _tools_nums(fact.text, grounding.terms)
     b_tools, b_nums = _tools_nums(_mask(text, grounding.exempt), grounding.terms)
@@ -1119,9 +1132,9 @@ def tools_in(text: str, terms: Iterable[str] = ()) -> frozenset[str]:
 
 
 def _claim_flags(text: str, grounding: Grounding) -> tuple[str, ...]:
-    """Numbers, tools and finished-credential claims that the confirmed facts do not carry."""
+    """Numbers, tools and finished-credential claims that the confirmed facts do not carry, and placeholders."""
+    flags: list[str] = ["placeholder_in_output"] if has_placeholder(text) else []
     text = _mask(text, grounding.exempt)
-    flags: list[str] = []
     if not _nums(text) <= _nums(grounding.allowed):
         flags.append("unsupported_number")
     if (_tech_in(text) - _tech_in(grounding.allowed)) or any(

@@ -11,17 +11,53 @@ import pycountry
 from job_automation.candidate.domain.models import Candidate, WorkAuthorization
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.jobs.domain.policies import normalize_label
+from job_automation.shared.egress import has_placeholder
 
 _HARD = re.compile(
     r"\b(ssn|social security|social insurance|sin number|date of birth|birth ?date|dob|passport|national id|"
     r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance|sin|ssn|social insurance number|"
-    r"government[- ]?(issued )?id|gov\.? ?id|security clearance)\b"
+    r"government[- ]?(issued )?id|gov\.? ?id|security clearance|national insurance|ni number|itin|tin|"
+    r"tax(payer)?[- ]?(id|identification|file)( number)?)\b"
 )
-_EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation)\b")
+_EEO = re.compile(
+    r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation|transgender|lgbt\w*)\b"
+)
 _PRONOUN = re.compile(r"\bpronouns?\b")  # sensitive like EEO, but the resolver owns the answer (D6)
-_AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
+_AUTH = re.compile(
+    r"authori[sz]ed|legally|eligible to work|right to work|work permit|"
+    r"(work|employment) authori[sz]ation|authori[sz]ation to work|employment eligibility"
+)
 _SPONSOR = re.compile(r"sponsor|visa")
-_CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
+_CONSENT = re.compile(r"\b(consent|agree|agreement|acknowledge|privacy|terms)\b")
+# Only the user (or a saved answer of theirs) answers these: never a model, never a guess from the profile.
+_ATTESTATION = re.compile(
+    r"\bi (hereby |have )?(read|certify|attest|declare|affirm|acknowledge|agree|consent|accept|understand|confirm|"
+    r"authori[sz]e)\b|\b(certify|certifies|attest\w*|signature|e-?sign\w*)\b"
+)
+_PERSONAL = re.compile(
+    r"\b(citizen(ship)?(?! developer)|your age|age (group|range|bracket)|of age|how old|years old|religio\w*|"
+    r"your faith|marital|are you married|civil status|arbitrat\w*|"
+    r"background[- ]?(check|screen\w*|investigation|verification))\b|^age\b|\bage\W*$"
+)
+_PAY = re.compile(
+    r"\b(salary|salaries|wages?|remuneration|"
+    r"(desired|expected|target|current|minimum) (total )?(compensation|pay|rate)|"
+    r"(compensation|pay) (expectations?|requirements?|rate|range)|(hourly|day) rate)\b|^compensation\b"
+)
+_IMMIGRATION = re.compile(r"\bimmigration status\b")
+_NOTICE = re.compile(
+    r"\bnotice period\b|\bperiod of notice\b|\bmuch notice\b|"
+    r"\bnotice\b.*\b(days?|weeks?|months?|give|need|require)|\b(days?|weeks?|months?)\b.*\bnotice\b"
+)
+# Sponsorship and authorization asked as one question, as two, or as a status to describe.
+_WITHOUT_SPONSOR = re.compile(r"\bwithout\b[^.?]{0,60}?\b(sponsor\w*|visa)\b")
+_ASKS_AUTH = re.compile(
+    r"\b(are|is) (you|the applicant)\b[^.?]{0,40}\b(authori[sz]ed|eligible|legally)\b|"
+    r"\b(authori[sz]ed|eligible|right|able) to work\b|\bcan you (legally )?work\b|"
+    r"\bdo you (currently )?(have|hold)\b[^.?]{0,40}\b(authori[sz]ation|right to work|permit)\b"
+)
+_ASKS_SPONSOR = re.compile(r"\b(requir\w+|need\w*)\b[^.?]{0,60}\b(sponsor\w*|visa)\b|\bsponsor\w*\b[^.?]{0,20}\brequir")
+_YES_NO_QUESTION = re.compile(r"\b(do|does|will|would|are|is|can|have|has) (you|the)\b")
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
     r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
@@ -56,10 +92,38 @@ def hard_pii_category(label: str) -> HardPiiCategory | None:
     return "hard_pii" if _HARD.search(normalize_label(label)) else None
 
 
-def is_sensitive(label: str) -> bool:
-    """Hard identifiers, legal questions, EEO and consent: decided from confirmed facts only, never by a model."""
+def is_user_only(label: str) -> bool:
+    """Consent, attestations, personal status and pay: the profile holds no answer, so only the user has one."""
     text = normalize_label(label)
-    return any(p.search(text) for p in (_HARD, _EEO, _PRONOUN, _AUTH, _SPONSOR, _CONSENT))
+    return any(p.search(text) for p in (_CONSENT, _ATTESTATION, _PERSONAL, _PAY))
+
+
+def is_sensitive(label: str) -> bool:
+    """Hard identifiers, legal questions, EEO, consent, personal status and pay: never answered by a model."""
+    text = normalize_label(label)
+    return is_user_only(label) or any(
+        p.search(text) for p in (_HARD, _EEO, _PRONOUN, _AUTH, _SPONSOR, _IMMIGRATION)
+    )
+
+
+def asks_without_sponsorship(label: str) -> bool:
+    return bool(_WITHOUT_SPONSOR.search(normalize_label(label)))
+
+
+def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None) -> bool | None:
+    """The yes or no that a confirmed entry supports for this question; None leaves it to the user."""
+    text = normalize_label(label)
+    if re.search(r"\b(status|type)\b", text) and not _YES_NO_QUESTION.search(text):
+        return None
+    if asks_without_sponsorship(label):  # "authorized ... without sponsorship?" needs both facts
+        if not authorized or requires_sponsorship:
+            return False
+        return None if requires_sponsorship is None else True
+    if not _SPONSOR.search(text):
+        return authorized
+    if _ASKS_AUTH.search(text) and _ASKS_SPONSOR.search(text):
+        return None  # two questions, one answer box
+    return requires_sponsorship
 
 
 _sensitive = is_sensitive
@@ -86,9 +150,11 @@ def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None
 
 def _known(candidate: Candidate, label: str) -> str | None:
     text, info = normalize_label(label), candidate.personal_info
+    if is_user_only(label):
+        return None
     if _SPONSOR.search(text) or _AUTH.search(text):
         entry = _authorization(candidate, label)
-        value = None if entry is None else (entry.requires_sponsorship if _SPONSOR.search(text) else entry.authorized)
+        value = None if entry is None else legal_value(label, entry.authorized, entry.requires_sponsorship)
         return None if value is None else ("Yes" if value else "No")
     if re.search(r"birth|dob", text):
         return info.date_of_birth.isoformat() if info.date_of_birth else None
@@ -104,9 +170,9 @@ def _known(candidate: Candidate, label: str) -> str | None:
         return info.phone_number
     if text in ("city", "current city") and info.location:
         return info.location.city
-    if "notice" in text:
+    if _NOTICE.search(text):
         return str(candidate.application_profile.notice_period_days)
-    return next((link.url for link in candidate.links if link.type.casefold() in text), None)
+    return next((link.url for link in candidate.links if link.type.strip() and link.type.casefold() in text), None)
 
 
 def _choose(field: FormField, value: str) -> str | None:
@@ -125,6 +191,8 @@ def _choose(field: FormField, value: str) -> str | None:
 
 def expected(candidate: Candidate, field: FormField) -> str | None:
     """The confirmed value for this field, or None when Python cannot decide."""
+    if field.group:  # a radio option: "Yes" for the question is not "check this button"
+        return None
     value = _known(candidate, field.label)
     if value is None and _EEO.search(normalize_label(field.label)):
         return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
@@ -133,6 +201,8 @@ def expected(candidate: Candidate, field: FormField) -> str | None:
 
 def stored_value(field: FormField, value: str | None) -> str | None:
     """A human answer saved earlier, used only when it fits this field's current kind and choices."""
+    if field.group:
+        return None
     if value is not None and field.kind == "checkbox":
         return "true" if value.casefold() in _YES else "false"
     return valid_answer(field, value)
@@ -148,7 +218,9 @@ def _bare(url: str) -> str:
 
 
 def invented_contact(value: str, candidate: Candidate) -> bool:
-    """True when text names a URL, email or @handle that is not the candidate's own."""
+    """True when text names a URL, email or @handle that is not the candidate's own, or carries a placeholder."""
+    if has_placeholder(value):
+        return True
     own = {_bare(link.url) for link in candidate.links}
     if candidate.personal_info.email:
         own.add(candidate.personal_info.email.casefold())
@@ -187,7 +259,7 @@ def valid_answer(field: FormField, value: str | None) -> str | None:
 
 def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
     """True when a visible open/choice field is unresolved by profile facts and safe for model drafting."""
-    if not field.visible or field.kind not in ("text", "textarea", "select", "radio"):
+    if not field.visible or field.kind not in ("text", "textarea", "select"):
         return False
     if field.value.strip():
         return False
@@ -201,8 +273,9 @@ def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: d
     errors: list[str] = []
     details: list[str] = []
     missing: list[str] = []
+    answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
     for field in snapshot.fields:
-        if not field.required:
+        if not field.required or field.group in answered:
             continue
         want = wanted.get(field.id)
         if field.error or (want is not None and field.value != want):

@@ -150,7 +150,7 @@ def test_enter_code_maps_every_call(name: str) -> None:
 
 def test_submitted_closed_page_is_page_error() -> None:
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom("x")).submitted())  # type: ignore[arg-type]
+        asyncio.run(ChromePage(_Boom("inner_text")).submitted())  # type: ignore[arg-type]
     assert info.value.__context__ is None
 
 

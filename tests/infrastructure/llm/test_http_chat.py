@@ -387,9 +387,9 @@ def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
     nvidia_cfg = _settings(tmp_path, llm_provider="nvidia")
     groq_cfg = _settings(tmp_path, llm_provider="groq")
 
-    assert isinstance(build_extraction_pipeline(ollama_cfg).llm, OllamaLLMAdapter)
-    assert isinstance(build_extraction_pipeline(nvidia_cfg).llm, NvidiaLLMAdapter)
-    assert isinstance(build_extraction_pipeline(groq_cfg).llm, GroqLLMAdapter)
+    assert isinstance(build_extraction_pipeline(ollama_cfg).llm.inner, OllamaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
+    assert isinstance(build_extraction_pipeline(nvidia_cfg).llm.inner, NvidiaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
+    assert isinstance(build_extraction_pipeline(groq_cfg).llm.inner, GroqLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
 
     require_form_model(nvidia_cfg, forms_enabled=True)
     require_form_model(groq_cfg, forms_enabled=True)

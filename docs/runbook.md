@@ -55,7 +55,7 @@ Without `--greenhouse-board`, `run` searches the whole catalog; pick a board onl
 
 The commands below are for verified deployments only. `--no-form` stops browser filling, not inference.
 
-Replace the path with a synthetic résumé. Review the profile summary after `load`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
+Replace the path with a synthetic résumé. If `load` stops with `candidate:owner_name_required`, nothing was sent: give the name as the résumé writes it (`--name "Full Name"`). Review the profile summary after `load`; its `Missing:` line lists what to add with `review`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
 
 ```bash
 .venv/bin/python -m job_automation load /path/to/resume.pdf

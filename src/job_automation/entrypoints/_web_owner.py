@@ -122,7 +122,7 @@ def upload(data: bytes, owner_name: str) -> None:
         path = Path(folder) / "resume.pdf"
         path.write_bytes(data)
         try:
-            app.load_resume(settings, path)  # merge with local/safety: add owner_name=owner_name
+            app.load_resume(settings, path, owner_name=owner_name)
         except CandidateNotReadyError:
             pass  # saved; the review step shows what needs a check
         except (DomainError, LLMError, OSError, ValueError) as exc:
