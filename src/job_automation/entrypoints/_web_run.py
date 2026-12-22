@@ -24,12 +24,12 @@ from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
 _POLL_S = 0.2
 _KEPT_EVENTS = 200
 _REASONS = {
-    "config:nvidia_api_key_required": "The NVIDIA key is missing. Add it in step 1.",
-    "run:no_candidate": "No résumé is loaded yet.",
-    "run:unconfirmed_candidate": "Confirm your profile in step 2 first.",
-    "candidate:resume_review_required": "Upload your résumé again in step 2: this version checks what is sent.",
-    "candidate:role_review_required": "Some roles on the résumé need your check in step 2.",
-    "run:already_active": "Another run is already using this data. Close it and try again.",
+    "config:nvidia_api_key_required": "There’s no NVIDIA key yet. Add it first.",
+    "run:no_candidate": "There’s no résumé yet. Add yours first.",
+    "run:unconfirmed_candidate": "Check your details under your résumé first.",
+    "candidate:resume_review_required": "Upload your résumé once more, so you can check what gets sent.",
+    "candidate:role_review_required": "Some jobs on your résumé need a quick look from you.",
+    "run:already_active": "WorkCopilot is already running somewhere else. Close that one and try again.",
 }
 
 
@@ -49,12 +49,12 @@ def plain_error(exc: Exception) -> str:
 def _answer_note(label: str, scope: str) -> str:
     """What happens to the answer, so the page never says it is saved when it is not."""
     if is_one_time(label):
-        return "This application only. It is not saved, so you are asked again next time."
+        return "Just for this application. It isn’t saved, so you’ll be asked again next time."
     if scope == "profile":
-        return "It is kept in your profile."
+        return "It’s kept with your details."
     if scope == "any employer":
-        return "It is used for every employer that asks this; change it under Saved answers."
-    return f"It is saved for {scope} only; change it under Saved answers."
+        return "It’s used whenever an employer asks this. You can change it in your saved answers."
+    return f"It’s only used for {scope}. You can change it in your saved answers."
 
 
 def default_auto_run() -> AutoRun:
@@ -94,11 +94,11 @@ class WebPrompts:
         with self._lock:
             pending = self._pending
             if pending is None or pending.answered or pending.id != decision_id:
-                raise NotAllowed("That question is no longer open.")
+                raise NotAllowed("That question is already closed.")
             try:
                 pending.result = pending.parse(payload)
             except (KeyError, TypeError, ValueError):
-                raise NotAllowed("That answer was not understood.") from None
+                raise NotAllowed("That answer didn’t come through. Try again.") from None
             pending.answered = True
 
     async def _wait(
@@ -244,7 +244,7 @@ class RunController:
     def start(self, title: str, location: str) -> None:
         with self._lock:
             if self.active:
-                raise NotAllowed("A search is already running.")
+                raise NotAllowed("It’s already looking.")
             try:
                 run = self._auto_run()
             except (ImportError, AttributeError):
@@ -266,11 +266,11 @@ class RunController:
             self._status, self._message = "failed", plain_error(exc)
             return
         if self.stop_event.is_set():
-            self._status, self._message = "finished", "Stopped. Start again whenever you like."
+            self._status, self._message = "finished", "Stopped. Pick it up again whenever you like."
         elif code:
-            self._status, self._message = "failed", "The search ended early. The list below shows how far it got."
+            self._status, self._message = "failed", "It stopped early. Here’s how far it got."
         else:
-            self._status, self._message = "finished", "The search is finished."
+            self._status, self._message = "finished", "That’s everything for now."
 
     def on_event(self, event: RunEvent) -> None:
         with self._lock:

@@ -14,7 +14,7 @@ _QUESTION = "I certify that, to my knowledge, this is true."
     [f"MISSING:{_QUESTION} * — choose one: yes / no", f"MISSING:{_QUESTION} *,MISSING:Why us?"],
 )
 def test_the_question_is_shown_whole_without_internal_marks(reason: str) -> None:
-    assert _set_aside._why(reason) == f"The form needs an answer only you can give: {_QUESTION}"
+    assert _set_aside._why(reason) == f"It needs an answer from you: {_QUESTION}"
 
 
 def test_a_waiting_question_has_no_internal_marks() -> None:

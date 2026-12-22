@@ -23,14 +23,14 @@ from job_automation.orchestration.run_edges import OutcomeRecord, SeenRecord
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"
 _ASK_SUBMITTED: Final = (UNCONFIRMED, "NOT_SUBMITTED")
 _WHY: Final = {
-    UNCONFIRMED: "It was handed to you, and it is not known whether you submitted it.",
-    "NOT_SUBMITTED": "You said you did not submit it.",
+    UNCONFIRMED: "It was ready for you, but it’s not clear if you sent it.",
+    "NOT_SUBMITTED": "You said you didn’t send it.",
     "OWNER_SKIPPED": "You skipped it.",
     "CLOSED": "You closed it.",
-    "CAPTCHA_TIMEOUT": "A CAPTCHA was not completed.",
-    "RETRY_LIMIT": "It failed several times.",
-    "REVIEW_LIMIT": "It was rewritten as many times as is allowed.",
-    "REPEAT_APPLICATION": "It looks like a job you already applied to.",
+    "CAPTCHA_TIMEOUT": "The site’s human check didn’t get done in time.",
+    "RETRY_LIMIT": "It kept failing.",
+    "REVIEW_LIMIT": "It ran out of rewrites.",
+    "REPEAT_APPLICATION": "It looks like one you’ve already applied to.",
 }
 
 
@@ -80,11 +80,11 @@ def _id(key: str) -> str:
 def _why(reason: str) -> str:
     if reason.startswith("MISSING:"):  # a question may hold commas of its own
         label = question_text(reason.removeprefix("MISSING:").split(",MISSING:")[0])
-        return f"The form needs an answer only you can give: {label}"
+        return f"It needs an answer from you: {label}"
     first = reason.split(",")[0]
     if first.startswith("DOCS:"):
-        return "The documents did not pass their checks."
-    return _WHY.get(first, f"The form could not be completed ({first or 'no reason recorded'}).")
+        return "The résumé or letter didn’t pass its checks."
+    return _WHY.get(first, f"The form couldn’t be filled in ({first or 'no reason recorded'}).")
 
 
 def _listed(seen: SeenRecord) -> bool:

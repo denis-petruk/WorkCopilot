@@ -93,23 +93,23 @@ class _Owner:
         if self.halted:
             raise ReviewCancelled
         if not await self._apply_again():
-            self.say("skipped", "Skipped: you applied to this job before.")
+            self.say("skipped", "Skipped, because you’ve applied to this one before.")
             return Decision("skip")
-        self.say("documents", "Review the résumé and cover letter.", once=True)
+        self.say("documents", "The résumé and letter are ready for you to read.", once=True)
         try:
             decision = await self.prompts.review(pair)
         except (ReviewCancelled, EOFError):
             self.cancelled = True
             raise
         if decision.action == "skip":
-            self.say("skipped", "Skipped at your request; this job will not be offered again.")
+            self.say("skipped", "You skipped it, so it won’t come up again.")
         return decision
 
     async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
         return await self.prompts.handoff(job_key, submitted)
 
     async def pause(self, reason: str) -> bool:
-        self.say("waiting", "A check such as a CAPTCHA needs you in the open browser window.")
+        self.say("waiting", "The site needs you in the Chrome window, probably to show you’re human.")
         try:
             done = await self.prompts.pause(reason)
         except (ReviewCancelled, EOFError):
@@ -148,8 +148,8 @@ class _Owner:
         where = f" in {earlier['location']}" if earlier.get("location") else ""
         yes = await self.confirm(
             f"repeat|{job.job_id}",
-            f"You already applied to {earlier.get('title')} at {earlier.get('company')}{where}, and this looks like "
-            "the same job posted again. Apply again?",
+            f"You’ve already applied to {earlier.get('title')} at {earlier.get('company')}{where}, and this looks like "
+            "the same job posted again. Want to apply again?",
         )
         if self.halted:
             raise ReviewCancelled
@@ -172,13 +172,13 @@ class _Owner:
         if question["id"] in self.asked or self.halted:
             return ""
         self.asked.add(question["id"])
-        self.say("waiting", f"A question only you can answer: {question_text(question['label'])}")
+        self.say("waiting", f"Only you can answer this one: {question_text(question['label'])}")
         try:
             for _ in range(3):
                 answer = str(await self.prompts.ask(question)).strip()
                 if question["scope"] != PROFILE or not answer or answer.casefold() in _YES_NO:
                     return answer
-                self.say("waiting", "Please answer yes or no, or leave it blank.")
+                self.say("waiting", "Just yes or no here, or leave it blank.")
         except (ReviewCancelled, EOFError):
             self.cancelled = True
         return ""
@@ -193,7 +193,7 @@ def _with_fallback(
 
     async def wrapped(job: Job) -> Mapping[str, str | bytes] | TailoredPosting:
         owner.job = job
-        owner.say("posting", f"Writing documents for {job.posting.title} at {job.posting.company}.")
+        owner.say("posting", "Writing your résumé and letter.")
         try:
             result = await tailor(job)
         except LLMSchemaError:
@@ -202,7 +202,7 @@ def _with_fallback(
             if not (isinstance(result, TailoredPosting) and result.gate == "parked" and result.pair is not None):
                 return result
             pair, calls = service.fallback(job, result.pair), result.gate_calls
-        owner.say("documents", "Tailoring failed its checks: using your master résumé, marked in the review.")
+        owner.say("documents", "The new résumé didn’t pass its checks, so you’ll see your full one instead.")
         files = dict(
             document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
         )
@@ -223,10 +223,10 @@ class _FormSteps:
     ) -> FillStep:  # fmt: skip
         self.owner.job = job
         if not await self.owner.may_fill():
-            self.owner.say("skipped", "Not filled: it looks like a job you already applied to. It is kept aside.")
+            self.owner.say("skipped", "Left alone, because it looks like a job you’ve already applied to.")
             untouched = FormCursor(job.job_id, 0, (), "review", None)
             return FillStep("parked", untouched, ("REPEAT_APPLICATION",))
-        self.owner.say("form", f"Filling the form for {job.posting.title} at {job.posting.company}.", once=True)
+        self.owner.say("form", "Filling in the form.", once=True)
         outages = llm_retry.give_ups()
         step = await self.inner.fill(
             page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
@@ -234,13 +234,13 @@ class _FormSteps:
         )  # fmt: skip
         if step.manual:
             names = ", ".join(name[:120] for name in step.manual)
-            line = f"Please complete these yourself in Chrome: {names}."
+            line = f"Fill these in yourself in Chrome: {names}."
             self.owner.say("waiting", line, to_complete=step.manual)
         if step.status == "parked":
             if llm_retry.give_ups() != outages:
                 raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error
             if any(reason.startswith("MISSING:") for reason in step.reasons):
-                note = "This form needs answers only you can give; they are asked after the others."
+                note = "This form has questions only you can answer. They’ll come up in a bit."
                 self.owner.say("waiting", note, once=True)
         return step
 
@@ -270,8 +270,8 @@ def _handoff(session: BrowserRunSession, owner: _Owner) -> Callable[[], HandoffR
         try:
             on_page(page.arm_confirmation)  # before the owner can click
         except (PageError, TimeoutError):
-            owner.say("waiting", "The page could not be read; tell the run whether you submitted.")
-        owner.say("waiting", "The form is filled. Check it and click Submit yourself.")
+            owner.say("waiting", "Couldn’t read the page. Did you send it?")
+        owner.say("waiting", "The form is filled in. Check it and press Submit yourself.")
 
         async def wait() -> HandoffResult:
             return await owner.handoff(key, submitted)
@@ -284,11 +284,11 @@ def _handoff(session: BrowserRunSession, owner: _Owner) -> Callable[[], HandoffR
             owner.cancelled = owner.cancelled or answer == "stop"
             answer = "submitted"
         if answer == "submitted":
-            owner.say("submitted", "Recorded as submitted by you.")
+            owner.say("submitted", "You sent it.")
             return "submitted"
         owner.say("skipped", (
-            "Stopped before you answered. Next time you will be asked whether you submitted this one."
-            if answer == "stop" else "Not submitted; this job is kept aside and not offered again automatically."
+            "Stopped before you answered. You’ll be asked next time if you sent this one."
+            if answer == "stop" else "Not sent. It’s put aside for you."
         ))  # fmt: skip
         owner.cancelled = owner.cancelled or answer == "stop"
         return answer
@@ -316,13 +316,13 @@ def _ask_about_unconfirmed(settings: AppSettings, owner: _Owner) -> None:
             continue
         owner.asked.add(question_id)
         job = f"{facts.get('title') or 'a job'} at {facts.get('company') or 'an unknown company'}"
-        answer = asyncio.run(owner.confirm(question_id, f"Did you submit your application for {job}?"))
+        answer = asyncio.run(owner.confirm(question_id, f"Did you send your application for {job}?"))
         if answer is True:
             _set_aside.record_submitted(settings, key)
-            owner.say("submitted", f"Recorded as submitted by you: {job}.")
+            owner.say("submitted", f"You sent {job}.")
         elif answer is False:
             _set_aside.reopen(settings, key)
-            owner.say("waiting", f"It will be offered again: {job}.")
+            owner.say("waiting", f"It’ll come up again: {job}.")
 
 
 def _settled(store: SQLiteOutcomeStore) -> set[tuple[str, str, str | None]]:
@@ -339,10 +339,10 @@ def _wait(seconds: float, owner: _Owner, sleep: Callable[[float], object]) -> No
 def _summary(report: RunReport) -> str:
     skipped = sum(p.status == "skipped" for p in report.postings)
     parked = sum(p.status == "parked" for p in report.postings)
-    text = f"Prepared {report.counts.tailored}, submitted {report.counts.applied}, set aside {parked}"
-    text += f", skipped {skipped}."
+    text = f"This time: {report.counts.tailored} written, {report.counts.applied} sent, {parked} put aside"
+    text += f", {skipped} skipped."
     if report.search.boards_failed:
-        text += f" {report.search.boards_failed} job boards could not be read this time."
+        text += f" {report.search.boards_failed} job boards didn’t load this time."
     return text
 
 
@@ -370,10 +370,10 @@ def run_auto(
         require_form_model(settings, forms_enabled=True)
         form_sites = parse_form_sites(settings.run_form_sites)
     except (PreflightError, FormSiteConfigError) as exc:
-        return finished(f"Check the configuration: {exc.code}", 2)
+        return finished(f"Something in your settings needs fixing: {exc.code}", 2)
     lease = AdvisoryLock(settings.app_data_root / "run.lock").try_acquire()
     if lease is None:
-        return finished("Another run is already active; wait for it to finish.", 1)
+        return finished("WorkCopilot is already running. Let that one finish first.", 1)
     try:
         database = SQLiteDatabase(settings.app_data_root / "application.db")
         database.apply_migrations()
@@ -396,12 +396,12 @@ def run_auto(
             owner.job = None
             _ask_about_unconfirmed(settings, owner)
             if owner.halted:
-                return finished("Stopped at your request.")
+                return finished("Stopped, like you asked.")
             if remaining() <= 0:
-                return finished(f"Today's limit of {settings.daily_application_cap} applications is reached.")
+                return finished(f"That’s {settings.daily_application_cap} sent today, which is the daily limit.")
             cycle += 1
             owner.said.clear()
-            owner.say("searching", f"Round {cycle}: searching the job boards.")
+            owner.say("searching", "Looking through the job boards.")
             before = _settled(store)
             try:
                 pipeline = build_pipeline_ports(
@@ -427,21 +427,20 @@ def run_auto(
                     )
                 )  # fmt: skip
             except (DomainError, ValueError, OSError) as exc:
-                return finished(f"The run cannot start: {type(exc).__name__}: {exc}", 1)
+                return finished(f"It can’t start: {type(exc).__name__}: {exc}", 1)
             owner.job = None
             owner.say("cycle", _summary(report))
             if owner.halted or report.stopped == "paused":
-                return finished("Stopped at your request.")
+                return finished("Stopped, like you asked.")
             if report.next_step == NEXT_STEPS["not_ready"]:
                 return finished(report.next_step, 1)
             if report.error.startswith(_UNAVAILABLE):
                 if outages == len(OUTAGE_WAITS):
-                    return finished("The service is still not answering. Run `auto` again later.", 1)
+                    return finished("Still no answer from the other end. Try again later.", 1)
                 wait, outages = OUTAGE_WAITS[outages], outages + 1
                 owner.say(
                     "waiting",
-                    f"A service is rate limiting or down. Paused for {wait / 60:.0f} minutes; nothing was "
-                    "counted against any job.",
+                    f"Things are busy on the other end. Waiting {wait / 60:.0f} minutes. No job is lost.",
                 )
                 _wait(wait, owner, sleep)
                 continue
@@ -449,9 +448,9 @@ def run_auto(
             if report.nothing_left:
                 if not watch_minutes:
                     missed = report.search.boards_failed
-                    unread = f" {missed} job boards could not be read; run again later." if missed else ""
-                    return finished(f"Nothing left: every matching job is handled.{unread}")
-                owner.say("waiting", f"Nothing left. Searching again in {watch_minutes:g} minutes.")
+                    unread = f" {missed} job boards didn’t load, so try again later." if missed else ""
+                    return finished(f"That’s all of them. No matching jobs left.{unread}")
+                owner.say("waiting", f"Nothing new right now. Looking again in {watch_minutes:g} minutes.")
                 _wait(watch_minutes * 60, owner, sleep)
                 stalled = 0
                 continue
@@ -459,7 +458,7 @@ def run_auto(
             if stalled == STALL_LIMIT:
                 return finished(f"No progress in {STALL_LIMIT} rounds; see the report of run {report.run_id}.", 1)
             if report.stopped == "error":
-                owner.say("waiting", "An error stopped this round; trying again shortly.")
+                owner.say("waiting", "Something broke. Trying again in a moment.")
                 _wait(_ERROR_PAUSE, owner, sleep)
     finally:
         lease.release()
@@ -479,7 +478,7 @@ class TerminalPrompts:
             print(line)
         asked, self._rewrite = self._rewrite, None
         if asked and asked[0] == pair.job_id and getattr(pair, asked[1]).text == asked[2]:
-            print("The rewrite came out the same, so this is still the earlier version. Approve it, or skip this job.")
+            print("The rewrite came out the same, so this is the version you already saw. Use it, or skip this job.")
         while True:
             choice = _job_search._ask("[a]pprove, rewrite [r]ésumé, rewrite [l]etter, [s]kip job, [q]uit: ")
             picked = choice.strip().lower()[:1]

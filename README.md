@@ -4,9 +4,11 @@
 
 WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, answer what only you can answer, and click Submit yourself.
 
-![The page asking its owner to approve a résumé and cover letter](docs/images/web-review.png)
+![WorkCopilot mid-run: seven jobs drawn as blades, three of them crossing the red line](docs/images/hero.png)
 
-*The local page with fictional data.* I ran the whole path live, from upload to a detected Submit, against a local stand-in for Greenhouse: [results, including what failed](docs/proof.md), [screenshots](docs/images) and a [short video](docs/images/flow.webm).
+*Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it. (Invented jobs.)*
+
+I ran the whole path live, from upload to a detected Submit, against a local stand-in for Greenhouse: [results, including what failed](docs/proof.md), [screenshots](docs/images) and a [short video](docs/images/flow.webm).
 
 ## Start without a terminal
 

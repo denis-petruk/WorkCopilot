@@ -190,3 +190,10 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Why:** In a blind comparison the 120B letters ranked first on all five postings and needed less repair, at about five seconds each. When reading postings it missed the required years on 3 of 14, and the smaller one missed none.
 **Rejected:** The 550B model, whose drafts had the most unsupported wording. One model for everything.
 **Costs:** One run per writer, ranked by an AI reviewer rather than a recruiter. Two models to keep an eye on.
+
+## 27. The red line is Submit
+
+**What:** The page has one ground, one typeface and one red line. Each job is a blade drawn from the run's own events. It gets longer and wider as the job moves on, and crosses the line only when the owner has sent it. Anything the owner must read closely sits on a pale page.
+**Why:** The first page looked like any admin panel and said nothing about how the app works. The line shows its main rule at a glance: the app prepares, the person sends. The wording is now how people talk.
+**Rejected:** Cards, counters, icons and status colours. A light theme next to the dark one.
+**Costs:** The typeface has old-style figures, so a 1 or 0 in a phone number takes a second look. Errors have no colour of their own, because red belongs to the line.

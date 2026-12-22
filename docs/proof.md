@@ -2,6 +2,8 @@
 
 Run on 2026-12-22 at commit `66b9a1f`: the real `web` command driven in Chrome, the live NVIDIA model, one invented person. Greenhouse was a local stand-in with invented postings; a proxy blocked other sites.
 
+The video and screenshots show the page as it looked in that run. I redesigned it and rewrote its wording later the same day, and checked the new page with a scripted run in real Chrome, not with the live model.
+
 [Video](images/flow.webm) (sped up) · [screenshots](images). The 2x screenshots come from a second pass over the same data (5 more requests, 0 identifiers, nothing submitted); form and finished views are 1x from the recorded run.
 
 | Step | Result |

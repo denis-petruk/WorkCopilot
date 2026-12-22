@@ -19,7 +19,7 @@ async function call(path, body, type = "application/json", extra = {}) {
   };
   const response = await fetch(path, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Something went wrong.");
+  if (!response.ok) throw new Error(data.error || "Something went wrong. Try that again.");
   return data;
 }
 
@@ -37,23 +37,21 @@ async function act(work) {
 function render(state) {
   const run = state.run;
   const running = run.status === "running" || run.status === "stopping";
-  $("status").textContent = state.decision ? "Waiting for you"
-    : { idle: "Ready", running: "Working", stopping: "Stopping", finished: "Finished", failed: "Stopped" }[run.status];
+  $("status").textContent = state.decision ? "Your turn"
+    : { idle: "Ready when you are", running: "On it", stopping: "Wrapping up", finished: "All done", failed: "Stopped early" }[run.status];
   $("stop").hidden = !running;
   $("stop").disabled = run.status === "stopping";
   if (state.key !== shownKey) { shownKey = state.key; $("key-details").open = !state.key; }
   $("key-state").textContent = {
-    keychain: "Key saved in your keychain.",
-    environment: "Key found in your settings file or environment.",
-    session: "No keychain is available on this computer. The key is kept only until you close WorkCopilot.",
-  }[state.key] || "No key yet.";
-  $("chrome-state").textContent = state.chrome ? "Google Chrome: found."
-    : "Google Chrome: not found. Install it from google.com/chrome, then reload this page. It is needed to fill forms.";
+    keychain: "Your key is saved.",
+    environment: "Found your key in your settings.",
+    session: "This computer has no password store, so the key is only kept until you close WorkCopilot.",
+  }[state.key] || "";
+  $("chrome-state").textContent = state.chrome ? ""
+    : "You’ll need Google Chrome for the forms. Get it at google.com/chrome, then reload this page.";
   if (!busy) $("upload").disabled = !state.key || running;
-  $("resume").classList.toggle("waiting", !state.key);
-  $("search").classList.toggle("waiting", !state.ready);
   $("start").disabled = !state.key || !state.ready || running;
-  $("start-hint").textContent = state.key && state.ready ? "" : "Finish steps 1 and 2 first.";
+  $("start-hint").textContent = state.key && state.ready ? "" : "Needs your key and résumé first.";
   renderRun(run);
   renderDecision(state.decision);
   refreshSetAside(run.status, running);
@@ -78,28 +76,78 @@ function showSetAside({ jobs }) {
     const choose = (action) => () => act(async () => showSetAside(await call("/api/set-aside", { id: job.id, action })));
     const item = el("li", {}, el("strong", {}, [job.title, job.company].filter(Boolean).join(" at ")), `: ${job.why} `);
     if (/^https?:\/\//i.test(job.url)) {
-      item.append(el("a", { href: job.url, target: "_blank", rel: "noopener noreferrer" }, "Posting"));
+      item.append(el("a", { href: job.url, target: "_blank", rel: "noopener noreferrer" }, "See the job"));
     }
-    item.append(el("div", { className: "buttons" }, button("Offer it again", choose("again"), "quiet"),
-      ...(job.ask_submitted ? [button("I did submit it", choose("submitted"), "quiet")] : [])));
+    item.append(el("div", { className: "buttons" }, button("Bring it back", choose("again"), "quiet"),
+      ...(job.ask_submitted ? [button("I sent this one", choose("submitted"), "quiet")] : [])));
     return item;
   }));
 }
+
+// The typeface has old-style figures, where 0 and 1 look like letters, so small counts are words.
+const WORDS = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const inWords = (count) => WORDS[count] || String(count);
+
+// One blade per job, drawn from the run's own events. A longer, wider blade got further: found, written, filled in.
+// The red line is Submit, so only a job the owner sent goes below it.
+const STAGE = { posting: 1, documents: 2, form: 3, submitted: 4 };
+const LINE = 0.58;
+let drawn = new Set();
+
+function drawJobs(events) {
+  const jobs = new Map();
+  for (const { job_key: key, kind } of events) {
+    if (key) jobs.set(key, Math.max(jobs.get(key) || 1, STAGE[kind] || 1));
+  }
+  $("frame").classList.toggle("has-jobs", jobs.size > 0); // it changes the height on a phone, so measure after
+  const frame = $("frame").getBoundingClientRect();
+  const width = $("blades").getBoundingClientRect().width;
+  const height = frame.height;
+  $("blades").setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const step = Math.min(64, width / Math.max(jobs.size, 1));
+  const line = height * LINE;
+  const next = new Set();
+  $("blades").replaceChildren(...[...jobs].map(([key, stage], index) => {
+    const x = step * (index + 0.5);
+    const top = 16;
+    const end = stage === 4 ? Math.min(height - 16, line + 128) - (width > 0.8 * frame.width ? 50 : 0) : top + (line - 12 - top) * (stage / 3);
+    const half = Math.min([0, 1.2, 3, 5.5, 8][stage], step * 0.35);
+    const belly = top + (end - top) * 0.62;
+    const blade = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    blade.setAttribute("d", `M${x} ${top} Q${x + half * 0.7} ${(top + belly) / 2} ${x + half} ${belly} L${x} ${end} `
+      + `L${x - half} ${belly} Q${x - half * 0.7} ${(top + belly) / 2} ${x} ${top}Z`);
+    if (!drawn.has(`${key}|${stage}`)) blade.setAttribute("class", "fresh");
+    next.add(`${key}|${stage}`);
+    return blade;
+  }));
+  drawn = next;
+  const sent = [...jobs.values()].filter((stage) => stage === 4).length;
+  $("blades").setAttribute("aria-label", `${jobs.size} jobs worked on, ${sent} sent by you`);
+  $("promise").hidden = jobs.size > 0;
+  $("tally").hidden = jobs.size === 0;
+}
+window.addEventListener("resize", () => drawJobs(JSON.parse(lastEvents || "[]")));
 
 function renderRun(run) {
   $("progress").hidden = run.status === "idle";
   $("run-message").textContent = run.message;
   const at = run.current;
-  $("current").textContent = at ? `Now: ${[at.title, at.company].filter(Boolean).join(" at ")}` : "";
-  for (const key of ["postings", "submitted", "skipped"]) $(`count-${key}`).textContent = run.counts[key];
+  $("current").textContent = at ? `Right now: ${[at.title, at.company].filter(Boolean).join(" at ")}` : "";
+  const { postings, submitted, skipped } = run.counts;
+  $("tally").textContent = `It’s worked on ${inWords(postings)} ${postings === 1 ? "job" : "jobs"} so far. `
+    + (submitted ? `You’ve sent ${inWords(submitted)}` : "You haven’t sent any yet")
+    + (skipped ? `, and ${inWords(skipped)} got skipped.` : ".");
   const seen = JSON.stringify(run.events);
   if (seen === lastEvents) return;
   lastEvents = seen;
-  $("events").replaceChildren(...[...run.events].reverse().map((event) => {
+  drawJobs(run.events);
+  const told = new Set(); // each job is told once, with its latest news; the blades show how far it got
+  const latest = [...run.events].reverse().filter(({ job_key: key }) => !key || (!told.has(key) && told.add(key)));
+  $("events").replaceChildren(...latest.map((event) => {
     const where = [event.title, event.company].filter(Boolean).join(" at ");
     const item = el("li", {}, where ? `${where}: ` : "", event.text);
     if (/^https?:\/\//i.test(event.url)) {
-      item.append(" ", el("a", { href: event.url, target: "_blank", rel: "noopener noreferrer" }, "Posting"));
+      item.append(" ", el("a", { href: event.url, target: "_blank", rel: "noopener noreferrer" }, "See the job"));
     }
     return item;
   }));
@@ -123,90 +171,92 @@ let rewritten = null; // what was on screen when a rewrite was asked for
 
 const views = {
   review(d) {
-    const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Check both before they are used.")];
+    const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Read both before they go anywhere.")];
     if (d.flags.length) {
-      nodes.push(el("h3", {}, "Please check"), el("ul", {}, ...d.flags.map((flag) =>
-        el("li", {}, el("strong", {}, `${flag.document}${flag.serious ? " (important)" : ""}: `), flag.text))));
+      nodes.push(el("h3", {}, "Worth a look"), el("ul", {}, ...d.flags.map((flag) =>
+        el("li", {}, el("strong", {}, `${flag.document}${flag.serious ? " (this matters)" : ""}: `), flag.text))));
     }
-    for (const [name, label] of [["resume", "Résumé"], ["letter", "Cover letter"]]) {
-      nodes.push(el("h3", {}, label));
+    const papers = [["resume", "Résumé"], ["letter", "Cover letter"]].map(([name, label]) => {
+      const paper = el("div", {}, el("h3", {}, label));
       if (d.files.includes(`${name}.pdf`)) {
-        nodes.push(el("a", { href: `/files/${d.id}/${name}.pdf`, target: "_blank" }, `Open the ${label} PDF`));
+        paper.append(el("a", { href: `/files/${d.id}/${name}.pdf`, target: "_blank" }, `Open the PDF`));
       }
-      nodes.push(el("pre", { tabIndex: 0 }, d[name].replace(/^#+ /gm, "")));
-    }
+      paper.append(el("pre", {}, d[name].replace(/^#+ /gm, "")));
+      return paper;
+    });
+    nodes.push(el("div", { className: "papers" }, ...papers));
     const rewrite = (kind) => () => {
       rewritten = { job: `${d.title}|${d.company}`, kind, text: d[kind] };
       send(d.id, { action: "revise", kind });
     };
     if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === d[rewritten.kind]) {
-      nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is still the earlier "
-        + "version. Approve it, or skip this job."));
+      nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is the version you "
+        + "already saw. Use it, or skip this job."));
     }
     rewritten = null;
     nodes.push(
-      el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" })),
-        button("Rewrite the résumé", rewrite("resume"), "quiet"),
-        button("Rewrite the cover letter", rewrite("letter"), "quiet"),
+      el("div", { className: "buttons" }, button("Use both", () => send(d.id, { action: "approve" })),
+        button("Try the résumé again", rewrite("resume"), "quiet"),
+        button("Try the letter again", rewrite("letter"), "quiet"),
         button("Skip this job", () => send(d.id, { action: "skip" }), "quiet")),
-      el("p", { className: "hint" }, "A rewrite fixes the points under Please check, or tightens the wording. "
-        + "A skipped job is not offered again."));
-    return ["Approve the résumé and letter", nodes];
+      el("p", { className: "hint" }, "Trying again fixes what’s listed, or tightens the wording. "
+        + "Skip a job and it won’t come up again unless you bring it back."));
+    return ["Happy with these?", nodes];
   },
   ask(d) {
     const input = d.choices.length
-      ? el("select", {}, el("option", { value: "" }, "Choose"), ...d.choices.map((c) => el("option", { value: c }, c.charAt(0).toUpperCase() + c.slice(1))))
+      ? el("select", {}, el("option", { value: "" }, "Pick one"), ...d.choices.map((c) => el("option", { value: c }, c.charAt(0).toUpperCase() + c.slice(1))))
       : el("input", {});
     const form = el("form", { onsubmit: (event) => { event.preventDefault(); send(d.id, { answer: input.value }); } },
-      el("label", {}, d.label, input), el("p", { className: "hint" }, `Only you can answer this. ${d.note}`),
-      el("div", { className: "buttons" }, el("button", {}, "Save answer"),
-        button("Leave unanswered", () => send(d.id, { answer: "" }), "quiet")));
-    return ["A question for you", [form]];
+      el("label", {}, d.label, input), el("p", { className: "hint" }, `Only you can answer this one. ${d.note}`),
+      el("div", { className: "buttons" }, el("button", {}, "That’s my answer"),
+        button("Leave it blank", () => send(d.id, { answer: "" }), "quiet")));
+    return ["Quick question", [form]];
   },
   pause(d) {
-    return ["Complete the check in the Chrome window", [
-      el("p", {}, d.reason === "CAPTCHA" ? "The site is showing a CAPTCHA. The app never solves these."
-        : "The site is asking for a check that only you can do."),
-      el("p", {}, "Go to the Chrome window, complete it, then come back here."),
-      el("div", { className: "buttons" }, button("I completed it", () => send(d.id, { done: true })),
-        button("Skip this posting", () => send(d.id, { done: false }), "quiet"))]];
+    return ["Chrome needs you for a second", [
+      el("p", {}, d.reason === "CAPTCHA" ? "The site wants to know you’re human. That has to be you."
+        : "The site is asking for something only you can do."),
+      el("p", {}, "Do it in the Chrome window, then come back here."),
+      el("div", { className: "buttons" }, button("Done", () => send(d.id, { done: true })),
+        button("Skip this job", () => send(d.id, { done: false }), "quiet"))]];
   },
   handoff(d) {
-    return ["The form is filled: check it and click Submit in Chrome", [
+    return ["Over to you: check it, then press Submit in Chrome", [
       el("p", {}, [d.title, d.company].filter(Boolean).join(" at ")),
-      ...(d.complete?.length ? [el("p", {}, "Please complete these yourself in Chrome:"),
+      ...(d.complete?.length ? [el("p", {}, "These are still empty. Fill them in yourself in Chrome:"),
         el("ul", {}, ...d.complete.map((name) => el("li", {}, name)))] : []),
-      el("p", {}, "Read every field in the Chrome window. If it is right, click the site's Submit button there "
-        + "yourself. This page moves on when it sees the confirmation."),
+      el("p", {}, "Go to Chrome and read every field. If it’s all true, press Submit there. This page will notice "
+        + "and move on."),
       el("div", { className: "buttons" },
-        button("I did not submit this one", () => send(d.id, { result: "not_submitted" }), "quiet"),
-        button("I clicked Submit, but this page has not noticed", () => send(d.id, { result: "submitted" }), "quiet"))]];
+        button("I didn’t send this one", () => send(d.id, { result: "not_submitted" }), "quiet"),
+        button("I sent it, but nothing happened here", () => send(d.id, { result: "submitted" }), "quiet"))]];
   },
   select(d) {
     const rows = d.parked.map((entry) => {
-      const choice = el("select", {}, el("option", { value: "" }, "Leave for later"),
+      const choice = el("select", {}, el("option", { value: "" }, "Later"),
         ...(entry.resumable ? [el("option", { value: "finish" }, "Finish now")] : []),
-        el("option", { value: "close" }, "Close for good"));
+        el("option", { value: "close" }, "Drop it"));
       choice.dataset.key = entry.job_key;
       return el("label", {}, `${entry.employer}: ${entry.reasons.join(", ")}`, choice);
     });
     const picked = (value) => rows.map((row) => row.querySelector("select"))
       .filter((s) => s.value === value).map((s) => s.dataset.key);
-    return ["Unfinished applications", [...rows,
+    return ["These aren’t finished", [...rows,
       button("Continue", () => send(d.id, { finish: picked("finish"), close: picked("close") }))]];
   },
 };
 
 function renderDecision(decision) {
   const id = decision ? decision.id : null;
-  document.title = decision ? "(1) Needs you - WorkCopilot" : "WorkCopilot";
+  document.title = decision ? "(1) Your turn - WorkCopilot" : "WorkCopilot";
   if (id === shownDecision) return;
   shownDecision = id;
   $("decision").hidden = !decision;
   if (!decision) return $("decision").replaceChildren();
   const [title, nodes] = views[decision.kind](decision);
   const heading = el("h2", { id: "decision-title", tabIndex: -1 }, title);
-  $("decision").replaceChildren(el("p", { className: "eyebrow" }, "Your turn"), heading, ...nodes);
+  $("decision").replaceChildren(heading, ...nodes);
   heading.focus({ preventScroll: true });
   window.scrollTo(0, 0);
   if (window.Notification && Notification.permission === "granted") {
@@ -218,16 +268,16 @@ function showAnswers(data) {
   const rows = data.answers.map((answer) => {
     const text = answer.label.split(" — choose one: ")[0].replace(/[ *]+$/, "");
     const input = el("input", { value: answer.value });
-    const scope = answer.scope === "any employer" ? "Used for every employer that asks this."
-      : `Used for ${answer.scope} only.`;
+    const scope = answer.scope === "any employer" ? "Used whenever an employer asks this."
+      : `Only used for ${answer.scope}.`;
     const save = () => act(async () => {
       showAnswers(await call("/api/answers", { scope: answer.scope, label: answer.label, value: input.value }));
       $("saved-state").textContent = input.value.trim() ? "Changed." : "Removed.";
     });
     return el("div", {}, el("label", {}, text, input), el("p", { className: "hint" }, scope),
-      button("Save change", save, "quiet"));
+      button("Save", save, "quiet"));
   });
-  $("answers").replaceChildren(...(rows.length ? rows : [el("p", {}, "Nothing saved yet.")]));
+  $("answers").replaceChildren(...(rows.length ? rows : [el("p", {}, "Nothing here yet.")]));
 }
 
 $("saved-details").addEventListener("toggle", () => {
@@ -244,14 +294,14 @@ function authRow(row = { country: "", authorized: "yes", sponsorship: "unknown" 
     node.value = row[name];
     return el("label", {}, label, node);
   };
-  const unchosen = row.suggested ? [["", "Choose"]] : [];
+  const unchosen = row.suggested ? [["", "Pick one"]] : [];
   const box = el("div", { className: "auth" },
     el("label", {}, "Country", el("input", { name: "country", value: row.country })),
-    select("authorized", "Allowed to work there", [...unchosen, ["yes", "Yes"], ["no", "No"]]),
-    select("sponsorship", "Needs sponsorship", [["unknown", "Not sure"], ["no", "No"], ["yes", "Yes"]]));
+    select("authorized", "Allowed to work there?", [...unchosen, ["yes", "Yes"], ["no", "No"]]),
+    select("sponsorship", "Need sponsorship?", [["unknown", "Not sure"], ["no", "No"], ["yes", "Yes"]]));
   box.append(button("Remove", () => box.remove(), "quiet"));
   if (row.suggested) {
-    box.append(el("p", { className: "hint" }, "Suggested from the address on your résumé. Please answer yourself."));
+    box.append(el("p", { className: "hint" }, "This country is from your résumé. The answers have to come from you."));
   }
   return box;
 }
@@ -265,7 +315,7 @@ function showProfile(data) {
   $("auths").replaceChildren(...data.work_authorizations.map(authRow));
   for (const name of ["notice_period_days", "available_from", "pronouns"]) form.elements[name].value = data[name];
   $("pending").replaceChildren(...data.pending.map((item) => {
-    const choice = el("select", {}, el("option", { value: "" }, "Choose"),
+    const choice = el("select", {}, el("option", { value: "" }, "Pick one"),
       ...item.options.map(([value, text]) => el("option", { value }, text)));
     choice.dataset.id = item.id;
     return el("label", {}, item.text, choice);
@@ -273,7 +323,7 @@ function showProfile(data) {
   $("history").replaceChildren(...[["Roles", data.history], ["Projects", data.projects],
     ["Education", data.education], ["Skills", [data.skills.join(", ")]]].flatMap(([title, items]) =>
     [el("h3", {}, title), el("ul", {}, ...items.filter(Boolean).map((text) => el("li", {}, text)))]));
-  $("profile-state").textContent = data.ready ? "Confirmed." : "";
+  $("profile-state").textContent = data.ready ? "Got it." : "";
   if (!$("location").value) $("location").value = data.search.location;
 }
 
@@ -306,7 +356,7 @@ function upload(privateLines) {
     $("profile-form").hidden = true;
     $("send-form").hidden = true;
     $("upload").disabled = true;
-    $("upload").textContent = "Reading your résumé. This can take a minute.";
+    $("upload").textContent = "Reading it. Give it a minute.";
     const encoded = (lines) => encodeURIComponent(JSON.stringify(lines));
     const headers = { "X-Owner-Name": encodeURIComponent(name) };  // headers: never in the address
     if (privateLines) headers["X-Private-Lines"] = encoded(privateLines);
@@ -318,7 +368,7 @@ function upload(privateLines) {
       if (state.review) showSend(state.review);
     } finally {
       busy = false;
-      $("upload").textContent = "Read résumé";
+      $("upload").textContent = "Read my résumé";
       $("upload").disabled = false;
     }
   });
@@ -330,7 +380,9 @@ function tickList(id, lines) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.value = line;
-    label.append(box, ` ${line}`);
+    const text = document.createElement("span");
+    text.textContent = line;
+    label.append(box, text);
     return label;
   }));
 }
@@ -347,10 +399,10 @@ function showSend({ sent, withheld, links, replaced = [] }) {
   tickList("sent-lines", sent);
   tickList("withheld-lines", withheld);
   $("withheld-count").textContent =
-    `${withheld.length} lines kept on this computer, not sent. You can release any of them.`;
+    `${withheld.length} ${withheld.length === 1 ? "line stays" : "lines stay"} on your computer`;
   $("link-lines").replaceChildren(...links.map((link) => {
     const item = document.createElement("li");
-    item.textContent = `${link} (added back on this computer; later requests can carry it)`;
+    item.textContent = `${link} (put back on your computer; it can be sent later on)`;
     return item;
   }));
   $("send-lines").textContent = "Send these lines";
@@ -366,7 +418,7 @@ $("upload-form").addEventListener("submit", (event) => {
 $("upload-form").addEventListener("change", () => { $("send-form").hidden = true; });
 
 $("withheld-lines").addEventListener("change", () => {
-  $("send-lines").textContent = ticked("withheld-lines").length ? "Show the lines again" : "Send these lines";
+  $("send-lines").textContent = ticked("withheld-lines").length ? "Let me check again" : "Send these lines";
 });
 
 $("send-form").addEventListener("submit", (event) => {
@@ -414,9 +466,9 @@ async function poll() {
     render(await call("/api/state"));
     if ($("status").dataset.lost) { delete $("status").dataset.lost; alertOwner(""); }
   } catch (error) {
-    $("status").textContent = "Not connected";
+    $("status").textContent = "Lost touch";
     $("status").dataset.lost = "1";
-    alertOwner("WorkCopilot is not answering. Check that its window is still open, then use the link shown there.");
+    alertOwner("Can’t reach WorkCopilot. Check that its window is still open, then use the link in it.");
   }
   setTimeout(poll, 1000);
 }

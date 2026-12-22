@@ -71,7 +71,7 @@ class KeyHolder:
 
     def save(self, key: str) -> None:
         if not (16 <= len(key) <= 256 and key.isascii() and key.isprintable() and " " not in key):
-            raise NotAllowed("That does not look like an NVIDIA key. Copy the whole key and paste it again.")
+            raise NotAllowed("That doesn’t look like an NVIDIA key. Copy the whole thing and paste it again.")
         os.environ[KEY_ENV] = key
         try:
             KeyringStore().set(KEY_REF, key)
@@ -84,10 +84,10 @@ def search_terms(title: str, location: str) -> tuple[str, str]:
     """The title and location typed on the page, checked."""
     title, location = title.strip(), location.strip()
     if not location or len(location) > 120 or len(title) > 120 or not (title + location).isprintable():
-        raise NotAllowed("Enter a location such as CA, or City, Region, CC.")
+        raise NotAllowed("Tell it where, like CA, or Toronto, ON, CA.")
     parts = [part.strip() for part in location.split(",")]
     if len(parts) not in (1, 3) or not pycountry.countries.get(alpha_2=parts[-1].upper()):
-        raise NotAllowed("Use a two-letter country code such as CA, or City, Region, CC.")
+        raise NotAllowed("Use two letters for the country, like CA, or write Toronto, ON, CA.")
     return title, location
 
 
@@ -113,7 +113,7 @@ def change_answer(data: dict[str, Any]) -> None:
     store = build_answer_store(AppSettings())
     scope, label, value = str(data["scope"]), str(data["label"]), str(data["value"]).strip()[:4000]
     if store.answer(scope, label) is None:
-        raise NotAllowed("That answer is no longer saved. Reload the page.")
+        raise NotAllowed("That answer is gone. Reload the page.")
     if value:
         store.save_answer(scope, label, value)
     else:
@@ -129,9 +129,9 @@ def upload(
     """
     owner_name = " ".join(owner_name.split())
     if not owner_name or len(owner_name) > 120 or not owner_name.isprintable():
-        raise NotAllowed("Enter your full name as it appears on your résumé.")
+        raise NotAllowed("Add your full name, the way your résumé has it.")
     if not data.startswith(b"%PDF-"):
-        raise NotAllowed("Choose a PDF file.")
+        raise NotAllowed("Pick a PDF file.")
     settings = AppSettings()
     private_directory(settings.app_data_root)
     with tempfile.TemporaryDirectory(dir=settings.app_data_root) as folder:
@@ -151,7 +151,7 @@ def upload(
             pass  # saved; the review step shows what needs a check
         except (DomainError, LLMError, OSError, ValueError) as exc:
             print(f"web: resume_not_loaded {type(exc).__name__}", file=sys.stderr)
-            raise NotAllowed(f"The résumé could not be read. {plain_error(exc)}") from None
+            raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
     return None
 
 
@@ -197,7 +197,7 @@ def _authorization_row(entry: WorkAuthorization) -> dict[str, Any]:
 def profile() -> dict[str, Any]:
     found = _state()
     if found is None:
-        raise NotAllowed("Upload a résumé first.")
+        raise NotAllowed("Add your résumé first.")
     candidate, review = found
     info, facts = candidate.personal_info, candidate.application_profile
     location = info.location or Location()
@@ -232,9 +232,9 @@ def _authorizations(rows: list[dict[str, str]], current: list[WorkAuthorization]
         try:
             code = str(pycountry.countries.lookup(row["country"].strip()).alpha_2)
         except LookupError:
-            raise NotAllowed("Work authorization: that country was not recognized.") from None
+            raise NotAllowed("Where you can work: that country isn’t one it knows.") from None
         if row["authorized"] not in ("yes", "no"):
-            raise NotAllowed("Work authorization: choose yes or no for each country, or remove it.")
+            raise NotAllowed("Where you can work: say yes or no for each country, or remove it.")
         old = known.get(code)
         out[code] = WorkAuthorization(
             country_code=code,
@@ -252,10 +252,10 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
     service = build_intake_container(AppSettings()).service
     found = service.get_active_state()
     if found is None:
-        raise NotAllowed("Upload a résumé first.")
+        raise NotAllowed("Add your résumé first.")
     candidate, _ = found
     if candidate.revision != form.get("revision"):
-        raise NotAllowed("The profile changed in the meantime. Reload the page and check it again.")
+        raise NotAllowed("Your details changed in the meantime. Reload the page and check them again.")
     info, facts = candidate.personal_info, candidate.application_profile
     location = info.location or Location()
     values: dict[str, Any] = {}
@@ -267,7 +267,7 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
         except (DomainError, ValueError):
             invalid.append(label)
     if invalid:
-        raise NotAllowed("Check these fields: " + ", ".join(invalid) + ".")
+        raise NotAllowed("Take another look at: " + ", ".join(invalid) + ".")
     personal: dict[str, Any] = {
         attr: values[key]
         for key, attr in _intake._PERSONAL_ATTR.items()
@@ -276,7 +276,7 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
     personal["location"] = location.model_copy(update={k: values[k] for k in ("city", "country", "region")})
     notice = str(form.get("notice_period_days") or "0")
     if not notice.isdigit() or int(notice) > 730:
-        raise NotAllowed("Notice period: enter a number of days.")
+        raise NotAllowed("Notice period should be a number of days.")
     try:
         command = UpfrontPersonalFactsCommand.model_validate({
             "expected_revision": candidate.revision,
@@ -299,7 +299,7 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
         names = missing[0].missing_required_fields() if missing else ()
         labels = ", ".join(name.rsplit(".", 1)[-1].replace("_", " ") for name in names)
         raise NotAllowed(
-            f"Saved, but not ready yet. Still needed: {labels or 'answer the items marked Please check'}."
+            f"Saved, but not ready yet. Still needed: {labels or 'the items marked Please check'}."
         ) from None
     except (DomainError, ValueError) as exc:
         raise NotAllowed(f"Not saved. {plain_error(exc)}") from None

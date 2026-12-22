@@ -33,10 +33,12 @@ _ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/im-fell.woff2": ("im-fell.woff2", "font/woff2"),
+    "/im-fell-italic.woff2": ("im-fell-italic.woff2", "font/woff2"),
 }
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 _PDF_CSP = "default-src 'self'; object-src 'self'; frame-ancestors 'none'"
 
@@ -214,9 +216,9 @@ class _Handler(BaseHTTPRequestHandler):
         if server.key.where is None:
             raise NotAllowed("Add your NVIDIA key first.")
         if server.run.active:
-            raise NotAllowed("Stop the search before changing the résumé.")
+            raise NotAllowed("Stop the search before you change your résumé.")
         if not server.uploading.acquire(blocking=False):
-            raise NotAllowed("A résumé is already being read.")
+            raise NotAllowed("It’s still reading your résumé.")
         try:
             def lines(header: str) -> list[str] | None:  # absent until the owner has checked the lines
                 value = self.headers.get(header)
@@ -235,7 +237,7 @@ class _Handler(BaseHTTPRequestHandler):
             server.key.save(str(data["key"]).strip())
         elif path == "/api/profile":
             if server.run.active:
-                raise NotAllowed("Stop the search before changing your profile.")
+                raise NotAllowed("Stop the search before you change your details.")
             try:
                 saved = _web_owner.save_profile(data)
             finally:
@@ -243,9 +245,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(saved)
         elif path == "/api/start":
             if server.key.where is None or not server.candidate["ready"]:
-                raise NotAllowed("Finish steps 1 and 2 first.")
+                raise NotAllowed("It needs your key and your résumé first.")
             if server.run.active:
-                raise NotAllowed("A search is already running.")
+                raise NotAllowed("It’s already looking.")
             server.run.start(*_web_owner.search_terms(str(data["title"]), str(data["location"])))
         elif path == "/api/set-aside":
             if server.run.active:
@@ -268,8 +270,8 @@ def serve(port: int = 0, *, open_browser: bool = True) -> int:
     os.environ["JOB_AGENT_LLM_PROVIDER"] = "nvidia"  # v1 has one provider, and the page says so
     server = Server(port)
     link = server.spare_url if open_browser else server.url
-    print(f"WorkCopilot is running. Open this link if your browser did not (it works once):\n\n  {link}\n")
-    print("Keep this window open. Press Ctrl-C, or close the window, to quit.", flush=True)
+    print(f"WorkCopilot is ready. If your browser didn’t open, use this link. It works once:\n\n  {link}\n")
+    print("Leave this window open while you use it. Close it when you’re done.", flush=True)
     if open_browser:
         threading.Timer(0.3, webbrowser.open, (server.url,)).start()
     try:

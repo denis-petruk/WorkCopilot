@@ -16,11 +16,11 @@ from tests.support.web_rig import serving
     ("label", "scope", "note"),
     [
         ("I certify that the information is true. — choose one: yes / no", "Example Robotics",
-         "This application only. It is not saved, so you are asked again next time."),
+         "Just for this application. It isn’t saved, so you’ll be asked again next time."),
         ("What salary do you expect?", "any employer",
-         "It is used for every employer that asks this; change it under Saved answers."),
+         "It’s used whenever an employer asks this. You can change it in your saved answers."),
         ("Why this company?", "Example Robotics",
-         "It is saved for Example Robotics only; change it under Saved answers."),
+         "It’s only used for Example Robotics. You can change it in your saved answers."),
     ],
 )  # fmt: skip
 def test_the_note_under_a_question(monkeypatch: pytest.MonkeyPatch, label: str, scope: str, note: str) -> None:

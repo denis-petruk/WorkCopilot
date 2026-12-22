@@ -13,10 +13,10 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
 - **Review:** approve both documents, rewrite the résumé or the letter, or skip the job. Typed change requests are not read, so none is asked for.
 - **Choice questions:** options the form offers (lists, radio buttons, tick boxes) are shown as buttons. Work authorization and sponsorship are filled from your confirmed facts only when the question is worded in a known way; anything else is asked.
-- **Fields you complete:** when a box cannot be filled (a city list with no single exact match, or a control that rejects the value), the form is still handed to you (web page and `auto`) with the list "Please complete these yourself in Chrome". Fill them, check the rest, and click Submit.
-- **Saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Work authorization and sponsorship answers are kept per employer and posting country. Everything else, including attestations and consent, is asked on each form and not written down.
+- **Fields you complete:** when a box cannot be filled (a city list with no single exact match, or a control that rejects the value), the form is still handed to you (web page and `auto`) with the list "These are still empty. Fill them in yourself in Chrome". Fill them, check the rest, and click Submit.
+- **Show my saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Work authorization and sponsorship answers are kept per employer and posting country. Everything else, including attestations and consent, is asked on each form and not written down.
 - **Who writes what:** a model drafts only open text questions such as "Why do you want to work here?". Dropdowns, yes/no and factual fields are filled from your confirmed profile or asked of you, so expect a few more questions.
-- **Set aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Offer it again**. A job that may have been submitted also has **I did submit it**.
+- **Put aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Bring it back**. A job that may have been submitted also has **I sent this one**.
 - **Quit:** press Ctrl-C in the launcher window or close it. Each link works once: your browser stays signed in, and a link from an earlier start no longer works.
 
 ## Before You Start (Preflight Checklist)
@@ -166,7 +166,7 @@ A posting is **parked** whenever the app needs human input before moving forward
 - A parked application is **never** submitted automatically.
 - At the end of a `run` (and during `run --resume`), the built-in `resolve` step lists parked postings from the current and previous runs.
 - From that prompt, you can pick which postings to supply answers for and finish, leave others parked for later, or close one permanently (`x<n>`).
-- `auto` does not show that list: it reopens, once per session, the parked postings that wait only for an answer, and closes none. The web page's **Set aside** list shows them and can offer one again.
+- `auto` does not show that list: it reopens, once per session, the parked postings that wait only for an answer, and closes none. The web page's **Put aside** list shows them and can offer one again.
 - Choosing to finish a `NOT_SUBMITTED` posting first asks whether you already submitted it; yes records it `applied`.
 
 ---

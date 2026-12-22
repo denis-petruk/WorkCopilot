@@ -2,6 +2,12 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-22: the page gets its own face
+
+- **I redesigned the page around one red line.** Jobs are drawn from the run's own events, and only the ones you sent cross it. *Why:* it looked like a default admin page and hid the one rule that matters.
+- **I rewrote the page and the run's messages the way people talk.** *Why:* "Tailoring failed its checks: using your master résumé" helps nobody.
+- **Each job shows once in the list, with its latest news.** *Why:* the same job took up four lines.
+
 ## 2026-12-22: only what you approved is read, and an older profile is reviewed again
 
 - **The profile is now built only from the lines you approved.** *Why:* code read the whole résumé again after the model answered, so a line I had held back could reach later requests.

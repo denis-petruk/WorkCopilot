@@ -14,7 +14,7 @@ from job_automation.entrypoints._web_run import RunController, WebPrompts
 from job_automation.forms.application.service import FillStep, FormCursor
 from tests.support.sample_data import build_job, make_pair
 
-_LINE = "Please complete these yourself in Chrome: Location (City), Start date."
+_LINE = "Fill these in yourself in Chrome: Location (City), Start date."
 
 
 class _Inner:

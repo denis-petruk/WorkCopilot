@@ -225,7 +225,7 @@ def test_two_cycles_to_nothing_left_with_a_rate_limit_and_the_owners_click(
 
     assert rig.run() == 0
 
-    assert rig.finished().startswith("Nothing left")
+    assert rig.finished().startswith("That’s all of them")
     assert rig.waits == [7.0]  # waited as told, then carried on
     assert rig.owner.handoffs == 2 and len(rig.owner.reviews) == 2
     assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")] * 2
@@ -250,8 +250,8 @@ def test_an_outage_pauses_the_run_and_uses_no_posting_retry(
 
     assert rig.outcomes() == []
     assert sum(rig.pauses) == sum(_auto.OUTAGE_WAITS)
-    assert sum(e.kind == "waiting" and "Paused for" in e.text for e in rig.events) == len(_auto.OUTAGE_WAITS)
-    assert "still not answering" in rig.finished()
+    assert sum(e.kind == "waiting" and "Waiting" in e.text for e in rig.events) == len(_auto.OUTAGE_WAITS)
+    assert "Still no answer" in rig.finished()
 
 
 def test_an_outage_during_form_filling_does_not_park_the_posting_for_good(
@@ -275,7 +275,7 @@ def test_an_outage_during_form_filling_does_not_park_the_posting_for_good(
 def test_the_daily_cap_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=3, DAILY_APPLICATION_CAP="1")
     assert rig.run() == 0
-    assert rig.owner.handoffs == 1 and "limit of 1" in rig.finished()
+    assert rig.owner.handoffs == 1 and "1 sent today" in rig.finished()
     assert rig.run() == 0  # the cap counts across restarts
     assert rig.owner.handoffs == 1
 
@@ -298,7 +298,7 @@ def test_quitting_at_the_review_stops_and_records_nothing_against_the_job(
 
     rig.owner.review = quit_  # type: ignore[method-assign]
     assert rig.run() == 0
-    assert rig.finished() == "Stopped at your request."
+    assert rig.finished() == "Stopped, like you asked."
     assert not any(outcome in ("applied", "skipped") for outcome, _ in rig.outcomes())
 
 
@@ -325,7 +325,7 @@ def test_a_question_is_asked_during_the_run_and_the_form_continues(
     rig = _rig(monkeypatch, tmp_path, jobs=1, extra=_REF)
     assert rig.run() == 0
     assert rig.owner.questions == ["Who referred you to us?"]
-    assert any("asked after the others" in event.text for event in rig.events)  # the owner is told why the run moved on
+    assert any("come up in a bit" in event.text for event in rig.events)  # the owner is told why the run moved on
     first_round = [event.text for event in rig.events[: [e.kind for e in rig.events].index("cycle")]]
     assert len(first_round) == len(set(first_round)), "a progress line is said once per round"
     assert rig.pages[-1].values["ref"] == "A synthetic friend"
@@ -350,7 +350,7 @@ def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_lette
     assert pair.resume.flags == ("fallback_master_resume",)
     assert pair.letter.text == "" and pair.letter.flags == ("fallback_no_letter",)
     assert "## " in pair.resume.text
-    assert any("master résumé" in event.text for event in rig.events)
+    assert any("your full one" in event.text for event in rig.events)
     folder = rig.settings.app_data_root / "output"
     assert list(folder.rglob("resume.pdf")) and not list(folder.rglob("letter.pdf"))
 
@@ -383,7 +383,7 @@ def test_another_active_run_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert lease is not None
     try:
         assert rig.run() == 1
-        assert "Another run" in rig.finished() and rig.wire.requests == []
+        assert "already running" in rig.finished() and rig.wire.requests == []
     finally:
         lease.release()
 

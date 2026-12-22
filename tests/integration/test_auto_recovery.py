@@ -81,7 +81,7 @@ def test_stop_at_the_handover_is_asked_about_next_time(
     rig.owner.handoff = real  # type: ignore[method-assign]
     _answer(rig, word)
     assert rig.run() == 0
-    assert rig.owner.questions[0].startswith("Did you submit your application for Software Engineer 1 at Example Corp")
+    assert rig.owner.questions[0].startswith("Did you send your application for Software Engineer 1 at Example Corp")
     if word == "yes":
         assert _latest(rig) == [_APPLIED] and rig.owner.handoffs == 1
     else:
@@ -208,7 +208,7 @@ def test_a_job_left_at_submit_can_be_marked_submitted_from_the_list(
     assert rig.run() == 0
 
     (entry,) = _set_aside.set_aside(rig.settings)
-    assert entry.ask_submitted and "not known whether you submitted" in entry.why
+    assert entry.ask_submitted and "not clear if you sent" in entry.why
     _set_aside.act(rig.settings, entry.id, "submitted")
 
     assert _set_aside.set_aside(rig.settings) == [] and _latest(rig) == [_APPLIED]
