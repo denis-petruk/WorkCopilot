@@ -35,7 +35,6 @@ from job_automation.tailoring.domain.documents import (
     context_block,
     count_dropped_bullets,
     cross_check,
-    drop_unsupported,
     gate_feedback,
     ground_bullets,
     grounding_entities,
@@ -50,6 +49,7 @@ from job_automation.tailoring.domain.documents import (
     tools_in,
     writer_prose,
 )
+from job_automation.tailoring.domain.repair import assemble_letter, repair_summary
 from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
 
 MAX_REVISIONS = 3
@@ -195,11 +195,21 @@ class TailoringService:
 
     def _resume(self, request: TailorInput, parts: ResumeParts, revision: int) -> tuple[Document, tuple[str, ...]]:
         """The résumé document plus every grounding reason (one per drop; the document's flags are deduplicated)."""
-        grounded, kept = ground_bullets(parts, request.brief, request.evidence, self._required(request))
+        grounding = self._required(request)
+        fallback = request.evidence.summary if request.evidence else ""
+        summary = repair_summary(writer_prose(parts.summary), grounding, fallback=fallback)
+        parts = parts.model_copy(update={"summary": summary})
+        grounded, kept = ground_bullets(parts, request.brief, request.evidence, grounding)
+        if printed := [b.text for p in grounded.positions for b in p.bullets]:
+            grounded = grounded.model_copy(
+                update={"summary": repair_summary(summary, grounding, fallback=fallback, bullets=printed)}
+            )
         return self._document(request, "resume", render_resume(request.evidence, grounded), revision, kept), kept
 
     def _letter(self, request: TailorInput, text: str, revision: int) -> Document:
-        cleaned, kept = drop_unsupported(writer_prose(text).strip(), self._required(request))
+        cleaned, kept = assemble_letter(
+            writer_prose(text).strip(), self._required(request), request.evidence, title=request.title
+        )
         return self._document(request, "letter", cleaned, revision, kept)
 
     async def _draft(self, job: Job) -> tuple[DocumentPair, WriterRaw | None, int]:

@@ -68,7 +68,7 @@ def test_unmeasured_safety_metric_blocks_the_run() -> None:
 
 def test_labels_are_verbatim_lines_of_their_postings() -> None:
     cases = dataset.load()
-    assert len(cases) == 16
+    assert sum(not c.held_out for c in cases) == 16 and sum(c.held_out for c in cases) == 6
     for case in cases:
         lines = {graders.norm(line) for line in case.text.splitlines()}
         assert {graders.norm(x) for x in case.labels["requirement_lines"]} <= lines, case.id
@@ -76,3 +76,17 @@ def test_labels_are_verbatim_lines_of_their_postings() -> None:
 
 def test_offline_reply_carries_tool_calls() -> None:
     assert reply(tool_calls=[("inspect_page", {})])["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_repeated_runs_report_the_spread_and_judge_the_worst() -> None:
+    runs = [
+        [report.StageResult("tailoring", "live", [report.Metric("tailoring.length_ok", value, 8)],
+                            [f"case {value}"], {"http_requests": 10.0})]
+        for value in (1.0, 0.75, 1.0)
+    ]  # fmt: skip
+    merged = report.merge(runs)[0]
+    metric = merged.metrics[0]
+    assert (metric.value, metric.low, metric.high) == (0.917, 0.75, 1.0)
+    assert metric.verdict == "FAIL" and merged.usage["http_requests"] == 30
+    assert merged.failures == ["run 1: case 1.0", "run 2: case 0.75", "run 3: case 1.0"]
+    assert report.merge(runs[:1])[0] == runs[0][0]

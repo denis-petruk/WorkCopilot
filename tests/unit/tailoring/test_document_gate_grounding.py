@@ -94,12 +94,13 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace the rendering and bullet helpers with deterministic stand-ins; cross_check stays real."""
     monkeypatch.setattr(svc, "ground_bullets", lambda parts, brief, evidence, grounding: (parts, ()))
     monkeypatch.setattr(svc, "render_resume", lambda evidence, grounded: grounded.summary)
-    monkeypatch.setattr(svc, "drop_unsupported", lambda text, grounding: (text, ()))
+    monkeypatch.setattr(svc, "assemble_letter", lambda text, grounding, evidence, *, title: (text, ()))
+    monkeypatch.setattr(svc, "repair_summary", lambda summary, grounding, *, fallback, bullets=(): summary)
     monkeypatch.setattr(svc, "check", lambda text, *, kind, grounding: ())
     grounding = Grounding(allowed="", terms=frozenset(), exempt=(), expected=(), company="Zed")
 
     def fake_input(self: TailoringService, job: Any) -> tuple[Any, str]:
-        return SimpleNamespace(grounding=grounding, evidence=None, brief=None), "payload"
+        return SimpleNamespace(grounding=grounding, evidence=None, brief=None, title="Analyst"), "payload"
 
     monkeypatch.setattr(TailoringService, "_input", fake_input)
 

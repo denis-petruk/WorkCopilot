@@ -29,13 +29,16 @@ _SKILL_FLOOR = 6
 MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
-LETTER_WORDS: Final = (170, 400)
+# What a reader needs: an opening, three or four concrete sentences and a close come to about 90 words; with less
+# the letter says nothing. Above about 400 it no longer fits one screen or page. A higher floor made a short work
+# history pad and repeat itself.
+LETTER_WORDS: Final = (90, 400)
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
 FACTS_FLOOR_PER_POSITION: Final = 2
 _CLICHES = (
     "passionate", "leverage", "synergy", "i am confident that", "grounded in", "drive impact",
-    "cutting-edge", "fast-paced environment", "i am writing to apply",
+    "cutting-edge", "fast-paced", "i am writing to apply",
     "although i have not", "although i haven't", "i do not have experience", "i don't have experience",
 )  # fmt: skip
 _NUMBER = re.compile(r"\d[\d,.]*%?")
@@ -50,8 +53,9 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v5"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v10"  # v10: no contact header in requests; placeholders rejected
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v6"
+# v11: code writes the opening and closing and repairs the letter; no contact header in requests.
+TAILORING_VERSION: Final[str] = "tailoring-draft-v11"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -912,6 +916,9 @@ def format_credential_line(credential: EvidenceCredential) -> str:
     return f"{line}: {description}" if description else line
 
 
+_ISO_IN_PARENS: Final = re.compile(r"\((?P<expected>expected )?(?P<date>\d{4}-\d{2}(?:-\d{2})?)\)")
+
+
 def without_contact_header(text: str) -> str:
     """A rendered résumé from its first section on: the name, contact and link header never reaches a model."""
     if not text.startswith("# "):
@@ -928,7 +935,8 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     if c:
         place = format_place(c.city, c.region, c.country)
         lines += [f"# {c.name}", " | ".join(x for x in (place, c.phone, c.email, *c.links) if x)]
-    lines += ["", "## Summary", writer_prose(parts.summary).strip()]
+    if summary := writer_prose(parts.summary).strip():
+        lines += ["", "## Summary", summary]
     if evidence.skills:
         lines += ["", "## Skills", *(evidence.skill_lines or (", ".join(evidence.skills),))]
     lines += ["", "## Experience"]
@@ -954,7 +962,10 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     if evidence.certifications:
         lines += ["", "## Certifications"]
         lines += [format_credential_line(r) for r in evidence.certifications]
-    edu = [*evidence.education]
+    edu = [
+        _ISO_IN_PARENS.sub(lambda m: f"({m['expected'] or ''}{date_label(m['date'], False)})", row)
+        for row in evidence.education
+    ]
     if evidence.coursework:
         edu.append("Coursework: " + ", ".join(evidence.coursework))
     if edu:
@@ -964,7 +975,76 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     return "\n".join(lines)
 
 
+_ALIASES: Final = tuple(
+    (re.compile(pattern, re.IGNORECASE), name)
+    for pattern, name in (
+        (r"\bk8s\b", "Kubernetes"),
+        (r"(?<![\w.+#-])JS(?!\w)", "JavaScript"),
+        (r"(?<![\w.+#-])TS(?![\w/])", "TypeScript"),
+        (r"\bpostgres\b", "PostgreSQL"),
+        (r"\bgolang\b", "Go"),
+    )
+)
+_PERCENT: Final = re.compile(r"(\d)\s*(?:percent\b|per cent\b|pct\b)", re.IGNORECASE)
+_GO: Final = re.compile(r"(?<![\w+#.])Go(?![\w+#-]|\.\w)")  # "go to market" is not the language
+
+
+def _canonical(text: str) -> str:
+    """One spelling per tool alias and per percentage, so a fact and its rewrite compare equal."""
+    for pattern, name in _ALIASES:
+        text = pattern.sub(name, text)
+    return _PERCENT.sub(r"\1%", text)
+
+
+_STOP_WORDS: Final = frozenset(
+    "a an and are as at be by for from in into is it its of on or our that the their them they this to was were "
+    "with i my me we you your used using use across over per".split()
+)
+
+
+def stems(text: str) -> frozenset[str]:
+    """Crude word roots of a text's content words, for "says the same thing" comparisons only."""
+    out: set[str] = set()
+    for word in re.findall(r"[a-z0-9+#%]+", _canonical(text).casefold()):
+        if word in _STOP_WORDS:
+            continue
+        if len(word) > 4:
+            word = re.sub(r"(?:ing|ed|es|s)$", "", word)
+            if len(word) > 2 and word[-1] == word[-2]:
+                word = word[:-1]
+        out.add(word[:6])
+    return frozenset(out)
+
+
+_NUMBER_WORDS: Final = "one two three four five six seven eight nine ten eleven twelve".split()
+_WORD_YEARS: Final = re.compile(rf"\b({'|'.join(_NUMBER_WORDS)})(\+?[ -]years?\b)", re.IGNORECASE)
+# A trailing clause that adds an outcome: ", reducing ...", ", which ...", " to reduce ...". Lists such as
+# ", and reporting" do not start with one of these words.
+_TAILS: Final = re.compile(
+    r",\s*(?:and\s+)?(?:(?:which|that|thereby|thus|further)\b|(?:while\s+)?(?:reduc|cut|improv|enabl|allow|help|"
+    r"ensur|giv|turn|provid|deliver|serv|combin|demonstrat|showcas|highlight|reflect|underscor|align|show|support|"
+    r"satisfy|match|maintain|driv|boost|increas|streamlin|mak|strengthen|result|lead|contribut|translat|build|"
+    r"foster|creat|sav|speed)(?:t|b)?ing\b)[^.!?]*(?=[.!?]?$)"
+    r"|(?<=\w)\s+(?:in order )?to (?:reduce|improve|boost|streamline|find|resolve|answer|support|drive|speed up)\b"
+    r"[^.!?,]*(?=[.!?]?$)",
+    re.IGNORECASE,
+)
+
+
+def trim_unsupported_tail(sentence: str, source: str) -> str:
+    """Cut a trailing outcome clause that ``source`` does not state; a supported one stays."""
+    match = _TAILS.search(sentence)
+    if match is None:
+        return sentence
+    said = stems(match.group())
+    if said and 10 * len(said & stems(source)) >= 7 * len(said):
+        return sentence
+    end = sentence[-1] if sentence[-1] in ".!?" else ""
+    return sentence[: match.start()].rstrip(" ,") + end
+
+
 def _nums(text: str) -> set[str]:
+    text = _WORD_YEARS.sub(lambda m: f"{_NUMBER_WORDS.index(m[1].casefold()) + 1}{m[2]}", _canonical(text))
     return {n.rstrip(".,").replace(",", "") for n in _NUMBER.findall(text)}
 
 
@@ -977,7 +1057,7 @@ def _tools_nums(text: str, terms: frozenset[str] = frozenset()) -> tuple[set[str
 # Compare short direct objects, not a fixed vocabulary of products or technologies.
 _ACTION_OBJECT = re.compile(
     r"\b(?P<create>built|created|developed|designed|authored|constructed|implemented|architected)\b"
-    r"|\b(?P<use>integrated|consumed|called|used|connected to|interfaced with)\b",
+    r"|\b(?P<use>integrated|consumed|called|used|connected to|interfaced with|maintained|supported)\b",
     re.I,
 )
 _OBJECT_END = re.compile(
@@ -1016,7 +1096,9 @@ def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bo
     }
     allowed = {t.casefold() for t in f_tools} | fact_kin
     folded = {t.casefold() for t in b_tools}
-    return (not f_tools or bool(folded & allowed)) and folded <= allowed and b_nums <= f_nums
+    said = stems(text)
+    shared = said & stems(" ".join((fact.text, *fact_kin)))
+    return folded <= allowed and b_nums <= f_nums and 2 * len(shared) >= len(said)
 
 
 def _bullets_by_label(
@@ -1069,10 +1151,17 @@ def profile_text(candidate: Candidate) -> str:
     return "\n".join(x for x in out if x)
 
 
+def covers(text: str, fact: str) -> bool:
+    """``text`` already says at least half of what ``fact`` says."""
+    wanted = stems(fact)
+    return bool(wanted) and 2 * len(wanted & stems(text)) >= len(wanted)
+
+
 def ground_bullets(
     parts: ResumeParts, brief: ModelBrief | None, evidence: TailoringFacts, grounding: Grounding
 ) -> tuple[ResumeParts, tuple[str, ...]]:
-    """Keep only bullets that cite a fact of their own position and add no tool or number; else top fact."""
+    """One bullet per fact of its own position. A rewrite that adds a tool or number, or drifts off its fact, is
+    replaced by the confirmed fact itself, and unused facts fill the role up to ``MAX_HIGHLIGHTS``."""
     facts = {f.fact_id: f for f in brief.items} if brief else {}
     groups = _bullets_by_label(parts, brief)
     reasons: list[str] = []
@@ -1082,15 +1171,31 @@ def ground_bullets(
     for i, position in enumerate(evidence.positions):
         label = position_label(i)
         kept: list[FactBullet] = []
+        used: list[str] = []  # fact texts already on the page
         for bullet, fact in groups.get(label, ()):
-            ok = fact is not None and fact.position_id == label
-            if bullet_supported(bullet, fact, ok, grounding):
+            own = fact if fact is not None and fact.position_id == label else None
+            if own is not None and own.text in used:
+                continue
+            if own is not None:
+                bullet = bullet.model_copy(update={"text": trim_unsupported_tail(bullet.text.strip(), own.text)})
+            if bullet_supported(bullet, own, own is not None, grounding):
                 kept.append(bullet)
             else:
                 reasons.append("bullet_dropped")
-        if not kept and position.highlights:
-            match = next((f.fact_id for f in facts.values() if f.position_id == label), "")
-            kept.append(FactBullet(fact_id=match, text=position.highlights[0]))
+                if own is None:
+                    continue
+                kept.append(FactBullet(fact_id=own.fact_id, text=own.text))
+            if own is not None:
+                used.append(own.text)
+        fallback = not kept
+        for highlight in position.highlights:
+            if len(kept) >= MAX_HIGHLIGHTS:
+                break
+            if highlight in used or any(covers(b.text, highlight) for b in kept):
+                continue
+            match = next((f.fact_id for f in facts.values() if f.position_id == label and f.text == highlight), "")
+            kept.append(FactBullet(fact_id=match, text=highlight))
+        if fallback and kept:
             reasons.append("position_fallback")
         out.append(PositionBullets(position_id=position.position_id, bullets=tuple(kept)))
     return parts.model_copy(update={"positions": tuple(out)}), tuple(reasons)
@@ -1119,6 +1224,9 @@ def _mask(text: str, exempt: tuple[str, ...]) -> str:
 
 
 def _has(term: str, text: str) -> bool:
+    term, text = _canonical(term), _canonical(text)
+    if term.casefold() == "go":
+        return _GO.search(text) is not None
     return re.search(rf"(?<![\w+#.]){re.escape(term.casefold())}(?![\w+#]|\.\w)", text.casefold()) is not None
 
 
@@ -1379,6 +1487,13 @@ def check(text: str, *, kind: str, grounding: Grounding) -> tuple[str, ...]:
         if grounding.positions and _date_mismatch(sentences, grounding):
             flags.append("date_mismatch")
     return tuple(flags)
+
+
+def sentence_flags(sentence: str, grounding: Grounding) -> tuple[tuple[str, ...], bool]:
+    """(claim flags, whether any gate rule rejects this one sentence)."""
+    claims = _claim_flags(sentence, grounding)
+    rejected = set(check(sentence, kind="letter", grounding=grounding)) - {"letter_length", "letter_shape"}
+    return claims, bool(claims or rejected)
 
 
 def drop_unsupported(text: str, grounding: Grounding) -> tuple[str, tuple[str, ...]]:

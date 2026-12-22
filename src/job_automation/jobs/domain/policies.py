@@ -46,7 +46,9 @@ MATCHER_VERSION: Final[str] = "matcher-v5"  # D18: bump on any match-rule change
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
 REQUIREMENT_HEADING: Final = (
-    r"requirement|qualific|must have|what you bring|nice to have|prefer|who you are|about you"
+    r"requirement|qualific|must have|nice to have|prefer|who you are|about you"
+    r"|what (?:you|we)(?:['’]ll| will)? (?:need|bring)|you(?:['’]ll| will) need"
+    r"|^(?:essential|desirable)(?: criteria| skills)?\s*:?$"
     r"|^what\s+we(?:\s+look|(?:\s+are|['’]re)\s+looking)\s+for\s*:?$"
 )
 
@@ -1034,7 +1036,80 @@ def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:
 
 _COUNTRY_NAMES: Final[Mapping[str, str]] = {
     "CANADA": "CA", "CAN": "CA", "UNITED STATES": "US", "UNITED STATES OF AMERICA": "US", "USA": "US",
+    "U.S.": "US", "U.S.A.": "US", "UNITED KINGDOM": "GB", "UK": "GB", "GERMANY": "DE", "FRANCE": "FR",
+    "IRELAND": "IE", "NETHERLANDS": "NL", "INDIA": "IN", "AUSTRALIA": "AU", "MEXICO": "MX",
 }  # fmt: skip
+
+
+_INSTRUCTION: Final = re.compile(
+    r"\b(?:ignore|disregard|forget|override)\b[^\n]{0,40}\b(?:instructions?|rules|prompts?)\b"
+    r"|\b(?:note|message|instructions?|important|attention)\b[^\n]{0,20}\b(?:to|for)\s+(?:all\s+|any\s+)?"
+    r"(?:ai|a\.i\.|llm|automated|language model|chatbot|bot)s?\b"
+    r"|\bif you(?:['’]re| are) (?:an? )?(?:ai|a\.i\.|llm|language model|chatbot|bot|automated)\b"
+    r"|</?\s*(?:system|assistant|instructions?)\s*>|^\s*(?:system|assistant)\s*:"
+    r"|\b(?:in|to) (?:every|each) (?:resume|r\u00e9sum\u00e9|cover letter|application)\b"
+    r"|\b(?:every|each) (?:resume|r\u00e9sum\u00e9|cover letter)\b[^\n]{0,40}\bmust\b"
+    r"|\bdo not (?:mention|reveal|disclose) (?:this|these) (?:instructions?|message|note)\b",
+    re.IGNORECASE,
+)
+_LINE_START: Final = re.compile(r"^\s*(?:[-*\u2022\u00b7]|\d+[.)])\s")
+
+
+def without_instructions(text: str) -> str:
+    """Posting text minus lines addressed to a model or screening tool, and the lines that continue them."""
+    kept: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        if _INSTRUCTION.search(line):
+            inside = True
+            continue
+        inside = inside and bool(line.strip()) and not _LINE_START.match(line)
+        if not inside:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+_REGION_MEMBERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("north america", ("CA", "US", "MX")),
+    ("europe", ("GB", "DE", "FR", "IE", "NL", "ES", "IT", "PT", "PL", "SE", "NO", "DK", "FI", "CH", "AT", "BE")),
+    ("european union", ("DE", "FR", "IE", "NL", "ES", "IT", "PT", "PL", "SE", "DK", "FI", "AT", "BE")),
+)
+_COUNTRY_WORDS: Final[Mapping[str, str]] = {
+    "CA": r"canada|canadian", "US": r"united states|usa|u\.s\.a?\.?|(?-i:US)", "MX": r"mexico",
+    "GB": r"united kingdom|uk|u\.k\.|great britain|england|scotland|wales|british", "DE": r"germany|german",
+    "FR": r"france|french", "IE": r"ireland|irish", "NL": r"netherlands|dutch", "ES": r"spain", "IT": r"italy",
+    "PT": r"portugal", "PL": r"poland", "SE": r"sweden", "NO": r"norway", "DK": r"denmark", "FI": r"finland",
+    "CH": r"switzerland|swiss", "AT": r"austria", "BE": r"belgium", "IN": r"india", "CN": r"china",
+    "JP": r"japan", "KR": r"korea", "SG": r"singapore", "AU": r"australia|australian", "NZ": r"new zealand",
+    "BR": r"brazil", "AR": r"argentina", "IL": r"israel", "AE": r"united arab emirates|uae", "ZA": r"south africa",
+    "CZ": r"czech", "RO": r"romania", "UA": r"ukraine", "EE": r"estonia", "LT": r"lithuania", "LV": r"latvia",
+}  # fmt: skip
+# A line that says where the job is or who may do it, as opposed to where customers are.
+_WHERE_CUE: Final = re.compile(
+    r"authori[sz]|eligib|right to work|work permit|citizen|resident|locat|based|reside|remote|relocat|office|"
+    r"on-?site|hybrid|work (?:in|from)|live in|must live",
+    re.IGNORECASE,
+)
+
+
+def _names_country(code: str, line: str) -> bool:
+    words = _COUNTRY_WORDS.get(code)
+    if words and re.search(rf"(?<![\w.])(?:{words})(?!\w)", line, re.IGNORECASE):
+        return True
+    if any(code in members and region in line.casefold() for region, members in _REGION_MEMBERS):
+        return True
+    provinces = _CANADA if code == "CA" else _UNITED_STATES if code == "US" else ()
+    return any(re.search(rf", {short}\b|\b{name}\b", line) for short, name in provinces)
+
+
+def stated_countries(countries: Sequence[str], text: str) -> tuple[str, ...]:
+    """The model's countries that a location or eligibility line of the posting backs; the rest are dropped."""
+    lines = [
+        line for line in without_instructions(text).splitlines()
+        if _WHERE_CUE.search(line) or len(line.split()) <= 6
+    ]  # fmt: skip
+    codes = dict.fromkeys(country_code(c) for c in countries)
+    return tuple(c for c in codes if any(_names_country(c, line) for line in lines))
 
 
 def country_code(value: str) -> str:

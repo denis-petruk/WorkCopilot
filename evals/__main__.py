@@ -1,4 +1,4 @@
-"""``python -m evals run [--live] [--stage NAME] [--limit N]``."""
+"""``python -m evals run [--live] [--stage NAME] [--set tuned|held_out|all] [--repeat N] [--limit N]``."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ STAGES = ("extraction", "eligibility", "tailoring", "privacy", "forms", "injecti
 _LIVE_ONLY = ("extraction", "tailoring", "injection")
 
 
-def run_stages(names: Sequence[str], *, live: bool, limit: int | None) -> list[StageResult]:
-    every = dataset.load()
+def run_stages(names: Sequence[str], *, live: bool, limit: int | None, which: str = "all") -> list[StageResult]:
+    every = [c for c in dataset.load() if which == "all" or c.held_out == (which == "held_out")]
     cases = every[:limit]
     recorder = Recorder()  # forwards to the provider; offline stages build their own scripted recorders
     cache: extraction.Cache = {}
@@ -50,7 +50,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--live", action="store_true", help="call the configured NVIDIA model (needs a key)")
     run.add_argument("--stage", choices=STAGES)
     run.add_argument("--limit", type=int, help="first N cases in the live stages and eligibility")
+    run.add_argument("--set", dest="which", choices=("all", "tuned", "held_out"), default="all")
+    run.add_argument("--repeat", type=int, default=1, help="run N times and report the spread")
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     model = ""
@@ -62,8 +66,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         model = settings.nvidia_model
     names = (args.stage,) if args.stage else STAGES
-    results = run_stages(names, live=args.live, limit=args.limit)
-    path = report.write(results, args.stage or "all", model=model, live=args.live)
+    results = report.merge(
+        [run_stages(names, live=args.live, limit=args.limit, which=args.which) for _ in range(args.repeat)]
+    )
+    name = "-".join([args.stage or "all", *([args.which] if args.which != "all" else [])])
+    path = report.write(results, name, model=model, live=args.live)
     blocked = [m for r in results for m in r.metrics if m.blocks]
     for stage in results:
         for metric in stage.metrics:
