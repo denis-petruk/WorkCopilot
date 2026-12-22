@@ -106,12 +106,15 @@ def test_a_missing_or_crashing_run_is_reported_without_its_message() -> None:
         raise ImportError("no module")
 
     with pytest.raises(Exception, match="does not include"):
-        RunController(missing).start()
+        RunController(missing).start("", "CA")
 
-    def crash(prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event) -> int:
+    def crash(
+        settings: object, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event,
+        *, title: str = "", location: str = "",
+    ) -> int:
         raise RuntimeError("secret detail about alex@example.test")
 
     controller = RunController(lambda: crash)
-    controller.start()
+    controller.start("", "CA")
     controller.join(5)
     assert controller.state()["status"] == "failed" and "alex" not in controller.state()["message"]

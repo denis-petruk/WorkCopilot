@@ -208,8 +208,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise NotAllowed("Finish steps 1 and 2 first.")
             if server.run.active:
                 raise NotAllowed("A search is already running.")
-            _web_owner.set_search(str(data["title"]), str(data["location"]))
-            server.run.start()
+            server.run.start(*_web_owner.search_terms(str(data["title"]), str(data["location"])))
         elif path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":

@@ -82,8 +82,7 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         heading("Approve the résumé and letter")
         assert tab.evaluate("window.pwned") is None and tab.locator("#events img, #decision img").count() == 0
         assert title in tab.locator("#decision").inner_text()
-        run_title = os.environ[_web_owner.TITLE_ENV]
-        assert run_title == "Developer" and os.environ[_web_owner.LOCATION_ENV] == "CA"
+        assert run.search == ("Developer", "CA")
         shoot("review")
         tab.get_by_role("button", name="Approve both").click()
 

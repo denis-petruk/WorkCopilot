@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from job_automation.entrypoints.config import AppSettings
 from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair
 
@@ -50,5 +51,6 @@ class AutoRun(Protocol):
     """`run_auto` in `_auto.py`: search, prepare and fill until nothing is left, a limit is reached or `stop` is set."""
 
     def __call__(
-        self, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event
+        self, settings: AppSettings, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None],
+        stop: threading.Event, *, title: str = "", location: str = "",
     ) -> int: ...

@@ -122,7 +122,7 @@ def test_an_upload_without_the_owners_name_is_refused(page: Page) -> None:
 def test_the_search_cannot_start_before_setup_and_the_location_is_checked(page: Page) -> None:
     assert page.request("POST", "/api/start", {"title": "", "location": "CA"})[0] == 409
     with pytest.raises(Exception, match="country code"):
-        _web_owner.set_search("", "Canada")
+        _web_owner.search_terms("", "Canada")
 
 
 def test_there_is_no_route_that_submits(page: Page) -> None:
