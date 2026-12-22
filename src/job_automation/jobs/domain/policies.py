@@ -42,7 +42,7 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v6"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v7"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -702,6 +702,8 @@ _DEGREE_CREDENTIAL = re.compile(
 )
 _REQUIRED_CUE = re.compile(r"\b(?:required|requirements?|mandatory|must|minimum|prerequisite)\b", re.I)
 _NOT_REQUIRED = re.compile(r"\b(?:no|optional|not\s+(?:strictly\s+)?required|does\s+not\s+require)\b", re.I)
+# Narrower than _DEGREE_CREDENTIAL on purpose: "Scrum Master" is no degree.
+_ADVANCED_DEGREE = re.compile(r"\b(?:ph\.?d|doctorate|doctoral|master['’]?s degree|master['’]s (?:in|or))\b", re.I)
 _ALTERNATIVE_DEGREE = re.compile(r"\bor\b|\bequivalent\b", re.I)
 _UNREAD_SKILLS: Final = "the required skills could not be read from this posting, so it was set aside"
 _NO_REQUIRED_SKILLS = re.compile(
@@ -719,7 +721,7 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
     for line in lines:
         for clause in re.split(r"[;\n]+|(?<=[.!?])\s+(?=[A-Z])", line):
             if (
-                not _DEGREE_CREDENTIAL.search(clause) or not _REQUIRED_CUE.search(clause)
+                not _DEGREE_CREDENTIAL.search(clause)
                 or _NOT_REQUIRED.search(clause) or _PREFERRED_CUE.search(clause)
             ):
                 continue
@@ -729,6 +731,11 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
                 for option in options if _DEGREE_CREDENTIAL.search(option)
             ]
             minimum = min(levels)
+            # A posting does not list a master's or PhD among its qualifications unless it wants one. A line that
+            # also accepts a bachelor's is not such a demand.
+            advanced = minimum >= _LEVEL_ORDER["master"] and _ADVANCED_DEGREE.search(clause)
+            if not (_REQUIRED_CUE.search(clause) or (advanced and line in model.stated_lines)):
+                continue
             required = clause.strip()[:200]
             if background is None:
                 return DegreeCheck(required=required, status="unknown")

@@ -49,14 +49,14 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 
 ## 7. Hard limits first, then coverage
 
-**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed.
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
 **Costs:** The skill catalog needs upkeep. It ships with 22 names, all from software. For other professions, only exact wording counts, so good matches are missed.
 
 ## 8. Every bullet cites a fact
 
-**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles and dates. A document gate checks both texts before any form opens.
+**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles, dates, every confirmed skill and the projects. A model summary in letter or bullet voice gives way to the confirmed one. A document gate checks both texts before any form opens.
 **Why:** A résumé with one invented fact is worse than a plain one.
 **Rejected:** Letting the model produce the whole document, or sending flagged text with a warning.
 **Costs:** True sentences are sometimes dropped, and the result can read plainly.

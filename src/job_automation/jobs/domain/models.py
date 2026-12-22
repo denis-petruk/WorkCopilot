@@ -459,6 +459,7 @@ class JobModel(DomainModel):
     required_skills: tuple[SkillReq, ...] = ()
     preferred_skills: tuple[Name, ...] = ()
     requirements: tuple[str, ...] = ()
+    stated_lines: tuple[str, ...] = ()  # requirement lines outside any preferred block; set by code
     duties: tuple[str, ...] = ()
     non_skill_requirements: tuple[NonSkillRequirement, ...] = ()
     degree: str | None = None

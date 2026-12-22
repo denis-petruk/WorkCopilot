@@ -44,6 +44,7 @@ from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
 from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import Decision, TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.ports import Kind
 
 PER_CYCLE: Final = 5  # postings prepared from one reading of the boards
 STALL_LIMIT: Final = 3  # cycles with nothing newly settled before the run gives up
@@ -447,12 +448,16 @@ class TerminalPrompts:
 
     def __init__(self, mail_user: str = "") -> None:
         self.mail_user = mail_user
+        self._rewrite: tuple[str, str, str] | None = None  # job, kind and the text the rewrite was asked for
 
     async def review(self, pair: DocumentPair) -> Decision:
         print(f"\n=== RÉSUMÉ ===\n{pair.resume.text}")
         print(f"\n=== COVER LETTER ===\n{pair.letter.text or '(none will be attached)'}\n")
         for line in _job_search.review_warnings(pair):
             print(line)
+        asked, self._rewrite = self._rewrite, None
+        if asked and asked[0] == pair.job_id and getattr(pair, asked[1]).text == asked[2]:
+            print("The rewrite came out the same, so this is still the earlier version. Approve it, or skip this job.")
         while True:
             choice = _job_search._ask("[a]pprove, rewrite [r]ésumé, rewrite [l]etter, [s]kip job, [q]uit: ")
             picked = choice.strip().lower()[:1]
@@ -461,7 +466,9 @@ class TerminalPrompts:
             if picked == "s":
                 return Decision("skip")
             if picked in ("r", "l"):
-                return Decision("revise", "resume" if picked == "r" else "letter")
+                kind: Kind = "resume" if picked == "r" else "letter"
+                self._rewrite = (pair.job_id, kind, getattr(pair, kind).text)
+                return Decision("revise", kind)
             if picked == "q":
                 raise ReviewCancelled
 
