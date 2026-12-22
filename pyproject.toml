@@ -5,28 +5,35 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mcp-job-automation"
 version = "0.1.0"
-description = "Local-first AI job automation agent built with a domain-first hexagonal modular monolith, Ollama structured outputs, and Patchright."
+description = "WorkCopilot: a local job application assistant that writes from confirmed facts and leaves Submit to you."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Denis Petruk" }]
 keywords = [
-    "ai-agents",
-    "clean-architecture",
-    "job-automation",
-    "langchain",
-    "local-llm",
-    "ollama",
+    "greenhouse",
+    "hexagonal-architecture",
+    "human-in-the-loop",
+    "job-application",
+    "langgraph",
+    "llm-evaluation",
+    "nvidia",
     "patchright",
+    "privacy",
     "pydantic",
 ]
 classifiers = [
-    "Development Status :: Developing Step-by-Step",
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
     "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]

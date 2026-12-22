@@ -1,6 +1,6 @@
 # User & Troubleshooting Runbook
 
-This is the practical day-to-day guide for running `job_automation` locally—how to prepare your environment, what to do when a run pauses, how to resume safely, and how to inspect your local SQLite database without touching live data.
+This is the practical day-to-day guide for running WorkCopilot locally—how to prepare your environment, what to do when a run pauses, how to resume safely, and how to inspect your local SQLite database without touching live data.
 
 ---
 
@@ -121,7 +121,7 @@ Two more real failures you can produce on purpose, with the same expectations (e
 - **Writing step:** set `JOB_AGENT_WRITER_TEMPERATURE=2`. The model then returns broken JSON, the draft is tried a second time, and the posting is parked as `tailor:schema_invalid`. The private trace shows exactly two draft dispatches for that posting.
 - **Form step:** run a posting whose required field cannot be filled. Pipe an approval into the run (`printf 'a\n\n\n' | ...`) so the document review does not end the run at the end of input; the form then parks as `form:option_not_found` or `form:field_missing`.
 
-If a posting is recieved by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
+If a posting is received by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
 

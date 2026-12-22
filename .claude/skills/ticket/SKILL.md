@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: Deliver one ticket from the README roadmap or docs/known-issues.md, from a short plan to a draft PR. Use when asked to do, build or continue a ticket. For a single defect, use fix-bug.
+description: Deliver one ticket from docs/roadmap.md or docs/known-issues.md, from a short plan to a draft PR. Use when asked to do, build or continue a ticket. For a single defect, use fix-bug.
 ---
 
 # Deliver one ticket
@@ -9,7 +9,7 @@ One ticket, one branch, one draft PR. Keep the plan and findings in the conversa
 
 ## Plan
 
-Read the ticket's roadmap row or known-issues rows and the code it touches. State a short plan:
+Read the ticket's roadmap entry or known-issues rows and the code it touches. State a short plan:
 
 - **Outcome:** what the user can do or observe afterwards.
 - **Scope:** what changes, and what is deliberately left out.

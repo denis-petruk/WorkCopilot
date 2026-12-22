@@ -2,15 +2,16 @@
 
 A local Python app (`job_automation`) that searches Greenhouse boards, tailors a résumé and letter, and fills the application form in Chrome. It handles real personal data, so the boundaries below matter more than speed. This repo is public.
 
-Read [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/runbook.md](docs/runbook.md), [docs/security.md](docs/security.md) and [docs/known-issues.md](docs/known-issues.md) as the task needs them. The roadmap is in [README.md](README.md).
+Read [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/runbook.md](docs/runbook.md), [docs/security.md](docs/security.md) and [docs/known-issues.md](docs/known-issues.md) as the task needs them. How quality is measured: [docs/evaluation.md](docs/evaluation.md). What is left: [docs/roadmap.md](docs/roadmap.md).
 
 ## Setup and checks
 
 ```bash
 uv sync --locked --extra test --extra browser   # CI uses Python 3.13
-.venv/bin/ruff check src tests
-.venv/bin/python -m mypy --config-file pyproject.toml src tests
-.venv/bin/python -m pytest -q --tb=short        # under a minute
+.venv/bin/ruff check src tests evals
+.venv/bin/python -m mypy --config-file pyproject.toml src tests evals
+.venv/bin/python -m pytest -q --tb=short        # about 100 seconds
+.venv/bin/python -m evals run                   # offline privacy and form-safety evals
 python3 .claude/hooks/test_guard.py             # also runs in CI
 python3 .claude/hooks/guard.py --check          # what CI runs on tracked files
 ```
@@ -22,7 +23,7 @@ python3 .claude/hooks/guard.py --check          # what CI runs on tracked files
 
 - NVIDIA Build is the only model provider and Greenhouse the only job site.
 - Ollama, Groq, mail and sign-in code is frozen: leave it working, do not extend it, because effort there does not move v1.
-- Automatic Submit and the continuous loop are not built yet. Do not describe them as working.
+- `auto` and the web page run until nothing is left. Only the owner clicks Submit; do not add or describe an automatic one.
 
 ## Safety boundaries
 

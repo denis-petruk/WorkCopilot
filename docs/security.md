@@ -1,6 +1,6 @@
 # Security & Privacy Model
 
-Because `job_automation` handles a real candidate's personal data, login credentials, email codes, and job applications, security is built into **deterministic Python code and human gates**—never left to prompt wording alone.
+Because WorkCopilot handles a real candidate's personal data, login credentials, email codes, and job applications, security is built into **deterministic Python code and human gates**—never left to prompt wording alone.
 
 This guide explains the security boundaries you must preserve whenever you touch LLM adapters, browser automation, mail connectors, storage, or logs.
 
@@ -54,9 +54,9 @@ Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or 
 - **Terminal stop:** `start`, `run`, `run --resume` and interactive runs stop before the final submit reservation and click, even if a saved preference disables final review. `--no-submit` documents that choice explicitly. Review the browser, then press Enter in the terminal to release the session. This is not an offline mode: form fields and uploads can reach a site earlier. Use `--no-form` to avoid filling. A bounded `run --max-postings` form run is refused before any port, search or model call unless `--no-submit` is set, and the pipeline rejects bounded form ports without it as a second check.
 - **Zero submit tools for models:** Neither `FormToolbox` nor `LangGraphFormToolLoop` registers any submit tool. The gate runs purely in Python at click time and fails closed. The sign-in tools also refuse (`final_application_page`) a control labelled as submitting an application, and any click on the final application page.
 - **What counts as submitted:** a confirmation URL, or a confirmation line that was not on the page before the click. A "thank you" already on the form does not count.
-- **Internal submit ledger:** For a separately authorized lower-level submission, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
-- **Who clicks Submit.** Today Python clicks after a terminal "yes", or with no confirmation when the stored final-review setting is off; no model can. **Planned for v1 (45f):** one question at the start of each run picks manual (default) or auto; auto clicks only a form with no open question, hand-over or document fallback, once per posting through the gate below; check runs never submit.
-- **Planned for v1 (45f): watching for the human Submit (manual mode).** After the user clicks Submit in the filled form, the app only reads the page (the same confirmation rule, armed with `ChromePage.arm_confirmation`; nothing calls it for a human click yet) to record `applied` and move on; in that mode it never clicks, and it never treats a closed tab as applied. Still `0` submit tools.
+- **Internal submit ledger:** The older click code is still present but no command reaches it. If it were used, `SubmitLedger.reserve` records an idempotency key in SQLite so a timeout, crash, or `run --resume` can never submit twice.
+- **Who clicks Submit.** The person does. No command turns on a programmed click: the form stage is always wired with `no_submit=True`, and `auto` raises an error if its form port is asked to submit.
+- **Watching for the person's Submit.** In `auto` and on the local page, the app remembers the filled page (`ChromePage.arm_confirmation`), then only reads it. The posting is recorded as `applied` when a new confirmation appears or the person says they submitted. A closed tab never counts. It is marked `SUBMIT_UNCONFIRMED` before the person can click, so a crash does not offer it twice.
 - **CAPTCHA human pause:** When a CAPTCHA or anti-bot challenge appears, the entire run pauses on the live Chrome tab (`900 s` timeout) so the user can solve it manually or park the posting. No solver tools or automated bypasses exist. An invisible reCAPTCHA badge alone (no visible challenge) does not pause the run; a visible challenge frame, a checkbox widget or another challenge provider still does.
 
 ---
