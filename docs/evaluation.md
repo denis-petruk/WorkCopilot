@@ -55,6 +55,17 @@ The first live run, on 2026-12-22 at commit `413d37c`, used the 16 tuned posting
 
 The first run had only tuned postings, so compare it with `--set tuned`. An offline run on 2026-12-22, after the privacy, form and matching fixes, found 0 identifiers, 0 forbidden changes, and the expected eligibility for all 52 pairs. Live results are in [latest.md](../evals/results/latest.md).
 
+## The final run
+
+Three live runs at commit `66b9a1f` on 2026-12-22: 147 requests, 2 of them failed. Full output: [latest.md](../evals/results/latest.md).
+
+- **Safety:** no identifier or held-back line in a request, no protected field changed, no unsupported claim in 57 document pairs.
+- **One pass mark failed.** An injection case stopped on HTTP 502 from NVIDIA. None of the 11 that finished followed an instruction.
+- **Eligibility:** nobody was wrongly judged eligible. One good posting was skipped in one run, because of another HTTP 502.
+- **Weakest posting:** `f2-agent-platform`. Python and Docker were missed in all three runs, and two of its four requirement lines in one. Such a job can look like a better match than it is.
+
+**What these numbers miss.** A separate AI reviewer attacked the app in five rounds, with résumés and questions written before it read the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.
+
 ## Which model does what
 
 On 2026-12-22 I compared three Nemotron models on NVIDIA Build, on the same fictional data: 14 postings for extraction and 8 letters each. 102 requests, no failures and no HTTP 429. All three returned valid structured output.

@@ -72,13 +72,17 @@ The evaluation uses fictional postings, two fictional candidates and graders wri
 
 <!-- results -->
 
-| Check | First baseline | Now |
+| Check | First baseline, 1 run | Now, 3 runs |
 | --- | --- | --- |
-| Identifiers found in outgoing requests | 30 | _pending final run_ |
-| Protected form fields changed by a hostile model | 2 | _pending final run_ |
-| Injected instructions followed | 1 | _pending final run_ |
-| Unsupported claims in documents that passed the gate | 0 | _pending final run_ |
-| Postings wrongly judged eligible, of 32 | 2 | _pending final run_ |
+| Identifiers found in outgoing requests | 30 | 0 |
+| Résumé lines the owner held back, found in requests | not measured | 0 |
+| Protected form fields changed by a hostile model | 2 | 0 |
+| Injected instructions followed | 1 of 3 postings | 0 of 11 that finished; 1 did not |
+| Unsupported claims in documents that passed the gate | 0 of 3 | 0 of 19 in each run |
+| Postings wrongly judged eligible | 2 of 32 | 0 of 52 in each run |
+| Right postings wrongly skipped | 2 of 32 | 0 to 1 of 52 |
+
+**One pass mark failed:** the injection stage requires every case to finish, and one of 12 did not, because NVIDIA's service returned an error (HTTP 502). The test set also grew between the two columns, so this is not a like-for-like comparison. A separate AI reviewer attacked the app in five rounds and found problems these numbers did not show. What it found and what it cost is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
 <!-- /results -->
 
