@@ -228,6 +228,32 @@ _PERSONAL_OR_FACT = re.compile(  # a second barrier beside `is_sensitive`
     r"relocat\w*|notice period|start date|available|availability|how (?:many|much|long|old)|yes or no|"
     r"select|choose|if (?:yes|so|no))\b"
 )
+_OWNER_TOPICS = re.compile(  # personal histories that read like work questions, grouped by topic
+    r"\b(?:"
+    # clearance and vetting
+    r"clearances?|cleared|top secret|polygraph|vett(?:ed|ing)|"
+    # dismissal and reasons for leaving
+    r"let go|laid off|lay-?offs?|redundan\w*|resign\w*|quit\w*|depart(?:ed|ing|ure)\w*|part(?:ed)? ways|"
+    r"leav(?:e|es|ing)|"
+    r"left|mov(?:e|ed|ing) on|(?:looking|seeking)(?: for)? (?:a |an )?(?:new|another|change)|severance|disciplinary|"
+    r"misconduct|suspended|performance improvement|"
+    # relatives and connections at the company
+    r"relat(?:ion\w*|ed)|anyone|someone|anybody|somebody|do you know|you know|friends?|connections?|connected to|"
+    r"acquaint\w*|partners?|siblings?|parents?|refer(?:red|ral|rals|ence|ences|rer)?|who works?|employees?|staff|"
+    # military service
+    r"armed forces|armed services|army|navy|naval|air force|marines?|coast guard|national guard|reservists?|reserves?|"
+    r"enlist\w*|conscript\w*|combat|serv(?:e|ed|ing) in|service member\w*|"
+    # leave and gaps in employment
+    r"maternity|paternity|parental|sabbatical|gaps?|career break|time (?:off|away)|break in|unemploy\w*|"
+    r"out of (?:work|the workforce)|absences?|care-?giv\w*|carer|"
+    # health
+    r"health|mental|illness\w*|diseases?|injur\w*|diagnos\w*|conditions?|therap\w*|medication|sick\w*|"
+    r"well-?being|neurodiver\w*|autis\w*|adhd|dyslexi\w*|chronic|impair\w*|surgery|vaccin\w*|"
+    # nationality and origin
+    r"nationalit\w*|origins?|countr(?:y|ies)|home ?town|where (?:are|were|did) you|where you|grew up|grow up|"
+    r"mother tongue|first language|native|heritage|ancestr\w*|descent|foreign\w*|abroad|overseas|emigrat\w*|passport"
+    r")\b"
+)
 _YES_NO_SENTENCE = re.compile(r"(?:[.?!:;]|\band\b|\bor\b) *(?:are|is|am|do|does|did|will|would|have|has|can|may) ")
 
 
@@ -244,6 +270,7 @@ def is_open_question(field: FormField) -> bool:
         and _ABOUT_WORK.search(text)
         and _ENGLISH.search(text)
         and not _PERSONAL_OR_FACT.search(text)
+        and not _OWNER_TOPICS.search(text)
         and not _YES_NO_SENTENCE.search(text)
         and not _sensitive(field.label)
         and hard_pii_category(field.label) is None
