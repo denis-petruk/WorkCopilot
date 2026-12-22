@@ -499,3 +499,10 @@ def test_settings_reject_direct_and_ancestor_symlinks(tmp_path: Path) -> None:
         with pytest.raises(ConfigurationError, match="app_data_root") as error:
             AppSettings(app_data_root=path)
         assert str(alias) not in str(error.value)
+
+
+def test_an_invisible_null_character_neither_crashes_the_scrub_nor_hides_a_number() -> None:
+    result = extract_and_scrub_local_pii("Built\x00 services\nPhone 416\x00-555-0147\nSIN 046\x00 454 286\n")
+    assert result.llm_safe_text.startswith("Built services\n") and "\x00" not in result.llm_safe_text
+    assert not any(digits in result.llm_safe_text for digits in ("555", "0147", "454", "286"))
+    assert redact_hard_pii("046\x00-454-286")[0] == redact_hard_pii("046-454-286")[0] == H

@@ -412,6 +412,7 @@ def _redact_private_blocks(text: str) -> tuple[str, bool]:
 
 
 def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
+    text = text.replace("\x00", "")  # invisible, can split a number in two, and marks a set-aside number below
     blocked, uncertain = _redact_private_blocks(text)
     value, url_redacted = _scrub_url_identifiers(blocked)
     for pattern in _HARD_PII_PATTERNS:
