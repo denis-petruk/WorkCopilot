@@ -34,7 +34,6 @@ from job_automation.entrypoints.bootstrap import (
     RunCounters,
     build_intake_container,
     build_pipeline_ports,
-    build_tailoring_container,
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_load, expected_outcome
@@ -424,25 +423,18 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
 
 
 def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
-    db = SQLiteDatabase(settings.app_data_root / "application.db")
-    db.apply_migrations()
-    docs = build_tailoring_container(settings, db)
     print("\n--- Settings & Maintenance ---")
     print(f"  Data root:       {settings.app_data_root}")
     print(f"  Provider:        {settings.llm_provider}")
     print(f"  Models:          extract={settings.effective_model_name('MODEL_EXTRACT') or '(unset)'} "
           f"| writer={settings.effective_model_name('MODEL_WRITER') or '(unset)'} "
           f"| form={settings.effective_model_name('MODEL_FORM') or '(unset)'}")
-    print(f"  Document review: {'on' if docs.repo.document_review() else 'off'}")
+    print("  Document review: always")
     print("  Submission:      manual only")
     print(f"  LLM tracing:     {'on' if settings.trace_enabled else 'off'} ({settings.app_data_root / 'traces'})")
-    print("\n  [d] Toggle document review   [r] Archive & reset DB   [Enter] Back")
+    print("\n  [r] Archive & reset DB   [Enter] Back")
     choice = _ask("Choice: ", reader).lower()
-    if choice == "d":
-        new_val = not docs.repo.document_review()
-        docs.repo.set_document_review(new_val)
-        print(f"Document review is now {'on' if new_val else 'off'}.")
-    elif choice == "r":
+    if choice == "r":
         confirm = _ask("Archive current DB and start fresh? [y/N]: ", reader).lower()
         if confirm in ("y", "yes"):
             backup = archive_database(settings)

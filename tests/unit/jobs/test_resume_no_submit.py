@@ -92,6 +92,8 @@ def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved:
     asyncio.run(scenario())
 
 
-def test_cli_cannot_enable_automatic_submission(capsys: pytest.CaptureFixture[str]) -> None:
-    assert app.main(["final-review", "--set", "off"]) == 2
-    assert "manual" in capsys.readouterr().err.lower()
+@pytest.mark.parametrize("argv", [["run", "--submit"], ["auto", "--submit"], ["final-review", "--set", "off"]])
+def test_cli_cannot_enable_automatic_submission(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        app.main(argv)
+    assert refused.value.code == 2

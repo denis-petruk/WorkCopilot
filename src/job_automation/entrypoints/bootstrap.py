@@ -50,13 +50,11 @@ from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRe
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.locking.local_lock import (
     AdvisoryLock,
-    AsyncSearchLease,
     SerializedLLMPort,
     job_locks,
 )
 from job_automation.infrastructure.mail.imap import ImapMail
 from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
-from job_automation.infrastructure.search.employer_text import HttpEmployerText
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
@@ -80,7 +78,6 @@ from job_automation.jobs.application.pipeline import (
     PrescreenProfile,
     unhandled,
 )
-from job_automation.jobs.application.service import JobSearchService
 from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting, SkipReason
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
@@ -96,9 +93,6 @@ from job_automation.jobs.domain.search_plan import SearchPlan, build_search_plan
 from job_automation.jobs.ports import (
     CATALOG_BOARDS,
     PROFILE_TITLE,
-    BoardSearchResult,
-    JobModelExtractor,
-    JobSearchPort,
     SearchQuery,
     SearchStats,
 )
@@ -133,15 +127,6 @@ class IntakeContainer:
     repo: SQLiteCandidateRepository
     skill_repo: SQLiteSkillRepository
     db: SQLiteDatabase
-
-
-@dataclass(frozen=True, slots=True)
-class JobSearchContainer:
-    service: JobSearchService
-    repo: SQLiteJobRepository
-    search: JobSearchPort
-    db: SQLiteDatabase
-    close: Callable[[], None]
 
 
 class RunCounters:
@@ -404,66 +389,6 @@ def _ready(
 
 
 INDEED_REMOVED = "run:indeed_removed"
-
-
-class _IndeedRemoved:
-    """The preference search was Indeed-only; Greenhouse is the only search source (``run``)."""
-
-    async def search(self, query: SearchQuery) -> BoardSearchResult:
-        raise ValueError(INDEED_REMOVED)
-
-
-def build_job_search_container(
-    settings: AppSettings,
-    *,
-    llm_port: LLMPort | None = None,
-    trace_publisher: TracePublisher | None = None,
-    search_port: JobSearchPort | None = None,
-    extractor: JobModelExtractor | None = None,
-    clock: Callable[[], datetime] = utc_now,
-) -> JobSearchContainer:
-    database = SQLiteDatabase(settings.app_data_root / "application.db")
-    database.apply_migrations()
-    search_lock, inference_lock = job_locks(settings.app_data_root)
-    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
-    publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
-    shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
-    search: JobSearchPort = search_port or _IndeedRemoved()  # the caller owns its search port
-    catalog = SQLiteSkillRepository(database).load_catalog()
-    skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
-    extractor = extractor or LLMJobModelExtractor(
-        shared_llm,
-        max_tokens=settings.job_extraction_max_tokens,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
-        trace_publisher=publisher,
-        model_name=model_name,
-    )
-    repo = SQLiteJobRepository(database)
-    service = JobSearchService(
-        repository=repo,
-        search=search,
-        lease=AsyncSearchLease(search_lock),
-        chunk=lambda text: chunk_jd(text, skill_names),
-        extractor=extractor,
-        contract=f"{JOB_MODEL_VERSION}|{model_name}|ctx={settings.llm_num_ctx}|max={settings.job_extraction_max_tokens}",
-        employer=HttpEmployerText(
-            max_bytes=settings.max_job_description_bytes, timeout_s=settings.job_lookup_timeout_s
-        ),
-        evidence=_candidate_evidence(
-            SQLiteCandidateRepository(database), SkillCatalogService(SQLiteSkillRepository(database)), clock
-        ),
-        clock=clock,
-        max_model_chars=settings.max_job_model_chars,
-        chunk_size=settings.job_preparation_chunk_size,
-    )
-    return JobSearchContainer(
-        service=service,
-        repo=repo,
-        search=search,
-        db=database,
-        close=lambda: None,
-    )
 
 
 @dataclass(frozen=True, slots=True)
