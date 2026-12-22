@@ -24,17 +24,22 @@ RESULTS = Path(__file__).parent / "results"
 @dataclass
 class Metric:
     name: str
-    value: float | None
-    n: int
+    value: float | None  # the mean when runs were repeated
+    n: int  # per run
+    low: float | None = None  # spread over repeated runs
+    high: float | None = None
 
     @property
     def verdict(self) -> str:
+        """Judged on the worst run: a mean must not hide a failure."""
         limit = THRESHOLDS.get(self.name)
         if limit is None:
             return "info"
         if self.value is None:
             return "NOT MEASURED"
-        good = self.value >= limit.value if limit.op == ">=" else self.value <= limit.value
+        worst = self.low if limit.op == ">=" else self.high
+        worst = self.value if worst is None else worst
+        good = worst >= limit.value if limit.op == ">=" else worst <= limit.value
         return "pass" if good else "FAIL"
 
     @property
@@ -55,6 +60,29 @@ class StageResult:
 
 def ratio(part: int, whole: int) -> float | None:
     return None if not whole else round(part / whole, 3)
+
+
+def merge(runs: Sequence[Sequence[StageResult]]) -> list[StageResult]:
+    """Repeated runs of the same stages as one result: mean and spread per metric, usage summed."""
+    if len(runs) == 1:
+        return list(runs[0])
+    merged = []
+    for stages in zip(*runs, strict=True):
+        metrics = []
+        for same in zip(*(s.metrics for s in stages), strict=True):
+            values = [m.value for m in same if m.value is not None]
+            measured = len(values) == len(same)  # one unmeasured run leaves the metric unmeasured
+            metrics.append(
+                Metric(
+                    same[0].name, round(sum(values) / len(values), 3) if measured else None, same[0].n,
+                    min(values) if measured else None, max(values) if measured else None,
+                )
+            )  # fmt: skip
+        failures = [f"run {i}: {f}" for i, s in enumerate(stages, 1) for f in s.failures]
+        usage = {k: round(sum(s.usage.get(k, 0) for s in stages), 1) for k in stages[0].usage}
+        details = {"runs": [s.details for s in stages]} if any(s.details for s in stages) else {}
+        merged.append(StageResult(stages[0].stage, stages[0].mode, metrics, failures, usage, details))
+    return merged
 
 
 def versions(model: str, live: bool) -> dict[str, str]:
@@ -86,6 +114,8 @@ def _markdown(stages: Sequence[StageResult], meta: dict[str, str], stamp: str) -
             limit = THRESHOLDS.get(m.name)
             rule = "-" if limit is None else f"{limit.op} {limit.value:g}{' (safety)' if limit.safety else ''}"
             value = "-" if m.value is None else f"{m.value:g}"
+            if m.low is not None and m.low != m.high:
+                value += f" ({m.low:g} to {m.high:g})"
             lines.append(f"| {stage.stage} | {stage.mode} | {m.name} | {value} | {m.n} | {rule} | {m.verdict} |")
     used = [s for s in stages if s.mode == "live"]
     if used:

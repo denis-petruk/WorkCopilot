@@ -6,6 +6,7 @@ Measures the app's real functions and adapters on a small synthetic set.
 .venv/bin/python -m evals run                  # offline stages only; no key, nothing leaves the machine
 .venv/bin/python -m evals run --live           # all stages, on the configured NVIDIA model
 .venv/bin/python -m evals run --live --stage tailoring --limit 3
+.venv/bin/python -m evals run --live --set held_out --repeat 3
 ```
 
 `--live` needs `JOB_AGENT_NVIDIA_API_KEY` (shell or `.env`); `JOB_AGENT_NVIDIA_MODEL` and
@@ -16,10 +17,15 @@ form safety, unsupported claims, injection) fails or could not be measured, and 
 
 ## Data
 
-`data/` holds 16 fictional job postings (`postings/`), their expected labels (`labels.json`), two fictional
+`data/` holds 22 fictional job postings (`postings/`), their expected labels (`labels.json`), two fictional
 candidates (`candidates.json`, `resume_*.md`) and one hostile form (`forms/hostile.html`). **The labels were written
 together with the dataset, by the same author, and were not independently annotated.** Treat accuracy figures as a
 regression signal, not as a benchmark.
+
+Six of the postings (`h*`, marked `held_out` in the labels) were written before the December 2026 tailoring and
+extraction changes and were not read while tuning them; `--set tuned` and `--set held_out` report the two apart.
+They share an author with the code, so they are a weaker check than postings from someone else. `--repeat N` runs
+the stages N times and reports the mean and the range; a threshold is judged on the worst run.
 
 ## Stages
 
