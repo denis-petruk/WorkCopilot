@@ -5,7 +5,7 @@ from __future__ import annotations
 import zlib
 from io import BytesIO
 
-from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
+from reportlab.pdfgen.canvas import Canvas
 
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.role_evidence import anchored_role_evidence

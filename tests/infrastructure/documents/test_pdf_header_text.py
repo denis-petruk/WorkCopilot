@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 
-from reportlab.pdfgen import canvas  # type: ignore[import-untyped]  # no stubs
+from reportlab.pdfgen import canvas
 
 from job_automation.candidate.domain.identity import owner_words, withhold_identity
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii

@@ -1,9 +1,9 @@
-"""One combined draft per advancing posting, targeted revision, and the review pause before handoff."""
+"""One combined draft per advancing posting and its targeted revision."""
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Final, Literal
@@ -53,7 +53,6 @@ from job_automation.tailoring.domain.documents import (
 from job_automation.tailoring.domain.repair import assemble_letter, repair_summary
 from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
 
-MAX_REVISIONS = 3
 FALLBACK_RESUME: Final = "fallback_master_resume"
 FALLBACK_NO_LETTER: Final = "fallback_no_letter"
 _DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
@@ -81,12 +80,6 @@ class Decision:
     action: Literal["approve", "revise", "skip"]
     kind: Kind = "letter"
     feedback: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class Delivery:
-    pair: DocumentPair
-    status: Literal["handed_off", "revision_limit"]
 
 
 @dataclass(kw_only=True, eq=False)
@@ -353,31 +346,3 @@ class TailoringService:
             raise TailoringError("tailoring:invalid_revision")
         self.repository.save(job.job_id, (replaced,), digest)
         return self._with_consistency(pair.model_copy(update={kind: replaced})), raw
-
-    async def deliver(
-        self,
-        items: Iterable[tuple[Job, Route]],
-        review: Callable[[DocumentPair], Awaitable[Decision]],
-        handoff: Callable[[DocumentPair], None],
-    ) -> list[Delivery]:
-        """Sequential: with review on, the next posting does not start until this one is approved or capped."""
-        outcomes: list[Delivery] = []
-        for job, route in items:
-            pair = await self.tailor(job, route)
-            if pair is None:
-                continue
-            approved = False
-            reviewing = self.repository.document_review()
-            for attempt in range(MAX_REVISIONS + 1):
-                decision = await review(pair) if reviewing else Decision("approve")
-                if decision.action == "skip":
-                    break
-                if decision.action == "approve":
-                    approved = True
-                    break
-                if attempt < MAX_REVISIONS:
-                    pair = await self.revise(job, decision.kind, decision.feedback)
-            if approved:
-                handoff(pair)
-            outcomes.append(Delivery(pair, "handed_off" if approved else "revision_limit"))
-        return outcomes
