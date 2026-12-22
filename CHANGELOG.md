@@ -4,6 +4,16 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 
 ## 2026-12-22: one command, a page for everyone, and measured safety
 
+**Checked by a full live run**
+
+- **I ran the whole path live against a stand-in for Greenhouse** and published [the results](docs/proof.md), with screenshots and a video. *Why:* offline tests had passed while the Start button on the page did nothing.
+- **Start on the page now runs the real search,** and an empty title searches every title in the résumé. *Why:* the page and the loop had been built apart and did not fit together.
+- **Radio groups and checkboxes are asked as one question, and the answer is applied.** *Why:* the answers were dropped, so those forms never reached Submit.
+- **Addresses on streets such as "Crescent" or "Place" are recognised.** *Why:* they were not being removed.
+- **An unconfirmed profile is reported at once.** *Why:* `auto` failed three rounds before giving up.
+- **Ctrl-C ends a terminal review.** *Why:* it used to hang until Enter was pressed.
+- **The page can skip a posting, offers simple rewrite buttons, and says when a rewrite changed nothing.** *Why:* the old text box collected comments the writer never read.
+
 **The automatic run**
 
 - **`auto` works through every matching posting.** It searches, writes, fills and moves on until nothing is left. *Why:* the old run stopped after a few postings, and I had to start it again.
@@ -35,11 +45,15 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 
 **Quality**
 
-- **An evaluation harness** with fictional data, code graders and pass marks, later extended with held-out postings and repeated runs. *Why:* I wanted numbers from the live model, and a way to see when tuning only fits the examples.
-- **Code repairs the letter before the gate reads it.** The minimum length fell from 170 to 60 words. *Why:* five of eight drafts failed on length, and the old minimum made short careers repeat themselves.
+- **An evaluation harness** with fictional data, code graders and pass marks, later extended with held-out and fresh postings, repeated runs and an offline safety run in CI. *Why:* I wanted numbers from the live model, and a way to see when tuning only fits the examples.
+- **Code repairs the letter before the gate reads it.** *Why:* drafts repeated themselves and commented on their own strengths.
+- **The minimum letter length fell from 170 to 90, then 60 words.** *Why:* the old limit made short careers pad. It also makes the length check easier to pass, so I do not count that as better quality.
+- **A sentence with a word no confirmed fact holds is replaced by the fact, or dropped.** *Why:* a new grader found such words in 61 of 155 sentences. The earlier check saw only numbers, tools and names.
+- **A posting whose required skills cannot be read is tried once more, then set aside.** *Why:* an empty list counted as a perfect match.
+- **"Essential" and "Desirable" are read as requirement headings.** *Why:* postings that use them lost their requirements.
 - **Posting text is treated as data.** Lines addressed to a model are cut, and countries and sponsorship follow the posting's own words. *Why:* one planted instruction had changed a job's country.
 - **Eleven old commands and unused packages removed.** *Why:* there should be one clear way to use the app.
-- **Documentation rewritten** for people who use the app and people who review it.
+- **Documentation rewritten,** the first baseline published, and the package renamed to `workcopilot`. *Why:* a reader should be able to check my claims, and three names for one project were confusing.
 
 ## 2026-12-19: Greenhouse only, NVIDIA only
 

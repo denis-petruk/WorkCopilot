@@ -147,6 +147,7 @@ class _Rig:
     events: list[RunEvent]
     waits: list[float]
     pauses: list[float]
+    rows: list[dict[str, Any]]
 
     def run(self, stop: threading.Event | None = None, **options: Any) -> int:
         return _auto.run_auto(
@@ -212,7 +213,7 @@ def _rig(
         yield pages[-1], str(resume_pdf)
 
     monkeypatch.setattr(_job_search, "_browser", browser)
-    return _Rig(AppSettings(), db, wire, _Owner(lambda: pages[-1]), pages, [], waits, [])
+    return _Rig(AppSettings(), db, wire, _Owner(lambda: pages[-1]), pages, [], waits, [], rows)
 
 
 def test_two_cycles_to_nothing_left_with_a_rate_limit_and_the_owners_click(

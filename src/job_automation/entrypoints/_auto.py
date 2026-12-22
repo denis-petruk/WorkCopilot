@@ -12,9 +12,10 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from typing import Any, Final
 
-from job_automation.entrypoints import _job_search
+from job_automation.entrypoints import _job_search, _set_aside
 from job_automation.entrypoints._prompts import HandoffResult, OwnerPrompts, RunEvent
 from job_automation.entrypoints._run_driver import BrowserRunSession
 from job_automation.entrypoints.bootstrap import (
@@ -43,6 +44,7 @@ from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
 from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import Decision, TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.ports import Kind
 
 PER_CYCLE: Final = 5  # postings prepared from one reading of the boards
 STALL_LIMIT: Final = 3  # cycles with nothing newly settled before the run gives up
@@ -66,6 +68,7 @@ class _Owner:
     asked: set[str] = field(default_factory=set)  # a question is asked once per session
     attempted: set[str] = field(default_factory=set)  # parked postings already reopened this session
     remaining: Callable[[], int] = lambda: PER_CYCLE  # applications left under today's cap
+    repeat_of: Callable[[Job], Mapping[str, str] | None] = lambda job: None  # an earlier application to it
     job: Job | None = None
 
     def say(self, kind: Any, text: str) -> None:
@@ -82,6 +85,9 @@ class _Owner:
     async def review(self, pair: DocumentPair) -> Decision:
         if self.halted:
             raise ReviewCancelled
+        if not await self._apply_again():
+            self.say("skipped", "Skipped: you applied to this job before.")
+            return Decision("skip")
         self.say("documents", "Review the résumé and cover letter.")
         try:
             decision = await self.prompts.review(pair)
@@ -97,7 +103,45 @@ class _Owner:
 
     async def pause(self, reason: str) -> bool:
         self.say("waiting", "A check such as a CAPTCHA needs you in the open browser window.")
-        return await self.prompts.pause(reason)
+        try:
+            done = await self.prompts.pause(reason)
+        except (ReviewCancelled, EOFError):
+            self.cancelled = True
+            raise
+        if self.halted:  # stopping is neither "done" nor "give up": the posting is offered again
+            raise ReviewCancelled
+        return done
+
+    async def confirm(self, question_id: str, label: str) -> bool | None:
+        """A yes or no only the owner can give; ``None`` when they give neither."""
+        question = QuestionItem(id=question_id, scope=PROFILE, label=label, choices=["yes", "no"])
+        try:
+            for _ in range(3):
+                answer = str(await self.prompts.ask(question)).strip().casefold()
+                if answer in _YES_NO:
+                    return answer.startswith("y")
+                if not answer or self.halted:
+                    break
+        except (ReviewCancelled, EOFError):
+            self.cancelled = True
+        return None
+
+    async def _apply_again(self) -> bool:
+        """A repost of a job already applied to needs an explicit yes before its review."""
+        job = self.job
+        if job is None or f"repeat|{job.job_id}" in self.asked or (earlier := self.repeat_of(job)) is None:
+            return True
+        where = f" in {earlier['location']}" if earlier.get("location") else ""
+        yes = await self.confirm(
+            f"repeat|{job.job_id}",
+            f"You already applied to {earlier.get('title')} at {earlier.get('company')}{where}, and this looks like "
+            "the same job posted again. Apply again?",
+        )
+        if self.halted:
+            raise ReviewCancelled
+        if yes:
+            self.asked.add(f"repeat|{job.job_id}")  # a rewrite is not asked about again
+        return bool(yes)
 
     async def select(self, parked: list[ParkedItem]) -> dict[str, list[str]]:
         """Reopen, without asking, the postings that wait only for an answer. Nothing is ever closed here."""
@@ -221,7 +265,10 @@ def _handoff(session: BrowserRunSession, owner: _Owner) -> Callable[[], HandoffR
         if answer == "submitted":
             owner.say("submitted", "Recorded as submitted by you.")
             return "submitted"
-        owner.say("skipped", "Not submitted; this job is kept aside and not offered again automatically.")
+        owner.say("skipped", (
+            "Stopped before you answered. Next time you will be asked whether you submitted this one."
+            if answer == "stop" else "Not submitted; this job is kept aside and not offered again automatically."
+        ))  # fmt: skip
         owner.cancelled = owner.cancelled or answer == "stop"
         return answer
 
@@ -238,6 +285,23 @@ def _confirm_work_authorization(pipeline: PipelinePorts, owner: _Owner) -> None:
         if not answer:
             return
         resolver.save_answer(question, answer)
+
+
+def _ask_about_unconfirmed(settings: AppSettings, owner: _Owner) -> None:
+    """A form handed over with no answer (stop, crash, error) may have been submitted: only the owner knows."""
+    for key, facts in _set_aside.unconfirmed(settings):
+        question_id = f"submitted|{key}"
+        if owner.halted or question_id in owner.asked:
+            continue
+        owner.asked.add(question_id)
+        job = f"{facts.get('title') or 'a job'} at {facts.get('company') or 'an unknown company'}"
+        answer = asyncio.run(owner.confirm(question_id, f"Did you submit your application for {job}?"))
+        if answer is True:
+            _set_aside.record_submitted(settings, key)
+            owner.say("submitted", f"Recorded as submitted by you: {job}.")
+        elif answer is False:
+            _set_aside.reopen(settings, key)
+            owner.say("waiting", f"It will be offered again: {job}.")
 
 
 def _settled(store: SQLiteOutcomeStore) -> set[tuple[str, str, str | None]]:
@@ -299,6 +363,7 @@ def run_auto(
             return settings.daily_application_cap - store.applied_since(midnight)
 
         owner.remaining = remaining
+        owner.repeat_of = partial(_set_aside.repeat_of, settings)
         found = build_intake_container(settings).service.get_active_state()
         if found is None:
             return finished("No résumé is loaded yet: run `load /path/to/resume.pdf` first.", 1)
@@ -308,6 +373,7 @@ def run_auto(
         cycle = stalled = outages = 0
         while True:
             owner.job = None
+            _ask_about_unconfirmed(settings, owner)
             if owner.halted:
                 return finished("Stopped at your request.")
             if remaining() <= 0:
@@ -382,12 +448,16 @@ class TerminalPrompts:
 
     def __init__(self, mail_user: str = "") -> None:
         self.mail_user = mail_user
+        self._rewrite: tuple[str, str, str] | None = None  # job, kind and the text the rewrite was asked for
 
     async def review(self, pair: DocumentPair) -> Decision:
         print(f"\n=== RÉSUMÉ ===\n{pair.resume.text}")
         print(f"\n=== COVER LETTER ===\n{pair.letter.text or '(none will be attached)'}\n")
         for line in _job_search.review_warnings(pair):
             print(line)
+        asked, self._rewrite = self._rewrite, None
+        if asked and asked[0] == pair.job_id and getattr(pair, asked[1]).text == asked[2]:
+            print("The rewrite came out the same, so this is still the earlier version. Approve it, or skip this job.")
         while True:
             choice = _job_search._ask("[a]pprove, rewrite [r]ésumé, rewrite [l]etter, [s]kip job, [q]uit: ")
             picked = choice.strip().lower()[:1]
@@ -396,7 +466,9 @@ class TerminalPrompts:
             if picked == "s":
                 return Decision("skip")
             if picked in ("r", "l"):
-                return Decision("revise", "resume" if picked == "r" else "letter")
+                kind: Kind = "resume" if picked == "r" else "letter"
+                self._rewrite = (pair.job_id, kind, getattr(pair, kind).text)
+                return Decision("revise", kind)
             if picked == "q":
                 raise ReviewCancelled
 
@@ -407,7 +479,8 @@ class TerminalPrompts:
         return await _job_search._terminal_resolve_select(parked)
 
     async def ask(self, question: Any) -> str:
-        return _job_search._ask(f"{question['label']} (Enter to leave blank): ")
+        hint = "yes/no, " if list(question.get("choices") or ()) == ["yes", "no"] else ""
+        return _job_search._ask(f"{question['label']} ({hint}Enter to leave blank): ")
 
     async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
         print("\nReview the form in the browser window and click Submit there yourself.")

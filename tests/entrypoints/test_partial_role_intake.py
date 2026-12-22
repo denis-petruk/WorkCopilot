@@ -98,7 +98,7 @@ def test_load_saves_the_partial_profile_but_run_requires_explicit_review(tmp_pat
     source.write_text(_SOURCE, encoding="utf-8")
     port = _RoleFailure()
     with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=port)
+        app.load_resume(settings, source, llm_port=port, private_lines=())
     service = bootstrap.build_intake_container(settings, llm_port=port).service
     found = service.get_active_state()
     assert found is not None
@@ -160,10 +160,10 @@ def test_role_reimport_cannot_clear_review_but_explicit_acknowledgment_can(
     source = tmp_path / "resume.txt"
     source.write_text(_SOURCE, encoding="utf-8")
     with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=_RoleFailure())
+        app.load_resume(settings, source, llm_port=_RoleFailure(), private_lines=())
     retry = _InadequateRoleRetry(returned_role)
     with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=retry)
+        app.load_resume(settings, source, llm_port=retry, private_lines=())
 
     service = bootstrap.build_intake_container(settings, llm_port=retry).service
     found = service.get_active_state()

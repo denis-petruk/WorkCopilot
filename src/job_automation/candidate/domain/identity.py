@@ -1,4 +1,4 @@
-"""Keep the contact header out of the résumé extraction request; code reads it and puts the facts back.
+"""Send only work lines to the résumé extraction request; code reads the rest and puts the facts back.
 
 ``privacy`` scrubs contact details wherever they are. The name is read by code or given by the owner.
 """
@@ -10,14 +10,14 @@ from dataclasses import dataclass, replace
 
 import pycountry
 
+from job_automation.candidate.domain.contact_block import Private, classify, private_values
 from job_automation.candidate.domain.extraction import name_line
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Candidate, plausible_person_name
 from job_automation.candidate.domain.privacy import (
-    HEADING_KEYS,
     LocalPIIExtraction,
+    extract_and_scrub_local_pii,
     recognize_country_name,
-    resume_heading,
     trim_url_punctuation,
     url_spans,
 )
@@ -32,14 +32,11 @@ _PARTICLES = frozenset({"van", "von", "de", "del", "da", "der", "den", "la", "le
 
 
 _SEGMENTS = re.compile(r"[|·•;]")
-_STREET = re.compile(
-    r"^\W*(?:(?:street |mailing |home )?address\s*:\s*)?(?!\d+\+?\s+[Yy]ears)"
-    r"(?P<street>\d+[A-Za-z]?(?:-\d+)?\s+[A-ZÀ-Þ][\w.'’-]*(?:\s+(?:[A-ZÀ-Þ][\w.'’-]*|de|du|des|la|le|of|the))*)"
-    r"\s*(?:,\s*(?:[Uu]nit|[Aa]pt\.?|[Ss]uite|#)\s*(?P<unit>[\w-]+))?\s*(?=,|$)"
+_ADDRESS_LABEL = re.compile(
+    r"^\W*(?:(?:street |mailing |home )?address|adresse|anschrift|адрес|мекенжай)\s*[:\-–]\s*", re.IGNORECASE
 )
-_CONTACT_SECTIONS = frozenset({"contact", "contact information", "contact & profile", "links"})
-_OPENERS = frozenset({"summary", "professional summary", "profile", "about me", "objective"})
-_HEADER_LINES = 12  # a longer block before the first known heading is not a contact header
+_TOWN = re.compile(r"(?<![^\W\d_])г\.\s*([^\W\d_][\w-]+)")
+_UNIT = re.compile(r",?\s*(?:unit|apt\.?|suite|#|кв\.?)\s*(\w+)\s*$", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -49,40 +46,32 @@ class WithheldIdentity:
     identifiers: Identifiers  # for the egress guard
     urls: tuple[tuple[str, str], ...]  # (token in the text, the real URL)
     links: tuple[str, ...]  # the candidate's own profile and website links
+    withheld: tuple[str, ...]  # lines that are not sent; for the owner only
 
 
-def _split(text: str) -> tuple[list[tuple[bool, str]], bool]:
-    """Every line marked private (the header and contact sections) or not, and whether a header could be bounded."""
-    lines: list[tuple[bool, str]] = []
-    private, bounded, header = True, False, 0
-    for line in text.splitlines():
-        if heading := resume_heading(line):
-            label = " ".join(heading["label"].lower().split())
-            if label in _CONTACT_SECTIONS:
-                private = True
-            elif label in _OPENERS or not heading["inline"].strip() or HEADING_KEYS.get(label) == "experience":
-                private, bounded = False, bounded or header <= _HEADER_LINES
-        header += bool(private and not bounded and line.strip())
-        lines.append((private, line))
-    return lines, bounded
-
-
-def _prose(line: str) -> bool:
-    """A summary sentence written above the first heading, as opposed to a contact or address line."""
-    return len(line.split()) >= 8 and line.rstrip().endswith(".") and not _STREET.match(line)
-
-
-def _with_address(local: LocalPIIExtraction, header: list[str]) -> LocalPIIExtraction:
-    """The street, unit and country the shared scrubber does not recognise, read from the header."""
-    segments = [part.strip(" \t#*_") for line in header for part in _SEGMENTS.split(line)]
-    found = next((m for part in segments if (m := _STREET.match(part))), None)
-    if found and not local.street:
-        local = replace(local, street=found["street"], unit=local.unit or found["unit"])
+def _with_address(local: LocalPIIExtraction, held: Private, withheld: tuple[str, ...]) -> LocalPIIExtraction:
+    """What the shared scrubber did not recognise, read from the withheld lines."""
+    if held.streets and not local.street:
+        street, unit = _ADDRESS_LABEL.sub("", held.streets[0]), None
+        if match := _UNIT.search(street):
+            street, unit = street[: match.start()], match[1]
+        local = replace(local, street=street.strip(" ,"), unit=local.unit or unit)
+    segments = [part.strip(" \t#*_") for line in withheld for part in _SEGMENTS.split(line) if "@" not in part]
+    if not local.city and (town := next((m[1] for p in segments if (m := _TOWN.search(p))), None)):
+        local = replace(local, city=town)
+    if held.postal_codes and not local.postal_code:
+        code = held.postal_codes[0]
+        part = next((p for line in withheld for p in _SEGMENTS.split(line) if code in p), "").strip()
+        rest = [w.strip().removeprefix("г. ") for w in part.replace(code, ",").split(",")]
+        city = next((w for w in rest if len(w) > 2 and w.replace(" ", "").replace("-", "").isalpha()), None)
+        local = replace(local, postal_code=code, city=local.city or city)
+    if not local.phone_number and held.phones:
+        local = replace(local, phone_number=held.phones[0].strip())
     if not local.country:
         named = next((n for p in segments if "," in p and (n := recognize_country_name(p.rsplit(",", 1)[1]))), None)
         region = (local.region or "").upper()
-        for code, country in (("CA", "Canada"), ("US", "United States")):
-            found_region = pycountry.subdivisions.get(code=f"{code}-{region}")  # type: ignore[no-untyped-call]  # untyped
+        for code_, country in (("CA", "Canada"), ("US", "United States")):
+            found_region = pycountry.subdivisions.get(code=f"{code_}-{region}")  # type: ignore[no-untyped-call]  # untyped
             if not named and region and found_region:
                 named = country
         local = replace(local, country=named)
@@ -128,47 +117,66 @@ def name_fields(words: tuple[str, ...]) -> dict[str, str | None]:
     }
 
 
-def withhold_identity(source_text: str, local: LocalPIIExtraction, words: tuple[str, ...]) -> WithheldIdentity:
-    """The request holds no contact header: code reads it. Name and links elsewhere are masked too."""
-    lines, bounded = _split(local.llm_safe_text)
+def _tokenise_links(line: str, name_parts: tuple[str, ...], urls: dict[str, str], links: list[str]) -> str:
+    for start, end in reversed(url_spans(line)):
+        url = trim_url_punctuation(line[start:end])
+        bare = bare_link(url)
+        explicit = url.lower().startswith(("http://", "https://", "www.")) or bool(_PROFILE_HOST.search(bare))
+        if not explicit and not (any(part in _folded(bare) for part in name_parts) and _SITE.match(bare)):
+            continue
+        token = f"[URL_{len(urls) + 1}]"
+        urls[token] = url
+        line = line[:start] + token + line[start + len(url):]
+        if _PROFILE.search(bare):
+            links.append(url)
+    return line
+
+
+def withhold_identity(
+    source_text: str, local: LocalPIIExtraction, words: tuple[str, ...], *, private_lines: tuple[str, ...] = (),
+) -> WithheldIdentity:
+    """``text`` is exactly what may be sent: work lines only, masked. Code reads everything else.
+
+    ``private_lines`` are lines of ``text`` that the owner marked; they are removed too.
+    """
+    lines = classify(source_text, name=words)
+    held = private_values(lines.withheld)
+    local = _with_address(local, held, lines.withheld)
     name_parts = tuple(
         _folded(p) for w in words if w.casefold() not in _PARTICLES for p in w.split("-") if len(p) > 2
     )
-    source_lines, _ = _split(source_text)
-    header = [line for private, line in source_lines if private] if bounded else source_text.splitlines()[:8]
-    local = _with_address(local, header)
-
-    urls: dict[str, str] = {}
-    links: list[str] = []
-    sent: list[str] = []
-    for index, (private, line) in enumerate(lines):
-        in_header = private if bounded else index < 8
-        for start, end in reversed(url_spans(line)):
+    links = list(held.links)
+    for line in lines.withheld:
+        for start, end in url_spans(line):
             url = trim_url_punctuation(line[start:end])
             bare = bare_link(url)
-            explicit = url.lower().startswith(("http://", "https://", "www.")) or bool(_PROFILE_HOST.search(bare))
-            personal = in_header or any(part in _folded(bare) for part in name_parts)
-            if not explicit and not (personal and _SITE.match(bare)):
-                continue
-            token = f"[URL_{len(urls) + 1}]"
-            urls[token] = url
-            line = line[:start] + token + line[start + len(url):]
-            if in_header or _PROFILE.search(bare):
-                links.insert(0, url)
-        if (not (private and bounded) or _prose(line)) and (bounded or not _STREET.match(line)):
-            sent.append(line)
+            explicit = url.lower().startswith(("http://", "https://", "www."))
+            if explicit or _PROFILE_HOST.search(bare) or _SITE.match(bare):
+                links.append(url)
+    urls: dict[str, str] = {}
+    sent = [
+        _tokenise_links(line, name_parts, urls, links)
+        for line in extract_and_scrub_local_pii("\n".join(lines.kept)).llm_safe_text.splitlines()
+    ]
     own = tuple(dict.fromkeys(links))
     parts = tuple(w for w in words if w.casefold() not in _PARTICLES and len(w) > 1)
-    names = (" ".join(words), *parts)
     identifiers = Identifiers(
-        names=names,
-        emails=(local.email,) if local.email else (),
-        phones=(local.phone_number,) if local.phone_number else (),
-        streets=(local.street,) if local.street else (),
-        postal_codes=(local.postal_code,) if local.postal_code else (),
+        names=(" ".join(words), *parts),
+        emails=tuple(dict.fromkeys(filter(None, (local.email, *held.emails)))),
+        phones=tuple(dict.fromkeys(filter(None, (local.phone_number, *held.phones)))),
+        streets=tuple(dict.fromkeys(filter(None, (local.street, *held.streets)))),
+        postal_codes=tuple(dict.fromkeys(filter(None, (local.postal_code, *held.postal_codes)))),
         links=own,
+        handles=held.handles,
     )
-    return WithheldIdentity(mask("\n".join(sent), identifiers)[0], local, identifiers, tuple(urls.items()), own)
+    marked = {line.strip() for line in private_lines if line.strip()}
+    shown = mask("\n".join(sent), identifiers)[0].splitlines()
+    removed = tuple(line for line in shown if line.strip() in marked)
+    text = "\n".join(line for line in shown if line.strip() not in marked).strip("\n")
+    return WithheldIdentity(
+        text, local, identifiers, tuple(urls.items()), own,
+        tuple(line for line in (*lines.withheld, *removed) if line.strip()),
+    )
 
 
 def candidate_identifiers(candidate: Candidate) -> Identifiers:

@@ -6,7 +6,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 
 ![The page asking its owner to approve a résumé and cover letter](docs/images/web-review.png)
 
-*The local page with fictional data.*
+*The local page with fictional data.* I ran the whole path live, from upload to a detected Submit, against a local stand-in for Greenhouse: [results, including what failed](docs/proof.md), [screenshots](docs/images) and a [short video](docs/images/flow.webm).
 
 ## Start without a terminal
 
@@ -55,8 +55,6 @@ flowchart TD
 
 Blue is Python, orange is a model call, green is you. A CAPTCHA also stops the run until you solve it. The run ends when nothing eligible is left or the daily limit is reached.
 
-I use a model for reading and writing. Eligibility, legal answers, dates and the order of the steps are plain Python.
-
 ## What the model sees
 
 | Sent to NVIDIA | Kept on your computer |
@@ -65,11 +63,11 @@ I use a model for reading and writing. Eligibility, legal answers, dates and the
 | City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
 | Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers, passwords |
 
-The contact header is never put into a request, and a guard on every model connection masks known identifiers just before sending. It matches text patterns, so it can miss a nickname. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
+Only résumé lines that code classifies as work content are sent, and you see those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: read the preview. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
 
 ## Results
 
-The evaluation uses fictional postings, two fictional candidates and graders written in plain code. The first run failed three safety checks. I kept that baseline because it shows what had to change.
+The evaluation uses fictional postings, two fictional candidates and graders written in plain code. The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
 
 <!-- results -->
 
@@ -89,10 +87,10 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 
 - Greenhouse is the only job site and NVIDIA Build the only supported model provider.
 - Your work history does leave your computer. There is no fully local mode in this version.
-- The evaluation set is small, and its labels were written together with it, not by an independent reviewer. It is a regression check, not a benchmark.
-- No grader judges whether a letter is persuasive.
-- Some form controls cannot be filled yet, such as certain city search boxes. Those postings are set aside.
-- Tests and evaluations never submit an application. The full path to a real confirmation page still needs a live check.
+- The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
+- Postings with form controls the app cannot fill, such as some city search boxes, are set aside.
+- The full path ran live against a stand-in site, not a real employer. Tests and evaluations never submit an application.
+- The skill catalog holds 22 names, all from software. For other professions, matching relies on exact wording, so it misses good jobs.
 
 See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md).
 

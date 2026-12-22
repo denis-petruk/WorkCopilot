@@ -31,6 +31,17 @@ class OwnerNameRequiredError(CandidateNotReadyError):
         super().__init__("candidate:owner_name_required")
 
 
+class SendReviewRequiredError(CandidateNotReadyError):
+    """The owner checks what will be sent before the first model call. Nothing has been sent.
+
+    ``sent`` and ``withheld`` hold résumé text: show them to the owner only, never log them.
+    """
+
+    def __init__(self, sent: tuple[str, ...], withheld: tuple[str, ...]) -> None:
+        super().__init__("candidate:send_review_required")
+        self.sent, self.withheld = sent, withheld
+
+
 class SkillCatalogInvariantError(DomainError):
     """The documented skill catalog violates an alias, relation or cycle invariant."""
 

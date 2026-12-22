@@ -1020,68 +1020,6 @@ wheels = [
 ]
 
 [[package]]
-name = "mcp-job-automation"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "httpx" },
-    { name = "keyring" },
-    { name = "langchain-core" },
-    { name = "langchain-ollama" },
-    { name = "langgraph" },
-    { name = "langgraph-checkpoint-sqlite" },
-    { name = "patchright" },
-    { name = "pycountry" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "pypdf" },
-    { name = "python-docx" },
-    { name = "python-dotenv" },
-    { name = "reportlab" },
-]
-
-[package.optional-dependencies]
-browser = [
-    { name = "patchright" },
-]
-dev = [
-    { name = "patchright" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-test = [
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.29,<1.0" },
-    { name = "keyring", specifier = ">=25,<26" },
-    { name = "langchain-core", specifier = ">=1.0,<2" },
-    { name = "langchain-ollama", specifier = ">=1.1.0,<2.0" },
-    { name = "langgraph", specifier = ">=1.0,<2" },
-    { name = "langgraph-checkpoint-sqlite", specifier = ">=3.2,<4" },
-    { name = "mypy", marker = "extra == 'test'", specifier = "==1.20.2" },
-    { name = "patchright", specifier = ">=1.50,<2.0" },
-    { name = "patchright", marker = "extra == 'browser'", specifier = ">=1.50,<2.0" },
-    { name = "patchright", marker = "extra == 'dev'", specifier = ">=1.50,<2.0" },
-    { name = "pycountry", specifier = ">=24.6.1,<26" },
-    { name = "pydantic", specifier = ">=2.14.3,<3.0" },
-    { name = "pydantic-settings", specifier = ">=2.6,<3" },
-    { name = "pypdf", specifier = ">=4" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
-    { name = "python-docx", specifier = ">=1.1,<2" },
-    { name = "python-dotenv", specifier = ">=1,<2" },
-    { name = "reportlab", specifier = ">=4" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1.0" },
-    { name = "ruff", marker = "extra == 'test'", specifier = ">=0.9,<1.0" },
-]
-provides-extras = ["test", "browser", "dev"]
-
-[[package]]
 name = "meteorjson"
 version = "3.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2214,6 +2152,68 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/49/eed86bfb8863093a82cbaa52c9159be1ce2374d5ace6fe1f8e8031567e7d/websockets-17.4-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:829bcaa90be8737c132d9515d6a466e8528e3b3d050d3f3466f36ea94d3beb48", size = 306838, upload-time = "2026-10-30T15:10:32.954Z" },
     { url = "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl", hash = "sha256:c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9", size = 212900, upload-time = "2026-10-30T15:10:34.482Z" },
 ]
+
+[[package]]
+name = "workcopilot"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "httpx" },
+    { name = "keyring" },
+    { name = "langchain-core" },
+    { name = "langchain-ollama" },
+    { name = "langgraph" },
+    { name = "langgraph-checkpoint-sqlite" },
+    { name = "patchright" },
+    { name = "pycountry" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pypdf" },
+    { name = "python-docx" },
+    { name = "python-dotenv" },
+    { name = "reportlab" },
+]
+
+[package.optional-dependencies]
+browser = [
+    { name = "patchright" },
+]
+dev = [
+    { name = "patchright" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+test = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29,<1.0" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "langchain-core", specifier = ">=1.0,<2" },
+    { name = "langchain-ollama", specifier = ">=1.1.0,<2.0" },
+    { name = "langgraph", specifier = ">=1.0,<2" },
+    { name = "langgraph-checkpoint-sqlite", specifier = ">=3.2,<4" },
+    { name = "mypy", marker = "extra == 'test'", specifier = "==1.20.2" },
+    { name = "patchright", specifier = ">=1.50,<2.0" },
+    { name = "patchright", marker = "extra == 'browser'", specifier = ">=1.50,<2.0" },
+    { name = "patchright", marker = "extra == 'dev'", specifier = ">=1.50,<2.0" },
+    { name = "pycountry", specifier = ">=24.6.1,<26" },
+    { name = "pydantic", specifier = ">=2.14.3,<3.0" },
+    { name = "pydantic-settings", specifier = ">=2.6,<3" },
+    { name = "pypdf", specifier = ">=4" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
+    { name = "python-docx", specifier = ">=1.1,<2" },
+    { name = "python-dotenv", specifier = ">=1,<2" },
+    { name = "reportlab", specifier = ">=4" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1.0" },
+    { name = "ruff", marker = "extra == 'test'", specifier = ">=0.9,<1.0" },
+]
+provides-extras = ["test", "browser", "dev"]
 
 [[package]]
 name = "xxhash"

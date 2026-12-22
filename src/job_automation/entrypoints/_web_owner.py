@@ -35,7 +35,7 @@ from job_automation.entrypoints.bootstrap import build_intake_container
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
-from job_automation.shared.errors import CandidateNotReadyError, DomainError
+from job_automation.shared.errors import CandidateNotReadyError, DomainError, SendReviewRequiredError
 from job_automation.shared.llm import LLMError
 
 KEY_REF = "job-automation:nvidia_api_key"
@@ -103,8 +103,11 @@ def status() -> dict[str, bool]:
     return {"loaded": found is not None, "ready": found is not None and found[0].intake_status == "ready"}
 
 
-def upload(data: bytes, owner_name: str) -> None:
-    """Load an uploaded PDF through the same path as `load`; the temporary copy is removed afterwards."""
+def upload(data: bytes, owner_name: str, private_lines: list[str] | None = None) -> dict[str, list[str]] | None:
+    """Load an uploaded PDF through the same path as `load`; the temporary copy is removed afterwards.
+
+    Until ``private_lines`` is given nothing is sent: the lines to check are returned for the page.
+    """
     owner_name = " ".join(owner_name.split())
     if not owner_name or len(owner_name) > 120 or not owner_name.isprintable():
         raise NotAllowed("Enter your full name as it appears on your résumé.")
@@ -116,12 +119,15 @@ def upload(data: bytes, owner_name: str) -> None:
         path = Path(folder) / "resume.pdf"
         path.write_bytes(data)
         try:
-            app.load_resume(settings, path, owner_name=owner_name)
+            app.load_resume(settings, path, owner_name=owner_name, private_lines=private_lines)
+        except SendReviewRequiredError as review:
+            return {"sent": list(review.sent), "withheld": list(review.withheld)}
         except CandidateNotReadyError:
             pass  # saved; the review step shows what needs a check
         except (DomainError, LLMError, OSError, ValueError) as exc:
             print(f"web: resume_not_loaded {type(exc).__name__}", file=sys.stderr)
             raise NotAllowed(f"The résumé could not be read. {plain_error(exc)}") from None
+    return None
 
 
 def _pending(review: IntakeReviewState | None) -> list[dict[str, Any]]:

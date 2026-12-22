@@ -5,6 +5,7 @@ Set WORKCOPILOT_SCREENSHOTS to a folder to keep pictures of each step.
 
 from __future__ import annotations
 
+import json
 import os
 from functools import partial
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 from patchright.sync_api import sync_playwright as start_runtime
 
 from job_automation.entrypoints import _web_owner, app
+from tests.support.offline_chrome import OFFLINE_ARGS
 from tests.support.web_rig import HOSTILE, KEY, PDF_HEADERS, ScriptedRun, SyntheticExtract, resume_pdf, serving
 
 
@@ -28,7 +30,7 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
     run.rewrites_once = True
 
     with serving(monkeypatch, run) as running, start_runtime() as runtime:
-        browser = runtime.chromium.launch(channel="chrome")
+        browser = runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
         tab = browser.new_page(viewport={"width": 1100, "height": 860}, device_scale_factor=2)
         problems: list[str] = []
         tab.on("pageerror", lambda error: problems.append(str(error)))
@@ -63,6 +65,11 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         tab.get_by_label("Full name as it appears").fill("Alex Example")
         tab.get_by_label("Résumé (PDF").set_input_files(str(resume))
         tab.get_by_role("button", name="Read résumé").click()
+        tab.get_by_text("This is what will be sent").wait_for()
+        assert "alex@example.test" not in tab.locator("#sent-lines").inner_text()
+        assert "alex@example.test" in tab.locator("#withheld-lines").inner_text()
+        shoot("send")
+        tab.get_by_role("button", name="Send these lines").click()
         tab.get_by_text("Check what was found").wait_for()
         for label, value in (("First name", "Alex"), ("Last name", "Example"), ("Country", "Canada")):
             tab.locator("#fields").get_by_label(label).fill(value)
@@ -121,6 +128,10 @@ def test_nothing_is_left_of_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as running:
         running.request("POST", "/api/key", {"key": KEY})
         data: Any = resume_pdf()
-        assert running.request("POST", "/api/resume", data, headers=PDF_HEADERS)[0] == 200
+        status, _, body = running.request("POST", "/api/resume", data, headers=PDF_HEADERS)
+        assert status == 200 and json.loads(body)["review"]["sent"] and not json.loads(body)["loaded"]
+        confirmed = PDF_HEADERS | {"X-Private-Lines": "%5B%5D"}
+        status, _, body = running.request("POST", "/api/resume", data, headers=confirmed)
+        assert status == 200 and "review" not in json.loads(body) and json.loads(body)["loaded"]
         root = Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])
         assert not list(root.glob("tmp*"))

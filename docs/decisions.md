@@ -32,10 +32,13 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 5. Patchright with a visible Chrome window
 
-**What:** Forms are filled in the owner's installed Chrome.
-**Why:** The person must be able to see the form, solve a check and click Submit.
-**Rejected:** A hidden browser, and Playwright beside Patchright.
-**Costs:** Chrome is required, and the computer has to stay on.
+**What:** Forms are filled in the owner's installed Chrome, in a visible window. Patchright drives it.
+**Why:** Patchright is a fork of Playwright known for making automation harder to detect. I moved to it because sites rejected a CAPTCHA even when a person had solved it in a Playwright window. I use it so the person's own answer counts, not to avoid the question.
+**Rules that go with it:** The app never solves or skips a CAPTCHA. When a job board refuses a request, the app records that and does not try another way in. The person reviews the form and clicks Submit.
+**Rejected:** Standard Playwright, for the reason above. A hidden browser for forms, because the person could not see what is sent.
+**Costs:** The tool lowers a signal that sites use, and some site owners may object to that whatever my intent is. It is also one more project to depend on, and it needs Chrome.
+
+One hidden browser remains in the code: a read-only page reader in `infrastructure/browser/jd_page.py`. It was written for postings outside Greenhouse. Greenhouse postings use the public API and never reach it. It fills nothing.
 
 ## 6. Split the posting, keep its exact words
 
@@ -46,14 +49,14 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 7. Hard limits first, then coverage
 
-**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed.
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
-**Costs:** The skill catalog needs upkeep, and an unknown skill counts as missing.
+**Costs:** The skill catalog needs upkeep. It ships with 22 names, all from software. For other professions, only exact wording counts, so good matches are missed.
 
 ## 8. Every bullet cites a fact
 
-**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles and dates. A document gate checks both texts before any form opens.
+**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles, dates, every confirmed skill and the projects. A model summary in letter or bullet voice gives way to the confirmed one. A document gate checks both texts before any form opens.
 **Why:** A résumé with one invented fact is worse than a plain one.
 **Rejected:** Letting the model produce the whole document, or sending flagged text with a warning.
 **Costs:** True sentences are sometimes dropped, and the result can read plainly.
@@ -127,7 +130,7 @@ One suggestion remains: the country of the résumé address is offered as a plac
 
 ## 18. Withhold first, then guard
 
-**What:** Contact details are never put into a request. A guard on every model port then masks known identifiers, as a second layer.
+**What:** Code removes contact details before a request is built. A guard on every model port then masks known identifiers, as a second layer.
 **Why:** The first evaluation found 30 identifiers in outgoing requests, even though a scrubber was already there.
 **Rejected:** The scrubber alone. A guard alone, because then every leak depends on one pattern.
 **Costs:** Loading may have to ask for a name. The guard can mask an employer that shares the owner's surname.
@@ -142,9 +145,9 @@ One suggestion remains: the country of the résumé address is offered as a plac
 ## 20. Repair in code before asking the model again
 
 **What:** Code writes the opening and closing, removes repeats, and adds confirmed facts to a short letter. A sentence with a word no confirmed fact holds is replaced by the fact it restates, or dropped. Code also writes "You ask for X:" before the fact that shows X, when the posting itself says X. Only then does the gate decide whether to spend a retry.
-**Why:** Five of eight first drafts failed on length, and repeats were common. Code fixes both the same way every time.
+**Why:** First drafts repeated themselves and claimed things the profile did not say. Code fixes both the same way every time.
 **Rejected:** More prompt rules, and more retries.
-**Costs:** The letter reads close to the résumé, because the model's own prose rarely survives. The closing is one of four fixed forms. The word check cannot tell that two true facts were joined into a false link. The minimum length fell from 170 to 60 words, because every sentence has to be a confirmed one.
+**Costs:** The letter reads close to the résumé, because the model's own prose rarely survives. The closing is one of four fixed forms. The word check cannot tell that two true facts were joined into a false link. The minimum length fell from 170 to 60 words, because every sentence has to be a confirmed one. That change alone lets all eight baseline letters pass the length check, so length is no evidence of quality.
 
 ## 21. Open Greenhouse's embedded form
 

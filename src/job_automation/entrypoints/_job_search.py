@@ -18,7 +18,7 @@ import docx
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
-from job_automation.entrypoints import _intake
+from job_automation.entrypoints import _intake, _set_aside
 from job_automation.entrypoints._prompts import OwnerPrompts
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
@@ -349,6 +349,7 @@ def _with_interrupts(
         select=prompts.select if prompts else _terminal_resolve_select,
         ask=prompts.ask if prompts else _terminal_resolve_ask,
         save_answer=ports.resolver.save_answer if isinstance(ports.resolver, ResolveService) else None,
+        mark_submitted=partial(_set_aside.record_submitted, settings),
     )
     revise = owner_revise(
         documents.service, target=box.target, render_resume=render_resume_pdf, render_letter=render_letter_pdf
@@ -417,12 +418,18 @@ def _extract(
         print("extract: invalid_input", file=sys.stderr)
         return 1
     service = build_intake_container(settings, llm_port=llm_port).service
+    ask = confirm if sys.stdin.isatty() else None
     _intake.with_owner_name(
-        lambda name: asyncio.run(
-            service.ingest_and_extract_resume(raw_bytes=raw, filename=args.resume_file.name, owner_name=name)
+        lambda name: _intake.with_send_review(
+            lambda private: asyncio.run(
+                service.ingest_and_extract_resume(
+                    raw_bytes=raw, filename=args.resume_file.name, owner_name=name, private_lines=private,
+                )
+            ),
+            ask,
         ),
         args.name,
-        confirm if sys.stdin.isatty() else None,
+        ask,
     )
     _intake._show_state(service.get_active_state())
     if not args.yes and confirm("Save profile? [y/N]: ").strip().lower() not in ("y", "yes"):

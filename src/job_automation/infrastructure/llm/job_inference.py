@@ -52,7 +52,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v11"
+JOB_MODEL_VERSION: Final = "job-model-extract-v12"
 
 
 class NonSkillExtraction(BaseModel):
@@ -682,6 +682,10 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     preferred = frozenset((*model_preferred, *block))
     optional = {_norm(line) for line in preferred}
     stated = [line for line in _chunk_lines(chunks, "requirements") if _norm(line) not in optional]
+    asked_for = {_norm(line) for line in stated}
+    model = model.model_copy(
+        update={"stated_lines": tuple(line for line in model.requirements if _norm(line) in asked_for)}
+    )
     existing = (*(s.name for s in model.required_skills), *model.preferred_skills)
     missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], stated, existing)
     model = model.model_copy(

@@ -137,3 +137,10 @@ def test_extraction_without_required_skills_is_tried_once_more(
     port = _Answers(answers)
     model = asyncio.run(LLMJobModelExtractor(port).extract(chunk_jd("Requirements\n- Spreadsheets\n", ())))
     assert [s.name for s in model.required_skills] == skills and port.calls == calls
+
+
+def test_stated_lines_leave_out_the_preferred_block() -> None:
+    posting = "Requirements\n- PhD in statistics\n- Python\n\nPreferred qualifications:\n- Master's degree in law\n"
+    model, _, _ = _post_processed(chunk_jd(posting, ()), JobModelExtraction())
+    assert any("PhD" in line for line in model.stated_lines)
+    assert not any("law" in line for line in model.stated_lines)

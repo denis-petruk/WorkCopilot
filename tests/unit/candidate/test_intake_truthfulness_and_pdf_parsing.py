@@ -197,7 +197,7 @@ def test_planned_and_study_skills_excluded_preserving_verified() -> None:  # S38
         clock=lambda: _NOW,
     )
     saved, _ = asyncio.run(
-        service.ingest_and_extract_resume(
+        service.ingest_and_extract_resume(private_lines=(), 
             raw_bytes=source.encode(), filename="cv.txt", expected_revision=1, owner_name="Pat Doe"
         )
     )
