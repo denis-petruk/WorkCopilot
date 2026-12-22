@@ -50,15 +50,48 @@ _NOTICE = re.compile(
     r"\bnotice period\b|\bperiod of notice\b|\bmuch notice\b|"
     r"\bnotice\b.*\b(days?|weeks?|months?|give|need|require)|\b(days?|weeks?|months?)\b.*\bnotice\b"
 )
-# Sponsorship and authorization asked as one question, as two, or as a status to describe.
-_WITHOUT_SPONSOR = re.compile(r"\bwithout\b[^.?]{0,60}?\b(sponsor\w*|visa)\b")
-_ASKS_AUTH = re.compile(
-    r"\b(are|is) (you|the applicant)\b[^.?]{0,40}\b(authori[sz]ed|eligible|legally)\b|"
-    r"\b(authori[sz]ed|eligible|right|able) to work\b|\bcan you (legally )?work\b|"
-    r"\bdo you (currently )?(have|hold)\b[^.?]{0,40}\b(authori[sz]ation|right to work|permit)\b"
+# The only questions code answers: the whole question must be one of these forms (with <c> for the one country
+# it names and the "now or in the future" wording removed). Anything else goes to the owner.
+_LAWFULLY = r"(?:(?:legally|lawfully) )?"
+_ALLOWED = r"(?:authori[sz]ed|eligible|entitled|permitted)"
+_AT = r"(?: (?:in|within) <c>)?"
+_AUTHORIZED_FORMS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:are you )?{_LAWFULLY}{_ALLOWED} to {_LAWFULLY}(?:work|be employed)(?: legally| lawfully)?{_AT}",
+        rf"are you (?:legally|lawfully) able to work{_AT}",
+        rf"do you (?:have|hold|possess) (?:the |a )?(?:(?:legal|lawful) )?(?:right|authori[sz]ation|permission) to "
+        rf"{_LAWFULLY}(?:work|be employed){_AT}",
+        r"can you (?:legally|lawfully) work (?:in|within) <c>",
+    )
 )
-_ASKS_SPONSOR = re.compile(r"\b(requir\w+|need\w*)\b[^.?]{0,60}\b(sponsor\w*|visa)\b|\bsponsor\w*\b[^.?]{0,20}\brequir")
-_YES_NO_QUESTION = re.compile(r"\b(do|does|will|would|are|is|can|have|has) (you|the)\b")
+_SPONSOR_KIND = r"(?:(?:employer|company|immigration|employment|work|visa) )*"
+_SPONSOR_FORM = re.compile(
+    rf"(?:will|do|would) you(?: or will you)? (?:require|need) (?:an? )?{_SPONSOR_KIND}sponsorship"
+    r"(?: for (?:an? )?(?:employment|work|employment-based)(?: visa| work permit| permit| authori[sz]ation)?"
+    r"(?: status)?| for (?:an? )?(?:work )?(?:visa|permit)(?: status)?)?"
+    rf"(?: to {_LAWFULLY}(?:work|be employed|continue working){_AT}| (?:in|within) <c>)?"
+    r"(?: to (?:obtain|maintain|keep) (?:work authori[sz]ation|employment eligibility)(?: (?:in|within) <c>)?)?"
+    r"(?: (?:for|from) (?:us|our company|this (?:role|position|job|company)))?"
+)
+_SPONSOR_HEADING = re.compile(rf"(?:visa )?sponsorship requirements?(?: for employment)?{_AT}")  # options state it
+_WITHOUT_FORM = re.compile(
+    rf"(?:are you |can you )?{_LAWFULLY}(?:(?:{_ALLOWED}|able) to )?{_LAWFULLY}work{_AT} without "
+    rf"(?:the need for |needing |requiring )?(?:any )?{_SPONSOR_KIND}sponsorship{_AT}"
+)
+_NOW = re.compile(r"\b(?:now|currently|presently)\b")
+_WHEN = (
+    r"\b(?:now|currently|presently)\b,?(?: or,?(?: will you)?(?: at (?:any|some) (?:time|point))?"
+    r"(?: in the future)?\b,?)?",
+    r"\b(?:or )?(?:at (?:any|some) (?:time|point) )?in the future\b,?",
+)
+_EXAMPLES = re.compile(r"\((?:e\.g\.|for example|such as|including|yes ?/ ?no|required)[^)]*\)")
+_THE_COUNTRY = re.compile(
+    r"\b(?:the country (?:in which|where) (?:this|the) (?:job|role|position) is (?:located|based)|"
+    r"the country of (?:this|the) (?:job|role|position)|this country)\b"
+)
+_CHOOSE = " — choose one: "
+LegalKind = Literal["authorization", "sponsorship", "without_sponsorship"]
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
     r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
@@ -107,24 +140,47 @@ def is_sensitive(label: str) -> bool:
     )
 
 
+def legal_question(label: str) -> LegalKind | None:
+    """Which confirmed fact answers this question, only when the whole question is a known form; else None."""
+    head, found, _ = label.rpartition(_CHOOSE)
+    text = head if found else label
+    for code in country_codes(text):
+        country = pycountry.countries.get(alpha_2=code)
+        for name in (getattr(country, "official_name", None), country.name):
+            if name:
+                text = re.sub(rf"(?<!\w)(?:the )?{re.escape(name)}(?!\w)", "<c>", text, flags=re.IGNORECASE)
+        for alias in sorted(_ALIASES.get(code, ()), key=len, reverse=True):  # case-sensitive: "us" is a word
+            text = re.sub(rf"(?<!\w)(?:(?:the|The) )?{re.escape(alias)}(?!\w)", "<c>", text)
+    text = _THE_COUNTRY.sub("<c>", _EXAMPLES.sub(" ", normalize_label(text)))
+    for pattern in _WHEN:
+        text = re.sub(pattern, " ", text)
+    text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
+    if _SPONSOR_FORM.fullmatch(text) or _SPONSOR_HEADING.fullmatch(text):
+        return "sponsorship"
+    if _WITHOUT_FORM.fullmatch(text):
+        return "without_sponsorship"
+    return "authorization" if any(p.fullmatch(text) for p in _AUTHORIZED_FORMS) else None
+
+
 def asks_without_sponsorship(label: str) -> bool:
-    return bool(_WITHOUT_SPONSOR.search(normalize_label(label)))
+    return legal_question(label) == "without_sponsorship"
 
 
 def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None) -> bool | None:
     """The yes or no that a confirmed entry supports for this question; None leaves it to the user."""
-    text = normalize_label(label)
-    if re.search(r"\b(status|type)\b", text) and not _YES_NO_QUESTION.search(text):
-        return None
-    if asks_without_sponsorship(label):  # "authorized ... without sponsorship?" needs both facts
+    kind = legal_question(label)
+    if kind == "authorization":
+        return authorized
+    if kind == "sponsorship":
+        text = normalize_label(label)
+        if requires_sponsorship and _NOW.search(text) and "future" not in text:
+            return None  # needed now or later is one fact, so "do you need it today" is the owner's
+        return requires_sponsorship
+    if kind == "without_sponsorship":  # needs both facts
         if not authorized or requires_sponsorship:
             return False
         return None if requires_sponsorship is None else True
-    if not _SPONSOR.search(text):
-        return authorized
-    if _ASKS_AUTH.search(text) and _ASKS_SPONSOR.search(text):
-        return None  # two questions, one answer box
-    return requires_sponsorship
+    return None
 
 
 _sensitive = is_sensitive
@@ -198,9 +254,6 @@ def expected(candidate: Candidate, field: FormField) -> str | None:
     if value is None and _EEO.search(normalize_label(field.label)):
         return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
     return None if value is None else _choose(field, value)
-
-
-_CHOOSE = " — choose one: "
 
 
 def choices_of(label: str) -> list[str]:
