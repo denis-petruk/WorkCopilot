@@ -48,6 +48,7 @@ MATCHER_VERSION: Final[str] = "matcher-v5"  # D18: bump on any match-rule change
 REQUIREMENT_HEADING: Final = (
     r"requirement|qualific|must have|nice to have|prefer|who you are|about you"
     r"|what (?:you|we)(?:['’]ll| will)? (?:need|bring)|you(?:['’]ll| will) need"
+    r"|^(?:essential|desirable)(?: criteria| skills)?\s*:?$"
     r"|^what\s+we(?:\s+look|(?:\s+are|['’]re)\s+looking)\s+for\s*:?$"
 )
 

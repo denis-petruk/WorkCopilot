@@ -160,7 +160,9 @@ _TAG_RE = re.compile(
     re.IGNORECASE,
 )
 _REQUIRED_CUES = ("required", "must", "minimum", "at least", "essential", "mandatory")
-_PREFERRED_CUES = ("preferred", "nice to have", "bonus", "a plus", "desired", "asset", "advantage", "considered an")
+_PREFERRED_CUES = (
+    "preferred", "nice to have", "bonus", "a plus", "desired", "desirable", "asset", "advantage", "considered an",
+)  # fmt: skip
 
 
 def escaped(text: str) -> str:

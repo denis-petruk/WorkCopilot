@@ -88,3 +88,9 @@ def test_a_catalog_skill_named_on_a_requirement_line_is_not_lost() -> None:
     )
     model = _post_processed(chunks, JobModelExtraction(required_skills=(SkillReq(name="Python"),)))[0]
     assert [s.name for s in model.required_skills] == ["Python", "Docker"]
+
+
+def test_essential_and_desirable_are_requirement_headings() -> None:
+    chunks = chunk_jd("What you'll do\n- Edit the site\n\nEssential\n- Copywriting\n\nDesirable\n- SEO\n", ())
+    assert "Copywriting" in chunks.requirements and "SEO" in chunks.requirements
+    assert "Copywriting" not in chunks.responsibilities
