@@ -94,89 +94,134 @@ def _known_facts(evidence: TailoringFacts) -> tuple[str, ...]:
     return (*positions, *(h for p in evidence.projects for h in p.highlights))
 
 
+def _model_sentence(raw: str, grounding: Grounding) -> str | None:
+    """A writer sentence trimmed and put in letter voice; None for greetings and courtesies, which code writes."""
+    raw = _ASKED.sub("", raw)
+    if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
+        return None
+    trimmed = trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed)
+    if _PAST.match(trimmed):  # résumé-bullet voice
+        trimmed = f"I {trimmed[0].lower()}{trimmed[1:]}"
+    return trimmed
+
+
+class _Body:
+    """The letter's paragraphs as they are repaired: each fact and each way of saying a thing appears once."""
+
+    def __init__(self, grounding: Grounding, evidence: TailoringFacts) -> None:
+        company = grounding.company
+        self.grounding, self.evidence = grounding, evidence
+        self.facts = _known_facts(evidence)
+        # What may stand beside a restated fact: where and as what, nothing about another piece of work.
+        self.places = [company, *(w for p in evidence.positions for w in (p.title, p.company))]
+        self.places += [p.name for p in evidence.projects]
+        kin = " ".join(w for names in grounding.kin.values() for w in names)
+        self.source = f"{grounding.allowed}\n{company}\n{kin}"
+        self.flags: list[str] = []
+        self.seen: list[frozenset[str]] = []
+        self.said: set[int] = set()  # indexes of facts already stated
+        self.paragraphs: list[list[str]] = []
+
+    def add_paragraph(self, text: str) -> None:
+        kept: list[str] = []
+        for raw in _SENTENCES.split(text.strip()):
+            if (sentence := _model_sentence(raw, self.grounding)) is None:
+                continue
+            for candidate in self._supported(sentence):
+                self._keep(candidate, kept)
+        if kept:
+            self.paragraphs.append(kept)
+
+    def _supported(self, sentence: str) -> tuple[str, ...]:
+        """The sentence itself, the confirmed facts it was rewording, or nothing."""
+        claims, rejected = sentence_flags(sentence, self.grounding)
+        self.flags.extend(claims)
+        fragment = len(sentence.split()) < 6 and sentence.startswith("My ")  # no verb: "My inventory app, Shelfwise."
+        if fragment or any(p.search(sentence) for p in _UNWANTED):
+            return ()
+        told = {i for i, fact in enumerate(self.facts) if covers(sentence, fact)}
+        own = " ".join((*(self.facts[i] for i in told), *self.places))
+        stitched = bool(told) and bool(unconfirmed_words(sentence, own))  # another claim joined to a fact
+        half_old = bool(told & self.said) and bool(told - self.said)  # keep only the new half
+        if stitched or unconfirmed_words(sentence, self.source) or half_old:  # say what the profile says, or nothing
+            return _restated(sentence, self.facts, self.evidence, self.said)
+        return () if rejected else (sentence,)
+
+    def _keep(self, sentence: str, kept: list[str]) -> None:
+        key = stems(sentence)
+        about = {i for i, fact in enumerate(self.facts) if covers(sentence, fact)}
+        if any(_same(key, other) for other in self.seen) or (about and about <= self.said):
+            return
+        if sentence_flags(sentence, self.grounding)[1]:
+            return
+        self.seen.append(key)
+        self.said |= about
+        kept.append(sentence)
+
+    def fill(self, room: int) -> None:
+        """A short letter gets one more paragraph of confirmed facts; ``room`` is the framing's word count."""
+        extra: list[str] = []  # read by _other_facts as it grows, so nothing is listed twice
+
+        def short() -> bool:
+            return room + _words(self.paragraphs) + _words([extra]) < _FILL
+
+        for index, line in self._unsaid_work():
+            if not short():
+                break
+            if not sentence_flags(line, self.grounding)[1]:
+                self.said.add(index)
+                extra.append(line)
+        others = _other_facts(
+            self.evidence, self.said, self.facts, [*self.paragraphs, extra], self.grounding.asks
+        )  # fmt: skip
+        for line in others:
+            if not short():
+                break
+            if not sentence_flags(line, self.grounding)[1]:
+                extra.append(line)
+        if extra:
+            self.paragraphs.append(extra)
+
+    def _unsaid_work(self) -> Iterable[tuple[int, str]]:
+        for position in self.evidence.positions:
+            for highlight in position.highlights:
+                index = self.facts.index(highlight)
+                if index not in self.said and _PAST.match(highlight):
+                    yield index, f"At {position.company}, I also {highlight[0].lower()}{highlight[1:].rstrip('.')}."
+
+
+def _within_budget(body: list[list[str]], room: int) -> None:
+    """Drop sentences from the end until the letter is short enough to be read."""
+    while room + _words(body) > _BUDGET and _words(body) > len(body[-1][-1].split()):
+        body[-1].pop()
+        if not body[-1]:
+            body.pop()
+
+
 def assemble_letter(
     text: str, grounding: Grounding, evidence: TailoringFacts, *, title: str
 ) -> tuple[str, tuple[str, ...]]:
     """The letter as sent, and the claim flags of the sentences removed from it."""
     company = grounding.company
-    facts = _known_facts(evidence) if evidence is not None else ()
-    # What may stand beside a restated fact: where and as what, nothing about another piece of work.
-    places = [company, *(w for p in evidence.positions for w in (p.title, p.company))] if evidence is not None else []
-    places += [p.name for p in evidence.projects] if evidence is not None else []
-    source = f"{grounding.allowed}\n{company}\n{' '.join(w for names in grounding.kin.values() for w in names)}"
-    flags: list[str] = []
-    seen: list[frozenset[str]] = []
-    said: set[int] = set()  # indexes of facts already stated
-    body: list[list[str]] = []
+    body = _Body(grounding, evidence)
     for paragraph in _PARAGRAPHS.split(text):
-        kept: list[str] = []
-        for raw in _SENTENCES.split(paragraph.strip()):
-            raw = _ASKED.sub("", raw)
-            if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
-                continue
-            trimmed = trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed)
-            if _PAST.match(trimmed):  # résumé-bullet voice
-                trimmed = f"I {trimmed[0].lower()}{trimmed[1:]}"
-            claims, rejected = sentence_flags(trimmed, grounding)
-            flags.extend(claims)
-            if any(p.search(trimmed) for p in _UNWANTED) or (len(trimmed.split()) < 6 and trimmed.startswith("My ")):
-                continue  # the second is a fragment with no verb: "My inventory app, Shelfwise."
-            told = {i for i, fact in enumerate(facts) if covers(trimmed, fact)}
-            own = " ".join((*(facts[i] for i in told), *places))
-            stitched = bool(told) and bool(unconfirmed_words(trimmed, own))  # another claim joined to a fact
-            if stitched or unconfirmed_words(trimmed, source):  # say what the profile says instead, or nothing
-                candidates = _restated(trimmed, facts, evidence, said)
-            elif told & said and told - said:  # half old news: keep only the new half
-                candidates = _restated(trimmed, facts, evidence, said)
-            else:
-                candidates = () if rejected else (trimmed,)
-            for sentence in candidates:
-                key = stems(sentence)
-                about = {i for i, fact in enumerate(facts) if covers(sentence, fact)}
-                if any(_same(key, other) for other in seen) or (about and about <= said):
-                    continue
-                if sentence_flags(sentence, grounding)[1]:
-                    continue
-                seen.append(key)
-                said |= about
-                kept.append(sentence)
-        if kept:
-            body.append(kept)
-    if not body or (not said and _words(body) < _BODY_FLOOR):  # no letter to frame: leave it to the gate
-        return separate_thousands("\n\n".join(" ".join(p) for p in body)), tuple(dict.fromkeys(flags))
+        body.add_paragraph(paragraph)
+    flags = tuple(dict.fromkeys(body.flags))
+    drafted = body.paragraphs
+    if not drafted or (not body.said and _words(drafted) < _BODY_FLOOR):  # no letter to frame: leave it to the gate
+        return separate_thousands("\n\n".join(" ".join(p) for p in drafted)), flags
 
     opening = f"I am applying for the {title} role at {company}."
     form = zlib.crc32(f"{company}|{title}".encode()) % len(_CLOSINGS)  # same posting, same letter
     closing = _CLOSINGS[form].format(company=company)
     room = len(opening.split()) + len(closing.split())
-    body = _without_puffery(body, _BODY_FLOOR)
-    extra: list[str] = []  # read by _other_facts as it grows, so nothing is listed twice
-    for position in evidence.positions:
-        for highlight in position.highlights:
-            if room + _words(body) + _words([extra]) >= _FILL:
-                break
-            index = facts.index(highlight)
-            if index in said or not _PAST.match(highlight):
-                continue
-            line = f"At {position.company}, I also {highlight[0].lower()}{highlight[1:].rstrip('.')}."
-            if not sentence_flags(line, grounding)[1]:
-                said.add(index)
-                extra.append(line)
-    for line in _other_facts(evidence, said, facts, [*body, extra], grounding.asks):
-        if room + _words(body) + _words([extra]) >= _FILL:
-            break
-        if not sentence_flags(line, grounding)[1]:
-            extra.append(line)
-    if extra:
-        body.append(extra)
-    while room + _words(body) > _BUDGET and _words(body) > len(body[-1][-1].split()):
-        body[-1].pop()
-        if not body[-1]:
-            body.pop()
-    body = _name_asks(_three(body), grounding.asks)
-    paragraphs = [separate_thousands(" ".join(p)) for p in body]
+    body.paragraphs = _without_puffery(body.paragraphs, _BODY_FLOOR)
+    body.fill(room)
+    _within_budget(body.paragraphs, room)
+    named = _name_asks(_three(body.paragraphs), grounding.asks)
+    paragraphs = [separate_thousands(" ".join(p)) for p in named]
     paragraphs[0] = f"{opening} {paragraphs[0]}"
-    return "\n\n".join((*paragraphs, closing)), tuple(dict.fromkeys(flags))
+    return "\n\n".join((*paragraphs, closing)), flags
 
 
 def _restated(
@@ -266,31 +311,47 @@ def _three(body: list[list[str]]) -> list[list[str]]:
     return body
 
 
+def _summary_voice(raw: str, grounding: Grounding) -> str:
+    """Résumé voice: no first person and no unsupported tail."""
+    sentence = _FIRST_PERSON.sub("", trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed))
+    sentence = _I_AM.sub("", sentence)
+    return sentence[:1].upper() + sentence[1:]
+
+
+def _summary_sentences(
+    text: str, grounding: Grounding, source: str, *, writer: bool
+) -> Iterable[str]:
+    """The supported sentences of ``text``. The writer's own text may not address the reader or name the company;
+    the confirmed profile summary is the candidate's own voice."""
+    company = grounding.company
+    for raw in _SENTENCES.split(" ".join(text.split())):
+        if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
+            continue
+        sentence = _summary_voice(raw, grounding)
+        if sentence_flags(sentence, grounding)[1]:
+            continue
+        if writer and (_ADDRESSED.search(sentence) or (company and has_word(company, sentence))):
+            continue
+        if not unconfirmed_words(sentence, source) and not any(p.search(sentence) for p in _UNWANTED):
+            yield sentence
+
+
+def _in_bullets(sentence: str, bullets: tuple[str, ...]) -> bool:
+    words = stems(sentence)
+    if any(10 * len(words & stems(b)) >= 7 * len(words) for b in bullets):
+        return True
+    return any(covers(sentence, b) for b in bullets)  # two bullets joined are still bullets
+
+
 def repair_summary(summary: str, grounding: Grounding, *, fallback: str, bullets: Iterable[str] = ()) -> str:
     """Résumé voice, supported sentences that do not repeat a bullet. ``fallback`` is the confirmed profile
     summary."""
     bullets = tuple(bullets)
-    printed = [stems(b) for b in bullets]
     source = f"{grounding.allowed}\n{fallback}"
     for text in (summary, fallback):
         kept: list[str] = []
-        for raw in _SENTENCES.split(" ".join(text.split())):
-            if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
-                continue
-            sentence = _FIRST_PERSON.sub("", trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed))
-            sentence = _I_AM.sub("", sentence)
-            sentence = sentence[:1].upper() + sentence[1:]
-            rejected = sentence_flags(sentence, grounding)[1]
-            if text is summary:  # the writer's text; the confirmed profile summary is the candidate's own voice
-                company = grounding.company
-                rejected = rejected or bool(_ADDRESSED.search(sentence) or (company and has_word(company, sentence)))
-            if rejected or unconfirmed_words(sentence, source) or any(p.search(sentence) for p in _UNWANTED):
-                continue
-            words = stems(sentence)
-            said = any(10 * len(words & b) >= 7 * len(words) for b in printed) or any(
-                covers(sentence, b) for b in bullets  # two bullets joined are still bullets
-            )
-            if sentence not in kept and not said:
+        for sentence in _summary_sentences(text, grounding, source, writer=text is summary):
+            if sentence not in kept and not _in_bullets(sentence, bullets):
                 kept.append(sentence)
         if kept:
             return separate_thousands(" ".join(kept[:3]))

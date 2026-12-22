@@ -8,20 +8,19 @@ from job_automation.tailoring.domain.documents import (
     Grounding,
     bullet_supported,
     check,
-    drop_unsupported,
     gate_feedback,
     hard_flags,
+    sentence_flags,
 )
 
 _GROUNDING = Grounding(allowed="Acme Corp Python", terms=frozenset(), exempt=(), expected=(), company="Zed")
 
 
-def test_a_placeholder_is_a_hard_flag_and_its_sentence_is_dropped() -> None:
+def test_a_placeholder_is_a_hard_flag_and_rejects_its_sentence() -> None:
     for text in ("Dear [NAME], hello.", "Reach me at [EMAIL].", "See [URL_1].", "Call [REDACTED_CONTACT]."):
         flags = hard_flags(check(text, kind="resume", grounding=_GROUNDING))
         assert flags == ("placeholder_in_output",) and gate_feedback(flags)
-    kept, flags = drop_unsupported("I built services. Write to [EMAIL]. I use Python.", _GROUNDING)
-    assert kept == "I built services. I use Python." and flags == ("placeholder_in_output",)
+    assert sentence_flags("Write to [EMAIL].", _GROUNDING) == (("placeholder_in_output",), True)
 
 
 def test_a_bullet_with_a_placeholder_is_not_supported() -> None:
