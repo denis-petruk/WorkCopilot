@@ -1011,7 +1011,8 @@ _TAILS: Final = re.compile(
     r"ensur|giv|turn|provid|deliver|serv|combin|demonstrat|showcas|highlight|reflect|underscor|align|show|support|"
     r"satisfy|match|maintain|driv|boost|increas|streamlin|mak|strengthen|result|lead|contribut|translat|build|"
     r"foster|creat|sav|speed)(?:t|b)?ing\b)[^.!?]*(?=[.!?]?$)"
-    r"|(?<=\w)\s+(?:in order )?to (?:reduce|improve|boost|streamline|find|speed up)\b[^.!?,]*(?=[.!?]?$)",
+    r"|(?<=\w)\s+(?:in order )?to (?:reduce|improve|boost|streamline|find|resolve|answer|speed up)\b"
+    r"[^.!?,]*(?=[.!?]?$)",
     re.IGNORECASE,
 )
 

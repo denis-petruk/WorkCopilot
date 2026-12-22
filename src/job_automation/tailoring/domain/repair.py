@@ -29,7 +29,7 @@ _APPLYING: Final = re.compile(
 )
 _INVITING: Final = re.compile(
     r"\b(?:i (?:would )?(?:welcome|look forward|am eager|am keen|would love|would be (?:glad|happy))|"
-    r"look forward to|thank you for|happy to discuss)\b",
+    r"look forward to|thank you for|(?:happy|available) to discuss)\b",
     re.IGNORECASE,
 )
 # Talk about the advert rather than the work.
@@ -49,9 +49,23 @@ _TAIL: Final = re.compile(
     r"align|show|satisf|match|ensur|support)(?:es|s|ing|ed)?\b[^.!?\d]*(?=[.!?]$)",
     re.IGNORECASE,
 )
-_PUFFERY: Final = re.compile(r"^(?:this|these|that|such)\b", re.IGNORECASE)
+# Sentences that only comment on or recite what was said. Dropped while the letter stays long enough.
+_PUFFERY: Final = re.compile(
+    r"^(?:(?:this|these|that|such)\b|i am (?:experienced|skilled|proficient|comfortable)\b|"
+    r"i have (?:strong|hands-on|proven|solid)\b|i bring\b|my (?:background|work|technical|experience|skills)\b)",
+    re.IGNORECASE,
+)
+# Where and how the candidate will work is for the form and the user, not the letter.
+_ARRANGEMENT: Final = re.compile(
+    r"\b(?:hybrid|on-?site|relocat\w*|commut\w*|(?:comfortable|willing|open|happy|ready|available) "
+    r"(?:to work|working))\b",
+    re.IGNORECASE,
+)
 _FIRST_PERSON: Final = re.compile(r"^I(?: have|['’]ve| also)? (?!am\b|will\b|can\b|would\b|bring\b)(?=\w)")
 _PAST: Final = re.compile(r"^(?:[A-Z][a-z]+ed|Built|Grew|Wrote|Ran|Led|Cut|Made|Set|Took|Drove|Won|Taught)\b")
+
+
+_UNWANTED: Final = (_POSTING_TALK, _LEGAL, _ARRANGEMENT)
 
 
 def _words(paragraphs: Iterable[Iterable[str]]) -> int:
@@ -85,7 +99,7 @@ def assemble_letter(
             sentence = trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed)
             claims, rejected = sentence_flags(sentence, grounding)
             flags.extend(claims)
-            if rejected or _POSTING_TALK.search(sentence) or _LEGAL.search(sentence):
+            if rejected or any(p.search(sentence) for p in _UNWANTED):
                 continue
             key = stems(sentence)
             about = {i for i, fact in enumerate(facts) if covers(sentence, fact)}
@@ -115,6 +129,11 @@ def assemble_letter(
             if not sentence_flags(line, grounding)[1]:
                 said.add(index)
                 extra.append(line)
+    for line in _other_facts(evidence, said, facts, body):
+        if room + _words(body) + _words([extra]) >= LETTER_WORDS[0]:
+            break
+        if not sentence_flags(line, grounding)[1]:
+            extra.append(line)
     if extra:
         body.append(extra)
     while room + _words(body) > _BUDGET and _words(body) > len(body[-1][-1].split()):
@@ -125,6 +144,21 @@ def assemble_letter(
     paragraphs = [" ".join(p) for p in body]
     paragraphs[0] = f"{opening} {paragraphs[0]}"
     return "\n\n".join((*paragraphs, closing)), tuple(dict.fromkeys(flags))
+
+
+def _other_facts(
+    evidence: TailoringFacts, said: set[int], facts: tuple[str, ...], body: list[list[str]]
+) -> Iterable[str]:
+    """Confirmed projects and skills not yet mentioned, for a letter whose job facts are all on the page."""
+    for project in evidence.projects:
+        for highlight in project.highlights:
+            if facts.index(highlight) not in said and highlight.startswith(("A ", "An ")):
+                line = f"{highlight[0].lower()}{highlight[1:].rstrip('.')}"
+                yield f"My own project, {project.name}, is {line}."
+    written = stems(" ".join(s for p in body for s in p))
+    other = [skill for skill in evidence.skills if not stems(skill) <= written][:4]
+    if len(other) > 1:
+        yield f"My other skills include {', '.join(other[:-1])} and {other[-1]}."
 
 
 def _without_puffery(body: list[list[str]], floor: int) -> list[list[str]]:
@@ -158,9 +192,10 @@ def repair_summary(summary: str, grounding: Grounding, *, fallback: str, bullets
                 continue
             sentence = _FIRST_PERSON.sub("", trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed))
             sentence = sentence[:1].upper() + sentence[1:]
-            if sentence_flags(sentence, grounding)[1] or _POSTING_TALK.search(sentence) or _LEGAL.search(sentence):
+            if sentence_flags(sentence, grounding)[1] or any(p.search(sentence) for p in _UNWANTED):
                 continue
-            if not any(_same(stems(sentence), other) for other in printed) and sentence not in kept:
+            words = stems(sentence)
+            if sentence not in kept and not any(10 * len(words & b) >= 7 * len(words) for b in printed):
                 kept.append(sentence)
         if kept:
             return " ".join(kept[:3])

@@ -8,6 +8,7 @@ from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     BriefFact,
     EvidencePosition,
+    EvidenceProject,
     FactBullet,
     Grounding,
     ModelBrief,
@@ -170,7 +171,7 @@ def test_resume_omits_an_empty_summary_and_prints_readable_education_dates() -> 
 @pytest.mark.parametrize(
     "tail",
     [", reducing manual processing time", ", which tracks stock levels and generates reports",
-     " to reduce cycle times"],
+     " to reduce cycle times", " to resolve queries faster"],
 )  # fmt: skip
 def test_an_outcome_the_facts_do_not_state_is_cut_from_letter_and_bullet(tail: str) -> None:
     text, _ = _letter(BODY.replace("support staff use.", f"support staff use{tail}."))
@@ -215,3 +216,45 @@ def test_a_summary_does_not_repeat_a_bullet() -> None:
     assert repair_summary(f"{HIGHLIGHTS[0]}.", GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == (
         "Python developer."
     )
+
+
+def test_project_and_skills_complete_a_letter_whose_job_facts_are_all_said() -> None:
+    facts = FACTS.model_copy(update={
+        "positions": (FACTS.positions[0].model_copy(update={"highlights": HIGHLIGHTS[:2]}),),
+        "projects": (EvidenceProject(name="Shelfwise", highlights=("A stock app with automated tests",)),),
+        "skills": ("Python", "Git", "Linux"),
+    })  # fmt: skip
+    grounding = Grounding(
+        allowed=facts.full_text(), terms=frozenset(), exempt=("Harbor Labs", "Engineer"), expected=(),
+        company="Harbor Labs",
+    )  # fmt: skip
+    body = (
+        "I built a retrieval assistant with Python and FastAPI that 30 support staff use every working day.\n\n"
+        "I moved services to Docker on AWS and cut deploy time from 40 to 8 "
+        "minutes, so every release now takes the team far less waiting."
+    )
+    text, _ = assemble_letter(body, grounding, facts, title="Engineer")
+    assert "My own project, Shelfwise, is a stock app with automated tests." in text
+    assert "My other skills include Git and Linux." in text
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I am skilled in Python and FastAPI for services.",
+        "I am comfortable working in a hybrid office environment.",
+        "I am available to discuss how Python can help you.",
+    ],
+)
+def test_skill_recitals_and_arrangement_claims_are_dropped(sentence: str) -> None:
+    grounding = Grounding(
+        allowed=GROUNDING.allowed, terms=frozenset(), exempt=GROUNDING.exempt, expected=(), company="Harbor Labs",
+        posting="This role is hybrid.",
+    )  # fmt: skip
+    text, _ = _letter(f"{BODY}\n\n{sentence}", grounding)
+    assert sentence not in text
+
+
+def test_a_summary_sentence_contained_in_a_bullet_is_dropped() -> None:
+    summary = "Built a retrieval assistant with Python and FastAPI at Northwind."
+    assert repair_summary(summary, GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == "Python developer."
