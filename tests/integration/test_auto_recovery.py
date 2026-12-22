@@ -68,6 +68,23 @@ def test_an_error_after_the_handover_never_offers_the_job_again(
     assert rig.owner.handoffs == 1 and len(rig.owner.reviews) == 1
 
 
+@pytest.mark.parametrize("answer", ["not_submitted", "stop"])
+def test_a_page_that_shows_the_form_went_outweighs_the_answer(
+    answer: HandoffResult, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = _rig(monkeypatch, tmp_path, jobs=1)
+
+    async def handoff(job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
+        rig.owner.handoffs += 1
+        rig.owner.page().clicked_by_owner = True  # sent, but the person does not say so
+        return answer
+
+    rig.owner.handoff = handoff  # type: ignore[method-assign]
+    assert rig.run() == 0
+    assert _latest(rig) == [("applied", "OWNER_SUBMITTED")]
+    assert rig.run() == 0 and rig.owner.handoffs == 1  # never offered again
+
+
 @pytest.mark.parametrize("word", ["yes", "no"])
 def test_stop_at_the_handover_is_asked_about_next_time(
     word: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

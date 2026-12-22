@@ -15,11 +15,17 @@ from job_automation.forms.application.service import FillStep, FormCursor
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
-from job_automation.jobs.application.pipeline import PipelinePorts, TailoredPosting, resume_pipeline, run_pipeline
+from job_automation.jobs.application.pipeline import (
+    PipelinePorts,
+    TailoredPosting,
+    posting_key,
+    resume_pipeline,
+    run_pipeline,
+)
 from job_automation.jobs.domain.models import Job, JobModel
 from job_automation.jobs.ports import JobChunks, JobModelExtractor, ResolvePort
 from job_automation.orchestration.run_context import ScratchSession
-from job_automation.orchestration.run_edges import QuestionItem
+from job_automation.orchestration.run_edges import OutcomeRecord, QuestionItem
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.shared.llm_trace import TracePublisher
 from tests.support.pipeline_fakes import _Fakes, posting
@@ -31,9 +37,10 @@ class _Forms:
     """Parks a posting on one question until it is answered, then reaches the final page. Never submits."""
 
     def __init__(self, ask: bool) -> None:
-        self.ask, self.answered = ask, set[str]()
+        self.ask, self.answered, self.fills = ask, set[str](), 0
 
     async def fill(self, page: Any, job: Job, pair: Any, cursor: Any, **kwargs: Any) -> FillStep:
+        self.fills += 1
         cur = FormCursor(job.job_id, 0, (0,), "review", None)
         if self.ask and job.job_id not in self.answered:
             return FillStep("parked", cur, ("MISSING:Why us?",))
@@ -107,6 +114,27 @@ def test_what_the_owner_did_is_recorded(tmp_path: Path, answer: str, outcome: st
     assert (record.outcome, record.reason) == (outcome, reason)
     # a crash during the click never re-offers it
     assert seen_before_the_click == ([] if answer == "skip" else ["SUBMIT_UNCONFIRMED"])
+
+
+@pytest.mark.parametrize(("elsewhere", "fills"), [("applied", 0), ("failed", 1)])
+def test_a_posting_applied_by_something_else_meanwhile_is_skipped(tmp_path: Path, elsewhere: str, fills: int) -> None:
+    ports, forms = _ports(tmp_path, ["a"])
+    store = ports.outcomes
+    assert store is not None
+    handoffs: list[str] = []
+
+    def review(payload: Any) -> Literal["approve"]:
+        row = OutcomeRecord(elsewhere, None, None, None, (), None)
+        store.record("another-run", posting_key(posting("a")), row)
+        return "approve"
+
+    def click() -> str:
+        handoffs.append("owner")
+        return "submitted"
+
+    report = _run(replace(ports, interrupts=review, on_form_ready=click))
+    assert report.error == "" and report.form_status == "applied"
+    assert forms.fills == fills and len(handoffs) == fills
 
 
 def test_twenty_parked_postings_are_asked_about_and_finished_without_graph_limit(tmp_path: Path) -> None:

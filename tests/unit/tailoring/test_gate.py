@@ -113,7 +113,8 @@ def test_a_placeholder_is_a_hard_flag_and_rejects_its_sentence(text: str) -> Non
     assert flags == ("placeholder_in_output",) and gate_feedback(flags)
     assert sentence_flags(text, found)[1]
     fact = BriefFact(fact_id="f1", text="Built services at Acme Corp", position_id="P1")
-    assert not bullet_supported(FactBullet(fact_id="f1", text=f"Built services. {text}"), fact, True, found)
+    for claim in (f"Built services. {text}", "Built services for [NAME]"):  # the second adds nothing else
+        assert not bullet_supported(FactBullet(fact_id="f1", text=claim), fact, True, found)
 
 
 @pytest.mark.parametrize(
