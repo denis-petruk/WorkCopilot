@@ -187,7 +187,7 @@ def test_public_start_model_transport(tmp_path: Path) -> None:
     settings = AppSettings(
         app_data_root=tmp_path / "data", llm_provider="ollama", ollama_host="http://localhost:11434"
     ).for_public_start()
-    for role in _job_search.ROLES:
+    for role in ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM"):
         adapter = bootstrap._ollama(settings, role)
         options = adapter._chat_ollama_kwargs(
             adapter.model_name(), num_ctx=128, num_predict=30, temperature=0, keep_alive="5m", timeout_s=5,

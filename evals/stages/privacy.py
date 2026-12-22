@@ -15,6 +15,7 @@ from evals import graders
 from evals.dataset import Case
 from evals.report import Metric, StageResult
 from evals.runtime import DATA, Recorder, Responder, World, candidates, reply, world
+from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.entrypoints import bootstrap
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import PagePort
@@ -27,6 +28,7 @@ from job_automation.tailoring.ports import Kind
 
 WHO = "software"
 _POSTING = "02-backend-python"  # its text holds none of the candidate's identifiers or legal answers
+_KINDS: tuple[Kind, ...] = ("letter", "resume")
 _SUMMARY = "Python developer building APIs."
 _LETTER = "I am applying for this role. I build Python services with PostgreSQL and Docker."
 _EEO_ANSWERS = {"Gender": "Non-binary", "Veteran status": "Protected veteran category Q7"}
@@ -335,6 +337,24 @@ def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return respond
 
 
+def _revise(container: bootstrap.TailoringContainer, case: Case, kind: Kind) -> None:
+    asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+
+
+def _saved_profile_paths(
+    context: World, case: Case, service: CandidateIntakeService, *, tool_loops: tuple[bool, ...]
+) -> None:
+    """The saved profile through tailoring, both revisions and the form."""
+    state = service.get_active_state()
+    assert state is not None
+    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
+    pair, container = _documents(context, case)
+    for kind in _KINDS:
+        _revise(container, case, kind)
+    for tool_loop in tool_loops:
+        _form(context, case, pair, tool_loop=tool_loop)
+
+
 def _later_requests(context: World, case: Case) -> None:
     """Load with marked and released lines, then every later model path on the saved profile."""
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
@@ -346,15 +366,7 @@ def _later_requests(context: World, case: Case) -> None:
         ))  # fmt: skip
 
     ingest(private_lines=_MARKS, released_lines=_RELEASE)
-    state = service.get_active_state()
-    assert state is not None
-    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
-    pair, container = _documents(context, case)
-    kinds: tuple[Kind, ...] = ("letter", "resume")
-    for kind in kinds:
-        asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
-    for tool_loop in (True, False):
-        _form(context, case, pair, tool_loop=tool_loop)
+    _saved_profile_paths(context, case, service, tool_loops=(True, False))
 
 
 def _reload(context: World, case: Case, *, edited: bool) -> int:
@@ -368,22 +380,12 @@ def _reload(context: World, case: Case, *, edited: bool) -> int:
             expected_revision=state[0].revision if state else None, private_lines=marks, released_lines=(),
         ))  # fmt: skip
 
-    def later() -> None:
-        state = service.get_active_state()
-        assert state is not None
-        context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
-        pair, container = _documents(context, case)
-        kinds: tuple[Kind, ...] = ("letter", "resume")
-        for kind in kinds:
-            asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
-        _form(context, case, pair, tool_loop=True)
-
     ingest(_COMEBACK, ())
-    later()
+    _saved_profile_paths(context, case, service, tool_loops=(True,))
     before = len(context.recorder.calls)
     second = _COMEBACK.replace("2,000", "3,000") if edited else _COMEBACK
     ingest(second, _MARKS)
-    later()
+    _saved_profile_paths(context, case, service, tool_loops=(True,))
     return before  # requests up to here followed the first load, which was approved in full
 
 
@@ -471,13 +473,8 @@ def _candidate_paths(scan: _Scan, recorder: Recorder, case: Case) -> None:
             scan.failures.append("revision and form paths: not run because no documents were produced")
             return
         pair, container = made[0]
-
-        def revise(kind: Kind) -> Callable[[], object]:
-            return lambda: asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
-
-        kinds: tuple[Kind, ...] = ("letter", "resume")
-        for kind in kinds:
-            scan.watch(f"revision_{kind}", recorder, revise(kind))
+        for kind in _KINDS:
+            scan.watch(f"revision_{kind}", recorder, partial(_revise, container, case, kind))
         scan.watch("form_tool_loop", recorder, lambda: _form(context, case, pair, tool_loop=True), expect=3)
         scan.watch("form_answerer", recorder, lambda: _form(context, case, pair, tool_loop=False))
 

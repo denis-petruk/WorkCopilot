@@ -9,7 +9,7 @@ import json
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -56,33 +56,13 @@ from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import (
     PROFILE_TITLE,
-    JobSearchPort,
     ReviewCancelled,
 )
 from job_automation.orchestration.run_graph import latest_unfinished
 from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import CandidateNotReadyError, DomainError
-from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair
-
-ROLES: tuple[ModelRole, ModelRole, ModelRole] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
-
-
-@dataclass(frozen=True)
-class CliPorts:
-    """Injected ports; ``main`` uses them instead of live adapters."""
-
-    llm: Mapping[ModelRole, LLMPort]
-    search: JobSearchPort | None = None
-
-    def __post_init__(self) -> None:
-        if missing := [role for role in ROLES if role not in self.llm]:
-            raise MissingRolesError(f"ports:missing_roles:{','.join(missing)}")
-
-
-class MissingRolesError(DomainError):
-    """Injected ports lack a model role."""
 
 
 def add_commands(actions: Any) -> None:
@@ -456,20 +436,18 @@ async def _drive(
     return report
 
 
-def _extract(
-    args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None, confirm: Callable[[str], str] = input,
-) -> int:
+def _extract(args: argparse.Namespace, settings: AppSettings) -> int:
     """Ingest a résumé, show the draft, then confirm it ready once upfront facts are reviewed (asks unless --yes)."""
     try:
         raw = _intake.read_file(args.resume_file, settings.max_resume_bytes, private=False)
     except OSError:
         print("extract: invalid_input", file=sys.stderr)
         return 1
-    service = build_intake_container(settings, llm_port=llm_port).service
-    ask = confirm if sys.stdin.isatty() else None
+    service = build_intake_container(settings).service
+    ask = input if sys.stdin.isatty() else None
     _intake.ingest_resume(service, raw, args.resume_file.name, None, owner_name=args.name, ask=ask)
     _intake._show_state(service.get_active_state())
-    if not args.yes and not _intake.is_yes(confirm("Save profile? [y/N]: ").strip()):
+    if not args.yes and not _intake.is_yes(input("Save profile? [y/N]: ").strip()):
         print("extract: not_saved", file=sys.stderr)
         return 0
     state = service.get_active_state()
@@ -562,19 +540,11 @@ def _run_command(args: argparse.Namespace, settings: AppSettings) -> int:
     return 1 if report.stopped == "error" else 0
 
 
-def run(
-    args: argparse.Namespace, *, ports: CliPorts | None = None, start_settings: AppSettings | None = None
-) -> int:
+def run(args: argparse.Namespace, *, start_settings: AppSettings | None = None) -> int:
+    """The `run` and `extract` commands."""
     try:
         settings = start_settings or AppSettings()
-        if args.action == "run" and ports is not None:
-            print("run:offline_unsupported", file=sys.stderr)
-            return 2
-        if args.action == "extract":
-            return _extract(args, settings, llm_port=None if ports is None else ports.llm["MODEL_EXTRACT"])
-        if args.action == "run":
-            return _run_command(args, settings)
-        raise ValueError("run:unknown_action")
+        return _extract(args, settings) if args.action == "extract" else _run_command(args, settings)
     except DomainError as error:
         print(f"run: {type(error).__name__}", file=sys.stderr)
         return 1

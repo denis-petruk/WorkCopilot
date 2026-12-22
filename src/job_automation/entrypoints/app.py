@@ -650,20 +650,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _web_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _web_command(args: argparse.Namespace) -> int:
     from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
 
     return web.serve(args.port, open_browser=not args.no_browser)
 
 
-def _app_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _app_command(args: argparse.Namespace) -> int:
     return run_terminal_app(_settings_with_provider(args.provider))
 
 
-def _start_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
-    if ports is not None:
-        print("start:offline_unsupported", file=sys.stderr)
-        return 2
+def _start_command(args: argparse.Namespace) -> int:
     try:
         return _start_pdf(_settings_with_provider(args.provider), _clean_path(args.resume_file), args.name)
     except (OSError, RuntimeError, ValueError):
@@ -671,8 +668,8 @@ def _start_command(args: argparse.Namespace, ports: _job_search.CliPorts | None)
         return 2
 
 
-def _auto_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
-    if ports is not None or (args.watch is not None and args.watch <= 0):
+def _auto_command(args: argparse.Namespace) -> int:
+    if args.watch is not None and args.watch <= 0:
         print("auto: invalid_arguments", file=sys.stderr)
         return 2
     return _run_auto(
@@ -681,7 +678,7 @@ def _auto_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) 
     )  # fmt: skip
 
 
-def _load_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _load_command(args: argparse.Namespace) -> int:
     settings = _settings_with_provider(args.provider)
     if settings.llm_provider != "ollama":
         try:  # a missing cloud key or model is a config error, not an unavailable model
@@ -704,11 +701,11 @@ def _load_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) 
     return 0
 
 
-def _traces_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _traces_command(args: argparse.Namespace) -> int:
     return print_traces(AppSettings(), limit=int(args.limit) if args.limit.isdigit() else 25)
 
 
-def _reset_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _reset_command(args: argparse.Namespace) -> int:
     settings = AppSettings()
     database = settings.app_data_root / "application.db"
     if not args.yes and not _yes(f"Archive {database} and start fresh? [y/N]: "):
@@ -718,10 +715,10 @@ def _reset_command(args: argparse.Namespace, ports: _job_search.CliPorts | None)
     return 0
 
 
-def _job_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -> int:
+def _job_command(args: argparse.Namespace) -> int:
     """``run`` and the other job commands."""
-    if args.action != "run" or ports is not None:
-        return _job_search.run(args, ports=ports)
+    if args.action != "run":
+        return _job_search.run(args)
     provider: str | None = args.provider
     settings = _settings_with_provider(provider)
     try:  # run and `run --resume`: fail before search/graph/model (D5)
@@ -729,10 +726,10 @@ def _job_command(args: argparse.Namespace, ports: _job_search.CliPorts | None) -
     except PreflightError as exc:
         print(exc.code, file=sys.stderr)
         return 2
-    return _job_search.run(args, ports=ports, start_settings=settings if provider is not None else None)
+    return _job_search.run(args, start_settings=settings if provider is not None else None)
 
 
-_COMMANDS: dict[str, Callable[[argparse.Namespace, _job_search.CliPorts | None], int]] = {
+_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "web": _web_command,
     "app": _app_command,
     "start": _start_command,
@@ -743,7 +740,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace, _job_search.CliPorts | None],
 }
 
 
-def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """The single entry point: no arguments opens the terminal app; subcommands run directly."""
     # Plain input() holds the C stdin lock, so a review left waiting after Ctrl-C would block the exit.
     with contextlib.suppress(ImportError):  # readline reads without that lock; Windows has no readline
@@ -754,4 +751,4 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     args = build_parser().parse_args(raw)
     if args.action in _INTAKE_ACTIONS:
         return _intake.run(args)
-    return _COMMANDS.get(args.action, _job_command)(args, ports)
+    return _COMMANDS.get(args.action, _job_command)(args)

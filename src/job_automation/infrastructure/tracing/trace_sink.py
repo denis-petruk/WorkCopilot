@@ -80,35 +80,25 @@ def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]
 def _compact_event(event: TraceEvent) -> dict[str, Any]:
     """Flatten a typed TraceEvent into a concise, human-inspectable JSONL record."""
     data = event.model_dump(mode="json", exclude_none=True)
-    ctx = data.get("context", {})
     record: dict[str, Any] = {
-        "ts": data.get("occurred_at_utc"),
-        "event": data.get("event_type"),
-        "workflow": ctx.get("workflow_name"),
-        "node": ctx.get("node_name"),
-        "trace_id": ctx.get("trace_id"),
+        "ts": data["occurred_at_utc"],
+        "event": data["event_type"],
+        "workflow": data["workflow_name"],
+        "node": data.get("node_name"),
+        "trace_id": data["trace_id"],
     }
     if (run_id := run_trace_fields().get("run_id")) is not None:  # published inside the node's context
         record["run_id"] = run_id
-    if "identity" in data:
-        ident = data["identity"]
-        record["role"] = ident.get("model_role")
-        record["model"] = ident.get("returned_model") or ident.get("requested_model")
-        record["prompt_id"] = ident.get("prompt_id")
-        if ident.get("prompt_version"):
-            record["prompt_version"] = ident["prompt_version"]
-        record["schema_id"] = ident.get("schema_id")
-    if "metrics" in data:
-        metrics = data["metrics"]
-        if metrics.get("prompt_eval_count") is not None:
-            record["prompt_tokens"] = metrics["prompt_eval_count"]
-        if metrics.get("eval_count") is not None:
-            record["completion_tokens"] = metrics["eval_count"]
-        elapsed = metrics.get("client_elapsed_ns") or metrics.get("total_duration_ns")
-        if elapsed is not None:
-            record["elapsed_ms"] = round(elapsed / 1_000_000, 1)
+    record.update({k: data[k] for k in ("role", "model", "prompt_id", "prompt_version", "schema_id") if k in data})
+    metrics = data.get("metrics", {})
+    if "prompt_eval_count" in metrics:
+        record["prompt_tokens"] = metrics["prompt_eval_count"]
+    if "eval_count" in metrics:
+        record["completion_tokens"] = metrics["eval_count"]
+    if metrics.get("client_elapsed_ns"):
+        record["elapsed_ms"] = round(metrics["client_elapsed_ns"] / 1_000_000, 1)
     if "error" in data:
-        record["error"] = data["error"].get("code")
+        record["error"] = data["error"]["code"]
     return record
 
 

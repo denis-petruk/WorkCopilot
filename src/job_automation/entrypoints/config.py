@@ -21,9 +21,9 @@ LLMProvider = Literal["ollama", "nvidia", "groq"]
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
-def _env(name: str, unprefixed: str | None = None) -> AliasChoices:
-    """A setting read as ``JOB_AGENT_<name>`` or under its plain name."""
-    return AliasChoices(f"JOB_AGENT_{name}", unprefixed or name)
+def _setting(default: object, name: str, unprefixed: str | None = None, **limits: Any) -> Any:
+    """A setting read as ``JOB_AGENT_<name>`` or under its plain name (``unprefixed`` when that differs)."""
+    return Field(default=default, validation_alias=AliasChoices(f"JOB_AGENT_{name}", unprefixed or name), **limits)
 
 
 def _is_checkout(path: Path) -> bool:
@@ -142,89 +142,47 @@ class AppSettings(BaseSettings):
     search_backoff_seconds: float = Field(default=2.0, ge=0)
     job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
-    llm_provider: LLMProvider = Field(default="nvidia", validation_alias=_env("LLM_PROVIDER"))
-    nvidia_api_key: SecretStr = Field(default=SecretStr(""), validation_alias=_env("NVIDIA_API_KEY"))
-    nvidia_base_url: str = Field(
-        default="https://integrate.api.nvidia.com/v1",
-        validation_alias=_env("NVIDIA_BASE_URL"),
-    )
-    nvidia_model: str = Field(
-        default="nvidia/nemotron-3.5-lightning-30b-a3b",
-        validation_alias=_env("NVIDIA_MODEL"),
-    )
+    llm_provider: LLMProvider = _setting("nvidia", "LLM_PROVIDER")
+    nvidia_api_key: SecretStr = _setting(SecretStr(""), "NVIDIA_API_KEY")
+    nvidia_base_url: str = _setting("https://integrate.api.nvidia.com/v1", "NVIDIA_BASE_URL")
+    nvidia_model: str = _setting("nvidia/nemotron-3.5-lightning-30b-a3b", "NVIDIA_MODEL")
     # Per role; empty means ``nvidia_model``, which also answers when the role's model is unavailable.
-    nvidia_writer_model: str = Field(
-        default="nvidia/nemotron-3.5-super-vl-120b-a12b",
-        validation_alias=_env("NVIDIA_WRITER_MODEL"),
-    )
-    nvidia_extract_model: str = Field(default="", validation_alias=_env("NVIDIA_EXTRACT_MODEL"))
-    groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias=_env("GROQ_API_KEY"))
-    groq_base_url: str = Field(
-        default="https://api.groq.com/openai/v1",
-        validation_alias=_env("GROQ_BASE_URL"),
-    )
-    groq_model: str = Field(default="llama-3.3-70b-versatile", validation_alias=_env("GROQ_MODEL"))
-    llm_num_ctx: int = Field(
-        default=DEFAULT_LLM_NUM_CTX,
-        ge=1,
-        validation_alias=_env("LLM_NUM_CTX", "OLLAMA_NUM_CTX"),
-    )
-    llm_timeout_s: float = Field(
-        default=180.0,
-        gt=0,
-        validation_alias=_env("LLM_TIMEOUT_S", "OLLAMA_TIMEOUT"),
-    )
-    ollama_host: str = Field(default="http://127.0.0.1:11434", validation_alias=_env("OLLAMA_HOST"))
-    ollama_keep_alive: str = Field(default="30m", validation_alias=_env("OLLAMA_KEEP_ALIVE"))
-    ollama_num_predict: int = Field(
-        default=DEFAULT_OLLAMA_NUM_PREDICT,
-        ge=1,
-        validation_alias=_env("OLLAMA_NUM_PREDICT"),
-    )
-    ollama_temperature: float = Field(default=0.0, ge=0, le=2, validation_alias=_env("OLLAMA_TEMPERATURE"))
-    ollama_reasoning: bool = Field(default=False, validation_alias=_env("OLLAMA_REASONING"))
-    writer_temperature: float = Field(default=0.3, ge=0, le=2, validation_alias=_env("WRITER_TEMPERATURE"))
-    model_extract: str = Field(default="qwen3.5:9b", validation_alias=_env("MODEL_EXTRACT"))
-    model_writer: str = Field(default="", validation_alias=_env("MODEL_WRITER"))
-    mail_host: str = Field(default="", validation_alias=_env("MAIL_HOST"))
-    mail_user: str = Field(default="", validation_alias=_env("MAIL_USER"))
-    mcp_mail_enabled: bool = Field(default=False, validation_alias=_env("MCP_MAIL_ENABLED"))
-    mcp_mail_transport: Literal["stdio", "http"] = Field(
-        default="stdio",
-        validation_alias=_env("MCP_MAIL_TRANSPORT"),
-    )
-    mcp_mail_command: str = Field(default="", validation_alias=_env("MCP_MAIL_COMMAND"))
-    mcp_mail_args: tuple[str, ...] = Field(default=(), validation_alias=_env("MCP_MAIL_ARGS"))
-    mcp_mail_url: str = Field(default="", validation_alias=_env("MCP_MAIL_URL"))
-    mcp_mail_tool_name: str = Field(
-        default="search_messages",
-        min_length=1,
-        validation_alias=_env("MCP_MAIL_TOOL_NAME"),
-    )
-    mcp_mail_timeout_s: float = Field(default=15.0, gt=0, validation_alias=_env("MCP_MAIL_TIMEOUT_S"))
-    mcp_mail_poll_attempts: int = Field(default=3, ge=1, validation_alias=_env("MCP_MAIL_POLL_ATTEMPTS"))
-    mcp_mail_poll_interval_s: float = Field(
-        default=2.0,
-        ge=0,
-        validation_alias=_env("MCP_MAIL_POLL_INTERVAL_S"),
-    )
-    model_form: str = Field(default="", validation_alias=_env("MODEL_FORM"))
+    nvidia_writer_model: str = _setting("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_WRITER_MODEL")
+    nvidia_extract_model: str = _setting("", "NVIDIA_EXTRACT_MODEL")
+    groq_api_key: SecretStr = _setting(SecretStr(""), "GROQ_API_KEY")
+    groq_base_url: str = _setting("https://api.groq.com/openai/v1", "GROQ_BASE_URL")
+    groq_model: str = _setting("llama-3.3-70b-versatile", "GROQ_MODEL")
+    llm_num_ctx: int = _setting(DEFAULT_LLM_NUM_CTX, "LLM_NUM_CTX", "OLLAMA_NUM_CTX", ge=1)
+    llm_timeout_s: float = _setting(180.0, "LLM_TIMEOUT_S", "OLLAMA_TIMEOUT", gt=0)
+    ollama_host: str = _setting("http://127.0.0.1:11434", "OLLAMA_HOST")
+    ollama_keep_alive: str = _setting("30m", "OLLAMA_KEEP_ALIVE")
+    ollama_num_predict: int = _setting(DEFAULT_OLLAMA_NUM_PREDICT, "OLLAMA_NUM_PREDICT", ge=1)
+    ollama_temperature: float = _setting(0.0, "OLLAMA_TEMPERATURE", ge=0, le=2)
+    ollama_reasoning: bool = _setting(False, "OLLAMA_REASONING")
+    writer_temperature: float = _setting(0.3, "WRITER_TEMPERATURE", ge=0, le=2)
+    model_extract: str = _setting("qwen3.5:9b", "MODEL_EXTRACT")
+    model_writer: str = _setting("", "MODEL_WRITER")
+    mail_host: str = _setting("", "MAIL_HOST")
+    mail_user: str = _setting("", "MAIL_USER")
+    mcp_mail_enabled: bool = _setting(False, "MCP_MAIL_ENABLED")
+    mcp_mail_transport: Literal["stdio", "http"] = _setting("stdio", "MCP_MAIL_TRANSPORT")
+    mcp_mail_command: str = _setting("", "MCP_MAIL_COMMAND")
+    mcp_mail_args: tuple[str, ...] = _setting((), "MCP_MAIL_ARGS")
+    mcp_mail_url: str = _setting("", "MCP_MAIL_URL")
+    mcp_mail_tool_name: str = _setting("search_messages", "MCP_MAIL_TOOL_NAME", min_length=1)
+    mcp_mail_timeout_s: float = _setting(15.0, "MCP_MAIL_TIMEOUT_S", gt=0)
+    mcp_mail_poll_attempts: int = _setting(3, "MCP_MAIL_POLL_ATTEMPTS", ge=1)
+    mcp_mail_poll_interval_s: float = _setting(2.0, "MCP_MAIL_POLL_INTERVAL_S", ge=0)
+    model_form: str = _setting("", "MODEL_FORM")
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
-    run_title: str = Field(default="", validation_alias=_env("RUN_TITLE"))
-    run_location: str = Field(default="", validation_alias=_env("RUN_LOCATION"))
-    run_max_postings: int | None = Field(default=None, ge=1, validation_alias=_env("RUN_MAX_POSTINGS"))
-    daily_application_cap: int = Field(  # `auto` stops after this many submitted applications in one day
-        default=10, ge=1,
-        validation_alias=_env("DAILY_APPLICATION_CAP"),
-    )
-    run_form_sites: str | None = Field(  # S35 D3: comma list of site kinds; the --form-site flag overrides it
-        default=None, validation_alias=_env("RUN_FORM_SITES")
-    )
-    trace_enabled: bool = Field(default=True, validation_alias=_env("TRACE"))
-    run_diary_dir: Path | None = Field(  # None = the checkout's docs/run-diary, else <app_data_root>/run-diary
-        default=None, validation_alias=_env("RUN_DIARY_DIR")
-    )
+    run_title: str = _setting("", "RUN_TITLE")
+    run_location: str = _setting("", "RUN_LOCATION")
+    run_max_postings: int | None = _setting(None, "RUN_MAX_POSTINGS", ge=1)
+    daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # `auto` stops after this many in a day
+    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list; --form-site overrides it
+    trace_enabled: bool = _setting(True, "TRACE")
+    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: docs/run-diary, else the data root
 
     def diary_dir(self) -> Path:
         """Where the run diary is written: the explicit setting, the source checkout's docs, or the app data root."""

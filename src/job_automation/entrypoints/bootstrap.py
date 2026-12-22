@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -884,33 +885,6 @@ def _check_run_request(
         raise ValueError("run:documents_not_resumable")
 
 
-def _run_query(
-    settings: AppSettings,
-    candidates: SQLiteCandidateRepository,
-    stored: SearchQuery | None,
-    *,
-    title: str,
-    location: str,
-    greenhouse_board: str | None,
-    max_postings: int | None,
-) -> tuple[SearchQuery, str]:
-    """The query this run searches, and the location to record as given."""
-    given_location = location or settings.run_location
-    if max_postings is not None:
-        query = document_run_query(title, location, greenhouse_board, max_postings)
-    else:
-        given_location = given_location or search_country(_active_candidate(candidates)())
-        # A run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
-        query = stored or _pipeline_query(
-            title or settings.run_title or PROFILE_TITLE,  # no title: the profile's search plan
-            given_location,
-            greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS,
-        )
-    if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
-        raise ValueError("run:board_mismatch")
-    return query, given_location
-
-
 def _shipped_skill_names(database: SQLiteDatabase) -> tuple[str, ...]:
     catalog = SQLiteSkillRepository(database).load_catalog()
     if catalog.skills:  # an existing user gets the shipped catalog before the run stamps its version
@@ -1021,90 +995,203 @@ def _applied_posting(jobs: SQLiteJobRepository) -> Callable[[ProviderPosting], b
     return applied
 
 
-def _version_stamp(
-    settings: AppSettings, candidates: SQLiteCandidateRepository, catalog_rev: str
-) -> Callable[[], VersionStamp]:
-    def versions() -> VersionStamp:
-        if settings.expected_candidate is not None:
-            revision = str(settings.expected_candidate[1])
+class _Run:
+    """What one run's ports share; building it opens the database and picks the query, the folder and the id."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        title: str,
+        location: str,
+        run_id: str | None,
+        greenhouse_board: str | None,
+        max_postings: int | None,
+    ) -> None:
+        self.settings, self.max_postings = settings, max_postings
+        self.output = settings.app_data_root / "output"
+        stored = _stored_query(self.output / run_id) if run_id is not None else None
+        self.counters = RunCounters()  # this run's extract, writer and form ports; owned by the ports (no global)
+        # A bounded run records nothing durable; otherwise the checkpoint fails closed before any search.
+        self.checkpointer = None if max_postings is not None else open_run_state(settings.app_data_root)
+        self.database = SQLiteDatabase(settings.app_data_root / "application.db")
+        self.database.apply_migrations()
+        self.jobs = SQLiteJobRepository(self.database)
+        self.skill_names = _shipped_skill_names(self.database)
+        self.candidates = SQLiteCandidateRepository(self.database, expected_active=settings.expected_candidate)
+        self.skills = SkillCatalogService(SQLiteSkillRepository(self.database))
+
+        given = location or settings.run_location
+        if max_postings is not None:
+            self.query = document_run_query(title, location, greenhouse_board, max_postings)
         else:
-            found = candidates.get_active_candidate()
+            given = given or search_country(_active_candidate(self.candidates)())
+            # A run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
+            self.query = stored or _pipeline_query(
+                title or settings.run_title or PROFILE_TITLE,  # no title: the profile's search plan
+                given,
+                greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS,
+            )
+        if greenhouse_board is not None and greenhouse_board != self.query.greenhouse_board:
+            raise ValueError("run:board_mismatch")
+
+        started = {"title": self.query.title, "location": given}
+        if self.query.greenhouse_board:
+            started["greenhouse_board"] = self.query.greenhouse_board
+        self.run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+        created = run_id is not None or max_postings is not None  # else the folder is made on its first write
+        self.files = _RunFiles(self.database, self.output, self.run_id, created=created, started=started)
+        if max_postings is not None:
+            private_directory(self.files.root, exist_ok=False)
+        self.metered = self._bounded_ports()
+
+    def _bounded_ports(self) -> Callable[[ModelRole], LLMPort | None]:
+        """A bounded NVIDIA run records every attempt before it is sent; other runs get None here."""
+        if self.max_postings is None or self.settings.llm_provider != "nvidia":
+            return lambda _: None
+        sink = build_trace_sink(self.settings.app_data_root)
+        record = partial(sink.record_direct, required=True)
+        attempts = PostingAttempts(self.run_id, self.max_postings, record)
+        _, inference_lock = job_locks(self.settings.app_data_root)
+
+        def metered_port(role: ModelRole) -> LLMPort:
+            adapter = _guarded(self.settings, NvidiaLLMAdapter(self.settings, role, attempts=attempts))
+            return self.counters.wrap(SerializedLLMPort(adapter, inference_lock))
+
+        return metered_port
+
+    def tailoring(self) -> TailoringContainer:
+        with self.counters.collecting():  # the writer port built here counts toward this run
+            if self.max_postings is None:
+                return build_tailoring_container(self.settings, self.database)
+            return build_tailoring_container(
+                self.settings, self.database, document_root=self.files.root, llm_port=self.metered("MODEL_WRITER")
+            )
+
+    def _extractor(self) -> LLMJobModelExtractor:
+        settings = self.settings
+        _, inference_lock = job_locks(settings.app_data_root)
+        shared = partial(_shared_extraction_port, settings, llm_port=None, lock=inference_lock)
+        return LLMJobModelExtractor(
+            self.metered("MODEL_EXTRACT") or _counted(shared(), self.counters),
+            max_tokens=settings.job_extraction_max_tokens,
+            context_limit=settings.llm_num_ctx,
+            timeout_s=settings.llm_timeout_s,
+            trace_publisher=default_trace_publisher(settings),
+            model_name=_model_name(settings, "MODEL_EXTRACT"),
+        )
+
+    def _versions(self) -> VersionStamp:
+        if self.settings.expected_candidate is not None:
+            revision = str(self.settings.expected_candidate[1])
+        else:
+            found = self.candidates.get_active_candidate()
             revision = str(found[0].revision) if found else "0"
+        catalog_rev = hashlib.sha256("\n".join(sorted(self.skill_names)).encode("utf-8")).hexdigest()
         return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, revision)
 
-    return versions
+    def _search(
+        self, outcomes: SQLiteOutcomeStore | None, applied: Callable[[ProviderPosting], bool]
+    ) -> _GreenhouseSearch:
+        def handled_history() -> Mapping[str, SeenRecord]:
+            """Read-only for the search filter: a bounded run still skips what was handled."""
+            if outcomes is not None:
+                return outcomes.latest()
+            return read_latest(self.database, _applied_identity(self.jobs))
 
+        return _GreenhouseSearch(
+            self.settings, self.database, self.candidates, self.query,
+            fresh=lambda found: unhandled(found, handled_history(), applied, self._versions()),
+        )  # fmt: skip
 
-def _bounded_ports(
-    settings: AppSettings, run_id: str, max_postings: int | None, counters: RunCounters
-) -> Callable[[ModelRole], LLMPort | None]:
-    """A bounded NVIDIA run records every attempt before it is sent; other runs get None here."""
-    if max_postings is None or settings.llm_provider != "nvidia":
-        return lambda _: None
-    sink = build_trace_sink(settings.app_data_root)
-    attempts = PostingAttempts(run_id, max_postings, lambda row: sink.record_direct(row, required=True))
-    _, inference_lock = job_locks(settings.app_data_root)
+    def _close(self, greenhouse: _GreenhouseSearch) -> None:
+        greenhouse.close()
+        if self.checkpointer is not None:
+            self.checkpointer.conn.close()
 
-    def metered_port(role: ModelRole) -> LLMPort:
-        adapter = _guarded(settings, NvidiaLLMAdapter(settings, role, attempts=attempts))
-        return counters.wrap(SerializedLLMPort(adapter, inference_lock))
+    def ports(
+        self,
+        tailoring: TailoringContainer,
+        outcomes: SQLiteOutcomeStore | None,
+        *,
+        form_sites: frozenset[str] | None,
+        no_submit: bool,
+    ) -> PipelinePorts:
+        """The ports every run has; ``outcomes`` is None for a bounded run, which records nothing."""
+        settings, database = self.settings, self.database
+        applied = _applied_posting(self.jobs)
 
-    return metered_port
+        greenhouse = self._search(outcomes, applied)
 
+        record = _trace_record(settings)
+        tailor = gated_tailor(
+            tailoring.service,
+            render_resume=render_resume_pdf,
+            render_letter=render_letter_pdf,
+            trace=record,
+            prompt_version=TAILORING_VERSION,
+        )
+        # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
+        limit = 1 if self.query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
+        return PipelinePorts(
+            run_id=self.run_id,
+            query=self.query,
+            search=greenhouse.search,
+            describe=greenhouse.describe,
+            search_stats=greenhouse.stats,
+            seen=SQLitePipelineRepository(database).seen,
+            record=None,
+            applied=applied,
+            jd_page=None,
+            locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
+            chunk=lambda text: chunk_jd(text, self.skill_names),
+            extractor=self._extractor(),
+            evidence=_candidate_evidence(self.candidates, self.skills, utc_now),
+            tailor=tailor,
+            trace=record,
+            write=self.files.write,
+            ready=_ready(self.candidates, SQLiteSkillRepository(database), confirmed=outcomes is None),
+            close=partial(self._close, greenhouse),
+            profile=_prescreen_profile(self.candidates, self.skills, self.skill_names, utc_now),
+            cache=SQLiteJobModelCache(database),
+            cache_input_digest=job_model_input_digest,
+            prompt_version=_job_model_cache_namespace(settings),
+            background=_candidate_background(self.candidates, utc_now),
+            run_max_postings=self.max_postings or limit,
+            max_postings=self.max_postings,
+            form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
+            no_submit=outcomes is None or no_submit,
+            checkpointer=None if settings.public_start else self.checkpointer,
+            outcomes=outcomes,
+            versions=self._versions,
+            locate=self.files.locate,  # a bounded run has no earlier folders: it resolves only its own files
+            run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
+            dispatched_calls=self.counters,
+        )
 
-def _job_extractor(
-    settings: AppSettings, metered: LLMPort | None, counters: RunCounters
-) -> LLMJobModelExtractor:
-    _, inference_lock = job_locks(settings.app_data_root)
-    return LLMJobModelExtractor(
-        metered or _counted(_shared_extraction_port(settings, llm_port=None, lock=inference_lock), counters),
-        max_tokens=settings.job_extraction_max_tokens,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
-        trace_publisher=default_trace_publisher(settings),
-        model_name=_model_name(settings, "MODEL_EXTRACT"),
-    )
+    def durable(
+        self, ports: PipelinePorts, tailoring: TailoringContainer, outcomes: SQLiteOutcomeStore
+    ) -> PipelinePorts:
+        """What only a run that may be resumed, form-filled and recorded has."""
 
+        def stored_pair(job_id: str) -> DocumentPair | None:
+            found = tailoring.repo.latest(job_id)
+            if found is None or tailoring.service.outdated(found[0]):  # end rather than use old text
+                return None
+            return found[0]
 
-def _tailor_limit(settings: AppSettings, query: SearchQuery, max_postings: int | None) -> int:
-    """Rank the full batch, but only prepare its strongest eligible posting for a direct board."""
-    return max_postings or (1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS))
-
-
-def _run_files(
-    database: SQLiteDatabase,
-    output: Path,
-    run_id: str | None,
-    query: SearchQuery,
-    given_location: str,
-    documents_only: bool,
-) -> tuple[str, _RunFiles]:
-    """The run's id and folder; a new durable run creates the folder only when it first writes."""
-    resuming = run_id is not None
-    run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    started = {"title": query.title, "location": given_location}
-    if query.greenhouse_board:
-        started["greenhouse_board"] = query.greenhouse_board
-    files = _RunFiles(database, output, run_id, created=resuming or documents_only, started=started)
-    if documents_only:
-        private_directory(files.root, exist_ok=False)
-    return run_id, files
-
-
-def _outcome_store(database: SQLiteDatabase, jobs: SQLiteJobRepository, output: Path) -> SQLiteOutcomeStore:
-    return SQLiteOutcomeStore(
-        database, applied_identity=_applied_identity(jobs), employer_of=_employer_of(database, output)
-    )
-
-
-def _current_pair(tailoring: TailoringContainer) -> Callable[[str], DocumentPair | None]:
-    def stored_pair(job_id: str) -> DocumentPair | None:
-        found = tailoring.repo.latest(job_id)
-        if found is None or tailoring.service.outdated(found[0]):  # a resumed run ends rather than use old text
-            return None
-        return found[0]
-
-    return stored_pair
+        resolver = None
+        if not self.settings.public_start:
+            resolver = build_resolve_service(self.settings, self.database, outcomes, counters=self.counters)
+        return replace(
+            ports,
+            record=SQLitePipelineRepository(self.database).record,
+            jd_page=ChromeJDPage(),
+            read=self.files.stored,
+            stored_pair=stored_pair,
+            earlier=_earlier_reader(self.database, self.output),
+            resolver=resolver,
+        )
 
 
 def build_pipeline_ports(
@@ -1122,105 +1209,18 @@ def build_pipeline_ports(
 
     ``run_id`` names an existing run to resume: its folder is reused instead of created.
     """
-    output = settings.app_data_root / "output"
     _check_run_request(settings, run_id, max_postings, no_submit)
-    documents_only = max_postings is not None
-    stored_query = _stored_query(output / run_id) if run_id is not None else None
-    counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
-    checkpointer = None if documents_only else open_run_state(settings.app_data_root)  # fail-closed before any search
-    database = SQLiteDatabase(settings.app_data_root / "application.db")
-    database.apply_migrations()
-    history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
-    skill_names = _shipped_skill_names(database)
-    catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
-    candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
-    query, given_location = _run_query(
-        settings, candidates, stored_query, title=title, location=location,
+    run = _Run(
+        settings, title=title, location=location, run_id=run_id,
         greenhouse_board=greenhouse_board, max_postings=max_postings,
     )  # fmt: skip
-    tailor_limit = _tailor_limit(settings, query, max_postings)
-    run_id, files = _run_files(database, output, run_id, query, given_location, documents_only)
-    metered_port = _bounded_ports(settings, run_id, max_postings, counters)
-    with counters.collecting():  # the writer port built here counts toward this run
-        tailoring = build_tailoring_container(
-            settings, database, document_root=files.root, llm_port=metered_port("MODEL_WRITER")
-        ) if documents_only else (
-            build_tailoring_container(settings, database)
+    tailoring = run.tailoring()
+    outcomes = None
+    if max_postings is None:
+        outcomes = SQLiteOutcomeStore(
+            run.database,
+            applied_identity=_applied_identity(run.jobs),
+            employer_of=_employer_of(run.database, run.output),
         )
-    outcomes = None if documents_only else _outcome_store(database, jobs, output)
-    versions = _version_stamp(settings, candidates, catalog_rev)
-    applied = _applied_posting(jobs)
-
-    def handled_history() -> Mapping[str, SeenRecord]:
-        """Read-only for the search filter: a bounded run records nothing but still skips what was handled."""
-        return outcomes.latest() if outcomes is not None else read_latest(database, _applied_identity(jobs))
-
-    greenhouse = _GreenhouseSearch(
-        settings, database, candidates, query,
-        fresh=lambda found: unhandled(found, handled_history(), applied, versions()),
-    )  # fmt: skip
-
-    def close() -> None:
-        greenhouse.close()
-        if checkpointer is not None:
-            checkpointer.conn.close()
-
-    record = _trace_record(settings)
-    tailor = gated_tailor(
-        tailoring.service,
-        render_resume=render_resume_pdf,
-        render_letter=render_letter_pdf,
-        trace=record,
-        prompt_version=TAILORING_VERSION,
-    )
-    ports = PipelinePorts(
-        run_id=run_id,
-        query=query,
-        search=greenhouse.search,
-        describe=greenhouse.describe,
-        search_stats=greenhouse.stats,
-        seen=history.seen,
-        record=None,
-        applied=applied,
-        jd_page=None,
-        locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
-        chunk=lambda text: chunk_jd(text, skill_names),
-        extractor=_job_extractor(settings, metered_port("MODEL_EXTRACT"), counters),
-        evidence=_candidate_evidence(candidates, SkillCatalogService(SQLiteSkillRepository(database)), utc_now),
-        tailor=tailor,
-        trace=record,
-        write=files.write,
-        ready=_ready(candidates, SQLiteSkillRepository(database), confirmed=documents_only),
-        close=close,
-        profile=_prescreen_profile(
-            candidates, SkillCatalogService(SQLiteSkillRepository(database)), skill_names, utc_now
-        ),
-        cache=SQLiteJobModelCache(database),
-        cache_input_digest=job_model_input_digest,
-        prompt_version=_job_model_cache_namespace(settings),
-        background=_candidate_background(candidates, utc_now),
-        run_max_postings=tailor_limit,
-        max_postings=max_postings,
-        form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
-        no_submit=documents_only or no_submit,
-        checkpointer=None if settings.public_start else checkpointer,
-        outcomes=outcomes,
-        versions=versions,
-        locate=files.locate,  # a bounded run has no earlier folders: it resolves only this run's own files
-        run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
-        dispatched_calls=counters,
-    )
-    if outcomes is None:  # a bounded run wires nothing durable
-        return ports
-    return replace(
-        ports,
-        record=history.record,
-        jd_page=ChromeJDPage(),
-        read=files.stored,
-        stored_pair=_current_pair(tailoring),
-        earlier=_earlier_reader(database, output),
-        resolver=(
-            None if settings.public_start
-            else build_resolve_service(settings, database, outcomes, counters=counters)
-        ),
-    )
+    ports = run.ports(tailoring, outcomes, form_sites=form_sites, no_submit=no_submit)
+    return ports if outcomes is None else run.durable(ports, tailoring, outcomes)
