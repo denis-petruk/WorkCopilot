@@ -53,44 +53,27 @@ def test_outcome_store_read_rule(tmp_path: Path) -> None:  # S31-05
     store.record("run-2", "latest", _row("skipped", "form:skipped:x"))
     store.record("run-3", "latest", _row("failed", "boom"))
     with database.transaction() as connection:
-        connection.execute(
-            "INSERT INTO pipeline_postings VALUES (?, ?, ?, ?, ?, ?)",
-            ("legacy-tailored", None, "tailored", None, "run-0", "2026-01-01T00:00:00+00:00"),
-        )
-        connection.execute(
-            "INSERT INTO pipeline_postings VALUES (?, ?, ?, ?, ?, ?)",
-            ("legacy-skip", None, "skipped", "duplicate", "run-0", "2026-01-01T00:00:00+00:00"),
-        )
-        connection.execute(
-            "INSERT INTO pipeline_postings VALUES (?, ?, ?, ?, ?, ?)",
-            ("applied-identity", None, "skipped", "duplicate", "run-0", "2026-01-01T00:00:00+00:00"),
+        connection.executemany(
+            "INSERT INTO pipeline_postings VALUES (?, NULL, ?, ?, 'run-0', '2026-01-01T00:00:00+00:00')",
+            [
+                ("legacy-tailored", "tailored", None),
+                ("legacy-skip", "skipped", "duplicate"),
+                ("applied-identity", "skipped", "duplicate"),
+            ],
         )
     latest = store.latest()
-    assert latest["legacy-tailored"].outcome == "parked"
-    assert latest["legacy-tailored"].stamp is None
-    assert latest["legacy-skip"].outcome == "skipped"
-    assert latest["legacy-skip"].stamp is None
-    assert latest["gate-parked"].outcome == "parked"
-    assert latest["applied-once"].outcome == "applied"
-    assert latest["applied-identity"].outcome == "applied"
-    assert latest["latest"].outcome == "failed"
+    assert {key: record.outcome for key, record in latest.items()} == {
+        "legacy-tailored": "parked",
+        "legacy-skip": "skipped",
+        "gate-parked": "parked",
+        "applied-once": "applied",
+        "applied-identity": "applied",
+        "latest": "failed",
+    }
+    assert latest["legacy-tailored"].stamp is None and latest["legacy-skip"].stamp is None
     assert latest["latest"].retries == 1
-    parked = {record.job_key: record for record in store.parked()}
-    assert sorted(parked) == ["gate-parked", "legacy-tailored"]
-    assert parked["gate-parked"].resumable is False
-    assert parked["legacy-tailored"].resumable is False
-
-
-def test_record_idempotent(tmp_path: Path) -> None:  # A20/D22
-    database = _database(tmp_path)
-    store = SQLiteOutcomeStore(database, applied_identity=lambda key: False)
-    store.record("run-1", "posting-1", _row("parked", "DOCS:flag"))
-    store.record("run-1", "posting-1", _row("parked", "DOCS:flag"))
-    with database.transaction(write=False) as connection:
-        count = connection.execute("SELECT COUNT(*) AS n FROM posting_outcomes").fetchone()["n"]
-        first = connection.execute("SELECT COUNT(*) AS n FROM pipeline_postings").fetchone()["n"]
-    assert count == 1
-    assert first == 1
+    parked = {record.job_key: record.resumable for record in store.parked()}
+    assert parked == {"gate-parked": False, "legacy-tailored": False}
 
 
 def _counts(database: SQLiteDatabase) -> tuple[int, int]:
@@ -100,7 +83,7 @@ def _counts(database: SQLiteDatabase) -> tuple[int, int]:
     return new, legacy
 
 
-def test_invalid_outcome_raises_and_writes_nothing(tmp_path: Path) -> None:  # P3-F1
+def test_invalid_outcome_writes_nothing_and_a_repeat_is_ignored(tmp_path: Path) -> None:  # P3-F1, A20/D22
     database = _database(tmp_path)
     store = SQLiteOutcomeStore(database, applied_identity=lambda key: False)
     with pytest.raises(PersistenceError):

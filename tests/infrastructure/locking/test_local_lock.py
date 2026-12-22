@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -71,19 +73,14 @@ def _request(timeout_s: float = 1.0) -> LLMRequest:
     )
 
 
-def test_advisory_lock_is_exclusive_and_released_cleanly(tmp_path: Path) -> None:
-    first = AdvisoryLock(tmp_path / "jobs" / "search.lock")
-    second = AdvisoryLock(tmp_path / "jobs" / "search.lock")
-    lease = first.try_acquire()
+@contextmanager
+def _held(lock: AdvisoryLock) -> Iterator[None]:
+    lease = lock.try_acquire()
     assert lease is not None
     try:
-        assert second.try_acquire() is None
-        assert second.acquire(0.05) is None
+        yield
     finally:
         lease.release()
-    reacquired = second.try_acquire()
-    assert reacquired is not None
-    reacquired.release()
 
 
 def _child_script(lock_path: Path) -> str:
@@ -114,14 +111,19 @@ def _run_child(lock_path: Path) -> str:
     return completed.stdout.strip()
 
 
+def test_advisory_lock_is_exclusive_and_released_cleanly(tmp_path: Path) -> None:
+    second = AdvisoryLock(tmp_path / "jobs" / "search.lock")
+    with _held(AdvisoryLock(second.path)):
+        assert second.try_acquire() is None
+        assert second.acquire(0.05) is None
+    with _held(second):
+        pass
+
+
 def test_lock_serializes_across_processes(tmp_path: Path) -> None:
     lock_path = tmp_path / "llm" / "inference.lock"
-    lease = AdvisoryLock(lock_path).try_acquire()
-    assert lease is not None
-    try:
+    with _held(AdvisoryLock(lock_path)):
         assert _run_child(lock_path) == "busy"
-    finally:
-        lease.release()
     assert _run_child(lock_path) == "free"
 
 
@@ -139,14 +141,9 @@ def test_serialized_port_runs_one_call_at_a_time(tmp_path: Path) -> None:
 
 def test_serialized_port_times_out_when_the_slot_is_busy(tmp_path: Path) -> None:
     lock = AdvisoryLock(tmp_path / "llm" / "inference.lock")
-    lease = lock.try_acquire()
-    assert lease is not None
     port = SerializedLLMPort(_RecordingPort(), lock)
-    try:
-        with pytest.raises(LLMTimeout):
-            asyncio.run(port.invoke(_request(timeout_s=0.05), _Dummy))
-    finally:
-        lease.release()
+    with _held(lock), pytest.raises(LLMTimeout):
+        asyncio.run(port.invoke(_request(timeout_s=0.05), _Dummy))
 
 
 async def _cancel_wait(port: SerializedLLMPort) -> bool:
@@ -162,14 +159,11 @@ async def _cancel_wait(port: SerializedLLMPort) -> bool:
 
 def test_cancelled_wait_leaves_the_slot_available(tmp_path: Path) -> None:
     lock = AdvisoryLock(tmp_path / "llm" / "inference.lock")
-    lease = lock.try_acquire()
-    assert lease is not None
-    port = SerializedLLMPort(_RecordingPort(), lock)
-    assert asyncio.run(_cancel_wait(port))
-    lease.release()
-    acquired = asyncio.run(acquire_async(lock, 0.1))
-    assert acquired is not None
-    acquired.release()
+    with _held(lock):
+        assert asyncio.run(_cancel_wait(SerializedLLMPort(_RecordingPort(), lock)))
+    reacquired = asyncio.run(acquire_async(lock, 0.1))
+    assert reacquired is not None
+    reacquired.release()
 
 
 def test_async_lease_is_immediate_and_exclusive(tmp_path: Path) -> None:
@@ -180,6 +174,6 @@ def test_async_lease_is_immediate_and_exclusive(tmp_path: Path) -> None:
         assert asyncio.run(acquire_async(lock, 0.0)) is None
     finally:
         first.release()
-    reacquired = asyncio.run(acquire_async(lock, 0.0))
-    assert reacquired is not None
-    reacquired.release()
+    second = asyncio.run(acquire_async(lock, 0.0))
+    assert second is not None
+    second.release()

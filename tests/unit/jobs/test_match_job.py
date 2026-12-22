@@ -40,20 +40,36 @@ def skills(*names: str) -> tuple[SkillReq, ...]:
     return tuple(SkillReq(name=name) for name in names)
 
 
+def _sponsored(requires_sponsorship: bool | None) -> WorkAuthorization:
+    return _Auth("CA", requires_sponsorship=requires_sponsorship)
+
+
+_HOME = WorkAuthorization(
+    country_code="CA", authorized=True, requires_sponsorship=False, source="resume_default",
+    confirmed_at=datetime(2026, 12, 18, tzinfo=UTC),
+)
+_CA_NO_SPONSOR = JobModel(countries=("CA",), sponsorship="not_offered", requirements=(NONE_NEEDED,))
+
+
 @pytest.mark.parametrize(
-    ("model", "reason"),
-    [
-        (JobModel(countries=("US",), sponsorship="not_offered"), "hard_visa"),
-        (JobModel(countries=("US",), sponsorship="offered"), "hard_country"),
-        (JobModel(countries=("US",)), "hard_country"),
-        (JobModel(countries=(" ca",), clearance_required=True), "hard_clearance"),
-        (JobModel(required_skills=(SkillReq(name="SQL", min_years=4),)), "hard_years"),
-        (JobModel(required_skills=skills("Python", "Go")), "skills_below_60"),
+    ("model", "auth", "reason"),
+    [  # S11-08, S44B-01, S44B-02
+        (JobModel(countries=("US",), sponsorship="not_offered"), _Auth("CA"), "hard_visa"),
+        (JobModel(countries=("US",), sponsorship="offered"), _Auth("CA"), "hard_country"),
+        (JobModel(countries=("US",)), _Auth("CA"), "hard_country"),
+        (JobModel(countries=(" ca",), clearance_required=True), _Auth("CA"), "hard_clearance"),
+        (JobModel(required_skills=(SkillReq(name="SQL", min_years=4),)), _Auth("CA"), "hard_years"),
+        (JobModel(required_skills=skills("Python", "Go")), _Auth("CA"), "skills_below_60"),
+        (_CA_NO_SPONSOR, _sponsored(True), "hard_visa"),
+        (_CA_NO_SPONSOR, _sponsored(None), None),
+        (_CA_NO_SPONSOR, _sponsored(False), None),
+        (_CA_NO_SPONSOR, _HOME, None),
+        (JobModel(countries=("US",)), _HOME, "hard_country"),
     ],
 )
-def test_each_skip_reason(model: JobModel, reason: str) -> None:  # S11-08
-    result = match_job(model, evidence(_Auth("CA")))
-    assert (result.route, result.reason) == ("skip", reason)
+def test_hard_gates(model: JobModel, auth: WorkAuthorization, reason: str | None) -> None:
+    result = match_job(model, evidence(auth))
+    assert (result.route, result.reason) == ("skip" if reason else "proceed", reason)
 
 
 def test_sixty_percent_boundary_proceeds() -> None:  # S11-08
@@ -101,18 +117,12 @@ def _years(min_years: float, months: int | None, *names: str, req: tuple[SkillRe
     return match_job(model, _held(*names), CandidateBackground(months, ()))
 
 
-def test_overall_years_below_minimum_skips_hard_years() -> None:  # S28-02
+def test_overall_years_below_minimum_skips_hard_years() -> None:  # S28-02, S39-02
     model = JobModel(min_years=5, required_skills=skills("Python"))
     result = match_job(model, _held("Python"), CandidateBackground(26, ()))
     assert (result.route, result.reason, result.coverage) == ("skip", "hard_years", 0.0)
     assert (result.years.required, result.years.candidate, result.years.status) == (5, 2.2, "missing")
     assert [m.label for m in result.matched] == ["Python"]
-
-
-def test_hard_years_skip_has_detail() -> None:  # S39-02
-    model = JobModel(min_years=5, required_skills=skills("Python"))
-    result = match_job(model, _held("Python"), CandidateBackground(26, ()))
-    assert result.reason == "hard_years"
     assert result.detail == "years 2.2 < required 5"
 
 
@@ -130,19 +140,21 @@ def test_years_checked_before_coverage() -> None:  # S28-02
     assert result.reason == "hard_years"
 
 
-def test_overall_years_met() -> None:  # S28-02
-    result = _years(2, 28)
-    assert (result.route, result.years.status, result.years.candidate) == ("proceed", "met", 2.3)
-
-
-def test_years_strict_boundary() -> None:  # S28-02
-    assert (_years(3, 35).route, _years(3, 35).reason) == ("skip", "hard_years")
-    assert _years(3, 36).years.status == "met"
-
-
-def test_undated_positions_fail_closed() -> None:  # S28-02
-    result = _years(1, None)
-    assert (result.reason, result.years.candidate, result.years.status) == ("hard_years", None, "missing")
+@pytest.mark.parametrize(
+    ("asked", "months", "reason", "status", "candidate"),
+    [  # S28-02: strict boundary; undated positions fail closed
+        (2, 28, None, "met", 2.3),
+        (3, 35, "hard_years", "missing", 2.9),
+        (3, 36, None, "met", 3.0),
+        (1, None, "hard_years", "missing", None),
+    ],
+)
+def test_overall_years(
+    asked: int, months: int | None, reason: str | None, status: str, candidate: float | None
+) -> None:
+    result = _years(asked, months)
+    assert (result.route, result.reason) == ("skip" if reason else "proceed", reason)
+    assert (result.years.status, result.years.candidate) == (status, candidate)
 
 
 def test_years_unknown_without_background() -> None:  # S28-02
@@ -163,11 +175,18 @@ def test_degree_expected_diploma_met_expected() -> None:  # S28-03
     assert done.degree.status == "met"
 
 
-def test_degree_alternative_met_by_years() -> None:  # S28-03
-    alternative = _alt("degree", "Bachelor's degree", "2 years of experience")
+@pytest.mark.parametrize(
+    ("other", "months", "status"),
+    [  # S28-03: years offered beside the degree count; an unverifiable alternative stays unknown
+        ("2 years of experience", 30, "met_by_alternative"),
+        ("a portfolio", 0, "unknown"),
+    ],
+)
+def test_degree_alternative_on_the_same_line(other: str, months: int, status: str) -> None:
+    alternative = _alt("degree", "Bachelor's degree", other)
     model = JobModel(requirements=(NONE_NEEDED,), non_skill_requirements=(alternative,))
-    result = match_job(model, _held(), CandidateBackground(30, ()))
-    assert (result.route, result.degree.status) == ("proceed", "met_by_alternative")
+    result = match_job(model, _held(), CandidateBackground(months, ()))
+    assert (result.route, result.degree.status) == ("proceed", status)
 
 
 def test_inferred_degree_missing_is_informational() -> None:  # S28-03
@@ -175,13 +194,6 @@ def test_inferred_degree_missing_is_informational() -> None:  # S28-03
     result = match_job(model, _held("Python"), CandidateBackground(6, ()))
     assert (result.route, result.coverage, result.degree.status) == ("proceed", 1.0, "missing")
     assert match_job(JobModel(), _held()).degree.status == "not_required"
-
-
-def test_degree_unverifiable_alternative_unknown() -> None:  # S28-03
-    alternative = _alt("degree", "Bachelor's degree", "a portfolio")
-    model = JobModel(requirements=(NONE_NEEDED,), non_skill_requirements=(alternative,))
-    result = match_job(model, _held(), CandidateBackground(0, ()))
-    assert (result.route, result.degree.status) == ("proceed", "unknown")
 
 
 def test_degree_alternative_needs_same_line() -> None:  # S28-03 / D9 (RF-3)

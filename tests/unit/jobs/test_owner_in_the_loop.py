@@ -21,6 +21,7 @@ from job_automation.jobs.ports import JobChunks, JobModelExtractor, ResolvePort
 from job_automation.orchestration.run_edges import QuestionItem
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.shared.llm_trace import TracePublisher
+from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.sample_data import make_pair
 
@@ -79,15 +80,18 @@ class _Session:
         pass
 
 
+def _tailored(pair: DocumentPair) -> TailoredPosting:
+    files = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
+    return TailoredPosting(files, (), (), "passed", (), 0, pair=pair)
+
+
 def _ports(tmp_path: Path, names: list[str], *, ask: bool = False) -> tuple[PipelinePorts, _Forms]:
     database = SQLiteDatabase(tmp_path / "application.db")
     database.apply_migrations()
     fake, forms = _Fakes([posting(name) for name in names]), _Forms(ask)
 
     async def tailor(job: Job) -> TailoredPosting:
-        pair = make_pair(job.job_id)
-        files = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
-        return TailoredPosting(files, (), (), "passed", (), 0, pair=pair)
+        return _tailored(make_pair(job.job_id))
 
     ports = replace(
         fake.ports(), tailor=tailor, session=_Session(), form_steps=forms, record=None,
@@ -178,9 +182,7 @@ def test_resumed_report_keeps_the_postings_settled_before_the_pause(tmp_path: Pa
 
     async def tailor(job: Job) -> TailoredPosting:
         stored[job.job_id] = make_pair(job.job_id)
-        pair = stored[job.job_id]
-        files_ = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
-        return TailoredPosting(files_, (), (), "passed", (), 0, pair=pair)
+        return _tailored(stored[job.job_id])
 
     ports = replace(
         ports, checkpointer=saver, write=write, read=lambda key, name: files.get((key, name)), tailor=tailor,

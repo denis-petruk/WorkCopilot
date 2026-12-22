@@ -21,7 +21,7 @@ from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatal
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, posting_key
 from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkillReq
-from job_automation.jobs.ports import JobChunks, SearchQuery
+from job_automation.jobs.ports import BoardSearchResult, JobChunks, SearchQuery
 from tests.support.pipeline_fakes import _Auth
 
 
@@ -40,6 +40,24 @@ def _job(number: int, location: str = "Remote - Canada", **changes: object) -> d
 
 async def _no_sleep(seconds: float) -> None:
     return None
+
+
+def _adapter(handler: Any, **options: Any) -> GreenhouseAdapter:
+    return GreenhouseAdapter(transport=httpx.MockTransport(handler), sleep=_no_sleep, **options)
+
+
+def _search(adapter: GreenhouseAdapter, **changes: object) -> BoardSearchResult:
+    return asyncio.run(adapter.search(_query(**changes)))
+
+
+def _token(request: httpx.Request) -> str:
+    return request.url.path.split("/")[-2]
+
+
+def _database(tmp_path: Path) -> SQLiteDatabase:
+    db = SQLiteDatabase(tmp_path / "application.db")
+    db.apply_migrations()
+    return db
 
 
 def _query(**changes: object) -> SearchQuery:
@@ -70,7 +88,7 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
         ]})
 
     adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), page_size=1)
-    pages = [asyncio.run(adapter.search(_query(offset=n))).postings for n in range(5)]
+    pages = [_search(adapter, offset=n).postings for n in range(5)]
     assert [r.method for r in requests] == ["GET"]
     assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
     # an employer-domain link is replaced by the hosted page; a country search also keeps onsite Toronto
@@ -84,7 +102,7 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     assert a.facts.company == "Example Inc." and a.facts.remote_country_codes == ("CA",)
     assert a.description and "Build tools." in a.description
     assert not any(s in a.description for s in ("<p>", "ignored", "hr@example.com"))
-    local = asyncio.run(adapter.search(_query(city="Toronto", region="ON", work_mode="onsite")))
+    local = _search(adapter, city="Toronto", region="ON", work_mode="onsite")
     assert [p.apply_url for p in local.postings] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 
 
@@ -134,7 +152,7 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_unavail
     requests: list[str] = []
 
     def board(request: httpx.Request) -> httpx.Response:
-        token = request.url.path.split("/")[-2]
+        token = _token(request)
         requests.append(token)
         if token == "offline":
             return httpx.Response(503, headers={"Retry-After": "0"})
@@ -145,13 +163,11 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_unavail
         ]
         return httpx.Response(200, json={"jobs": jobs})
 
-    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), page_size=2, sleep=_no_sleep)
-    result = asyncio.run(adapter.search(_query(greenhouse_board="example,offline,other,other")))
+    adapter = _adapter(board, page_size=2)
+    result = _search(adapter, greenhouse_board="example,offline,other,other")
     assert sorted(requests) == ["example", "offline", "offline", "offline", "other"]
     assert [p.alias.source.provider_job_id for p in result.postings] == ["example:1", "other:1"]
     assert result.coverage[1].status == "unavailable"
-    with pytest.raises(ValueError):
-        _query(greenhouse_board="first,second,third,fourth,fifth,sixth")
 
 
 @pytest.mark.parametrize(
@@ -262,8 +278,7 @@ def _listed(number: int, board: str, title: str = "Senior Software Engineer") ->
 
 
 def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteBoardCatalog:
-    db = SQLiteDatabase(tmp_path / "application.db")
-    db.apply_migrations()
+    db = _database(tmp_path)
     monkeypatch.setattr(greenhouse, "shipped_boards", lambda: slugs)  # synthetic seed, not the shipped list
     return SQLiteBoardCatalog(db)
 
@@ -291,7 +306,7 @@ def test_catalog_lists_each_active_board_once_without_content(tmp_path: Path, mo
     boards = _Boards()
     catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
     adapter = GreenhouseAdapter(transport=httpx.MockTransport(boards), catalog=catalog, page_size=50)
-    result = asyncio.run(adapter.search(_query(greenhouse_board="*")))
+    result = _search(adapter, greenhouse_board="*")
     assert len(boards.listings) == 300 and len(set(boards.listings)) == 300
     assert not any("content" in url or "?" in url for url in boards.listings)
     assert boards.details == [] and len(result.postings) == 12
@@ -307,8 +322,8 @@ def test_second_cycle_reuses_board_listing(tmp_path: Path, monkeypatch: pytest.M
     adapter = GreenhouseAdapter(
         transport=httpx.MockTransport(boards), catalog=_catalog(tmp_path, monkeypatch, boards.slugs), page_size=50
     )
-    first = asyncio.run(adapter.search(_query(greenhouse_board="*")))
-    second = asyncio.run(adapter.search(_query(greenhouse_board="*", title="Designer")))
+    first = _search(adapter, greenhouse_board="*")
+    second = _search(adapter, greenhouse_board="*", title="Designer")
     assert len(boards.listings) == 300
     assert {p.facts.title for p in first.postings} == {"Senior Software Engineer"}
     assert {p.facts.title for p in second.postings} == {"Designer"} and len(second.postings) == 12
@@ -322,7 +337,7 @@ def test_inline_content_row_never_triggers_detail() -> None:
         return httpx.Response(200, json={"jobs": [_job(1)]})
 
     adapter = GreenhouseAdapter(transport=httpx.MockTransport(board))
-    posting = asyncio.run(adapter.search(_query())).postings[0]
+    posting = _search(adapter).postings[0]
     text = asyncio.run(adapter.describe(posting))
     assert isinstance(text, str) and "Build tools." in text and posting.description_issue is None
     assert requests == ["/v1/boards/example/jobs"]
@@ -343,7 +358,7 @@ def test_open_requests_never_exceed_cap(tmp_path: Path, monkeypatch: pytest.Monk
 
     catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
     adapter = GreenhouseAdapter(transport=httpx.MockTransport(handle), catalog=catalog, concurrency=4)
-    asyncio.run(adapter.search(_query(greenhouse_board="*")))
+    _search(adapter, greenhouse_board="*")
     assert len(boards.listings) == 300 and peak == 4
 
 
@@ -402,18 +417,15 @@ def test_retry_after_variants_are_bounded(header: str | None, expected: list[flo
 def test_three_5xx_fail_one_board_others_return() -> None:
     requests: list[str] = []
 
-    async def sleep(seconds: float) -> None:
-        return None
-
     def board(request: httpx.Request) -> httpx.Response:
-        token = request.url.path.split("/")[-2]
+        token = _token(request)
         requests.append(token)
         if token == "down":
             return httpx.Response(503)
         return httpx.Response(200, json={"jobs": [_listed(1, token)]})
 
-    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), sleep=sleep)
-    result = asyncio.run(adapter.search(_query(greenhouse_board="good,down")))
+    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), sleep=_no_sleep)
+    result = _search(adapter, greenhouse_board="good,down")
     assert [c.status for c in result.coverage] == ["exhausted_supported_search", "unavailable"]
     assert [p.alias.source.provider_job_id for p in result.postings] == ["good:1"]
     assert sorted(requests) == ["down", "down", "down", "good"]
@@ -424,22 +436,18 @@ def test_board_404_is_disabled_and_skipped_next_run(tmp_path: Path, monkeypatch:
     requests: list[str] = []
 
     def board(request: httpx.Request) -> httpx.Response:
-        token = request.url.path.split("/")[-2]
+        token = _token(request)
         requests.append(token)
         if token == "ghost":
             return httpx.Response(404)
         return httpx.Response(200, json={"jobs": [_listed(1, token)]})
 
     catalog = _catalog(tmp_path, monkeypatch, ("alive", "ghost"))
-    first = asyncio.run(GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog).search(
-        _query(greenhouse_board="*")
-    ))
+    first = _search(_adapter(board, catalog=catalog), greenhouse_board="*")
     assert [c.status for c in first.coverage] == ["exhausted_supported_search", "bad_response"]
     assert catalog.active() == ("alive",) and sorted(requests) == ["alive", "ghost"]
     requests.clear()
-    second = asyncio.run(GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog).search(
-        _query(greenhouse_board="*")
-    ))
+    second = _search(_adapter(board, catalog=catalog), greenhouse_board="*")
     assert requests == ["alive"] and len(second.coverage) == 1
 
 
@@ -450,25 +458,21 @@ def test_detail_404_never_disables_board(tmp_path: Path, monkeypatch: pytest.Mon
             return httpx.Response(404 if parts[5] == "1" else 503)
         return httpx.Response(200, json={"jobs": [_listed(1, "alive"), _listed(2, "alive")]})
 
-    async def sleep(seconds: float) -> None:
-        return None
-
     catalog = _catalog(tmp_path, monkeypatch, ("alive",))
-    adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), catalog=catalog, sleep=sleep)
-    gone, flaky = asyncio.run(adapter.search(_query(greenhouse_board="*"))).postings
+    adapter = _adapter(board, catalog=catalog)
+    gone, flaky = _search(adapter, greenhouse_board="*").postings
     assert asyncio.run(adapter.describe(gone)) == "jd_not_found"
     assert asyncio.run(adapter.describe(flaky)) == "jd_unavailable"
     assert catalog.active() == ("alive",) and adapter.stats().descriptions_fetched == 0
 
 
 def test_debug_list_404_does_not_touch_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    db = SQLiteDatabase(tmp_path / "application.db")
-    db.apply_migrations()
+    db = _database(tmp_path)
     catalog = SQLiteBoardCatalog(db)
     catalog.seed(("ghost",))
     transport = httpx.MockTransport(lambda request: httpx.Response(404))
     adapter = GreenhouseAdapter(transport=transport, catalog=catalog)
-    result = asyncio.run(adapter.search(_query(greenhouse_board="ghost")))
+    result = _search(adapter, greenhouse_board="ghost")
     assert result.coverage[0].status == "bad_response"
     assert catalog.active() == ("ghost",)
     with db.transaction(write=False) as conn:

@@ -13,78 +13,48 @@ from job_automation.jobs.domain.sites import (
 
 # S35-01 failure: spoofed, empty and malformed URLs never match an ATS kind and never raise.
 @pytest.mark.parametrize(
-    "url",
+    ("url", "kind"),
     [
-        "https://greenhouse.io.evil.test/x",
-        "https://evil.test/?u=boards.greenhouse.io",
-        "",
-        None,
-        "http://[::1",
-        "not a url at all",
+        ("https://greenhouse.io.evil.test/x", "external"),
+        ("https://evil.test/?u=boards.greenhouse.io", "external"),
+        ("", "unknown"),
+        (None, "unknown"),
+        ("http://[::1", "unknown"),
+        ("not a url at all", "unknown"),
     ],
 )
-def test_form_site_rejects_spoofed_hosts(url: str | None) -> None:
-    site = form_site(url)
-    kind: str = site.kind
-    assert kind in ("external", "unknown")
-    assert kind != "greenhouse"
+def test_form_site_rejects_spoofed_hosts(url: str | None, kind: str) -> None:
+    assert form_site(url).kind == kind
 
 
-def test_form_site_empty_is_unknown() -> None:
-    assert form_site("").kind == "unknown"
-    assert form_site(None).kind == "unknown"
+@pytest.mark.parametrize(
+    ("url", "label"),
+    [
+        ("https://boards.greenhouse.io/acme/jobs/123", "greenhouse"),
+        ("https://grnh.se/abc", "greenhouse"),  # S39-01
+        ("https://jobs.lever.co/acme/abc", "lever"),
+        ("https://ca.indeed.com/viewjob?jk=1", "indeed"),
+        ("https://careers.acme-corp.example/jobs/7", "external:careers.acme-corp.example"),
+        # D12: embedded Greenhouse iframe boards on employer pages are not greenhouse.
+        ("https://careers.acme-corp.example/jobs?gh_jid=4567", "external:careers.acme-corp.example"),
+    ],
+)
+def test_form_site_label(url: str, label: str) -> None:
+    assert form_site(url).label() == label
 
 
-# Happy cases
-def test_form_site_boards_greenhouse_is_greenhouse() -> None:
-    assert form_site("https://boards.greenhouse.io/acme/jobs/123").kind == "greenhouse"
-
-
-def test_form_site_jobs_lever_is_lever() -> None:
-    assert form_site("https://jobs.lever.co/acme/abc").kind == "lever"
-
-
-def test_form_site_ca_indeed_is_indeed() -> None:
-    assert form_site("https://ca.indeed.com/viewjob?jk=1").kind == "indeed"
-
-
-def test_form_site_employer_host_is_external_with_label() -> None:
-    site = form_site("https://careers.acme-corp.example/jobs/7")
-    assert site.kind == "external"
-    assert site.host == "careers.acme-corp.example"
-    assert site.label() == "external:careers.acme-corp.example"
-
-
-def test_form_site_gh_jid_employer_url_is_external() -> None:
-    # D12: embedded Greenhouse iframe boards on employer pages are not greenhouse.
-    site = form_site("https://careers.acme-corp.example/jobs?gh_jid=4567")
-    assert site.kind == "external"
-    assert site.label() == "external:careers.acme-corp.example"
-
-
-def test_form_site_label_for_known_kind_is_kind() -> None:
-    assert form_site("https://boards.greenhouse.io/acme/jobs/1").label() == "greenhouse"
-
-
-# parse_form_sites
-def test_parse_form_sites_none_and_empty_mean_no_filter() -> None:
+def test_parse_form_sites() -> None:
     assert parse_form_sites(None) is None
     assert parse_form_sites("") is None
-
-
-def test_parse_form_sites_comma_list_returns_set() -> None:
     assert parse_form_sites("greenhouse,lever") == frozenset({"greenhouse", "lever"})
 
 
-def test_parse_form_sites_unknown_kind_raises_config_error() -> None:
+# S39-01 (failure): "ats" is a host kind, never a --form-site filter choice
+@pytest.mark.parametrize("raw", ["greenhous", "ats"])
+def test_parse_form_sites_unknown_kind_raises_config_error(raw: str) -> None:
     with pytest.raises(FormSiteConfigError) as exc:
-        parse_form_sites("greenhous")
+        parse_form_sites(raw)
     assert exc.value.code == "config:form_site_invalid"
-
-
-# S39-01 (happy): grnh.se short links are Greenhouse
-def test_form_site_grnh_short_link() -> None:
-    assert form_site("https://grnh.se/abc").kind == "greenhouse"
 
 
 # S39-01 (happy): ATS hosts classify offline; no socket call is made
@@ -112,9 +82,3 @@ def test_form_site_ats_hosts_classify_offline(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(socket, "create_connection", _no_network)
     for url, kind in _ATS_HOSTS.items():
         assert form_site(url).kind == kind, url
-
-
-# S39-01 (failure): "ats" is a host kind, never a --form-site filter choice
-def test_ats_kind_not_a_form_site_choice() -> None:
-    with pytest.raises(FormSiteConfigError):
-        parse_form_sites("ats")

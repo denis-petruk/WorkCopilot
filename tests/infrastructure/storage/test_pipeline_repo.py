@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.shared.errors import PersistenceError
 
 
 def _repo(tmp_path: Path) -> SQLitePipelineRepository:
@@ -30,12 +33,7 @@ def test_first_final_outcome_wins(tmp_path: Path) -> None:  # S11-02
 
 
 def test_history_rows_cannot_be_deleted(tmp_path: Path) -> None:  # S11-02
-    import pytest
-
-    from job_automation.shared.errors import PersistenceError
-
-    database = SQLiteDatabase(tmp_path / "application.db")
-    database.apply_migrations()
-    SQLitePipelineRepository(database).record("fp-1", None, "skipped", "duplicate", "run-1")
-    with pytest.raises(PersistenceError), database.transaction() as connection:
+    repo = _repo(tmp_path)
+    repo.record("fp-1", None, "skipped", "duplicate", "run-1")
+    with pytest.raises(PersistenceError), repo._database.transaction() as connection:
         connection.execute("DELETE FROM pipeline_postings")

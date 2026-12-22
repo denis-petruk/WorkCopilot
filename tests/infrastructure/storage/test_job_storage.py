@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import sqlite3
+from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 
+import job_automation.infrastructure.storage.sqlite as storage_module
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.jobs.domain.models import JobLocation, JobPostingFacts, JobSourceKey, TerminalJobRecord
+from job_automation.jobs.domain.policies import fingerprint
+from job_automation.shared.errors import PersistenceError
 
 
 def test_migrations_apply_once(tmp_path: Path) -> None:
@@ -17,10 +24,6 @@ def test_migrations_apply_once(tmp_path: Path) -> None:
 def test_stage_two_upgrade_and_mid_migration_failure_are_atomic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from importlib.resources import files
-
-    import job_automation.infrastructure.storage.sqlite as storage_module
-
     db = SQLiteDatabase(tmp_path / "application.db")
     migrations = storage_module._MIGRATIONS
     monkeypatch.setattr(storage_module, "_MIGRATIONS", migrations[:2])
@@ -31,7 +34,6 @@ def test_stage_two_upgrade_and_mid_migration_failure_are_atomic(
     staged.mkdir(parents=True)
     (staged / migrations[2]).write_text(sql + "\nINSERT INTO missing_synthetic_table VALUES (1);\n")
     monkeypatch.setattr(storage_module, "files", lambda _package: staged.parent)
-    from job_automation.shared.errors import PersistenceError
 
     with pytest.raises(PersistenceError):
         db.apply_migrations()
@@ -44,11 +46,6 @@ def test_stage_two_upgrade_and_mid_migration_failure_are_atomic(
 
 
 def test_failed_identity_read_reports_persistence_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import sqlite3
-
-    from job_automation.jobs.domain.models import JobSourceKey
-    from job_automation.shared.errors import PersistenceError
-
     db = SQLiteDatabase(tmp_path / "application.db")
     db.apply_migrations()
     repo = SQLiteJobRepository(db)
@@ -62,16 +59,6 @@ def test_failed_identity_read_reports_persistence_error(tmp_path: Path, monkeypa
 
 
 def test_stored_terminal_job_is_found_by_fingerprint(tmp_path: Path) -> None:
-    from datetime import UTC, datetime
-
-    from job_automation.jobs.domain.models import (
-        JobLocation,
-        JobPostingFacts,
-        JobSourceKey,
-        TerminalJobRecord,
-    )
-    from job_automation.jobs.domain.policies import fingerprint
-
     db = SQLiteDatabase(tmp_path / "application.db")
     db.apply_migrations()
     facts = JobPostingFacts(
@@ -109,11 +96,6 @@ def test_stored_terminal_job_is_found_by_fingerprint(tmp_path: Path) -> None:
 def test_terminal_history_triggers_block_clear_replace_delete_and_identity_change(
     tmp_path: Path,
 ) -> None:
-    import sqlite3
-    from datetime import UTC, datetime
-
-    from job_automation.jobs.domain.models import JobSourceKey, TerminalJobRecord
-
     db = SQLiteDatabase(tmp_path / "application.db")
     db.apply_migrations()
     key = JobSourceKey(provider="indeed", provider_job_id="t")
