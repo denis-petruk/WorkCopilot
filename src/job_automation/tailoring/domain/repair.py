@@ -100,6 +100,9 @@ def assemble_letter(
     """The letter as sent, and the claim flags of the sentences removed from it."""
     company = grounding.company
     facts = _known_facts(evidence) if evidence is not None else ()
+    # What may stand beside a restated fact: where and as what, nothing about another piece of work.
+    places = [company, *(w for p in evidence.positions for w in (p.title, p.company))] if evidence is not None else []
+    places += [p.name for p in evidence.projects] if evidence is not None else []
     source = f"{grounding.allowed}\n{company}\n{' '.join(w for names in grounding.kin.values() for w in names)}"
     flags: list[str] = []
     seen: list[frozenset[str]] = []
@@ -119,7 +122,9 @@ def assemble_letter(
             if any(p.search(trimmed) for p in _UNWANTED) or (len(trimmed.split()) < 6 and trimmed.startswith("My ")):
                 continue  # the second is a fragment with no verb: "My inventory app, Shelfwise."
             told = {i for i, fact in enumerate(facts) if covers(trimmed, fact)}
-            if unconfirmed_words(trimmed, source):  # say what the profile says instead, or nothing
+            own = " ".join((*(facts[i] for i in told), *places))
+            stitched = bool(told) and bool(unconfirmed_words(trimmed, own))  # another claim joined to a fact
+            if stitched or unconfirmed_words(trimmed, source):  # say what the profile says instead, or nothing
                 candidates = _restated(trimmed, facts, evidence, said)
             elif told & said and told - said:  # half old news: keep only the new half
                 candidates = _restated(trimmed, facts, evidence, said)

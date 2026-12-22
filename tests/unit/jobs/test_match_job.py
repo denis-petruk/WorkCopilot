@@ -338,3 +338,9 @@ def test_a_bachelor_line_without_a_demand_stays_informational() -> None:
     line = "Bachelor's degree in computer science"
     model = JobModel(required_skills=skills("Python"), requirements=(line,), stated_lines=(line,))
     assert match_job(model, _held("Python"), CandidateBackground(48, ())).route == "proceed"
+
+
+def test_a_line_that_accepts_a_bachelor_or_equivalent_experience_is_no_advanced_degree_demand() -> None:
+    line = "- Bachelor's or Master's degree in Computer Science, or equivalent experience"
+    model = JobModel(required_skills=skills("Python"), requirements=(line,), stated_lines=(line,))
+    assert match_job(model, _held("Python"), CandidateBackground(48, (("diploma", False),))).route == "proceed"

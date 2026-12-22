@@ -695,12 +695,8 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
     confirmed: DegreeCheck | None = None
     for line in lines:
         for clause in re.split(r"[;\n]+|(?<=[.!?])\s+(?=[A-Z])", line):
-            demanded = _REQUIRED_CUE.search(clause) or (
-                # A posting does not list a master's or PhD among its qualifications unless it wants one.
-                line in model.stated_lines and _ADVANCED_DEGREE.search(clause)
-            )
             if (
-                not _DEGREE_CREDENTIAL.search(clause) or not demanded
+                not _DEGREE_CREDENTIAL.search(clause)
                 or _NOT_REQUIRED.search(clause) or _PREFERRED_CUE.search(clause)
             ):
                 continue
@@ -710,6 +706,11 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
                 for option in options if _DEGREE_CREDENTIAL.search(option)
             ]
             minimum = min(levels)
+            # A posting does not list a master's or PhD among its qualifications unless it wants one. A line that
+            # also accepts a bachelor's is not such a demand.
+            advanced = minimum >= _LEVEL_ORDER["master"] and _ADVANCED_DEGREE.search(clause)
+            if not (_REQUIRED_CUE.search(clause) or (advanced and line in model.stated_lines)):
+                continue
             required = clause.strip()[:200]
             if background is None:
                 return DegreeCheck(required=required, status="unknown")

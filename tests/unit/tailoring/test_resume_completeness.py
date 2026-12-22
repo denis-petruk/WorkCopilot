@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import pytest
+
 from evals.runtime import candidates
 from job_automation.candidate.domain.extraction import match_text, project_tech_stacks
 from job_automation.candidate.domain.models import Candidate
 from job_automation.tailoring.domain.documents import (
+    EvidencePosition,
     Grounding,
     ResumeParts,
+    TailoringFacts,
     render_resume,
     select_evidence,
 )
-from job_automation.tailoring.domain.repair import repair_summary
+from job_automation.tailoring.domain.repair import assemble_letter, repair_summary
 
 WRAPPED = """Projects
 Tide Table Explainer
@@ -62,3 +66,31 @@ def test_a_summary_made_of_bullets_gives_way_to_the_profile_summary() -> None:
     grounding = Grounding(". ".join(bullets), frozenset(), (), (), "Harbor Labs")
     joined = "Maintained 12 pipelines loading data into PostgreSQL and replaced a nightly export with a REST API."
     assert repair_summary(joined, grounding, fallback="Developer.", bullets=bullets) == "Developer."
+
+
+def test_a_confirmed_skill_the_catalog_does_not_know_is_printed() -> None:
+    extra = [{"candidate_skill_id": f"x{n}", "name": f"Inhouse Tool {n}"} for n in range(20)]
+    profile = candidates()["software"]
+    evidence = select_evidence(_candidate(skills=[*profile["skills"], *extra]), ("Python",))
+    text = render_resume(evidence, ResumeParts(summary="", positions=()))
+    assert all(f"Inhouse Tool {n}" in text for n in range(20)) and "Linux" in text
+
+
+@pytest.mark.parametrize(
+    "stitched",
+    [
+        "I am a Certified Cloud Operator and have moved services to Docker on AWS and cut deploy time.",
+        "I designed data pipelines and moved services to Docker on AWS and cut deploy time.",
+    ],
+)
+def test_a_fact_with_another_claim_stitched_to_it_is_reduced_to_the_fact(stitched: str) -> None:
+    facts = ("Moved services to Docker on AWS and cut deploy time", "Maintained data pipelines in Python")
+    position = EvidencePosition(
+        position_id="p1", title="Developer", company="Northwind Ledger", dates="2024", highlights=facts
+    )
+    evidence = TailoringFacts(header=(), education=(), positions=(position,), skills=())
+    profile = evidence.full_text() + " Certified Cloud Operator. Comfortable from design note to production."
+    grounding = Grounding(profile, frozenset(), (), (), "Harbor Labs")
+    text, _ = assemble_letter(stitched, grounding, evidence, title="Engineer")
+    assert "I moved services to Docker on AWS and cut deploy time." in text
+    assert "Certified" not in text and "designed" not in text
