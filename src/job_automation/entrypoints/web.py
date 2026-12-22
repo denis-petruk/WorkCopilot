@@ -14,12 +14,13 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from job_automation.entrypoints import _web_owner
+from job_automation.entrypoints import _set_aside, _web_owner
 from job_automation.entrypoints._prompts import AutoRun
 from job_automation.entrypoints._web_run import NotAllowed, RunController, default_auto_run, plain_error
 from job_automation.entrypoints.config import AppSettings
@@ -36,6 +37,10 @@ _CSP = (
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 _PDF_CSP = "default-src 'self'; object-src 'self'; frame-ancestors 'none'"
+
+
+def _set_aside_jobs() -> dict[str, Any]:
+    return {"jobs": [asdict(entry) for entry in _set_aside.set_aside(AppSettings())]}
 
 
 class Server(ThreadingHTTPServer):
@@ -141,6 +146,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(self.server.state())
             if url.path == "/api/profile":
                 return self._json(_web_owner.profile())
+            if url.path == "/api/set-aside":
+                return self._json(_set_aside_jobs())
             parts = url.path.split("/")
             if len(parts) == 4 and parts[1] == "files" and (data := self.server.run.prompts.file(parts[2], parts[3])):
                 return self._send(200, data, "application/pdf", csp=_PDF_CSP)
@@ -209,6 +216,11 @@ class _Handler(BaseHTTPRequestHandler):
             if server.run.active:
                 raise NotAllowed("A search is already running.")
             server.run.start(*_web_owner.search_terms(str(data["title"]), str(data["location"])))
+        elif path == "/api/set-aside":
+            if server.run.active:
+                raise NotAllowed("Stop the search first.")
+            _set_aside.act(AppSettings(), str(data["id"]), str(data["action"]))
+            return self._json(_set_aside_jobs())
         elif path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":

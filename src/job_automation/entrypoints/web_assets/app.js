@@ -56,7 +56,34 @@ function render(state) {
   $("start-hint").textContent = state.key && state.ready ? "" : "Finish steps 1 and 2 first.";
   renderRun(run);
   renderDecision(state.decision);
+  refreshSetAside(run.status, running);
   if (state.loaded && !profile && !busy) loadProfile();
+}
+
+let listedFor; // the run status the set-aside list was loaded for
+
+function refreshSetAside(status, running) {
+  if (running) {
+    listedFor = undefined;
+    $("set-aside").hidden = true;
+  } else if (listedFor !== status) {
+    listedFor = status;
+    call("/api/set-aside").then(showSetAside).catch(() => { listedFor = undefined; });
+  }
+}
+
+function showSetAside({ jobs }) {
+  $("set-aside").hidden = !jobs.length;
+  $("set-aside-list").replaceChildren(...jobs.map((job) => {
+    const choose = (action) => () => act(async () => showSetAside(await call("/api/set-aside", { id: job.id, action })));
+    const item = el("li", {}, el("strong", {}, [job.title, job.company].filter(Boolean).join(" at ")), `: ${job.why} `);
+    if (/^https?:\/\//i.test(job.url)) {
+      item.append(el("a", { href: job.url, target: "_blank", rel: "noopener noreferrer" }, "Posting"));
+    }
+    item.append(el("div", { className: "buttons" }, button("Offer it again", choose("again"), "quiet"),
+      ...(job.ask_submitted ? [button("I did submit it", choose("submitted"), "quiet")] : [])));
+    return item;
+  }));
 }
 
 function renderRun(run) {
