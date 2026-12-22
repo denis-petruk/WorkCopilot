@@ -74,3 +74,18 @@ Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or 
   - **May contain:** the command and its flags (provider, board slug, form site and posting limit as given; free-text values such as `--title` and `--location` only as `<set>`; never a path); the expected and actual outcome; stop reasons, failure codes and counts; model-call and document counts; prompt and schema versions; a posting as `<board slug>#<short hash>`; the exception class and up to five `src/` file:line frames; schema reasons and token counts; a fingerprint; and, for a form failure, the field id, label, type, option count and, for static option lists only, the option texts. Labels and static option texts come from the public page and are recorded verbatim, so one could echo a candidate fact; type-ahead lists record the count only, because their suggestions derive from the typed value.
   - **Never contains:** company names, job titles or URLs; profile, résumé or typed values; raw prompts or model responses; exception messages or local variables; emails, one-time codes, passwords or tokens. Labels and options are additionally masked for company, title, URL, email and long digit runs, and form values are redacted through the form's secret vault first.
   - **How it is written:** through the trace sink's append path, without following symlinks, with the file at `0600`. A failed diary write never changes a run's outcome or exit status. It is off when `JOB_AGENT_TRACE` is off.
+
+---
+
+## 7. The Local Web Page
+
+The page shows personal data, so `entrypoints/web.py` treats other web sites and other hosts as hostile. `tests/entrypoints/test_web_security.py` checks each rule.
+
+- Listens on `127.0.0.1` only. A random token per launch is required on every request (from the opening link, then an `HttpOnly`, `SameSite=Strict` cookie).
+- The `Host` header must be `127.0.0.1:<port>` (DNS rebinding); a POST also needs that `Origin` (cross-site posts).
+- A strict Content Security Policy allows no external resource and no inline script; the script adds text with `textContent` only.
+- No request is logged and no personal data goes into a URL. Uploads are size-limited and the temporary copy is deleted.
+- The NVIDIA key goes to the OS keychain, or stays in memory; it is never sent back to the page or written to a file.
+- There is no submit route.
+
+Not covered: another program running as your own user can read your data with or without this page, and the opening link is visible to it in the process list.

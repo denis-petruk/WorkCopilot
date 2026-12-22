@@ -90,6 +90,15 @@ Every model call is counted against these budgets and recorded in a private, met
 - **Clean boundaries.** Domain packages are plain Python and Pydantic with no database, HTTP, LangGraph or browser imports, enforced by an architecture test; LangGraph checkpoints in SQLite let an interrupted run resume.
 - **Small provider layer.** One `httpx` chat-completions adapter with strict JSON-schema output, no vendor SDK.
 
+## Use it from your browser (no terminal needed)
+
+Install [uv](https://docs.astral.sh/uv/) and Google Chrome, download this repository, then double-click `Start WorkCopilot.command` (macOS) or `start-workcopilot.sh` (Linux). On Windows, `Start WorkCopilot.bat` runs it inside WSL; native Windows is not supported. From a terminal the same page is `python -m job_automation web`.
+
+The page takes you through the NVIDIA key, your résumé and facts, the search, and every decision. It has no submit button: you click Submit yourself in the Chrome window.
+
+![Approving a résumé and letter](docs/images/web-review.png)
+![A filled form waiting for your Submit click](docs/images/web-handoff.png)
+
 ## Quick start (NVIDIA Build)
 
 Requires **Python 3.11+** (tested on **3.13**), [uv](https://docs.astral.sh/uv/), Google Chrome and an NVIDIA Build API key.

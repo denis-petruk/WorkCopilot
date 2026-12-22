@@ -4,6 +4,15 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 
 ---
 
+## The browser page
+
+`python -m job_automation web` (or a double-click launcher in the repository root) serves a page on `127.0.0.1` and opens it. `--port` fixes the port; `--no-browser` only prints the link.
+
+- **Key:** pasted once and stored in the OS keychain. Without a keychain it lasts until you quit. A key in `.env` or the shell is used as it is.
+- **Facts:** upload a PDF with your full name, correct what was read, and confirm. Salary is not stored; it is asked when a form needs it.
+- **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
+- **Quit:** press Ctrl-C in the launcher window or close it. A link from an earlier start no longer works.
+
 ## Before You Start (Preflight Checklist)
 
 1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
