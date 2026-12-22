@@ -114,8 +114,8 @@ def assemble_letter(
                 trimmed = f"I {trimmed[0].lower()}{trimmed[1:]}"
             claims, rejected = sentence_flags(trimmed, grounding)
             flags.extend(claims)
-            if any(p.search(trimmed) for p in _UNWANTED):
-                continue
+            if any(p.search(trimmed) for p in _UNWANTED) or (len(trimmed.split()) < 6 and trimmed.startswith("My ")):
+                continue  # the second is a fragment with no verb: "My inventory app, Shelfwise."
             told = {i for i, fact in enumerate(facts) if covers(trimmed, fact)}
             if unconfirmed_words(trimmed, source):  # say what the profile says instead, or nothing
                 candidates = _restated(trimmed, facts, evidence, said)

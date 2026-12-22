@@ -399,3 +399,8 @@ def test_also_follows_the_first_requirement_and_asked_skills_are_said_once() -> 
     text, _ = assemble_letter(BODY, grounding, facts, title="Engineer")
     assert text.index("You ask for Docker") < text.index("You also ask for PostgreSQL")
     assert "My skills also include" not in text
+
+
+def test_a_fragment_is_not_printed() -> None:
+    text, _ = _letter(f"{BODY} My Python developer role.")
+    assert "My Python developer role." not in text

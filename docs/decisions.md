@@ -46,7 +46,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 7. Hard limits first, then coverage
 
-**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group.
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
 **Costs:** The skill catalog needs upkeep, and an unknown skill counts as missing.
@@ -141,10 +141,10 @@ One default remains: the country of the résumé address is recorded as one wher
 
 ## 20. Repair in code before asking the model again
 
-**What:** Code writes the opening and closing, removes repeats and unsupported sentences, and adds confirmed facts to a short letter. Only then does the gate decide whether to spend a retry.
+**What:** Code writes the opening and closing, removes repeats, and adds confirmed facts to a short letter. A sentence with a word no confirmed fact holds is replaced by the fact it restates, or dropped. Code also writes "You ask for X:" before the fact that shows X, when the posting itself says X. Only then does the gate decide whether to spend a retry.
 **Why:** Five of eight first drafts failed on length, and repeats were common. Code fixes both the same way every time.
 **Rejected:** More prompt rules, and more retries.
-**Costs:** Openings and closings all sound alike. The minimum length fell from 170 to 90 words, because the old one made short careers pad.
+**Costs:** The letter reads close to the résumé, because the model's own prose rarely survives. The closing is one of four fixed forms. The word check cannot tell that two true facts were joined into a false link. The minimum length fell from 170 to 60 words, because every sentence has to be a confirmed one.
 
 ## 21. Open Greenhouse's embedded form
 

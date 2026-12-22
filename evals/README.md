@@ -23,7 +23,9 @@ together with the dataset, by the same author, and were not independently annota
 regression signal, not as a benchmark.
 
 Six of the postings (`h*`, marked `held_out` in the labels) were written before the December 2026 tailoring and
-extraction changes and were not read while tuning them; `--set tuned` and `--set held_out` report the two apart.
+extraction changes and were not read while tuning them. Four more (`f*`, set `fresh`) were written before the
+soft-invention and unread-skills changes, after the first six had been read. `--set tuned`, `--set held_out` and
+`--set fresh` report them apart.
 They share an author with the code, so they are a weaker check than postings from someone else. `--repeat N` runs
 the stages N times and reports the mean and the range; a threshold is judged on the worst run.
 
@@ -44,6 +46,9 @@ reported as a failure and stays in the denominator.
 ## What these graders cannot judge
 
 - There is no model judge. Nothing here says whether a letter is persuasive, well written or truthful in meaning.
+- `graders.soft_inventions` counts summary and letter sentences holding a word the profile does not. The app repairs
+  by the same kind of word check (written separately), so a low rate is largely by construction. It cannot see a
+  false link built from profile words. It is not yet a stage metric; call it on the saved documents.
 - The claim check only sees numbers, years, tools from a fixed list, `at/for/with/from <Name>` employers and a few
   credentials. A false sentence with none of these passes. A truthful "I want to learn Kafka" is flagged.
 - Requirement lines must match the label text exactly (bullets and case aside).
