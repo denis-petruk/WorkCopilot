@@ -1,0 +1,22 @@
+Frontend Engineer
+Paper Kite Studio | Toronto, ON
+
+About us
+Paper Kite designs booking sites for theatres.
+
+What you'll do
+- Build accessible interfaces
+
+What you'll need
+- 3+ years building web interfaces
+- React and TypeScript
+- GraphQL and Next.js
+
+Nice to have
+- Python
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Paper Kite Studio is an equal opportunity employer. Accommodations are available on request.

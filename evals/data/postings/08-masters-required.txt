@@ -1,0 +1,18 @@
+Research Data Engineer
+Lumen Orchard Research | Montreal, QC
+
+About us
+A private lab studying crop disease.
+
+What you'll do
+- Prepare datasets for researchers
+
+Minimum qualifications
+- A Master's degree in Computer Science or Statistics is required
+- 2+ years of Python and SQL
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Lumen Orchard Research is an equal opportunity employer. Accommodations are available on request.

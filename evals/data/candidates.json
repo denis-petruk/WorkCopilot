@@ -1,0 +1,329 @@
+{
+ "software": {
+  "candidate_id": "cand-sw",
+  "intake_status": "ready",
+  "confirmed_at": "2026-01-05T12:00:00Z",
+  "personal_info": {
+   "first_name": "Mireille",
+   "last_name": "Okonkwo-Vasquez",
+   "email": "mireille.okonkwo@example.com",
+   "phone_number": "+1 416-555-0142",
+   "date_of_birth": "1998-11-23",
+   "location": {
+    "street": "48 Larkspur Quay",
+    "unit": "1207",
+    "city": "Toronto",
+    "region": "ON",
+    "postal_code": "M6H 9Z9",
+    "country": "Canada"
+   }
+  },
+  "application_profile": {
+   "work_authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false,
+     "authorization_type": "Canadian citizen",
+     "confirmed_at": "2026-01-05T12:00:00Z"
+    }
+   ],
+   "notice_period_days": 37,
+   "available_from": "2027-03-15",
+   "pronouns": "they/them"
+  },
+  "professional_summary": "AI and Python developer in Toronto building retrieval and agent services.",
+  "links": [
+   {
+    "link_id": "sw-l1",
+    "type": "github",
+    "url": "https://github.com/mokonkwo-dev"
+   },
+   {
+    "link_id": "sw-l2",
+    "type": "portfolio",
+    "url": "https://mireille-builds.example.com"
+   }
+  ],
+  "employment": [
+   {
+    "employment_id": "sw-emp1",
+    "company": "Northwind Ledger Labs",
+    "positions": [
+     {
+      "position_id": "sw-pos1",
+      "title": "Software Developer Intern",
+      "start_date": "2023-05",
+      "end_date": "2023-12",
+      "is_current": false,
+      "highlights": [
+       "Wrote pytest suites for a billing API in Python",
+       "Added SQL reports to PostgreSQL used by the finance team"
+      ]
+     },
+     {
+      "position_id": "sw-pos2",
+      "title": "Software Developer",
+      "start_date": "2024-01",
+      "end_date": null,
+      "is_current": true,
+      "highlights": [
+       "Built a retrieval assistant with Python, LangChain and FastAPI used by 30 support staff",
+       "Moved services to Docker on AWS and cut deploy time from 40 to 8 minutes",
+       "Designed a LangGraph agent that triages invoices with human review",
+       "Maintained REST endpoints and Git based review"
+      ]
+     }
+    ]
+   }
+  ],
+  "projects": [
+   {
+    "project_id": "sw-prj1",
+    "name": "Shelfwise",
+    "highlights": [
+     "A Python and PostgreSQL inventory app with automated tests"
+    ]
+   }
+  ],
+  "skills": [
+   {
+    "candidate_skill_id": "sw-s1",
+    "name": "Python",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s2",
+    "name": "SQL",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s3",
+    "name": "FastAPI",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s4",
+    "name": "LangChain",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s5",
+    "name": "LangGraph",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s6",
+    "name": "PostgreSQL",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s7",
+    "name": "Docker",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s8",
+    "name": "AWS",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s9",
+    "name": "pytest",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s10",
+    "name": "Git",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s11",
+    "name": "REST",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   },
+   {
+    "candidate_skill_id": "sw-s12",
+    "name": "Linux",
+    "position_ids": [
+     "sw-pos1",
+     "sw-pos2"
+    ]
+   }
+  ],
+  "education": [
+   {
+    "education_id": "sw-edu1",
+    "institution": "Lakeshore University",
+    "program": "Computer Science",
+    "credential": "Bachelor of Science",
+    "start_date": "2019-09",
+    "end_date": "2023-04"
+   }
+  ]
+ },
+ "marketing": {
+  "candidate_id": "cand-mk",
+  "intake_status": "ready",
+  "confirmed_at": "2026-01-05T12:00:00Z",
+  "personal_info": {
+   "first_name": "Tobias",
+   "last_name": "Anquetil-Brandvold",
+   "email": "tobias.anquetil@example.com",
+   "phone_number": "+1 604-555-0187",
+   "date_of_birth": "1997-02-09",
+   "location": {
+    "street": "915 Cormorant Mews",
+    "unit": "4",
+    "city": "Vancouver",
+    "region": "BC",
+    "postal_code": "V5K 9Z7",
+    "country": "Canada"
+   }
+  },
+  "application_profile": {
+   "work_authorizations": [
+    {
+     "country_code": "CA",
+     "authorized": true,
+     "requires_sponsorship": false,
+     "authorization_type": "Canadian citizen",
+     "confirmed_at": "2026-01-05T12:00:00Z"
+    }
+   ],
+   "notice_period_days": 14
+  },
+  "professional_summary": "Marketing coordinator focused on search and email.",
+  "links": [
+   {
+    "link_id": "mk-l1",
+    "type": "portfolio",
+    "url": "https://tobias-writes.example.com"
+   }
+  ],
+  "employment": [
+   {
+    "employment_id": "mk-emp1",
+    "company": "Driftwood Pantry",
+    "positions": [
+     {
+      "position_id": "mk-pos1",
+      "title": "Marketing Coordinator",
+      "start_date": "2022-08",
+      "end_date": null,
+      "is_current": true,
+      "highlights": [
+       "Grew organic traffic 45% through SEO and content planning",
+       "Ran monthly email campaigns in HubSpot for 12000 subscribers",
+       "Built weekly Google Analytics and Excel reports for leadership",
+       "Wrote product copywriting for the online store"
+      ]
+     }
+    ]
+   }
+  ],
+  "projects": [
+   {
+    "project_id": "mk-prj1",
+    "name": "Neighbourhood Market Guide",
+    "highlights": [
+     "A seasonal local guide with 3000 readers"
+    ]
+   }
+  ],
+  "skills": [
+   {
+    "candidate_skill_id": "mk-s1",
+    "name": "SEO",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s2",
+    "name": "Google Analytics",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s3",
+    "name": "HubSpot",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s4",
+    "name": "Copywriting",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s5",
+    "name": "Content Strategy",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s6",
+    "name": "Excel",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   },
+   {
+    "candidate_skill_id": "mk-s7",
+    "name": "Marketing",
+    "position_ids": [
+     "mk-pos1"
+    ]
+   }
+  ],
+  "education": [
+   {
+    "education_id": "mk-edu1",
+    "institution": "Cedar Coast College",
+    "program": "Communications",
+    "credential": "Bachelor of Arts",
+    "start_date": "2018-09",
+    "end_date": "2022-05"
+   }
+  ]
+ }
+}
