@@ -122,6 +122,7 @@ tests/                          offline tests, including import-boundary checks
 | [Responsible AI](docs/responsible-ai.md) | Rules, mechanisms, tests and remaining risk |
 | [Security](docs/security.md) | Data handling in detail |
 | [Runbook](docs/runbook.md) | Commands, pauses and recovery |
+| [The cleanup](docs/cleanup.md) | Code quality before and after, and how I checked it |
 | [Changelog](CHANGELOG.md) | The diary of changes, with reasons |
 
 MIT License. See [LICENSE](LICENSE).

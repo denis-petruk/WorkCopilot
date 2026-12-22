@@ -197,3 +197,9 @@ def test_a_random_position_id_that_reads_as_a_phone_number_is_never_sent() -> No
     assert mask(f"[{position.position_id}]", Identifiers())[1]  # the guard would blank part of it
     sent = facts(positions=(position,)).model_text()
     assert mask(sent, Identifiers()) == (sent, {}) and sent.startswith("Developer at Northwind Ledger (2024)\n")
+
+
+def test_digits_in_an_internal_id_do_not_back_an_invented_number() -> None:
+    position = facts().positions[0].model_copy(update={"position_id": "pos-3f9a12c7"})
+    found = grounding(facts(positions=(position,)).full_text())
+    assert "unsupported_number" in check("Built 12 services.", kind="resume", grounding=found)

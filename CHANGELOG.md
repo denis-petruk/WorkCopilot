@@ -2,6 +2,14 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-22: simpler code, same app
+
+- **I broke up every tangled function and removed code nothing used.** The app has 4% fewer lines and the tests 24% fewer. *Why:* 87 functions were too tangled to change safely. The numbers, and what I did not check, are in [the cleanup](docs/cleanup.md).
+- **The hidden browser for reading job pages is gone.** *Why:* only sites the app no longer searches needed it.
+- **An internal id no longer backs an invented number,** and it no longer reads as a phone number. *Why:* the id was in the text that claims are checked against, so its random digits counted as facts. Documents are written again under the stricter check.
+- **An invisible null character in a résumé is removed first.** *Why:* it could crash the upload or hide a phone number from the first privacy check.
+- **Two tests now guard against applying twice.** *Why:* the app did the right thing, but nothing would have noticed if it stopped.
+
 ## 2026-12-22: the page gets its own face
 
 - **I redesigned the page around one red line.** Jobs are drawn from the run's own events, and only the ones you sent cross it. *Why:* it looked like a default admin page and hid the one rule that matters.

@@ -63,7 +63,7 @@ _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc",
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v8"
 # v11: code writes the opening and closing and repairs the letter; no contact header in requests.
-TAILORING_VERSION: Final[str] = "tailoring-draft-v15"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v16"
 # Group -> (words that mark a profile's own category as this group, skills that belong to it); printed in this order.
 _GROUP_TABLE: Final[Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     "Languages": (("language", "programming"), ("python", "java", "kotlin", "go", "c#", "typescript", "javascript")),
