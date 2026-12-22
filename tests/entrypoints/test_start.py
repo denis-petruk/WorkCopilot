@@ -159,7 +159,7 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
     settings = AppSettings(app_data_root=tmp_path / "data", llm_provider="ollama").for_public_start()
     resume = tmp_path / "sample.txt"
     resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python")
-    initial = app.load_resume(settings, resume, llm_port=_FakeExtractPort())
+    initial = app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
     settings.pin_candidate(initial.candidate_id, initial.revision)
     monkeypatch.setattr(bootstrap, "KeyringStore", _block)
     pipeline = bootstrap.build_pipeline_ports(settings, title="Engineer", location="CA", greenhouse_board="example")
@@ -170,7 +170,7 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
         assert forms.service.account is None and pipeline.resolver is None and pipeline.checkpointer is None
         assert pipeline.ready() is None and forms.service.candidate() == initial
         resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python, SQL")
-        updated = app.load_resume(settings, resume, llm_port=_FakeExtractPort())
+        updated = app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
         assert updated.revision > initial.revision
         for read in (pipeline.ready, pipeline.evidence, writer.service.candidate, forms.service.candidate):
             with pytest.raises(StaleRevisionError):

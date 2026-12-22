@@ -73,6 +73,7 @@ def _load(
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda settings, role: port)
     source = tmp_path / f"{_FILE}-resume.txt"
     source.write_text(_RESUME, encoding="utf-8")
+    monkeypatch.setattr(app, "_terminal_ask", lambda: lambda prompt: "")  # the owner sends what is shown
     status = app.main(["load", str(source)])
     err = capsys.readouterr().err
     files = sorted(diary.glob("*.md"))

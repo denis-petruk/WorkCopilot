@@ -417,12 +417,18 @@ def _extract(
         print("extract: invalid_input", file=sys.stderr)
         return 1
     service = build_intake_container(settings, llm_port=llm_port).service
+    ask = confirm if sys.stdin.isatty() else None
     _intake.with_owner_name(
-        lambda name: asyncio.run(
-            service.ingest_and_extract_resume(raw_bytes=raw, filename=args.resume_file.name, owner_name=name)
+        lambda name: _intake.with_send_review(
+            lambda private: asyncio.run(
+                service.ingest_and_extract_resume(
+                    raw_bytes=raw, filename=args.resume_file.name, owner_name=name, private_lines=private,
+                )
+            ),
+            ask,
         ),
         args.name,
-        confirm if sys.stdin.isatty() else None,
+        ask,
     )
     _intake._show_state(service.get_active_state())
     if not args.yes and confirm("Save profile? [y/N]: ").strip().lower() not in ("y", "yes"):

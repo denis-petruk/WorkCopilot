@@ -237,27 +237,59 @@ $("key-form").addEventListener("submit", (event) => {
   });
 });
 
-$("upload-form").addEventListener("submit", (event) => {
-  event.preventDefault();
+// Nothing is sent to the model until the owner has seen the lines; privateLines is null until then.
+function upload(privateLines) {
   const name = $("owner-name").value.trim();
   if (!name) return $("owner-name").focus();
   act(async () => {
     busy = true;
     profile = null;
     $("profile-form").hidden = true;
+    $("send-form").hidden = true;
     $("upload").disabled = true;
     $("upload").textContent = "Reading your résumé. This can take a minute.";
+    const headers = { "X-Owner-Name": encodeURIComponent(name) };  // headers: never in the address
+    if (privateLines) headers["X-Private-Lines"] = encodeURIComponent(JSON.stringify(privateLines));
     try {
-      const state = await call("/api/resume", $("file").files[0], "application/pdf",
-        { "X-Owner-Name": encodeURIComponent(name) });  // a header: never in the address
+      const state = await call("/api/resume", $("file").files[0], "application/pdf", headers);
       busy = false;
       render(state);
+      if (state.review) showSend(state.review);
     } finally {
       busy = false;
       $("upload").textContent = "Read résumé";
       $("upload").disabled = false;
     }
   });
+}
+
+function showSend({ sent, withheld }) {
+  $("sent-lines").replaceChildren(...sent.map((line) => {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = line;
+    label.append(box, ` ${line}`);
+    return label;
+  }));
+  $("withheld-lines").replaceChildren(...withheld.map((line) => {
+    const item = document.createElement("li");
+    item.textContent = line;
+    return item;
+  }));
+  $("send-form").hidden = false;
+}
+
+$("upload-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  upload(null);
+});
+
+$("upload-form").addEventListener("change", () => { $("send-form").hidden = true; });
+
+$("send-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  upload([...$("sent-lines").querySelectorAll("input:checked")].map((box) => box.value));
 });
 
 $("add-auth").addEventListener("click", () => $("auths").append(authRow()));

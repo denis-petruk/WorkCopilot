@@ -65,7 +65,7 @@ I use a model for reading and writing. Eligibility, legal answers, dates and the
 | City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
 | Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers, passwords |
 
-The contact header is never put into a request, and a guard on every model connection masks known identifiers just before sending. It matches text patterns, so it can miss a nickname. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
+Only résumé lines that code classifies as work content are sent, and you see those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: read the preview. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
 
 ## Results
 

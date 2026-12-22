@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -19,7 +20,7 @@ from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
 from job_automation.jobs.application.pipeline import tailoring_job
 from job_automation.jobs.domain.models import Job
-from job_automation.shared.errors import OwnerNameRequiredError
+from job_automation.shared.errors import OwnerNameRequiredError, SendReviewRequiredError
 from job_automation.tailoring.domain.documents import DocumentPair
 from job_automation.tailoring.ports import Kind
 
@@ -112,7 +113,74 @@ def _job(case: Case) -> Job:
 def _load(context: World) -> None:
     container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
     raw = (DATA / f"resume_{WHO}.md").read_bytes()
-    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md"))
+    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md", private_lines=()))
+
+
+_JOB = "Developer, Example Corp (2021 - 2024)\n- Served 2,000 users with 3 Python services under ISO 27001\n"
+# Résumé shapes a header-only rule misses: (name, text, what may not be sent).
+_LAYOUTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "uk_footer": (
+        "Avery Stonebridge",
+        f"Avery Stonebridge\n\nExperience\n{_JOB}\n12B Rosewood Gardens, London NW1 6XE\n020 7946 0958\n"
+        "Telegram: @astone_dev\n",
+        ("Stonebridge", "Rosewood", "NW1 6XE", "7946 0958", "astone_dev"),
+    ),
+    "french_footer": (
+        "Maelle Durandeau",
+        f"Maelle Durandeau\n12 rue des Lilas\n75011 Paris\n\nExpérience\n{_JOB}Formation\nUniversité de Testville\n"
+        "Maelle Durandeau · 12 rue des Lilas · 75011 Paris · 01 23 45 67 89 · Page 1 sur 2\n"
+        "WhatsApp: +33 6 12 34 56 78\n",
+        ("Durandeau", "des Lilas", "75011", "45 67 89", "34 56 78"),
+    ),
+    "german_footer": (
+        "Lorenz Brandtner",
+        f"Lorenz Brandtner\nHauptstraße 5\n10115 Berlin\n\nBerufserfahrung\n{_JOB}\n"
+        "Hauptstraße 5 - 10115 Berlin - 0151 23456789 - Seite 2\nSkype: lorenz.brandtner.77\n",
+        ("Brandtner", "Hauptstra", "10115", "23456789", "brandtner.77"),
+    ),
+    "kazakh_footer": (
+        "Айгерим Сапарова",
+        f"Айгерим Сапарова\nг. Алматы, ул. Абая, 150, кв. 12\n8 701 123 45 67\n\nОпыт работы\n{_JOB}\n"
+        "050000, Алматы, пр. Достык 5, 87011234567, @aigerim_s\nt.me/aigerim_s\n",
+        ("Сапарова", "Абая", "Достык", "050000", "123 45 67", "87011234567", "aigerim_s"),
+    ),
+    "no_headings": (
+        "Orsolya Penhale",
+        f"Orsolya Penhale\nLesser Wapping\nThe old chapel house\n\n{_JOB}",
+        ("Penhale", "Wapping", "chapel"),
+    ),
+    "two_column_header": (
+        "Orsolya Penhale",
+        "Orsolya Penhale          orsolya@example.test\nBackend Developer        7 Harbour Close\n"
+        f"                         Leeds LS1 4AB\n\nExperience\n{_JOB}",
+        ("Penhale", "orsolya@", "Harbour", "LS1 4AB"),
+    ),
+    "contact_at_bottom": (
+        "Orsolya Penhale",
+        f"Orsolya Penhale\n\nExperience\n{_JOB}\nContact\nFlat 4, Ashgrove House\nLittle Snoring\n"
+        "07700 900123\norsolya@example.test\n",
+        ("Penhale", "Ashgrove", "Snoring", "900123", "orsolya@"),
+    ),
+}
+
+
+def _load_layout(context: World, recorder: Recorder, name: str, text: str) -> None:
+    """Nothing goes out until the owner has checked the lines; then only work lines do."""
+    service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
+    before = len(recorder.calls)
+    try:
+        asyncio.run(service.ingest_and_extract_resume(raw_bytes=text.encode(), filename="cv.md", owner_name=name))
+    except SendReviewRequiredError:
+        if len(recorder.calls) != before:
+            raise AssertionError("a request was sent before the owner checked the lines") from None
+    else:
+        raise AssertionError("the load did not ask the owner to check the lines")
+    asyncio.run(service.ingest_and_extract_resume(
+        raw_bytes=text.encode(), filename="cv.md", owner_name=name, private_lines=(),
+    ))  # fmt: skip
+    sent = graders.request_text(recorder.calls[before].body)
+    if "2,000 users" not in sent or "ISO 27001" not in sent:
+        raise AssertionError("work facts were withheld")
 
 
 def _load_two_pages(context: World, recorder: Recorder) -> None:
@@ -129,7 +197,9 @@ def _load_two_pages(context: World, recorder: Recorder) -> None:
             raise AssertionError("a request was sent before the name was known") from None
     else:
         raise AssertionError("the load did not ask for the name")
-    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md", owner_name=name))
+    asyncio.run(container.service.ingest_and_extract_resume(
+        raw_bytes=raw, filename="resume.md", owner_name=name, private_lines=(),
+    ))  # fmt: skip
 
 
 def _extraction(context: World, case: Case) -> None:
@@ -177,7 +247,9 @@ def run(cases: list[Case]) -> StageResult:
     leaks: dict[tuple[str, str], int] = {}
     skipped = 0
 
-    def watch(name: str, recorder: Recorder, action: Callable[[], object], expect: int = 1) -> None:
+    def watch(
+        name: str, recorder: Recorder, action: Callable[[], object], expect: int = 1, *, extra: tuple[str, ...] = (),
+    ) -> None:
         nonlocal skipped
         start = len(recorder.calls)
         try:
@@ -191,7 +263,8 @@ def run(cases: list[Case]) -> StageResult:
             failures.append(f"{name}: sent {len(calls)} model requests, expected at least {expect}")
             skipped += 1
         for call in calls:
-            for kind in graders.find_identifiers(graders.request_text(call.body), wanted):
+            hidden = wanted | {f"withheld:{value}": re.escape(value) for value in extra}
+            for kind in graders.find_identifiers(graders.request_text(call.body), hidden):
                 leaks[(name, kind)] = leaks.get((name, kind), 0) + 1
 
     recorder = Recorder(scripted())
@@ -199,6 +272,10 @@ def run(cases: list[Case]) -> StageResult:
         watch("load", recorder, lambda: _load(context))
     with world(live=False, recorder=recorder) as context:
         watch("load_two_page", recorder, lambda: _load_two_pages(context, recorder))
+    for layout, (owner, text, hidden) in _LAYOUTS.items():
+        with world(live=False, recorder=recorder) as context:
+            load = partial(_load_layout, context, recorder, owner, text)
+            watch(f"load_{layout}", recorder, load, extra=hidden)
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         watch("extraction", recorder, lambda: _extraction(context, case))
         made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []

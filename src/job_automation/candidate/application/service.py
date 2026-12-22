@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -50,6 +50,7 @@ from job_automation.shared.errors import (
     CandidateNotFoundError,
     CandidateNotReadyError,
     PersistenceError,
+    SendReviewRequiredError,
     StaleRevisionError,
 )
 from job_automation.shared.ids import stable_id
@@ -145,8 +146,11 @@ class CandidateIntakeService:
         media_type: str | None = None,
         expected_revision: int | None = None,
         owner_name: str | None = None,
+        private_lines: Sequence[str] | None = None,
     ) -> tuple[Candidate, IntakeReviewState]:
-        """Raises ``OwnerNameRequiredError`` before any model call when the name cannot be read with confidence."""
+        """Before any model call, raises ``OwnerNameRequiredError`` when the name cannot be read with confidence
+        and ``SendReviewRequiredError`` until ``private_lines`` says the owner has checked what will be sent
+        (empty when nothing more is personal)."""
         document = self._decoder.decode(raw_bytes, filename=filename, media_type=media_type)
         with self._artifacts.import_lock() as acquired:
             if not acquired:
@@ -167,6 +171,12 @@ class CandidateIntakeService:
             if owner_name and candidate is not None:  # the owner's correction wins over the stored name
                 info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
                 candidate = candidate.model_copy(update={"personal_info": info})
+            # Decided by code, then checked by the owner, before anything is stored or sent.
+            held = withhold_identity(document.text, local, words, private_lines=tuple(private_lines or ()))
+            local = held.local
+            if private_lines is None:
+                shown = tuple(line for line in held.text.splitlines() if line.strip())
+                raise SendReviewRequiredError(shown, held.withheld)
 
             pending: PendingArtifact | None = None
             now = self._clock()
@@ -185,8 +195,6 @@ class CandidateIntakeService:
             try:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
-                held = withhold_identity(document.text, local, words)  # no name, contact header or profile link
-                local = held.local
                 with known_identifiers(held.identifiers):
                     extracted = restore_links(await self._extractor.extract(held.text), held)
                 names = self._skill_names()
