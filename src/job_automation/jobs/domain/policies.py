@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from difflib import SequenceMatcher
 from typing import Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -232,6 +233,30 @@ def former_fingerprints(posting: ProviderPosting) -> tuple[JobFingerprint, ...]:
         for old, new in _HOSTS.items()
         if current.company.startswith(f"{new}/")
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PostingText:
+    """What a person would recognise a job by; a repost gets a new board id but keeps these."""
+
+    company: str
+    title: str
+    location: str
+    text: str
+
+
+def same_application(one: PostingText, other: PostingText) -> bool:
+    """Same company, title and place (when both state one) and near-identical description."""
+    if normalize_label(one.company) != normalize_label(other.company):
+        return False
+    if normalize_label(one.title) != normalize_label(other.title):
+        return False
+    if one.location and other.location and normalize_label(one.location) != normalize_label(other.location):
+        return False
+    words, other_words = one.text.casefold().split(), other.text.casefold().split()
+    if not words or not other_words:
+        return False
+    return SequenceMatcher(None, words, other_words, autojunk=False).ratio() >= 0.9
 
 
 def title_level(title: str) -> str | None:

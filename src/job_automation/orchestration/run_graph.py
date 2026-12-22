@@ -669,12 +669,15 @@ def _compile(
         if ports.owner_submits and ports.outcomes is not None and run.active is not None:
             # written before the owner can click: a crash from here on never offers the posting again
             run.persist(run.active, "parked", ("SUBMIT_UNCONFIRMED",))
+            run.reserved = True  # from here on no error may record it as something that is retried
         answer = ports.on_form_ready()
         if answer == "submitted":
             run.form = FormOutcome("applied", ("OWNER_SUBMITTED",))
             return {"last_decision": "applied"}
-        if answer in ("not_submitted", "stop"):
+        if answer == "not_submitted":
             run.form = FormOutcome("parked", ("NOT_SUBMITTED",))
+        elif answer == "stop":  # stopping is neither answer: the owner is asked next time
+            run.form = FormOutcome("parked", ("SUBMIT_UNCONFIRMED",))
         return {"last_decision": "eof" if answer == "stop" else "cancel"}
 
     def resolve_opens(state: RunState) -> bool:

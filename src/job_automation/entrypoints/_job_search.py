@@ -18,7 +18,7 @@ import docx
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
-from job_automation.entrypoints import _intake
+from job_automation.entrypoints import _intake, _set_aside
 from job_automation.entrypoints._prompts import OwnerPrompts
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
@@ -349,6 +349,7 @@ def _with_interrupts(
         select=prompts.select if prompts else _terminal_resolve_select,
         ask=prompts.ask if prompts else _terminal_resolve_ask,
         save_answer=ports.resolver.save_answer if isinstance(ports.resolver, ResolveService) else None,
+        mark_submitted=partial(_set_aside.record_submitted, settings),
     )
     revise = owner_revise(
         documents.service, target=box.target, render_resume=render_resume_pdf, render_letter=render_letter_pdf

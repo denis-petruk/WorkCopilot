@@ -115,7 +115,7 @@ flowchart TD
 
 **Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` holds its state in memory for one round only: recorded outcomes already stop a posting from being offered twice.
 
-A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. If the program crashes at that moment, the posting is not offered again.
+A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. From then on a crash, an error or a stop leaves that record, so the posting is never retried by itself; the owner is asked whether they submitted it (`entrypoints/_set_aside.py`, which also feeds the web page's set-aside list).
 
 ### Why a graph and not an agent choosing the next step
 
