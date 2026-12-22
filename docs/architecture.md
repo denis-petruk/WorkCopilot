@@ -48,9 +48,9 @@ flowchart TD
     START["python -m job_automation (planned 45k)"] --> PROF{"Confirmed profile?"}
     PROF -- no --> LOAD["load résumé + one inline confirm"]
     LOAD --> PLAN
-    PROF -- yes --> PLAN["Search plan from profile, 0 model calls (planned 45b)"]
+    PROF -- yes --> PLAN["Search plan from profile, 0 model calls"]
     PLAN --> LIST["Board catalog, list without content"]
-    LIST --> GATE["Cheap gates: seen/applied, title family, location, age, years (planned 45b, 45c)"]
+    LIST --> GATE["Cheap gates: location, title family, seniority, handled, clearance, years, skills (age: planned)"]
     GATE --> EMPTY{"Anything left?"}
     EMPTY -- no --> DONE["Summary, exit"]
     EMPTY -- yes --> CYCLE["One small graph cycle: extract, match, tailor (planned 45d, 45e)"]
@@ -103,7 +103,7 @@ src/job_automation/
 
 ### Extension points
 
-`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It lists boards from the stored catalog (or a debug board list) without content, with bounded concurrency and retries, filters title and location locally and returns pages as `BoardSearchResult`; `describe` downloads one posting's description only at the job-description step and reports `SearchStats`. The pipeline handles cross-run deduplication and eligibility. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
+`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It lists boards from the stored catalog (or a debug board list) without content, with bounded concurrency and retries, classifies each location (`location.py`) and matches titles against the profile's search plan (`jobs/domain/search_plan.py`) or one explicit phrase. Before cutting the batch it drops postings that history has already settled (`unhandled`, by `precheck_route`), with failed ones last; an empty result sets `RunReport.nothing_left`. An employer-domain link is replaced by Greenhouse's embed form URL and never followed. `describe` downloads one posting's description only at the job-description step and reports `SearchStats`. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
 
 Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
 
