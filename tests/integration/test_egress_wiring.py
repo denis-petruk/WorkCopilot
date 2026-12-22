@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
+from evals.dataset import load
+from evals.stages import privacy
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.locking.local_lock import job_locks
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.shared import egress
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest
 from job_automation.tailoring.domain.documents import without_contact_header
@@ -78,3 +82,19 @@ def test_builders_guard_injected_and_configured_ports(
     assert "[PHONE]" in port.text and "555-0147" not in port.text
     traces = "".join(p.read_text() for p in (settings.app_data_root / "traces").glob("*.jsonl"))
     assert '"egress.masked"' in traces and "555-0147" not in traces
+
+
+def test_the_normal_path_never_trips_the_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Load, extraction, tailoring, revision and both form model paths on clean sources mask nothing."""
+    masked: list[dict[str, int]] = []
+    real = egress.mask
+
+    def counting(text: str, identifiers: egress.Identifiers) -> tuple[str, Counter[str]]:
+        clean, kinds = real(text, identifiers)
+        masked.append(dict(kinds))
+        return clean, kinds
+
+    monkeypatch.setattr(egress, "mask", counting)
+    result = privacy.run(load())
+    assert all(metric.value == 0 for metric in result.metrics), result.failures
+    assert masked and [found for found in masked if found] == []

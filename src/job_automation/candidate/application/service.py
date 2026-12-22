@@ -166,7 +166,8 @@ class CandidateIntakeService:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
                 local = extract_and_scrub_local_pii(document.text)
-                held = withhold_identity(document.text, local)  # the model sees no name, contact or profile link
+                held = withhold_identity(document.text, local)  # no name, contact header or profile link
+                local = held.local
                 with known_identifiers(held.identifiers):
                     extracted = restore_links(await self._extractor.extract(held.text), held)
                 names = self._skill_names()

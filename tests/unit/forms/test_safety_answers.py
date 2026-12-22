@@ -102,6 +102,8 @@ def test_plain_sponsorship_to_keep_authorization_is_still_answered(tmp_path: Pat
         "Work authorization status", "Do you have work authorization in the US?", "Immigration status",
         "Please state your salary expectations", "Desired compensation", "Expected pay rate", "Compensation",
         "I have read the privacy notice", "I certify the information is true",
+        "I certify that the information provided is true and complete", "I authorise a background check",
+        "I authorize Example Corp to run a background check",
     ],
 )  # fmt: skip
 def test_sensitive_labels(label: str) -> None:
