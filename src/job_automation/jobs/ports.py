@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 __all__ = ["JobChunks"]  # value type owned by the domain, re-exported
 
+
 class ReviewCancelled(DomainError):
     """The user ended a review without an answer (end of input); nothing is submitted."""
 

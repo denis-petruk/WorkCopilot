@@ -163,7 +163,6 @@ class GreenhouseAdapter:
         self.catalog, self.sleep = catalog, sleep
         self.plan, self.unhandled = plan, unhandled
         self._matched = 0
-        self.last_error = ""
         self._listings: dict[str, tuple[BoardListing, tuple[object, ...]]] = {}
         self._fetched = 0
         self._snapshot: tuple[SearchQuery, tuple[ProviderPosting, ...], tuple[LookupCoverage, ...]] | None = None

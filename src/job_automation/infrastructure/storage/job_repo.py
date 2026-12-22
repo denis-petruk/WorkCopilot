@@ -6,17 +6,14 @@ import json
 import sqlite3
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.domain.models import Job, JobAlias, JobFingerprint, JobSourceKey
+from job_automation.jobs.domain.models import Job, JobFingerprint, JobSourceKey
 from job_automation.shared.errors import PersistenceError
 
 
 def _decode_job(con: sqlite3.Connection, row: sqlite3.Row) -> Job:
     job_id = row["job_id"]
     aliases = [
-        JobAlias(
-            source=JobSourceKey(provider=alias["provider"], provider_job_id=alias["provider_job_id"]),
-            url=alias["url"],
-        ).model_dump(mode="json")
+        {"source": {"provider": alias["provider"], "provider_job_id": alias["provider_job_id"]}, "url": alias["url"]}
         for alias in con.execute(
             "SELECT * FROM job_aliases WHERE job_id = ? ORDER BY provider, provider_job_id", (job_id,)
         )

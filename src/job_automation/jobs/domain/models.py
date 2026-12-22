@@ -7,7 +7,7 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -58,15 +58,10 @@ class JobAlias(DomainModel):
     def validate_url(self) -> Self:
         if _URL_FORBIDDEN.search(self.url) or "#" in self.url:
             raise ValueError("invalid_board_url")
-        try:
-            url = urlsplit(self.url)
-            port = url.port
-        except ValueError:
-            raise ValueError("invalid_board_url") from None
         if self.source.provider == "greenhouse":
             valid = _is_greenhouse_posting(self.url, self.source.provider_job_id)
         else:
-            valid = _is_provider_page(url, port, f"{self.source.provider}.com")
+            valid = _is_provider_page(self.url, f"{self.source.provider}.com")
         if not valid:
             raise ValueError("invalid_board_url")
         return self
@@ -80,23 +75,21 @@ def _is_greenhouse_posting(url: str, provider_job_id: str) -> bool:
     return match is not None and provider_job_id == f"{match[1]}:{match[2]}"
 
 
-def _is_provider_page(url: SplitResult, port: int | None, domain: str) -> bool:
+def _is_provider_page(url: str, domain: str) -> bool:
     """A plain https page on the provider's own domain: no credentials, port or look-alike host."""
-    host = url.hostname
-    return not (
-        url.scheme != "https"
-        or not host
-        or not url.netloc.isascii()
-        or url.netloc.lower() != host
-        or len(host) > 253
-        or _ASCII_DNS_HOST.fullmatch(host) is None
-        or not (host == domain or host.endswith("." + domain))
-        or url.username is not None
-        or url.password is not None
-        or "@" in url.netloc
-        or port is not None
-        or ":" in url.netloc
-        or url.fragment
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = parts.hostname
+    return (
+        parts.scheme == "https"
+        and host is not None
+        and parts.netloc.isascii()
+        and parts.netloc.lower() == host  # so no user, password or port
+        and len(host) <= 253
+        and _ASCII_DNS_HOST.fullmatch(host) is not None
+        and (host == domain or host.endswith("." + domain))
     )
 
 

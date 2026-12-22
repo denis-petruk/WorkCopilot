@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import stat
-import sys
 import time
 from pathlib import Path
-from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -24,19 +23,12 @@ from job_automation.shared.llm import (
     LLMToolResponse,
 )
 
-if sys.platform != "win32":  # pragma: no cover - POSIX
-    import fcntl
-
 _POLL_INTERVAL_S = 0.02
 
 
-class Lease(Protocol):
+class Lease:
     """An acquired advisory lease; releasing twice is harmless."""
 
-    def release(self) -> None: ...
-
-
-class _LockLease:
     __slots__ = ("_descriptor",)
 
     def __init__(self, descriptor: int) -> None:
@@ -47,37 +39,17 @@ class _LockLease:
         if descriptor is None:
             return
         try:
-            _unlock(descriptor)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
         finally:
             os.close(descriptor)
 
 
 def _try_lock(descriptor: int) -> bool:
-    if sys.platform == "win32":  # pragma: no cover - Windows
-        import msvcrt
-
-        try:
-            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    try:  # pragma: no cover - POSIX
+    try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return False
     return True
-
-
-def _unlock(descriptor: int) -> None:
-    if sys.platform == "win32":  # pragma: no cover - Windows
-        import msvcrt
-
-        try:
-            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-        except OSError:
-            return
-        return
-    fcntl.flock(descriptor, fcntl.LOCK_UN)
 
 
 class AdvisoryLock:
@@ -88,15 +60,13 @@ class AdvisoryLock:
 
     def _open(self) -> int:
         private_directory(self.path.parent)
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
         try:
             descriptor = os.open(self.path, flags, 0o600)
         except OSError:
             raise PersistenceError("lock:unsafe_lock_file") from None
         info = os.fstat(descriptor)
-        owned = not hasattr(os, "getuid") or info.st_uid == os.getuid()
-        private = os.name == "nt" or info.st_mode & 0o077 == 0
-        if not stat.S_ISREG(info.st_mode) or not owned or not private:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             os.close(descriptor)
             raise PersistenceError("lock:unsafe_lock_file")
         return descriptor
@@ -106,7 +76,7 @@ class AdvisoryLock:
         if not _try_lock(descriptor):
             os.close(descriptor)
             return None
-        return _LockLease(descriptor)
+        return Lease(descriptor)
 
     def acquire(self, timeout_s: float) -> Lease | None:
         deadline = time.monotonic() + max(0.0, timeout_s)
@@ -172,11 +142,3 @@ def job_locks(app_data_root: Path) -> tuple[AdvisoryLock, AdvisoryLock]:
         AdvisoryLock(app_data_root / "llm" / "inference.lock"),
     )
 
-
-__all__ = [
-    "AdvisoryLock",
-    "Lease",
-    "SerializedLLMPort",
-    "acquire_async",
-    "job_locks",
-]

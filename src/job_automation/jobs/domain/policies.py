@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+import pycountry
+
 from job_automation.jobs.domain.models import (
     DegreeCheck,
     DegreeLevel,
@@ -48,75 +50,14 @@ def normalize_label(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-_CANADA = (
-    ("AB", "Alberta"),
-    ("BC", "British Columbia"),
-    ("MB", "Manitoba"),
-    ("NB", "New Brunswick"),
-    ("NL", "Newfoundland and Labrador"),
-    ("NS", "Nova Scotia"),
-    ("NT", "Northwest Territories"),
-    ("NU", "Nunavut"),
-    ("ON", "Ontario"),
-    ("PE", "Prince Edward Island"),
-    ("QC", "Quebec"),
-    ("SK", "Saskatchewan"),
-    ("YT", "Yukon"),
-)
+def _subdivisions(country: str, *kinds: str) -> tuple[tuple[str, str], ...]:
+    """(code, name) of a country's ISO 3166-2 subdivisions of those kinds, ordered by name."""
+    found = (item for item in pycountry.subdivisions if item.country_code == country and item.type in kinds)
+    return tuple(sorted(((item.code.partition("-")[2], item.name) for item in found), key=lambda pair: pair[1]))
 
-_UNITED_STATES = (
-    ("AL", "Alabama"),
-    ("AK", "Alaska"),
-    ("AZ", "Arizona"),
-    ("AR", "Arkansas"),
-    ("CA", "California"),
-    ("CO", "Colorado"),
-    ("CT", "Connecticut"),
-    ("DE", "Delaware"),
-    ("DC", "District of Columbia"),
-    ("FL", "Florida"),
-    ("GA", "Georgia"),
-    ("HI", "Hawaii"),
-    ("ID", "Idaho"),
-    ("IL", "Illinois"),
-    ("IN", "Indiana"),
-    ("IA", "Iowa"),
-    ("KS", "Kansas"),
-    ("KY", "Kentucky"),
-    ("LA", "Louisiana"),
-    ("ME", "Maine"),
-    ("MD", "Maryland"),
-    ("MA", "Massachusetts"),
-    ("MI", "Michigan"),
-    ("MN", "Minnesota"),
-    ("MS", "Mississippi"),
-    ("MO", "Missouri"),
-    ("MT", "Montana"),
-    ("NE", "Nebraska"),
-    ("NV", "Nevada"),
-    ("NH", "New Hampshire"),
-    ("NJ", "New Jersey"),
-    ("NM", "New Mexico"),
-    ("NY", "New York"),
-    ("NC", "North Carolina"),
-    ("ND", "North Dakota"),
-    ("OH", "Ohio"),
-    ("OK", "Oklahoma"),
-    ("OR", "Oregon"),
-    ("PA", "Pennsylvania"),
-    ("RI", "Rhode Island"),
-    ("SC", "South Carolina"),
-    ("SD", "South Dakota"),
-    ("TN", "Tennessee"),
-    ("TX", "Texas"),
-    ("UT", "Utah"),
-    ("VT", "Vermont"),
-    ("VA", "Virginia"),
-    ("WA", "Washington"),
-    ("WV", "West Virginia"),
-    ("WI", "Wisconsin"),
-    ("WY", "Wyoming"),
-)
+
+CA_REGIONS: Final = _subdivisions("CA", "Province", "Territory")
+US_REGIONS: Final = _subdivisions("US", "State", "District")
 
 
 def _region_key(value: str) -> str:
@@ -128,7 +69,7 @@ def _region_table(pairs: tuple[tuple[str, str], ...]) -> dict[str, str]:
     return {_region_key(label): code for code, name in pairs for label in (code, name)}
 
 
-_REGIONS = {"CA": _region_table(_CANADA), "US": _region_table(_UNITED_STATES)}
+_REGIONS = {"CA": _region_table(CA_REGIONS), "US": _region_table(US_REGIONS)}
 
 
 def region_code(country_code: str, region: str) -> str | None:
@@ -966,7 +907,7 @@ def _names_country(code: str, line: str) -> bool:
         return True
     if any(code in members and region in line.casefold() for region, members in _REGION_MEMBERS):
         return True
-    provinces = _CANADA if code == "CA" else _UNITED_STATES if code == "US" else ()
+    provinces = CA_REGIONS if code == "CA" else US_REGIONS if code == "US" else ()
     return any(re.search(rf", {short}\b|\b{name}\b", line) for short, name in provinces)
 
 

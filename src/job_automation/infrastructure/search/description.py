@@ -30,5 +30,3 @@ def sanitize_description(raw: object, *, max_bytes: int) -> tuple[str | None, De
         return None, "oversize"
     return safe, None
 
-
-__all__ = ["DescriptionIssue", "sanitize_description"]

@@ -8,33 +8,27 @@ from typing import Final, Literal
 
 import pycountry
 
-from job_automation.jobs.domain.policies import normalize_label, region_code, region_matches
+from job_automation.jobs.domain.policies import (
+    CA_REGIONS,
+    US_REGIONS,
+    normalize_label,
+    region_code,
+    region_matches,
+)
 
 Mode = Literal["onsite", "hybrid", "remote"]
 _CA_PROVINCES: Final = (
-    "alberta", "british columbia", "manitoba", "new brunswick", "newfoundland", "nova scotia",
-    "northwest territories", "nunavut", "ontario", "prince edward island", "quebec", "québec",
-    "saskatchewan", "yukon",
+    *(name.casefold().removesuffix(" and labrador") for _, name in CA_REGIONS), "québec",
 )  # fmt: skip
-_CA_CODES: Final = frozenset("AB BC MB NB NS NT NU ON PE QC SK YT".split())  # "NL" is mostly the Netherlands
+_CA_CODES: Final = frozenset(code for code, _ in CA_REGIONS) - {"NL"}  # "NL" is mostly the Netherlands
 _CA_CITIES: Final = (
     "toronto", "vancouver", "montreal", "montréal", "ottawa", "calgary", "edmonton", "waterloo", "kitchener",
     "mississauga", "winnipeg", "quebec city", "halifax", "markham", "brampton", "burnaby", "gta",
     "greater toronto area",
 )  # fmt: skip
-_US_STATES: Final = (
-    "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware",
-    "district of columbia", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas",
-    "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi",
-    "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york",
-    "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island",
-    "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington",
-    "west virginia", "wisconsin", "wyoming",
-)  # fmt: skip
-_US_CODES: Final = frozenset(
-    "AL AK AZ AR CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK "
-    "OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
-)  # "CA" is left out: California or Canada, decided by its neighbours
+_US_STATES: Final = tuple(name.casefold() for _, name in US_REGIONS)
+# "CA" is left out: California or Canada, decided by its neighbours
+_US_CODES: Final = frozenset(code for code, _ in US_REGIONS) - {"CA"}
 _AMERICAS: Final = frozenset("CA US MX BR AR CO CL PE CR UY".split())
 _GLOBAL = re.compile(r"\b(?:anywhere|global|globally|worldwide|distributed)\b")
 _NORTH_AMERICA = re.compile(r"\b(?:north america|northern america|namer|nam)\b")
