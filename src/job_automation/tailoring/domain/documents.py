@@ -511,6 +511,7 @@ class Document(DomainModel):
     revision: int
     text: str
     flags: tuple[str, ...]
+    basis: str | None = None  # the résumé review it was written from; unknown counts as outdated
 
     @property
     def sha256(self) -> str:

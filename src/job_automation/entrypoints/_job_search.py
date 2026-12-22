@@ -134,6 +134,8 @@ def _ask(prompt: str) -> str:
 
 
 FLAG_HINTS: Final[Mapping[str, str]] = {
+    "documents_outdated": "These documents were made before you last checked your résumé, so their text is not "
+    "sent for a rewrite. Choosing rewrite or approve writes both again from your reviewed profile.",
     "unsupported_number": "A number here is not in your profile. Check it.",
     "unsupported_tech": "A tool or technology here is not in your profile. Check it.",
     "status_mismatch": "A qualification is described as finished or expected differently from your profile.",
@@ -365,9 +367,19 @@ def _with_interrupts(
             raise FormError(f"form:browser:{code}")
 
     session = BrowserRunSession(launch)
+    show = prompts.review if prompts else _terminal_review
+
+    async def review(pair: DocumentPair) -> Decision:
+        if not documents.service.outdated(pair):
+            return await show(pair)
+        flags = (*pair.resume.flags, "documents_outdated")
+        decision = await show(pair.model_copy(update={"resume": pair.resume.model_copy(update={"flags": flags})}))
+        # old text also reaches the form writer, so approving it writes the documents again instead
+        return Decision("revise", decision.kind) if decision.action == "approve" else decision
+
     handler = TerminalInterruptHandler(
         pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
-        review=prompts.review if prompts else _terminal_review,
+        review=review,
         box=box,
         session=session,
         select=prompts.select if prompts else _terminal_resolve_select,

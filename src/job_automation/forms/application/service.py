@@ -664,6 +664,8 @@ class FormService:
         self.repository.begin_posting(job.job_id)
         cur = cursor or FormCursor(job.job_id, 0, (), "open", None)
         res_text = without_contact_header(resume_context if resume_context is not None else pair.resume.text)
+        if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
+            res_text = ""
         site = urlparse(job.apply_page).hostname or ""
         posting = self._posting_context(job)
         if recheck:  # changes requested at the final review: the current page only, once

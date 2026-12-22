@@ -30,7 +30,7 @@ class _Stuck(HtmlPage):
 @_sync
 async def test_stuck_form_parks_within_two_pages(tmp_path: Path, banner: bool, reason: str) -> None:
     rig, page = _Rig(tmp_path), _Stuck(banner)
-    doc = SimpleNamespace(text="", revision=1)
+    doc = SimpleNamespace(basis=None, text="", revision=1)
     pair = cast(DocumentPair, SimpleNamespace(resume=doc, letter=doc))
     result = await rig.service.fill(page, rig.job, pair, None, resume_path="synthetic")
     assert result.status == "parked" and result.reasons == (reason,)
@@ -50,7 +50,7 @@ async def test_progress_resets_stuck_counter(tmp_path: Path, changed: str) -> No
             return snap
 
     rig, page = _Rig(tmp_path), Changing()
-    doc = SimpleNamespace(text="", revision=1)
+    doc = SimpleNamespace(basis=None, text="", revision=1)
     pair = cast(DocumentPair, SimpleNamespace(resume=doc, letter=doc))
     result = await rig.service.fill(page, rig.job, pair, None, resume_path="synthetic")
     assert result.status == "parked" and result.reasons == ("stuck_no_progress",)

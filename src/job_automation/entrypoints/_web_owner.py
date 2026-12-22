@@ -143,7 +143,10 @@ def upload(
                 private_lines=private_lines, released_lines=released_lines or (),
             )
         except SendReviewRequiredError as review:
-            return {"sent": list(review.sent), "withheld": list(review.withheld), "links": list(review.links)}
+            return {
+                "sent": list(review.sent), "withheld": list(review.withheld), "links": list(review.links),
+                "replaced": list(review.replaced),
+            }
         except CandidateNotReadyError:
             pass  # saved; the review step shows what needs a check
         except (DomainError, LLMError, OSError, ValueError) as exc:

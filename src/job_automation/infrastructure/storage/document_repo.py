@@ -88,7 +88,8 @@ class FileDocumentRepository:
         try:
             rows = {kind: json.loads(path.read_text(encoding="utf-8")) for kind, (_, path) in newest.items()}
             docs = {
-                kind: Document(kind=kind, revision=row["revision"], text=row["text"], flags=tuple(row["flags"]))
+                kind: Document(kind=kind, revision=row["revision"], text=row["text"], flags=tuple(row["flags"]),
+                               basis=row.get("basis"))
                 for kind, row in rows.items()
             }
         except (OSError, ValueError, KeyError):
@@ -101,7 +102,7 @@ class FileDocumentRepository:
         folder = self._folder(job_id)
         for doc in docs:
             row = {"revision": doc.revision, "text": doc.text, "flags": list(doc.flags), "sha256": doc.sha256,
-                   "evidence_sha256": evidence_sha256}  # fmt: skip
+                   "evidence_sha256": evidence_sha256, "basis": doc.basis}  # fmt: skip
             self._write(folder / f"{doc.kind}-{doc.revision}.json", row)
 
     def _setting(self, key: str, default: bool) -> bool:

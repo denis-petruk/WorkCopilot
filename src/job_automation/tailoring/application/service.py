@@ -113,6 +113,22 @@ class TailoringService:
         self.candidate = candidate
         self.today = today
 
+    def _basis(self) -> str:
+        found = self.candidate()
+        if found is None:
+            raise TailoringError("tailoring:missing_inputs")
+        return found.review_stamp
+
+    def outdated(self, pair: DocumentPair) -> bool:
+        """Written before the owner last checked the résumé, or nobody can tell."""
+        basis = self._basis()
+        return pair.resume.basis != basis or pair.letter.basis != basis
+
+    def check_current(self, document: Document) -> None:
+        """Old text may hold lines the owner has since kept back: it is never sent to a model."""
+        if document.basis != self._basis():
+            raise TailoringError("tailoring:documents_outdated")
+
     def _input(self, job: Job) -> tuple[TailorInput, str]:
         found = self.candidate()
         if found is None or job.requirements is None or job.description is None:
@@ -197,7 +213,7 @@ class TailoringService:
         self, request: TailorInput, kind: Kind, text: str, revision: int, kept: tuple[str, ...] = ()
     ) -> Document:
         flags = tuple(dict.fromkeys((*kept, *check(text, kind=kind, grounding=self._required(request)))))
-        return Document(kind=kind, revision=revision, text=text, flags=flags)
+        return Document(kind=kind, revision=revision, text=text, flags=flags, basis=self._basis())
 
     def _resume(self, request: TailorInput, parts: ResumeParts, revision: int) -> tuple[Document, tuple[str, ...]]:
         """The résumé document plus every grounding reason (one per drop; the document's flags are deduplicated)."""
@@ -224,11 +240,14 @@ class TailoringService:
         dropped = request.brief.facts_dropped if request.brief is not None else 0
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         stored = self.repository.latest(job.job_id)
-        if stored is not None and stored[1] == digest:
+        outdated = stored is not None and self.outdated(stored[0])
+        if stored is not None and stored[1] == digest and not outdated:
             return self._with_consistency(stored[0]), None, dropped
         draft = await self.port.draft(request, result_meta=self._bullet_meta(request))
-        resume, reasons = self._resume(request, draft.resume, _DRAFT_REVISION)
-        letter = self._letter(request, draft.letter, _DRAFT_REVISION)
+        top = 0 if stored is None else max(stored[0].resume.revision, stored[0].letter.revision)
+        number = top + 1 if stored is not None else _DRAFT_REVISION  # a new draft is always the latest
+        resume, reasons = self._resume(request, draft.resume, number)
+        letter = self._letter(request, draft.letter, number)
         self.repository.save(job.job_id, (resume, letter), digest)
         drops = tuple(
             BulletDrop(position="", index=i, reason="bullet_dropped" if r == "bullet_dropped" else "position_fallback")
@@ -249,7 +268,8 @@ class TailoringService:
         hard = hard_flags((*pair.resume.flags, *pair.letter.flags))
         if not hard:
             return self._result(pair, "passed", (), 0, raw, dropped)
-        fresh = pair.resume.revision == _DRAFT_REVISION and pair.letter.revision == _DRAFT_REVISION
+        unrevised = pair.resume.revision == _DRAFT_REVISION and pair.letter.revision == _DRAFT_REVISION
+        fresh = raw is not None or unrevised
         if not fresh:
             return self._result(pair, "parked", hard, 0, raw, dropped)
         kind: Kind = "letter" if hard_flags(pair.letter.flags) else "resume"
@@ -301,18 +321,27 @@ class TailoringService:
         resume = Document(
             kind="resume", revision=base.resume.revision + 1 if base else _DRAFT_REVISION,
             text=render_resume(evidence, ResumeParts(summary=evidence.summary, positions=positions)),
-            flags=(FALLBACK_RESUME,),
+            flags=(FALLBACK_RESUME,), basis=found.review_stamp,
         )  # fmt: skip
-        if pair is not None and not hard_flags(pair.letter.flags):
+        if pair is not None and not hard_flags(pair.letter.flags) and pair.letter.basis == found.review_stamp:
             letter = pair.letter
             replaced: tuple[Document, ...] = (resume,)
         else:
             revision = base.letter.revision + 1 if base else _DRAFT_REVISION
-            letter = Document(kind="letter", revision=revision, text="", flags=(FALLBACK_NO_LETTER,))
+            letter = Document(
+                kind="letter", revision=revision, text="", flags=(FALLBACK_NO_LETTER,), basis=found.review_stamp
+            )
             replaced = (resume, letter)
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         self.repository.save(job.job_id, replaced, digest)
         return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter))
+
+    async def rewrite_outdated(self, job: Job) -> DocumentPair | None:
+        """Both documents written again from the reviewed profile, when the stored ones are outdated."""
+        stored = self.repository.latest(job.job_id)
+        if stored is None or not self.outdated(stored[0]):
+            return None
+        return (await self._draft(job))[0]
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:
         """One call: replace only the flagged document; the other keeps its exact bytes and revision."""
@@ -325,6 +354,7 @@ class TailoringService:
         pair, digest = stored
         request, _ = self._input(job)
         current = pair.resume if kind == "resume" else pair.letter
+        self.check_current(current)
         hook = self._bullet_meta(request) if kind == "resume" else None
         result = await self.port.revise(request, kind, current.text, feedback, result_meta=hook)
         raw: Mapping[str, object]

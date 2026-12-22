@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date, datetime
-from typing import Annotated, ClassVar, Final, Literal, Self, TypeVar
+from typing import Annotated, Any, ClassVar, Final, Literal, Self, TypeVar
 from urllib.parse import urlparse
 
 import pycountry
@@ -422,6 +422,9 @@ class Candidate(CandidateModel):
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None
     send_review_version: int = 0
+    reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
+    typed_ids: frozenset[str] = frozenset()  # entries the owner added by hand
+    private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
     professional_summary: str | None = None
@@ -443,6 +446,23 @@ class Candidate(CandidateModel):
         """A résumé was loaded by a version that could keep lines the owner never saw."""
         return self.master_artifact_id is not None and self.send_review_version < SEND_REVIEW_VERSION
 
+    @property
+    def review_stamp(self) -> str:
+        """Which checked résumé a document is written from."""
+        return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
+
+    def resume_entries(self) -> tuple[str, ...]:
+        """One line per entry that was read from the résumé, for the owner's eyes only."""
+        return (
+            *(f"Work: {p.title}, {e.company}" for e in self.employment for p in e.positions),
+            *(f"Project: {p.name}" for p in self.projects),
+            *(f"Education: {', '.join(filter(None, (e.program, e.institution)))}" for e in self.education),
+            *(f"Credential: {c.name}" for c in self.credentials),
+            *([f"Skills: {', '.join(s.name for s in self.skills)}"] if self.skills else []),
+            *([f"Interests: {', '.join(self.interests)}"] if self.interests else []),
+            *([f"Summary: {self.professional_summary}"] if self.professional_summary else []),
+        )
+
     def without_resume_content(self) -> Candidate:
         """Contact details and the owner's answers stay; everything read from the résumé is read again."""
         mine = ("personal_info.", "application_profile")
@@ -452,6 +472,10 @@ class Candidate(CandidateModel):
             "confirmed_fields": frozenset(f for f in self.confirmed_fields if f.startswith(mine)),
             "cleared_fields": frozenset(f for f in self.cleared_fields if f.startswith(mine)),
         })  # fmt: skip
+
+    def supported_by(self, approved: str, held_back: Sequence[str]) -> Candidate:
+        """Only what the newly approved text supports; a typed entry stays unless a held back line holds it."""
+        return _Support(self, approved, held_back).prune()
 
     def entities(self) -> Iterator[EntityRef]:
         for kind, field in ENTITY_COLLECTIONS.items():
@@ -583,3 +607,69 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
     if where == "application_profile" and len(parts) == 2:
         return parts[1] in ApplicationProfile.model_fields
     return False
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+# Fields read from résumé lines; each row is dropped with its identifying field, the others are blanked.
+_NAMING = {"company", "title", "name", "institution"}
+_READ = ("location", "description", "tech_stack", "program", "credential", "issuer", "highlights", "technologies")
+
+
+class _Support:
+    def __init__(self, candidate: Candidate, approved: str, held_back: Sequence[str]) -> None:
+        self.candidate, self.approved = candidate, _flat(approved)
+        self.held_back = tuple(_flat(line) for line in held_back if len(line.strip()) > 3)
+        self.gone: set[str] = set()
+
+    def ok(self, value: object, typed: bool) -> bool:
+        if isinstance(value, BaseModel):
+            return all(self.ok(v, typed) for v in value.__dict__.values() if isinstance(v, str | BaseModel))
+        if not isinstance(value, str) or not value.strip():
+            return True
+        text = _flat(value)
+        if not typed:
+            return text in self.approved
+        word = re.compile(rf"(?<!\w){re.escape(text)}(?!\w)")
+        return not any(word.search(line) or line in text for line in self.held_back)
+
+    def row(self, row: Any, inherited: bool = False) -> Any:
+        typed = inherited or entity_id(row) in self.candidate.typed_ids
+        updates: dict[str, Any] = {}
+        for name, value in row.__dict__.items():
+            if name in _NAMING and not self.ok(value, typed):
+                self.gone.add(entity_id(row))
+                return None
+            if name in _READ:
+                if isinstance(value, list):
+                    updates[name] = [item for item in value if self.ok(item, typed)]
+                elif not self.ok(value, typed):
+                    updates[name] = None
+            elif name == "positions":
+                updates[name] = [kept for p in value if (kept := self.row(p, typed)) is not None]
+            elif name == "links":
+                updates[name] = [link for link in value if self.ok(link.url, typed)]
+        return row.model_copy(update=updates)
+
+    def prune(self) -> Candidate:
+        found = self.candidate
+        update: dict[str, Any] = {
+            field: [kept for row in getattr(found, field) if (kept := self.row(row)) is not None]
+            for field in ("employment", "projects", "skills", "education", "credentials", "languages")
+        }
+        valid = {entity_id(r) for f in ("projects", "education", "credentials") for r in update[f]}
+        valid |= {p.position_id for e in update["employment"] for p in e.positions}
+        update["skills"] = [
+            s.model_copy(update={f: [i for i in getattr(s, f) if i in valid] for f in SKILL_REF_FIELDS})
+            for s in update["skills"]
+        ]
+        update["links"] = [link for link in found.links if self.ok(link.url, entity_id(link) in found.typed_ids)]
+        update["interests"] = [i for i in found.interests if self.ok(i, False)]
+        if not self.ok(found.professional_summary, False):
+            update["professional_summary"] = None
+        dropped = tuple(f":{i}." for i in self.gone)
+        for field in ("confirmed_fields", "cleared_fields"):
+            update[field] = frozenset(k for k in getattr(found, field) if not any(d in k for d in dropped))
+        return found.model_copy(update=update)

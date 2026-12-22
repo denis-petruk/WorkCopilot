@@ -79,6 +79,9 @@ def with_owner_name(run: Callable[[str | None], _T], owner_name: str | None, ask
 
 SEND_REVIEW_HELP = "Nothing was sent to a model. Run this in a terminal to check what will be sent."
 SEND_REVIEW_PROMPT = "Numbers to keep private (2 5), +numbers to send a kept line (+1), Enter to send, q to cancel: "
+REPLACED_HELP = (
+    "This version reads your résumé again, so these entries are replaced, including any change you made to them:"
+)
 RELEASE_HELP = (
     "A line you release has your name, phone numbers, emails, common postcodes and common ID numbers masked. "
     "Masking goes by patterns and can miss other ID numbers, an address or an unusual spelling: read it first."
@@ -96,6 +99,10 @@ def _shown(line: str) -> str:
 
 def review_send(review: SendReviewRequiredError, ask: Callable[[str], str]) -> Marks | None:
     """Show what stays and what goes; return the owner's choice, or None to cancel. Nothing is preselected."""
+    if review.replaced:
+        print(f"\n{REPLACED_HELP}")
+        for line in review.replaced:
+            print(f"      {_shown(line)}")
     print(f"\n{len(review.withheld)} lines are kept on this computer, not sent. Type +number to release one.")
     print(RELEASE_HELP)
     for number, line in enumerate(review.withheld, start=1):
