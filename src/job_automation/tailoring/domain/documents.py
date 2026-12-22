@@ -54,7 +54,7 @@ _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc",
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v8"
 # v11: code writes the opening and closing and repairs the letter; no contact header in requests.
-TAILORING_VERSION: Final[str] = "tailoring-draft-v14"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v15"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
