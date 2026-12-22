@@ -337,8 +337,24 @@ def _about_the_owner(line: str, name: _Name) -> bool:
 class _Verdict:
     private: bool
     seed: bool  # the short lines around it belong to the same block
-    work: bool  # work content on its own evidence, or a work heading
+    evidence: bool  # work content on its own
+    work: bool  # evidence, or a work heading
     sendable: bool
+
+
+def _judge(
+    line: str, name: _Name, *, personal: bool, section: str | None, opened: str | None, wrapped: bool
+) -> _Verdict:
+    hidden = section in ("contact", "private")
+    evidence = not personal and not hidden and (_evidence(line) or wrapped)
+    page = bool(_PAGE.search(line)) and not evidence
+    return _Verdict(
+        private=personal or page or (hidden and bool(line.strip())),
+        seed=page or name.alone(line) or (personal and _contact_sign(line)),
+        evidence=evidence,
+        work=evidence or opened == "work",
+        sendable=evidence or section == "work",
+    )
 
 
 def _read(lines: list[str], name: _Name) -> list[_Verdict]:
@@ -347,24 +363,16 @@ def _read(lines: list[str], name: _Name) -> list[_Verdict]:
     section: str | None = None
     continues = False
     for line in lines:
-        filled = bool(line.strip())
-        opened = _section(line) if filled else None
+        opened = _section(line) if line.strip() else None
         section = opened or section
         personal = _about_the_owner(line, name)
         if section == "contact" and not opened and not personal and _job_line(line):
-            section = None
-        hidden = section in ("contact", "private")
+            section = None  # a contact sidebar also ends at a line that is clearly a job
         wrapped = continues and line.lstrip()[:1].islower()
-        evidence = not personal and not hidden and (_evidence(line) or wrapped)
-        page = bool(_PAGE.search(line)) and not evidence
-        verdicts.append(_Verdict(
-            private=personal or page or (hidden and filled),
-            seed=page or name.alone(line) or (personal and _contact_sign(line)),
-            work=evidence or opened == "work",
-            sendable=evidence or section == "work",
-        ))  # fmt: skip
-        if filled:
-            continues = evidence and not line.rstrip().endswith((".", "!", "?"))
+        verdict = _judge(line, name, personal=personal, section=section, opened=opened, wrapped=wrapped)
+        verdicts.append(verdict)
+        if line.strip():
+            continues = verdict.evidence and not line.rstrip().endswith((".", "!", "?"))
     return verdicts
 
 
