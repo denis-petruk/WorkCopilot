@@ -25,18 +25,17 @@ def test_tracing_llm_port_records_completed_and_failed_calls(tmp_path: Path) -> 
     class _DummySchema(BaseModel):
         ok: bool = True
 
-    class _OkPort:
+    class _Port:
+        def __init__(self, error: Exception | None = None) -> None:
+            self.error = error
+
         async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+            if self.error:
+                raise self.error
             return LLMResult(
-                request_id=request.request_id,
-                parsed=_DummySchema(),
-                model_name="writer-model",
+                request_id=request.request_id, parsed=_DummySchema(), model_name="writer-model",
                 usage=UsageSnapshot(calls=1, prompt_tokens=50, completion_tokens=20),
             )
-
-    class _FailPort:
-        async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-            raise RuntimeError("boom")
 
     req = LLMRequest(
         request_id=RequestId("req-1"),
@@ -47,10 +46,11 @@ def test_tracing_llm_port_records_completed_and_failed_calls(tmp_path: Path) -> 
         timeout_s=10.0,
         messages=(LLMMessage(role="user", content="hi"),),
     )
-    ok_port = TracingLLMPort(_OkPort(), sink, workflow="tailoring", role="MODEL_WRITER", model="writer-model")
+    ok_port = TracingLLMPort(_Port(), sink, workflow="tailoring", role="MODEL_WRITER", model="writer-model")
     asyncio.run(ok_port.invoke(req, _DummySchema))
 
-    fail_port = TracingLLMPort(_FailPort(), sink, workflow="forms", role="MODEL_FORM", model="form-model")
+    failing = _Port(RuntimeError("boom"))
+    fail_port = TracingLLMPort(failing, sink, workflow="forms", role="MODEL_FORM", model="form-model")
     with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(fail_port.invoke(req, _DummySchema))
 

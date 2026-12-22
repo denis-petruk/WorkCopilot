@@ -18,16 +18,14 @@ from job_automation.entrypoints import _auto, _job_search, app
 from job_automation.entrypoints._prompts import HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.ports import ReviewCancelled
 from job_automation.shared import llm_retry
-from job_automation.skills.application.service import SkillCatalogService
 from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.forms_rig import _KNOWN, _form
 from tests.support.html_page import HtmlPage
-from tests.support.offline import seed_candidate
+from tests.support.offline import board_row, seeded_database
 from tests.support.sample_data import make_pair, sample_tailor_case
 from tests.support.scripted_wire import draft_open_answer, install, reply, schema_of
 
@@ -35,6 +33,7 @@ _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
 _REF = '<label for="ref">Who referred you to us?</label><input id="ref" type="text" required>'
 _CERTIFY = '<label for="ok">I certify that the information is true.</label><input id="ok" type="checkbox" required>'
+_APPLIED = ("applied", "OWNER_SUBMITTED")
 
 
 @dataclass
@@ -71,16 +70,15 @@ class _Wire:
         if "tools" in body:
             return draft_open_answer(body)
         schema = schema_of(body)
+        content: Any = {"answers": [{"id": "why", "value": "I enjoy building reliable services."}]}
         if schema == "JobModelExtraction":
-            content: Any = {"required_skills": [{"name": "Python"}]}
+            content = {"required_skills": [{"name": "Python"}]}
         elif schema == "_DraftDTO":
             content = sample_tailor_case()["responses"][0]
             if self.letter_too_short:
                 content["letter"] = "Too short."
         elif schema == "_LetterDTO":
             content = {"letter": "Still short."}
-        else:
-            content = {"answers": [{"id": "why", "value": "I enjoy building reliable services."}]}
         return reply({"content": json.dumps(content)})
 
 
@@ -137,15 +135,19 @@ class _Rig:
     rows: list[dict[str, Any]]
 
     def run(self, stop: threading.Event | None = None, **options: Any) -> int:
+        options.setdefault("sleep", self.pauses.append)
         return _auto.run_auto(
             self.settings, self.owner, self.events.append, stop or threading.Event(), title="Software Engineer",
-            location="CA", greenhouse_board="example", sleep=self.pauses.append, **options,
-        )
+            location="CA", greenhouse_board="example", **options,
+        )  # fmt: skip
 
     def outcomes(self) -> list[tuple[str, str | None]]:
         with self.db.transaction(write=False) as conn:
             rows = conn.execute("SELECT outcome, reason FROM posting_outcomes ORDER BY rowid").fetchall()
         return [(row[0], row[1]) for row in rows]
+
+    def applied(self) -> list[tuple[str, str | None]]:
+        return [outcome for outcome in self.outcomes() if outcome[0] == "applied"]
 
     def finished(self) -> str:
         assert self.events[-1].kind == "finished"
@@ -162,16 +164,11 @@ def _rig(
         monkeypatch.setenv(f"JOB_AGENT_{name}", value)
     for name in ("JOB_AGENT_LLM_PROVIDER", "LLM_PROVIDER"):
         monkeypatch.delenv(name, raising=False)
-    db = SQLiteDatabase(root / "application.db")
-    db.apply_migrations()
-    seed_candidate(db, profile)
-    SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
+    db = seeded_database(root, profile)
     rows = [
-        {"id": n, "title": f"Software Engineer {n}", "company_name": "Example Corp",
-         "location": {"name": "Remote - Canada"}, "content": f"Required: Python. Team {n}.",
-         "absolute_url": f"https://job-boards.greenhouse.io/example/jobs/{n}"}
+        board_row("example", n, f"Software Engineer {n}", "Example Corp", f"Required: Python. Team {n}.")
         for n in range(1, jobs + 1)
-    ]  # fmt: skip
+    ]
 
     def board(request: httpx.Request) -> list[dict[str, Any]]:
         assert request.method == "GET" and str(request.url).startswith("https://boards-api.greenhouse.io/")
@@ -209,8 +206,7 @@ def test_two_cycles_to_nothing_left_with_a_rate_limit_and_the_owners_click(
     assert rig.finished().startswith("That’s all of them")
     assert rig.waits == [7.0]  # waited as told, then carried on
     assert rig.owner.handoffs == 2 and len(rig.owner.reviews) == 2
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")] * 2
-    assert not any(o == ("failed", "RETRY_LIMIT") for o in rig.outcomes())
+    assert rig.applied() == [_APPLIED] * 2 and ("failed", "RETRY_LIMIT") not in rig.outcomes()
     assert sum(page.clicks for page in rig.pages) == 0  # no code path clicked Submit
     kinds = [event.kind for event in rig.events]
     assert kinds.count("cycle") == 2 and kinds.count("submitted") == 2
@@ -221,36 +217,27 @@ def test_two_cycles_to_nothing_left_with_a_rate_limit_and_the_owners_click(
     assert rig.owner.handoffs == 2 and len(rig.owner.reviews) == 2
 
 
+@pytest.mark.parametrize("during", ["everything", "the_form"])
 def test_an_outage_pauses_the_run_and_uses_no_posting_retry(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=1)
-    rig.wire.limit = lambda number: True
-
-    assert rig.run() == 1
-
-    assert rig.outcomes() == []
-    assert sum(rig.pauses) == sum(_auto.OUTAGE_WAITS)
-    assert sum(e.kind == "waiting" and "Waiting" in e.text for e in rig.events) == len(_auto.OUTAGE_WAITS)
-    assert "Still no answer" in rig.finished()
-
-
-def test_an_outage_during_form_filling_does_not_park_the_posting_for_good(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    during: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1)
     down = [True]
-    rig.wire.limit = lambda number: down[0] and '"tools"' in rig.wire.requests[-1]
+    in_form = during == "the_form"
+    rig.wire.limit = lambda number: down[0] and (not in_form or '"tools"' in rig.wire.requests[-1])
 
-    def recover(seconds: float) -> None:
-        down[0] = False
+    def sleep(seconds: float) -> None:
+        rig.pauses.append(seconds)
+        down[0] = not in_form
 
-    code = _auto.run_auto(
-        rig.settings, rig.owner, rig.events.append, threading.Event(), title="Software Engineer",
-        location="CA", greenhouse_board="example", sleep=recover,
-    )  # fmt: skip
-    assert code == 0 and not down[0]
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+    assert rig.run(sleep=sleep) == (0 if in_form else 1)
+
+    if in_form:  # the posting is not parked for good
+        assert rig.applied() == [_APPLIED]
+        return
+    assert rig.outcomes() == [] and sum(rig.pauses) == sum(_auto.OUTAGE_WAITS)
+    assert sum(e.kind == "waiting" and "Waiting" in e.text for e in rig.events) == len(_auto.OUTAGE_WAITS)
+    assert "Still no answer" in rig.finished()
 
 
 def test_the_daily_cap_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -261,64 +248,57 @@ def test_the_daily_cap_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert rig.owner.handoffs == 1
 
 
-def test_stop_ends_the_run_before_anything_is_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = _rig(monkeypatch, tmp_path)
-    stop = threading.Event()
-    stop.set()
-    assert rig.run(stop) == 0
-    assert rig.wire.requests == [] and rig.outcomes() == []
-
-
-def test_quitting_at_the_review_stops_and_records_nothing_against_the_job(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("choice", "recorded", "handoffs"),
+    [("stop", [], 0), ("quit", [], 0), ("skip", [("skipped", "OWNER_SKIPPED")], 0),
+     ("not_submitted", [("parked", "NOT_SUBMITTED")], 1)],
+)  # fmt: skip
+def test_the_owners_refusal_is_final(
+    choice: str, recorded: list[tuple[str, str]], handoffs: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rig = _rig(monkeypatch, tmp_path)
+    rig = _rig(monkeypatch, tmp_path, jobs=1)
+    stop = threading.Event()
+    real = rig.owner.review
 
     async def quit_(pair: DocumentPair) -> Decision:
         raise ReviewCancelled
 
-    rig.owner.review = quit_  # type: ignore[method-assign]
-    assert rig.run() == 0
-    assert rig.finished() == "Stopped, like you asked."
-    assert not any(outcome in ("applied", "skipped") for outcome, _ in rig.outcomes())
+    if choice == "stop":
+        stop.set()
+    elif choice == "quit":
+        rig.owner.review = quit_  # type: ignore[method-assign]
+    rig.owner.decision, rig.owner.click = "skip" if choice == "skip" else "approve", False
+
+    assert rig.run(stop) == 0
+
+    assert rig.outcomes()[-1:] == recorded and rig.owner.handoffs == handoffs
+    if choice == "stop":
+        assert rig.wire.requests == []
+    elif choice == "quit":  # nothing is recorded against the job
+        assert rig.finished() == "Stopped, like you asked."
+    else:  # not offered again, and a skip is not reported as a mismatch
+        assert not any("did not match" in event.text for event in rig.events)
+        rig.owner.review = real  # type: ignore[method-assign]
+        assert rig.run() == 0 and len(rig.owner.reviews) == 1 and rig.owner.handoffs == handoffs
 
 
-def test_a_skipped_job_is_not_offered_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=1)
-    rig.owner.decision = "skip"
-    assert rig.run() == 0
-    assert rig.outcomes() == [("skipped", "OWNER_SKIPPED")] and rig.pages == []
-    assert not any("did not match" in event.text for event in rig.events), "the owner skipped it"
-    assert rig.run() == 0 and len(rig.owner.reviews) == 1
-
-
-def test_not_submitted_is_kept_aside(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=1)
-    rig.owner.click = False
-    assert rig.run() == 0
-    assert rig.outcomes()[-1] == ("parked", "NOT_SUBMITTED")
-    assert rig.run() == 0 and rig.owner.handoffs == 1
-
-
-def test_a_question_is_asked_during_the_run_and_the_form_continues(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("answer", ["A synthetic friend", ""])
+def test_a_question_is_asked_once_during_the_run(
+    answer: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1, extra=_REF)
+    rig.owner.answers = {"Who referred you to us?": answer}
+
     assert rig.run() == 0
+
     assert rig.owner.questions == ["Who referred you to us?"]
-    assert any("come up in a bit" in event.text for event in rig.events)  # the owner is told why the run moved on
-    first_round = [event.text for event in rig.events[: [e.kind for e in rig.events].index("cycle")]]
-    assert len(first_round) == len(set(first_round)), "a progress line is said once per round"
-    assert rig.pages[-1].values["ref"] == "A synthetic friend"
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+    assert rig.owner.handoffs == bool(answer) and rig.applied() == [_APPLIED] * bool(answer)
     assert all("synthetic friend" not in request for request in rig.wire.requests)
-
-
-def test_an_unanswered_question_does_not_spin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=1, extra=_REF)
-    rig.owner.answers = {}
-    assert rig.run() == 0
-    assert len(rig.owner.questions) == 1 and rig.owner.handoffs == 0
+    if answer:
+        assert rig.pages[-1].values["ref"] == answer
+        assert any("come up in a bit" in event.text for event in rig.events)  # why the run moved on
+        first_round = [event.text for event in rig.events[: [e.kind for e in rig.events].index("cycle")]]
+        assert len(first_round) == len(set(first_round)), "a progress line is said once per round"
 
 
 def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_letter(
@@ -328,9 +308,8 @@ def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_lette
     rig.wire.letter_too_short = True
     assert rig.run() == 0
     (pair,) = rig.owner.reviews
-    assert pair.resume.flags == ("fallback_master_resume",)
+    assert pair.resume.flags == ("fallback_master_resume",) and "## " in pair.resume.text
     assert pair.letter.text == "" and pair.letter.flags == ("fallback_no_letter",)
-    assert "## " in pair.resume.text
     assert any("your full one" in event.text for event in rig.events)
     folder = rig.settings.app_data_root / "output"
     assert list(folder.rglob("resume.pdf")) and not list(folder.rglob("letter.pdf"))
@@ -339,37 +318,34 @@ def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_lette
 def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1)
     rig.wire.status = 400
-    code = rig.run()
-    assert sum(e.kind == "cycle" for e in rig.events) <= _auto.STALL_LIMIT + 2
-    assert rig.owner.reviews == [] and code in (0, 1)
+    assert rig.run() in (0, 1)
+    assert sum(e.kind == "cycle" for e in rig.events) <= _auto.STALL_LIMIT + 2 and rig.owner.reviews == []
 
 
-def test_an_unconfirmed_profile_stops_before_any_request_and_says_what_to_do(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(("blocker", "said"), [("unconfirmed", "run `confirm`"), ("locked", "already running")])
+def test_a_run_that_may_not_start_says_why_and_sends_nothing(
+    blocker: str, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = _rig(monkeypatch, tmp_path)
-    with rig.db.transaction() as conn:
-        conn.execute("UPDATE candidates SET intake_status = 'in_review', confirmed_at = NULL")
-    assert rig.run() == 1
-    assert "run `confirm`" in rig.finished() and rig.wire.requests == []
-
-
-def test_another_active_run_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = _rig(monkeypatch, tmp_path)
-    lease = AdvisoryLock(rig.settings.app_data_root / "run.lock").try_acquire()
-    assert lease is not None
+    lease = None
+    if blocker == "locked":
+        lease = AdvisoryLock(rig.settings.app_data_root / "run.lock").try_acquire()
+        assert lease is not None
+    else:
+        with rig.db.transaction() as conn:
+            conn.execute("UPDATE candidates SET intake_status = 'in_review', confirmed_at = NULL")
     try:
         assert rig.run() == 1
-        assert "already running" in rig.finished() and rig.wire.requests == []
+        assert said in rig.finished() and rig.wire.requests == []
     finally:
-        lease.release()
+        if lease:
+            lease.release()
 
 
 def test_a_captcha_waits_for_the_owner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1, captcha=True)
     assert rig.run() == 0
-    assert rig.owner.captchas == 1 and rig.owner.handoffs == 1
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+    assert rig.owner.captchas == 1 and rig.owner.handoffs == 1 and rig.applied() == [_APPLIED]
 
 
 def test_missing_work_authorization_is_asked_before_scoring_and_needs_a_yes_or_no(
@@ -386,7 +362,18 @@ def test_missing_work_authorization_is_asked_before_scoring_and_needs_a_yes_or_n
     rig.owner.ask = ask  # type: ignore[method-assign]
     assert rig.run() == 0
     assert len(rig.owner.questions) == 3 and "sponsor" in rig.owner.questions[-1].lower()
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+    assert rig.applied() == [_APPLIED]
+
+
+def test_a_certification_is_asked_for_each_application_and_never_carried_over(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = _rig(monkeypatch, tmp_path, jobs=2, extra=_CERTIFY)
+    question = "I certify that the information is true. — choose one: yes / no"
+    rig.owner.answers = {question: "yes"}
+    assert rig.run() == 0
+    assert rig.owner.questions == [question, question]
+    assert rig.owner.handoffs == 2 and rig.applied() == [_APPLIED] * 2
 
 
 def test_watch_searches_again_until_stopped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -398,12 +385,9 @@ def test_watch_searches_again_until_stopped(monkeypatch: pytest.MonkeyPatch, tmp
         if sum(rig.pauses) >= 120:
             stop.set()
 
-    code = _auto.run_auto(
-        rig.settings, rig.owner, rig.events.append, stop, title="Software Engineer", location="CA",
-        greenhouse_board="example", watch_minutes=1, sleep=sleep,
-    )  # fmt: skip
-    assert code == 0 and sum(rig.pauses) == 120
-    assert sum(event.kind == "searching" for event in rig.events) == 3 and rig.owner.handoffs == 1
+    assert rig.run(stop, watch_minutes=1, sleep=sleep) == 0
+    assert sum(rig.pauses) == 120 and rig.owner.handoffs == 1
+    assert sum(event.kind == "searching" for event in rig.events) == 3
 
 
 def test_the_auto_command_passes_its_options(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -420,9 +404,7 @@ def test_the_auto_command_passes_its_options(monkeypatch: pytest.MonkeyPatch) ->
     assert app.main(["auto", "--watch", "0"]) == 2 and len(seen) == 1
 
 
-@pytest.mark.parametrize(
-    ("typed", "action"), [("a", "approve"), ("s", "skip"), ("l", "revise"), ("r", "revise")]
-)
+@pytest.mark.parametrize(("typed", "action"), [("a", "approve"), ("s", "skip"), ("l", "revise"), ("r", "revise")])
 def test_terminal_review_choices(
     monkeypatch: pytest.MonkeyPatch, typed: str, action: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -442,17 +424,3 @@ def test_terminal_handoff_never_assumes_a_submit(
     answers = iter(typed)
     monkeypatch.setattr(_job_search, "_ask", lambda _: next(answers))
     assert asyncio.run(_auto.TerminalPrompts().handoff("job", lambda: seen)) == result
-
-
-def test_a_certification_answered_by_the_owner_is_ticked_and_handed_over(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=2, extra=_CERTIFY)
-    question = "I certify that the information is true. — choose one: yes / no"
-    rig.owner.answers = {question: "yes"}
-
-    assert rig.run() == 0
-
-    assert rig.owner.questions == [question, question]  # asked for each application, never carried over
-    assert rig.owner.handoffs == 2
-    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")] * 2

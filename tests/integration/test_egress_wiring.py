@@ -38,34 +38,49 @@ def test_known_identifiers_come_from_the_confirmed_profile() -> None:
     assert known.emails == ("mina@example.test",) and known.names[0].count(" ") >= 1
 
 
-class _Sent(Recorded):
+class _Limited(Recorded):
+    """A port that is rate limited twice before it answers, so every request is sent three times."""
+
     def __init__(self) -> None:
         super().__init__([{"answers": []}])
-        self.text = ""
+        self.attempts: list[str] = []
 
     async def invoke(self, request: LLMRequest, schema: Any) -> Any:
-        self.text += json.dumps([m.content for m in request.messages])
+        self.attempts.append(json.dumps([m.content for m in request.messages]))
+        if len(self.attempts) < 3:
+            raise LLMUnavailable("synthetic 429", retry_after=1)
         return await super().invoke(request, schema)
 
 
-@pytest.mark.parametrize("builder", ["forms", "tailoring", "extraction", "adapter"])
-def test_builders_guard_injected_and_configured_ports(
+class _Answers(BaseModel):
+    answers: list[str] = []
+
+
+@pytest.mark.parametrize("builder", ["forms", "tailoring", "extraction", "adapter", "forms-configured",
+                                     "tailoring-configured"])  # fmt: skip
+def test_builders_guard_injected_and_configured_ports_on_every_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, builder: str
 ) -> None:
+    """The retry wraps the guard from outside, so a request sent again after a 429 is masked again."""
     settings = AppSettings(app_data_root=tmp_path / "data")
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
-    port = _Sent()
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
+    port = _Limited()
+
+    async def no_wait(_: float) -> None:
+        return None
 
     async def refuse(_: Any) -> Any:
         return False
 
-    if builder == "forms":
-        built = bootstrap.build_forms_container(settings, database, pause=refuse, review=refuse, llm_port=port)
-        guard = built.service.port.llm  # type: ignore[attr-defined]
-    elif builder == "tailoring":
-        guard = bootstrap.build_tailoring_container(settings, database, llm_port=port).service.port.llm  # type: ignore[attr-defined]
+    monkeypatch.setattr(llm_retry, "_async_sleep", no_wait)
+    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
+    given: Any = {} if builder.endswith("-configured") else {"llm_port": port}
+    if builder.startswith("forms"):
+        forms = bootstrap.build_forms_container(settings, database, pause=refuse, review=refuse, **given)
+        guard = forms.service.port.llm  # type: ignore[attr-defined]
+    elif builder.startswith("tailoring"):
+        guard = bootstrap.build_tailoring_container(settings, database, **given).service.port.llm  # type: ignore[attr-defined]
     elif builder == "extraction":
         guard = bootstrap.build_extraction_pipeline(settings, llm_port=port).llm
     else:
@@ -74,12 +89,16 @@ def test_builders_guard_injected_and_configured_ports(
         request_id=RequestId("r"), schema_name="x", model_role="MODEL_FORM", priority=LLMPriority.APPLICATION,
         max_tokens=10, timeout_s=1, messages=(LLMMessage(role="user", content="call 416-555-0147"),),
     )  # fmt: skip
-
-    class _Answers(BaseModel):
-        answers: list[str] = []
-
-    asyncio.run(guard.invoke(request, _Answers))
-    assert "[PHONE]" in port.text and "555-0147" not in port.text
+    if builder.startswith("tailoring"):
+        request = request.model_copy(update={"model_role": "MODEL_WRITER"})
+    retried = builder.endswith("-configured")  # an injected or extraction port gets no retry of its own
+    if retried:
+        asyncio.run(guard.invoke(request, _Answers))
+    else:
+        with pytest.raises(LLMUnavailable):
+            asyncio.run(guard.invoke(request, _Answers))
+    assert len(port.attempts) == (3 if retried else 1)
+    assert all("[PHONE]" in sent and "555-0147" not in sent for sent in port.attempts)
     traces = "".join(p.read_text() for p in (settings.app_data_root / "traces").glob("*.jsonl"))
     assert '"egress.masked"' in traces and "555-0147" not in traces
 
@@ -97,55 +116,7 @@ def test_the_normal_path_never_trips_the_guard(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(egress, "mask", counting)
     result = privacy.run(load())
     values = {metric.name: metric.value for metric in result.metrics}
+    assert {metric.name: metric.n for metric in result.metrics}["privacy.withheld_words_sent"] > 0
     assert values.pop("privacy.work_lines_kept") == 1, result.failures  # privacy not bought by dropping work
     assert all(value == 0 for value in values.values()), result.failures
     assert masked and [found for found in masked if found] == []
-
-
-@pytest.mark.parametrize("builder", ["tailoring", "forms"])
-def test_the_guard_sees_every_retried_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, builder: str
-) -> None:
-    """The retry wraps the guard from outside, so a request sent again after a 429 is masked again."""
-    settings = AppSettings(app_data_root=tmp_path / "data")
-    database = SQLiteDatabase(settings.app_data_root / "application.db")
-    database.apply_migrations()
-
-    class _Limited(_Sent):
-        def __init__(self) -> None:
-            super().__init__()
-            self.attempts: list[str] = []
-
-        async def invoke(self, request: LLMRequest, schema: Any) -> Any:
-            self.attempts.append(json.dumps([m.content for m in request.messages]))
-            if len(self.attempts) < 3:
-                raise LLMUnavailable("synthetic 429", retry_after=1)
-            return await super().invoke(request, schema)
-
-    async def no_wait(_: float) -> None:
-        return None
-
-    async def refuse(_: Any) -> Any:
-        return False
-
-    port = _Limited()
-    monkeypatch.setattr(llm_retry, "_async_sleep", no_wait)
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
-    if builder == "tailoring":
-        built = bootstrap.build_tailoring_container(settings, database).service.port.llm  # type: ignore[attr-defined]
-    else:
-        built = bootstrap.build_forms_container(
-            settings, database, pause=refuse, review=refuse
-        ).service.port.llm  # type: ignore[attr-defined]
-    request = LLMRequest(
-        request_id=RequestId("r"), schema_name="x",
-        model_role="MODEL_WRITER" if builder == "tailoring" else "MODEL_FORM", priority=LLMPriority.APPLICATION,
-        max_tokens=10, timeout_s=1, messages=(LLMMessage(role="user", content="call 416-555-0147"),),
-    )  # fmt: skip
-
-    class _Answers(BaseModel):
-        answers: list[str] = []
-
-    asyncio.run(built.invoke(request, _Answers))
-    assert len(port.attempts) == 3
-    assert all("[PHONE]" in sent and "555-0147" not in sent for sent in port.attempts)

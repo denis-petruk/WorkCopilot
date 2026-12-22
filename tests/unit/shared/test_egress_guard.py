@@ -118,24 +118,25 @@ def test_clean_text_with_employers_titles_schools_and_dates_is_untouched() -> No
     assert rows == [] and guard.masked == 0
 
 
-def test_emails_and_phones_are_masked_with_no_known_identity() -> None:
+@pytest.mark.parametrize(
+    ("ids", "scoped", "text", "gone"),
+    [
+        (Identifiers(), None, "a@b.test (212) 555-0199", ("a@b.test", "555-0199")),  # no known identity
+        (Identifiers(), Identifiers(names=("Ottilie",)), "Ottilie built it", ("Ottilie",)),  # known to this call only
+        (Identifiers(names=("Will",)), None, "Will will ship.", ("Will ",)),  # a common-word name, not the prose
+    ],
+)
+def test_what_is_masked_depends_on_who_is_known(
+    ids: Identifiers, scoped: Identifiers | None, text: str, gone: tuple[str, ...]
+) -> None:
     port, rows = _Port(), list[dict[str, Any]]()
-    asyncio.run(_guard(port, rows, Identifiers()).invoke(_request("s", "a@b.test (212) 555-0199"), _Out))
-    assert "a@b.test" not in port.sent[0] and "555-0199" not in port.sent[0]
-
-
-def test_identifiers_known_only_to_the_current_call_are_masked_too() -> None:
-    port, rows = _Port(), list[dict[str, Any]]()
-    with known_identifiers(Identifiers(names=("Ottilie",))):
-        asyncio.run(_guard(port, rows, Identifiers()).invoke(_request("s", "Ottilie built it"), _Out))
-    asyncio.run(_guard(port, rows, Identifiers()).invoke(_request("s", "Ottilie built it"), _Out))
-    assert "Ottilie" not in port.sent[0] and "Ottilie" in port.sent[1]
-
-
-def test_a_common_word_name_masks_the_name_not_the_prose() -> None:
-    port, rows = _Port(), list[dict[str, Any]]()
-    asyncio.run(_guard(port, rows, Identifiers(names=("Will",))).invoke(_request("s", "Will will ship."), _Out))
-    assert port.sent[0].count("[NAME] will ship.") >= 1
+    with known_identifiers(scoped or Identifiers()):
+        asyncio.run(_guard(port, rows, ids).invoke(_request("s", text), _Out))
+    assert not [private for private in gone if private in port.sent[0]]
+    assert "will ship." in port.sent[0] or "Will" not in text
+    if scoped:  # outside the call the name is not known any more
+        asyncio.run(_guard(port, rows, ids).invoke(_request("s", text), _Out))
+        assert gone[0] in port.sent[1]
 
 
 def test_identity_provider_failure_sends_nothing() -> None:

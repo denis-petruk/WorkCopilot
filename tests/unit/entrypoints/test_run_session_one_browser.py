@@ -31,36 +31,21 @@ class _Profile:
             self.closed.append(key)
 
 
-def test_next_posting_closes_the_previous_window_before_launching() -> None:
-    profile = _Profile()
-    session = BrowserRunSession(profile.launch)
-
-    async def scenario() -> None:
-        first = await session._open("posting-3", "https://example.test/3")
-        assert session.page("posting-3") is first
-        second = await session._open("posting-2", "https://example.test/2")
-        assert profile.closed == ["posting-3"]
-        assert session.page("posting-3") is None
-        assert session.page("posting-2") is second
-        await session.aclose()
-        assert profile.closed == ["posting-3", "posting-2"]
-        assert profile.open is None
-
-    asyncio.run(scenario())
-
-
-def test_reopening_the_same_posting_keeps_its_window() -> None:
+def test_one_window_at_a_time_and_the_same_posting_keeps_its_window() -> None:
     profile = _Profile()
     loop = asyncio.new_event_loop()
     runner = threading.Thread(target=loop.run_forever, daemon=True)
     runner.start()
     session = BrowserRunSession(profile.launch, loop=loop)
     try:
-        page = session.open_page("posting-3", "https://example.test/3")
-        assert session.open_page("posting-3", "https://example.test/3") is page
-        assert profile.closed == []
+        first = session.open_page("posting-3", "https://example.test/3")
+        assert session.page("posting-3") is first
+        assert session.open_page("posting-3", "https://example.test/3") is first and profile.closed == []
+        second = session.open_page("posting-2", "https://example.test/2")
+        assert profile.closed == ["posting-3"] and session.page("posting-3") is None
+        assert session.page("posting-2") is second
         asyncio.run_coroutine_threadsafe(session.aclose(), loop).result()
-        assert profile.closed == ["posting-3"]
+        assert profile.closed == ["posting-3", "posting-2"] and profile.open is None
     finally:
         loop.call_soon_threadsafe(loop.stop)
         runner.join()

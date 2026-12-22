@@ -1,18 +1,20 @@
-"""FIX-R2-03: a forms-on run needs MODEL_FORM before any search, graph or LLM construction (D5)."""
+"""What a run refuses before any search, graph or model: no MODEL_FORM, a removed provider, an invalid scope."""
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from job_automation.entrypoints import app
+from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.skills.application.service import SkillCatalogService
-from tests.support.offline import seed_candidate
+from job_automation.jobs.ports import SearchQuery
+from tests.support.offline import seeded_database
+from tests.support.pipeline_fakes import _Fakes
 
 
 @pytest.fixture
@@ -33,58 +35,48 @@ def counters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, int]:
     monkeypatch.setenv("JOB_AGENT_MODEL_FORM", "")
     monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # MODEL_FORM is required only on Ollama (nvidia has one)
     monkeypatch.setenv("JOB_AGENT_TRACE", "0")
-    data = tmp_path / "data"
-    data.mkdir(mode=0o700)
-    data.chmod(0o700)
-    db = SQLiteDatabase(data / "application.db")
-    db.apply_migrations()
-    seed_candidate(db)
-    SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
+    (tmp_path / "data").mkdir(mode=0o700)
+    seeded_database(tmp_path / "data")
     return calls
 
 
+_RUN = ["run", "--title", "Python Developer", "--location", "CA"]
+
+
+@pytest.mark.parametrize("command", [_RUN, ["run", "--resume", "run-20260101T000000000000Z"], "menu"])
 def test_forms_on_without_model_form_exits_before_search(
-    counters: dict[str, int], capsys: pytest.CaptureFixture[str]
+    command: list[str] | str, counters: dict[str, int], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = app.main(["run", "--title", "Python Developer", "--location", "CA"])
-
-    captured = capsys.readouterr()
-    assert code == 2
-    assert "config:model_form_unset" in captured.err
-    assert counters == {"search": 0, "llm": 0}
-
-
-def test_resume_forms_on_without_model_form_exits(
-    counters: dict[str, int], capsys: pytest.CaptureFixture[str]
-) -> None:
-    code = app.main(["run", "--resume", "run-20260101T000000000000Z"])
-
-    captured = capsys.readouterr()
-    assert code == 2
-    assert "config:model_form_unset" in captured.err
+    if command == "menu":  # F3: terminal-menu run (option 3) with forms on: title, location, forms on
+        answers = iter(["", "", "y"])
+        app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
+        assert "config:model_form_unset" in capsys.readouterr().out
+    else:
+        assert app.main(list(command)) == 2
+        assert "config:model_form_unset" in capsys.readouterr().err
     assert counters == {"search": 0, "llm": 0}
 
 
 def test_forms_off_without_model_form_proceeds(
     counters: dict[str, int], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    app.main(["run", "--title", "Python Developer", "--location", "CA", "--no-form"])
-
+    app.main([*_RUN, "--no-form"])
     captured = capsys.readouterr()
     assert counters["search"] >= 1, captured.err
     assert "config:model_form_unset" not in captured.err
 
 
-def test_menu_run_forms_on_without_model_form_exits_before_search(
-    counters: dict[str, int], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """F3: terminal-menu run (option 3) with forms on fails fast, before search or tailoring."""
-    from job_automation.entrypoints.config import AppSettings
-
-    answers = iter(["", "", "y"])  # title, location, forms on
-    app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
-
-    assert "config:model_form_unset" in capsys.readouterr().out
+def test_a_query_without_a_board_and_an_indeed_era_run_are_refused(
+    counters: dict[str, int], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:  # S45A2-02
+    with pytest.raises(ValueError, match="^run:indeed_removed$"):
+        bootstrap._pipeline_query("Python Developer", "CA", None)
+    folder = tmp_path / "data" / "output" / "old-run"
+    folder.mkdir(parents=True, mode=0o700)
+    # The shape an Indeed-era run wrote: title and location, no `greenhouse_board` key.
+    (folder / "query.json").write_text(json.dumps({"title": "Python Developer", "location": "CA"}))
+    assert app.main(["run", "--resume", "old-run", "--no-form"]) == 2
+    assert capsys.readouterr().err.strip().splitlines()[-1] == "run:indeed_removed"
     assert counters == {"search": 0, "llm": 0}
 
 
@@ -111,8 +103,6 @@ def test_menu_run_forms_on_without_model_form_exits_before_search(
 def test_bounded_run_rejects_invalid_scope_before_side_effects(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, board: str | None, title: str, location: str, flags: list[str]
 ) -> None:
-    from job_automation.entrypoints import _job_search
-
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Developer")
     monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
     root = tmp_path / "not_created"
@@ -139,11 +129,6 @@ def test_bounded_run_rejects_invalid_scope_before_side_effects(
 def test_bounded_ports_admit_a_form_stage_only_before_submit(  # S44B-03: the pipeline's own guard
     change: dict[str, object], allowed: bool
 ) -> None:
-    from dataclasses import replace
-
-    from job_automation.jobs.ports import SearchQuery
-    from tests.support.pipeline_fakes import _Fakes
-
     base = _Fakes([]).ports()
     query = SearchQuery.model_validate({
         **base.query.model_dump(), "providers": ("greenhouse",), "greenhouse_board": "example"

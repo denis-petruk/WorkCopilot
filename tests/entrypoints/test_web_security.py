@@ -21,10 +21,6 @@ def page(monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
         yield running
 
 
-def test_listens_on_loopback_only(page: Page) -> None:
-    assert page.server.server_address[0] == "127.0.0.1"
-
-
 @pytest.mark.parametrize(("method", "path"), _ROUTES)
 @pytest.mark.parametrize("token", ["", "wrong"])
 def test_every_request_needs_the_launch_token(page: Page, method: str, path: str, token: str) -> None:
@@ -32,6 +28,7 @@ def test_every_request_needs_the_launch_token(page: Page, method: str, path: str
 
 
 def test_a_link_works_once_and_never_carries_the_cookie_secret(page: Page) -> None:
+    assert page.server.server_address[0] == "127.0.0.1"  # loopback only
     link = "/?" + page.server.url.split("?")[1]
     assert page.server.token not in page.server.url + page.server.spare_url
 
@@ -117,16 +114,15 @@ def test_a_bad_key_is_refused_without_echoing_it(page: Page, key: str) -> None:
     assert status == 409 and (not key or key.encode() not in body)
 
 
-def test_a_file_that_is_not_a_pdf_is_refused(page: Page) -> None:
+@pytest.mark.parametrize(("data", "headers", "said"), [
+    (b"hello", PDF_HEADERS, b"PDF"), (b"%PDF-1.5", {"Content-Type": "application/pdf"}, b"full name"),
+])  # fmt: skip
+def test_an_upload_that_is_not_a_pdf_or_has_no_owner_name_is_refused(
+    page: Page, data: bytes, headers: dict[str, str], said: bytes
+) -> None:
     page.request("POST", "/api/key", {"key": KEY})
-    status, _, body = page.request("POST", "/api/resume", b"hello", headers=PDF_HEADERS)
-    assert status == 409 and b"PDF" in body
-
-
-def test_an_upload_without_the_owners_name_is_refused(page: Page) -> None:
-    page.request("POST", "/api/key", {"key": KEY})
-    status, _, body = page.request("POST", "/api/resume", b"%PDF-1.5", headers={"Content-Type": "application/pdf"})
-    assert status == 409 and b"full name" in body
+    status, _, body = page.request("POST", "/api/resume", data, headers=headers)
+    assert status == 409 and said in body
 
 
 def test_the_search_cannot_start_before_setup_and_the_location_is_checked(page: Page) -> None:

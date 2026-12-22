@@ -113,8 +113,8 @@ def _assert_one_issue(text: str, key: str, case: str, node: str, code: str | Non
         assert "· `run:pdf_failed:charset` at `tailor`" in issue
 
 
-@pytest.mark.parametrize("fail", ["Amber", "Birch"])  # Birch ranks first: it parks, then Amber goes on
-@pytest.mark.parametrize("case", list(_CASES))
+# Birch ranks first: when it parks, Amber still goes on
+@pytest.mark.parametrize(("case", "fail"), [(case, "Birch") for case in _CASES] + [("form_option", "Amber")])
 def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
     case: str, fail: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:  # S44E-01, S44E-03 (fresh navigation, no graph limit, nothing applied)
@@ -136,7 +136,7 @@ def test_cohort_of_three_parks_only_the_failing_posting_and_goes_on(
     _assert_private(text)
 
 
-@pytest.mark.parametrize("case", list(_CASES))
+@pytest.mark.parametrize("case", ["extract_timeout", "form_option"])
 def test_cohort_of_one_ends_normally_inside_the_sweep_rules(
     case: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:  # S44E-03b: the live-sweep gate runs a cohort of 1

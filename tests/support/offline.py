@@ -1,13 +1,15 @@
-"""Synthetic offline ports for tests: a scripted LLM, a fake job board and a seeded candidate. No real facts."""
+"""Synthetic offline ports for tests: scripted models, a fake job board and a seeded candidate. No real facts."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION
+from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
@@ -19,6 +21,7 @@ from job_automation.shared.llm import (
     LLMToolResponse,
     UsageSnapshot,
 )
+from job_automation.skills.application.service import SkillCatalogService
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _SCRIPT: dict[str, dict[str, object]] = {
@@ -110,3 +113,36 @@ def seed_candidate(db: SQLiteDatabase, case: dict[str, Any] | None = None) -> No
                     (candidate.candidate_id, candidate.model_dump_json(exclude=columns)))
         con.execute("INSERT INTO intake_reviews VALUES (?, 0, 'art', 1, '[]', '[]', '[]', 'now')",
                     (candidate.candidate_id,))  # fmt: skip
+
+
+def seeded_database(root: Path, case: dict[str, Any] | None = None) -> SQLiteDatabase:
+    """A migrated application database under ``root`` with a confirmed candidate and the skill catalog."""
+    db = SQLiteDatabase(root / "application.db")
+    db.apply_migrations()
+    seed_candidate(db, case)
+    SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
+    return db
+
+
+def board_row(slug: str, number: int, title: str, company: str, content: str | None) -> dict[str, Any]:
+    """One row of a public Greenhouse board, as its API returns it."""
+    return {
+        "id": number, "title": title, "company_name": company, "location": {"name": "Remote - Canada"},
+        "content": content, "absolute_url": f"https://job-boards.greenhouse.io/{slug}/jobs/{number}",
+    }  # fmt: skip
+
+
+class ExtractPort:
+    """A résumé extraction answer for any schema: a name, one skill and no history."""
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        values: dict[str, Any] = dict.fromkeys(schema.model_fields, None)
+        values.update(
+            first_name="Alex", last_name="Rivera", skills=[{"name": "Python", "source_category": "Languages"}],
+            experience=[], projects=[], education=[], credentials=[], languages=[], links=[], interests=[],
+            complete=True,
+        )  # fmt: skip
+        return LLMResult(
+            request_id=request.request_id, parsed=schema.model_validate(values), model_name="qwen3.5:9b",
+            usage=UsageSnapshot(calls=1, prompt_tokens=120, completion_tokens=45),
+        )

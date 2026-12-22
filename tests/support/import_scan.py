@@ -9,8 +9,8 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "job_automation"
 
 
-def package_of(path: Path) -> str:
-    return ".".join(("job_automation", *path.parent.relative_to(SOURCE).parts))
+def package_of(path: Path, root: Path = SOURCE) -> str:
+    return ".".join(("job_automation", *path.parent.relative_to(root).parts))
 
 
 def import_names(source: str, package: str) -> set[str]:

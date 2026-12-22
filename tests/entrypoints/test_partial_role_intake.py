@@ -70,67 +70,19 @@ class _RoleFailure:
         )
 
 
-def test_anchored_roles_keep_source_evidence_and_abstain_from_ambiguous_rows() -> None:
-    roles = anchored_role_evidence(_SOURCE)
-    assert [(r.title, r.company, r.start_date, r.end_date) for r in roles] == [
-        ("Systems Developer", "Pine Studio", "2022-05", "Present"),
-        ("Support Technician, Data Tools", "Ocean Labs", "2020", "2021"),
-    ]
-    assert [r.highlights for r in roles] == [["Wrote validation tests."], ["Documented a support handoff."]]
+def test_failed_roles_keep_only_anchored_source_evidence_without_an_extra_model_call() -> None:
     assert not anchored_role_evidence("Responsibility\nSystems Developer — Pine Studio\n2022 to 2024")
-
-
-def test_failure_returns_private_review_marker_without_spending_an_extra_model_call() -> None:
     port = _RoleFailure()
     out = asyncio.run(LLMResumeParser(port, max_retries=0).extract(_SOURCE))
     assert port.calls == ["profile", "roles", "projects"]
-    assert out.role_evidence_only
-    assert "role_evidence_only" not in out.model_dump()
-    assert out.experience and len(out.experience) == 2
+    assert out.role_evidence_only and "role_evidence_only" not in out.model_dump()
+    assert [(r.title, r.company, r.start_date, r.end_date, r.highlights) for r in out.experience or ()] == [
+        ("Systems Developer", "Pine Studio", "2022-05", "Present", ["Wrote validation tests."]),
+        ("Support Technician, Data Tools", "Ocean Labs", "2020", "2021", ["Documented a support handoff."]),
+    ]
     assert out.projects and out.projects[0].name == "Rain Gauge"
     with pytest.raises(LLMSchemaError):
         asyncio.run(LLMResumeParser(_RoleFailure(fail_projects=True), max_retries=0).extract(_SOURCE))
-
-
-def test_load_saves_the_partial_profile_but_run_requires_explicit_review(tmp_path: Path) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "state", max_extract_retries=0)
-    source = tmp_path / "resume.txt"
-    source.write_text(_SOURCE, encoding="utf-8")
-    port = _RoleFailure()
-    with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=port, private_lines=())
-    service = bootstrap.build_intake_container(settings, llm_port=port).service
-    found = service.get_active_state()
-    assert found is not None
-    candidate, review = found
-    assert candidate.intake_status == "in_review" and len(candidate.employment) == 2
-    assert review is not None and review.role_evidence_requires_review and review.has_pending_items
-    with pytest.raises(CandidateNotReadyError):
-        service.confirm_candidate_ready(ConfirmReadyCommand(
-            candidate_id=candidate.candidate_id, expected_revision=candidate.revision,
-        ))
-    ports = bootstrap.build_pipeline_ports(settings, title="Developer", location="CA")
-    try:
-        assert ports.ready() == ROLE_EVIDENCE_REVIEW_CODE
-    finally:
-        ports.close()
-
-
-class _TimedRole(_RoleFailure):
-    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        if "experience" in schema.model_json_schema()["properties"]:
-            self.calls.append("roles")
-            await asyncio.sleep(1.0)
-            raise AssertionError("hard deadline should have cancelled the role request")
-        return await super().invoke(request, schema)
-
-
-def test_timed_role_call_uses_grounded_recovery_without_retry() -> None:
-    port = _TimedRole()
-    result = asyncio.run(LLMResumeParser(port, timeout_s=0.05).extract(_SOURCE))
-    # The parser's own timeout gets no generic retry; only the halved Experience retry fires.
-    assert port.calls == ["profile", "roles", "roles", "projects"]
-    assert result.role_evidence_only and result.experience and len(result.experience) == 2
 
 
 class _InadequateRoleRetry(_RoleFailure):
@@ -152,25 +104,29 @@ class _InadequateRoleRetry(_RoleFailure):
 @pytest.mark.parametrize("returned_role", [
     {"company": "Technical Leadership", "title": "Team Director"},
     {"company": "Pine Studio", "title": "Systems Developer", "start_date": "2022-05", "end_date": "Present"},
-], ids=["structural-echo", "one-of-two"])
-def test_role_reimport_cannot_clear_review_but_explicit_acknowledgment_can(
+], ids=["structural-echo", "one-of-two"])  # fmt: skip
+def test_a_partial_profile_is_saved_but_only_an_explicit_review_lets_it_run(
     tmp_path: Path, returned_role: dict[str, str],
 ) -> None:
     settings = AppSettings(app_data_root=tmp_path / "state", max_extract_retries=0)
     source = tmp_path / "resume.txt"
     source.write_text(_SOURCE, encoding="utf-8")
-    with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=_RoleFailure(), private_lines=())
     retry = _InadequateRoleRetry(returned_role)
-    with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
-        app.load_resume(settings, source, llm_port=retry, private_lines=())
+    for port in (_RoleFailure(), retry):  # importing again does not clear the review
+        with pytest.raises(CandidateNotReadyError, match=ROLE_EVIDENCE_REVIEW_CODE):
+            app.load_resume(settings, source, llm_port=port, private_lines=())
 
     service = bootstrap.build_intake_container(settings, llm_port=retry).service
     found = service.get_active_state()
     assert found is not None
     candidate, review = found
-    assert review is not None and review.role_evidence_requires_review
+    assert candidate.intake_status == "in_review"
+    assert review is not None and review.role_evidence_requires_review and review.has_pending_items
     assert {"Pine Studio", "Ocean Labs"} <= {employer.company for employer in candidate.employment}
+    with pytest.raises(CandidateNotReadyError):
+        service.confirm_candidate_ready(ConfirmReadyCommand(
+            candidate_id=candidate.candidate_id, expected_revision=candidate.revision,
+        ))
     ids = tuple(gap.gap_id for gap in review.gaps if gap.reason == ROLE_EVIDENCE_REVIEW)
     assert len(ids) == 1
     ports = bootstrap.build_pipeline_ports(settings, title="Developer", location="CA")

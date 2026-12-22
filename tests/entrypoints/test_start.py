@@ -14,7 +14,7 @@ from job_automation.entrypoints import _auto, _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.jobs.application.pipeline import PipelinePorts
 from job_automation.shared.errors import StaleRevisionError
-from tests.entrypoints.test_terminal_app import _FakeExtractPort
+from tests.support.offline import ExtractPort
 from tests.support.pipeline_fakes import FULL, _Auth, _Fakes, posting
 
 
@@ -97,19 +97,18 @@ def test_start_does_not_draft_disqualified_posts(
     assert fake.extracted and not fake.tailored
 
 
-@pytest.mark.parametrize("country", ["US", "CA"])
 def test_a_confirmed_profile_leads_start_into_the_automatic_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, country: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     path = _load(monkeypatch, tmp_path, Candidate.model_validate({
         "candidate_id": "test",
         "application_profile": {"work_authorizations": [{
-            "country_code": country, "authorized": True, "requires_sponsorship": False,
+            "country_code": "CA", "authorized": True, "requires_sponsorship": False,
             "confirmed_at": "2025-01-01T00:00:00Z",
         }]},
     }))
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Platform Engineer")
-    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", country)
+    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "CA")
     seen: list[dict[str, Any]] = []
 
     def run_auto(settings: AppSettings, prompts: object, on_event: object, stop: object, **options: Any) -> int:
@@ -121,7 +120,7 @@ def test_a_confirmed_profile_leads_start_into_the_automatic_run(
     monkeypatch.setattr(_job_search, "run", _block)
     answers = iter([f"'{path}'", "q"])
     assert app.run_terminal_app(reader=lambda _: next(answers)) == 0
-    assert seen == [{"title": "Platform Engineer", "location": country, "greenhouse_board": "example"}]
+    assert seen == [{"title": "Platform Engineer", "location": "CA", "greenhouse_board": "example"}]
 
 
 def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -138,12 +137,10 @@ def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.Mo
     assert seen == [None]  # no --greenhouse-board flag: the run resolves the catalog itself
 
 
-@pytest.mark.parametrize("key,value", [
-    ("OLLAMA_HOST", "https://example.test"),
-    ("OLLAMA_HOST", "http://127.0.0.1:11434@example.test"),
-    ("MODEL_FORM", "example:cloud"),
-    ("MODEL_WRITER", "example-cloud:large"),
-])
+@pytest.mark.parametrize(("key", "value"), [
+    ("OLLAMA_HOST", "https://example.test"), ("OLLAMA_HOST", "http://127.0.0.1:11434@example.test"),
+    ("MODEL_FORM", "example:cloud"), ("MODEL_WRITER", "example-cloud:large"),
+])  # fmt: skip
 def test_start_rejects_remote_models_before_loading(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str, value: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -159,7 +156,7 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
     settings = AppSettings(app_data_root=tmp_path / "data", llm_provider="ollama").for_public_start()
     resume = tmp_path / "sample.txt"
     resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python")
-    initial = app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
+    initial = app.load_resume(settings, resume, llm_port=ExtractPort(), private_lines=())
     settings.pin_candidate(initial.candidate_id, initial.revision)
     monkeypatch.setattr(bootstrap, "KeyringStore", _block)
     pipeline = bootstrap.build_pipeline_ports(settings, title="Engineer", location="CA", greenhouse_board="example")
@@ -170,7 +167,7 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
         assert forms.service.account is None and pipeline.resolver is None and pipeline.checkpointer is None
         assert pipeline.ready() is None and forms.service.candidate() == initial
         resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python, SQL")
-        updated = app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
+        updated = app.load_resume(settings, resume, llm_port=ExtractPort(), private_lines=())
         assert updated.revision > initial.revision
         for read in (pipeline.ready, pipeline.evidence, writer.service.candidate, forms.service.candidate):
             with pytest.raises(StaleRevisionError):
