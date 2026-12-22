@@ -40,7 +40,7 @@ It stops for four things only:
 
 Stopping is not an answer. If you stop or the run fails at the Submit step, the next `auto` asks "Did you submit your application for X at Y?": yes records it `applied`, no offers the form again, Enter leaves it. A run stopped at a CAPTCHA offers that job again.
 
-A job that matches an earlier application (same company, title and location, near-identical description) under a new posting id is not reviewed until you answer "Apply again?" with yes; anything else skips it.
+A job that matches an earlier application (same company, title and location, near-identical description; "Inc." or "(Remote)" make no difference) under a new posting id is not reviewed or filled until you answer "Apply again?" with yes. It is checked at the review and again before the form, so twins and reopened postings are caught too. The database keeps a small fingerprint of each application for this, so deleting run folders does not lose it.
 
 It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, default 10 submitted applications), after three rounds that settle nothing, when you quit a review, or on `Ctrl-C`. When the model service or every job board is rate limiting or down, each request is retried after 5, 15 and 45 seconds (or the `Retry-After` it sends, up to 120); then the run pauses 5, 15 and 30 minutes before giving up. Nothing is counted against a posting during an outage. Boards that could not be read are counted in the round's summary.
 

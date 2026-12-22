@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Final, Literal, NamedTuple, NotRequired, TypedDict
 
 from job_automation.jobs.domain.models import SkipReason
+from job_automation.jobs.domain.policies import PostingPrint
 
 GRAPH_VERSION: Final[int] = 5  # S35 D14: form_sites and no_submit in RunState (P3: resolve phase, D12, D21)
 LABEL_MAX: Final[int] = 200
@@ -122,6 +123,8 @@ class OutcomeRecord:
     stamp: VersionStamp | None
     documents: tuple[DocRef, ...]
     artifact_dir: str | None
+    seen_as: PostingPrint | None = None  # kept so a repost is recognised after the run folders are gone
+    url: str = ""
 
 
 @dataclass(frozen=True)
