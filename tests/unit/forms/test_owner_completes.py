@@ -11,7 +11,7 @@ import pytest
 from job_automation.forms.application.service import LATER_PAGES, FillStep
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError, PageErrorCode
-from tests.support.forms_rig import _Rig, _sync
+from tests.support.forms_rig import _authorization, _field, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
 
 _AUTHORIZED = "Are you legally authorized to work in Canada?"
@@ -113,3 +113,24 @@ async def test_without_an_owner_at_the_browser_the_failure_is_still_raised(tmp_p
     with pytest.raises(PageError) as caught:  # a bounded run parks the posting and records it in the diary
         await rig.fill(_page(raises={"city": "option_not_found"}))
     assert caught.value.code == "option_not_found"
+
+
+@_sync
+async def test_the_list_says_later_pages_were_not_checked(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    rig.service.hand_over = True
+    page = HtmlPage([_form(_field("city", "Location (City)")), _form(_field("p", "Phone"), final=True)])
+    page.fill_error = "option_not_found"
+    step = await rig.fill(page)
+    assert any("Later pages were not checked" in name and "legal" in name for name in step.manual), step.manual
+
+
+@_sync
+async def test_the_list_names_an_unticked_box_and_a_file_the_app_lacks(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    rig.service.hand_over = True
+    rig.confirm(_authorization("CA", False, True))
+    box = "Are you authorized to work in Canada without sponsorship?"
+    html = _form(_field("c", box, typ="checkbox"), _field("t", "Transcript", typ="file"), final=True)
+    step = await rig.fill(HtmlPage([html]))
+    assert step.status == "review" and set(step.manual) == {box, "Transcript"}, (step.reasons, step.manual)

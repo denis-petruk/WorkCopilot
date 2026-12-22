@@ -1,4 +1,4 @@
-"""Shared test helpers extracted from the former test_forms."""
+"""The form service on synthetic pages: builders and one rig with fake keychain and mailbox."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import ApplyResult, FillStep, FormCursor, FormService
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.domain.profile_answers import PostingContext
-from job_automation.forms.ports import MailNotAuthorized, ProfileWriteError, Purpose
+from job_automation.forms.ports import MailNotAuthorized, Purpose
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.jobs.domain.models import Job
@@ -94,38 +94,10 @@ class _Mail:
         return self.codes[purpose]
 
 
-class _Prompt:
-    """Fake `PronounPrompt`: records the options of every ask."""
-
-    def __init__(self, answer: str | None) -> None:
-        self.answer, self.calls = answer, []  # type: str | None, list[tuple[str, ...]]
-
-    def ask_pronouns(self, options: tuple[str, ...]) -> str | None:
-        self.calls.append(options)
-        return self.answer
-
-
-class _Writer:
-    """Fake `ProfileWriter`: updates the rig candidate so a reload is observable."""
-
-    def __init__(self, rig: _Rig, *, fails: bool) -> None:
-        self.rig, self.fails = rig, fails
-
-    def save_pronouns(self, pronouns: str) -> None:
-        if self.fails:
-            raise ProfileWriteError("disk full")
-        profile = self.rig.candidate.application_profile
-        if profile.pronouns is None:
-            self.rig.candidate = self.rig.candidate.model_copy(
-                update={"application_profile": profile.model_copy(update={"pronouns": pronouns})}
-            )
-
-
 class _Rig:
     def __init__(
         self, tmp_path: Path, responses: list[dict[str, Any]] | None = None, *, review: str = "submit",
         posting: PostingContext | None = None, answers: dict[str, str] | None = None,
-        pronoun_answer: str | None = None, with_prompt: bool = True, writer_fails: bool = False,
     ) -> None:  # fmt: skip
         if answers is not None and responses is None:  # scripted model answers per field id
             responses = [{"answers": [{"id": i, "value": v} for i, v in answers.items()]}]
@@ -143,12 +115,10 @@ class _Rig:
         self.trace: list[tuple[str, dict[str, str]]] = []
         self.keys, self.mail = _Keys(), _Mail()
         self.account = AccountService(accounts=self.repo, keys=self.keys, mail=self.mail, pause=self._pause)
-        self.prompt = _Prompt(pronoun_answer) if with_prompt else None
         self.service = FormService(
             port=LLMFormAnswerer(self.llm), candidate=lambda: self.candidate, repository=self.repo,
             gate=self.gate, pause=self._pause, review=self._review, account=self.account,
             trace=lambda name, data: self.trace.append((name, dict(data))),
-            pronoun_prompt=self.prompt, profile_writer=_Writer(self, fails=writer_fails),
         )  # fmt: skip
 
     def confirm(self, *entries: WorkAuthorization, **profile: Any) -> None:

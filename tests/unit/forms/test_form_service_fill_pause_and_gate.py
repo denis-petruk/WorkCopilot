@@ -1,4 +1,4 @@
-"""Offline Stage 04 tests: fill and route, CAPTCHA pause, account access and the submission gate on synthetic pages."""
+"""Fill and route, CAPTCHA pause, account access, stuck pages and the submission gate, on synthetic pages."""
 
 from __future__ import annotations
 
@@ -7,9 +7,18 @@ from typing import Any
 
 import pytest
 
-from job_automation.forms.domain.page import PageSnapshot, detect_challenge
+from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.ports import (
+    AskField,
+    FormRequest,
+    FormToolLoopOutcome,
+    FormToolLoopRequest,
+    FormToolToolboxPort,
+)
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
+from job_automation.jobs.domain.models import JobFingerprint, JobLocation
+from job_automation.jobs.domain.policies import apply_key
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, _values
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import Recorded, build_job, make_pair
@@ -321,25 +330,6 @@ async def test_automatic_mode_submits_without_review_and_unconfirmed_is_not_coun
 
 
 
-def test_apply_page_prefers_apply_key_url_else_alias() -> None:
-    """S07-01: the form opens the employer apply URL from the apply key, else the board alias."""
-    from job_automation.jobs.domain.models import JobFingerprint, JobLocation  # noqa: PLC0415
-    from job_automation.jobs.domain.policies import apply_key  # noqa: PLC0415
-
-    job = build_job("job-1", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]})
-    key = apply_key("https://Careers.Example.com/jobs/7?gh_jid=7&utm_source=indeed", "Example Corp", None)
-    assert key is not None
-    applying = job.model_copy(
-        update={"fingerprint": JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))}
-    )
-    requisition = job.model_copy(
-        update={"fingerprint": JobFingerprint(company="example corp#r-1", title="apply-key",
-                                              location=JobLocation(city="apply-key"))}
-    )  # fmt: skip
-    assert applying.apply_page == "https://careers.example.com/jobs/7?gh_jid=7"
-    assert requisition.apply_page == job.apply_page == job.aliases[0].url
-
-
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 
 
@@ -356,14 +346,138 @@ async def test_a_field_the_resolver_refuses_is_left_to_the_owner(tmp_path: Path)
     assert page.clicks == 0 and rig.llm.dispatched_calls == 1
 
 
-@_sync
-async def test_answerer_maps_error_field(tmp_path: Path) -> None:
-    """S07-04: the answerer returns a value, or ERROR:<reason> when the model refuses the field."""
-    from job_automation.forms.ports import AskField, FormRequest
+def test_apply_page_prefers_apply_key_url_else_alias() -> None:
+    """S07-01: the form opens the employer apply URL from the apply key, else the board alias."""
+    job = build_job("job-1", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]})
+    key = apply_key("https://Careers.Example.com/jobs/7?gh_jid=7&utm_source=indeed", "Example Corp", None)
+    assert key is not None
+    applying = job.model_copy(
+        update={"fingerprint": JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))}
+    )
+    requisition = job.model_copy(
+        update={"fingerprint": JobFingerprint(company="example corp#r-1", title="apply-key",
+                                              location=JobLocation(city="apply-key"))}
+    )  # fmt: skip
+    assert applying.apply_page == "https://careers.example.com/jobs/7?gh_jid=7"
+    assert requisition.apply_page == job.apply_page == job.aliases[0].url
 
+
+@_sync
+async def test_answerer_maps_error_field() -> None:
+    """S07-04: the answerer returns a value, or ERROR:<reason> when the model refuses the field."""
     answerer = LLMFormAnswerer(Recorded([{"answers": [{"id": "a", "value": "Yes"}, {"id": "b", "error": "no fact"}]}]))
     request = FormRequest(
         job_id="job-0", title="Engineer", company="Example Corp", evidence="",
         fields=tuple(AskField(id=i, label=i, kind="text", options=()) for i in ("a", "b")),
     )  # fmt: skip
     assert await answerer.answer(request) == {"a": "Yes", "b": "ERROR:no fact"}
+
+
+_QUERY = "ar=1&k=SITEKEY&co=ORIGIN&hl=en&v=VERSION"
+_INVISIBLE_ENTERPRISE = f"https://www.recaptcha.net/recaptcha/enterprise/anchor?{_QUERY}&size=invisible&cb=CB"
+_INVISIBLE_API2 = f"https://www.google.com/recaptcha/api2/anchor?{_QUERY}&size=invisible&cb=CB"
+_CHECKBOX = f"https://www.google.com/recaptcha/api2/anchor?{_QUERY}&size=normal&cb=CB"
+_BFRAME = "https://www.recaptcha.net/recaptcha/enterprise/bframe?hl=en&v=VERSION&k=SITEKEY"
+_BADGE = ("grecaptcha-badge", "grecaptcha-logo")
+
+
+@pytest.mark.parametrize(
+    ("frames", "markers", "expected"),
+    [
+        ((_INVISIBLE_ENTERPRISE,), _BADGE, False),  # the live Greenhouse page before any interaction
+        ((_INVISIBLE_API2,), _BADGE, False),
+        ((_INVISIBLE_ENTERPRISE, _BFRAME), _BADGE, True),  # the invisible widget escalated to a visible challenge
+        ((_CHECKBOX,), (), True),  # the "I'm not a robot" checkbox needs a human
+        ((_INVISIBLE_ENTERPRISE,), ("g-recaptcha",), True),  # an explicit challenge container still counts
+        (("https://newassets.hcaptcha.com/captcha/v1/frame?size=invisible",), (), True),  # other hosts unchanged
+    ],
+)
+def test_invisible_recaptcha_anchor_alone_is_not_a_challenge(
+    frames: tuple[str, ...], markers: tuple[str, ...], expected: bool
+) -> None:
+    assert detect_challenge(PageSnapshot(frames=frames, markers=markers)) is expected
+
+
+class _Stuck(HtmlPage):
+    def __init__(self, banner: bool = False) -> None:
+        super().__init__([_form(_field("x", "Optional", req=False))])
+        self.banner = banner
+        self.advances = 0
+
+    async def snapshot(self) -> PageSnapshot:
+        return (await super().snapshot()).model_copy(update={"cookie_banner_survived": self.banner})
+
+    async def advance(self) -> None:
+        self.advances += 1
+
+
+@pytest.mark.parametrize(("banner", "reason"), [(False, "stuck_no_progress"), (True, "cookie_blocked")])
+@_sync
+async def test_stuck_form_parks_within_two_pages(tmp_path: Path, banner: bool, reason: str) -> None:
+    page = _Stuck(banner)
+    result = await _Rig(tmp_path).fill(page)
+    assert result.status == "parked" and result.reasons == (reason,)
+    assert result.details and page.advances == 2
+
+
+@pytest.mark.parametrize("changed", ["url", "fields", "step_signature"])
+@_sync
+async def test_progress_resets_stuck_counter(tmp_path: Path, changed: str) -> None:
+    class Changing(_Stuck):
+        async def snapshot(self) -> PageSnapshot:
+            snap = await super().snapshot()
+            if self.advances >= 2:
+                value = {"url": "https://private.invalid", "step_signature": "secret heading",
+                         "fields": (FormField(id="new", label="Private", required=False),)}[changed]
+                return snap.model_copy(update={changed: value})
+            return snap
+
+    rig, page = _Rig(tmp_path), Changing()
+    result = await rig.fill(page)
+    assert result.status == "parked" and result.reasons == ("stuck_no_progress",)
+    assert page.advances == 4
+    assert "private.invalid" not in str(rig.trace) and "secret heading" not in str(rig.trace)
+
+
+@_sync
+async def test_the_page_trace_holds_counts_and_codes_never_a_label(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    await rig.service.fill_page(rig.job, HtmlPage([_form(_field("x", "Secret label", req=False))]))
+    records = [data for name, data in rig.trace if name == "form_page_answers"]
+    assert records and {"page", "fields_count", "action", "reason"} <= records[0].keys()
+    assert "Secret label" not in str(records)
+
+
+class _ParkingLoop:
+    """A scripted tool loop: optionally fills fields, then parks with a model-written reason."""
+
+    def __init__(self, fill: dict[str, str] | None = None) -> None:
+        self.runs = 0
+        self.fill = fill or {}
+
+    async def run(self, request: FormToolLoopRequest, toolbox: FormToolToolboxPort) -> FormToolLoopOutcome:
+        self.runs += 1
+        if self.fill:
+            await toolbox.fill_form_fields(self.fill)
+        await toolbox.park_application("required_field_unfillable")
+        return FormToolLoopOutcome(
+            status="unresolvable_field", reason_code="required_field_unfillable", llm_calls_used=1
+        )
+
+
+@pytest.mark.parametrize(("extra", "fill", "runs", "parked"), [
+    (_field("co", "Current Company", req=False), {}, 0, False),  # only optional fields empty: the loop is not run
+    (_field("why", "Why this team?"), {"why": "I enjoy building reliable services."}, 1, False),  # park rechecked
+    (_field("why", "Why this team?"), {}, 1, True),  # truly empty: parks and names the field
+])  # fmt: skip
+@_sync
+async def test_a_model_park_is_rechecked_against_the_page(
+    tmp_path: Path, extra: str, fill: dict[str, str], runs: int, parked: bool
+) -> None:
+    loop = _ParkingLoop(fill)
+    rig = _Rig(tmp_path)
+    rig.service.tool_loop = loop
+    step = await rig.fill(HtmlPage([_form(*_KNOWN, extra, final=True)]))
+    assert loop.runs == runs and (step.status == "parked") is parked
+    assert ("MISSING:Why this team?" in step.reasons) is parked
+    assert "required_field_unfillable" not in step.reasons

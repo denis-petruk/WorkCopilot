@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from job_automation.forms.domain.fill import choices_of, route_page
+from job_automation.forms.domain.fill import choices_of, expected, route_page
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from tests.support.forms_rig import _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
@@ -20,25 +20,28 @@ _LABEL = f"{_QUESTION} — choose one: Yes / No"
 class _Radios(HtmlPage):
     """Radios as real Chrome reports them: one field per button, grouped by name, labelled with the question."""
 
+    questions: dict[str, str] = field(default_factory=dict)  # by group, the first letters of each radio's id
+
     async def snapshot(self) -> PageSnapshot:
         seen = await super().snapshot()
         fields = tuple(
-            field.model_copy(update={
-                "kind": "checkbox", "group": "office", "label": f"{_QUESTION} — {field.label}",
-                "value": field.value or "false",
-            }) if field.kind == "radio" else field
-            for field in seen.fields
+            item.model_copy(update={
+                "kind": "checkbox", "group": group, "label": f"{self.questions[group]} — {item.label}",
+                "value": item.value or "false",
+            }) if item.kind == "radio" and (group := item.id.split("_")[0]) else item
+            for item in seen.fields
         )  # fmt: skip
         return seen.model_copy(update={"fields": fields})
 
 
+def _radio(field_id: str, label: str) -> str:
+    return f'<label for="{field_id}">{label}</label><input id="{field_id}" type="radio" required>'
+
+
 def _page() -> _Radios:
-    return _Radios([_form(
-        '<label for="y">Yes</label><input id="y" type="radio" name="office" required>',
-        '<label for="n">No</label><input id="n" type="radio" name="office" required>',
-        '<label for="c">I certify this is true.</label><input id="c" type="checkbox" required>',
-        final=True,
-    )])  # fmt: skip
+    certify = '<label for="c">I certify this is true.</label><input id="c" type="checkbox" required>'
+    html = _form(_radio("office_y", "Yes"), _radio("office_n", "No"), certify, final=True)
+    return _Radios([html], questions={"office": _QUESTION})
 
 
 def test_an_unanswered_group_is_one_question_with_its_choices() -> None:
@@ -51,8 +54,10 @@ def test_an_unanswered_group_is_one_question_with_its_choices() -> None:
     assert choices_of(_LABEL) == ["Yes", "No"] and choices_of(_QUESTION) == []
 
 
+@pytest.mark.parametrize(("answer", "ticked", "left"), [
+    ("No", "office_n", "office_y"), ("yes", "office_y", "office_n"),
+])
 @_sync
-@pytest.mark.parametrize(("answer", "ticked", "left"), [("No", "n", "y"), ("yes", "y", "n")])
 async def test_the_owners_saved_answers_are_applied_to_radios_and_checkboxes(
     tmp_path: Path, answer: str, ticked: str, left: str
 ) -> None:
@@ -75,31 +80,11 @@ async def test_the_owners_saved_answers_are_applied_to_radios_and_checkboxes(
 
 def _legal_page(country: str) -> _Radios:
     """Work authorization and sponsorship asked as radio buttons, as many Greenhouse forms do."""
-
-    @dataclass
-    class _Legal(_Radios):
-        async def snapshot(self) -> PageSnapshot:
-            seen = await HtmlPage.snapshot(self)
-            questions = {
-                "auth": f"Are you legally authorized to work in {country}?",
-                "visa": f"Will you require visa sponsorship to work in {country}?",
-            }
-            fields = tuple(
-                field.model_copy(update={
-                    "kind": "checkbox", "group": field.id[:4], "value": field.value or "false",
-                    "label": f"{questions[field.id[:4]]} — {field.label}",
-                })
-                for field in seen.fields
-            )  # fmt: skip
-            return seen.model_copy(update={"fields": fields})
-
-    return _Legal([_form(
-        '<label for="auth_y">Yes</label><input id="auth_y" type="radio" name="auth" required>',
-        '<label for="auth_n">No</label><input id="auth_n" type="radio" name="auth" required>',
-        '<label for="visa_y">Yes</label><input id="visa_y" type="radio" name="visa" required>',
-        '<label for="visa_n">No</label><input id="visa_n" type="radio" name="visa" required>',
-        final=True,
-    )])  # fmt: skip
+    radios = (_radio(f"{group}_{end}", text) for group in ("auth", "visa") for end, text in (("y", "Yes"), ("n", "No")))
+    return _Radios([_form(*radios, final=True)], questions={
+        "auth": f"Are you legally authorized to work in {country}?",
+        "visa": f"Will you require visa sponsorship to work in {country}?",
+    })  # fmt: skip
 
 
 @_sync
@@ -121,3 +106,16 @@ async def test_authorization_radios_for_an_unconfirmed_country_are_left_to_the_o
         "MISSING:Are you legally authorized to work in Germany? — choose one: Yes / No",
         "MISSING:Will you require visa sponsorship to work in Germany? — choose one: Yes / No",
     ]
+
+
+def test_radio_group_member_is_never_answered_by_code_and_one_choice_answers_the_group(tmp_path: Path) -> None:
+    candidate = _Rig(tmp_path).candidate  # the profile confirms: allowed in CA, no sponsorship
+    yes, no = (
+        FormField(id=o, label=f"Are you authorized to work in Canada? — {o}", kind="checkbox", required=True,
+                  value="false", group="q")
+        for o in ("Yes", "No")
+    )  # fmt: skip
+    assert expected(candidate, yes) is None and expected(candidate, no) is None
+    assert route_page(PageSnapshot(fields=(yes, no)), {}, {}).route == "park"
+    picked = no.model_copy(update={"value": "true"})
+    assert route_page(PageSnapshot(fields=(yes, picked)), {}, {}).route == "continue"

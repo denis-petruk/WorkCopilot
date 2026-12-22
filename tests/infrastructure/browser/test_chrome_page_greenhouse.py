@@ -1,14 +1,16 @@
-"""ChromePage on the Greenhouse-like fixture: stable ids and aria-labelledby labels (real Chrome, skipped if absent)."""
+"""ChromePage in a real, offline Chrome (skipped if absent): fields, safety stops, destinations and the web page."""
 
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
 
+from job_automation.entrypoints import web
 from job_automation.forms.domain.fill import route_page
 from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import PageError
@@ -19,6 +21,8 @@ from tests.support.sample_data import make_pair
 
 _HTML = (Path(__file__).parents[2] / "fixtures" / "forms" / "greenhouse_form.html").read_text(encoding="utf-8")
 T = TypeVar("T")
+_EMBED = "https://job-boards.greenhouse.io/embed/job_app?for=example&token=42"
+_ASSETS = Path(web.__file__).parent / "web_assets"
 
 
 def _run(scenario: Callable[[Any, ChromePage], Awaitable[T]], html: str = _HTML) -> T:
@@ -83,22 +87,13 @@ def test_cloned_node_with_copied_ja_id_gets_new_id() -> None:
     assert [f.id for f in second if f.label == "Nickname"][0] == _by_label(first, "Nickname").id
 
 
-def test_labels_on_the_greenhouse_fixture_follow_aria_labelledby() -> None:
-    """S33-02: one id resolves, several join in order, dangling ids fall back, and no field is left unnamed."""
-
-    async def scenario(tab: Any, page: ChromePage) -> list[str]:
-        return [f.label for f in (await page.snapshot()).fields]
-
-    labels = _run(scenario)
-    assert {"First name", "Why us? (max 100 words)", "Email"} <= set(labels) and all(labels)
-
-
-def test_native_controls_unchanged_on_greenhouse_fixture() -> None:
-    """S33-04"""
+def test_labels_follow_aria_labelledby_and_native_controls_are_filled() -> None:
+    """S33-02, S33-04: ids resolve, several join in order, dangling ids fall back, and no field is left unnamed."""
 
     async def scenario(tab: Any, page: ChromePage) -> tuple[Any, ...]:
         fields = (await page.snapshot()).fields
         by = {f.label: f for f in fields}
+        assert {"First name", "Why us? (max 100 words)", "Email"} <= set(by) and all(by)
         await page.fill(by["Country"].id, "Canada")
         await page.fill(by["Note"].id, "hello")
         await page.fill(by["Nickname"].id, "nick")
@@ -390,3 +385,96 @@ def test_radio_group_legend_is_part_of_each_option_label() -> None:
         ("Are you a protected veteran? — Yes", "vet"),
         ("Are you a protected veteran? — No", "vet"),
     ]
+
+
+def _open_embed(landed: str) -> None:
+    """Snapshot the fixture served at ``landed`` by a page that expects the embed form; nothing leaves the machine."""
+
+    async def scenario(tab: Any, _: ChromePage) -> None:
+        await tab.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=_HTML))
+        page = ChromePage(tab, expected_greenhouse_url=_EMBED)
+        await tab.goto(landed)
+        assert (await page.snapshot()).fields
+
+    _run(scenario)
+
+
+@pytest.mark.parametrize("landed", [_EMBED, _EMBED + "&gh_src=abc"])
+def test_embed_form_of_the_same_posting_is_accepted(landed: str) -> None:
+    _open_embed(landed)
+
+
+@pytest.mark.parametrize(
+    "landed",
+    [
+        "https://job-boards.greenhouse.io/embed/job_app?for=example&token=43",
+        "https://job-boards.greenhouse.io/embed/job_app?for=other&token=42",
+        "https://job-boards.greenhouse.io/embed/job_app?for=example",
+        "https://job-boards.greenhouse.io/embed/job_board?for=example&token=42",
+        "https://example.test/embed/job_app?for=example&token=42",
+    ],
+)
+def test_another_posting_board_or_host_is_refused(landed: str) -> None:
+    with pytest.raises(PageError, match="unexpected_destination"):
+        _open_embed(landed)
+
+
+_EMAIL = "jordan.quillfeather@example.test"
+
+
+def test_a_full_email_address_is_visible_in_the_profile_form() -> None:
+    page_html = (_ASSETS / "index.html").read_text(encoding="utf-8").split("<script")[0]
+    style = f"<style>{(_ASSETS / 'app.css').read_text(encoding='utf-8')}</style>"
+
+    async def scenario(tab: Any, _: ChromePage) -> int:
+        await tab.set_viewport_size({"width": 1280, "height": 900})
+        return int(await tab.evaluate(
+            """(email) => {
+              document.getElementById('profile-form').hidden = false;
+              const fields = ['First name', 'Last name', 'Email', 'Phone number'].map((name) => {
+                const label = document.createElement('label'), input = document.createElement('input');
+                input.value = name === 'Email' ? email : 'x';
+                label.append(name, input);
+                return label;
+              });
+              document.getElementById('fields').replaceChildren(...fields);
+              const box = fields[2].querySelector('input');
+              return box.scrollWidth - box.clientWidth;
+            }""",
+            _EMAIL,
+        ))  # fmt: skip
+
+    assert _run(scenario, page_html.replace("</head>", style + "</head>")) <= 0
+
+
+def test_the_key_box_is_never_a_password_field() -> None:
+    """Chrome offers to save whatever was typed into a field that was ever a password field."""
+    page = (_ASSETS / "index.html").read_text(encoding="utf-8")
+    box = page[page.index('<input id="key"') :].split(">", 1)[0]
+    assert 'type="text"' in box and 'class="secret"' in box
+
+
+def test_a_test_browser_cannot_reach_an_outside_host() -> None:
+    from patchright.async_api import Error  # noqa: PLC0415
+    from patchright.async_api import async_playwright as start_runtime  # noqa: PLC0415
+
+    async def go() -> None:
+        async with start_runtime() as runtime:
+            browser = await runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
+            try:
+                with pytest.raises(Error, match="ERR_NAME_NOT_RESOLVED"):
+                    await (await browser.new_page()).goto("https://www.recaptcha.net/")
+            finally:
+                await browser.close()
+
+    asyncio.run(go())
+
+
+def test_every_test_browser_is_launched_offline() -> None:
+    launches = [
+        (path.name, line)
+        for path in Path(__file__).parents[2].rglob("test_*.py")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.search(r"runtime\.chromium\.launch\(", line)
+    ]
+    assert launches and [name for name, line in launches if "args=OFFLINE_ARGS" not in line] == []

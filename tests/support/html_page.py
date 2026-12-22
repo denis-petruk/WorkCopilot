@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -21,7 +21,6 @@ from job_automation.forms.domain.page import (
 from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 
 _VOID = frozenset({"input", "br", "img", "meta", "link", "hr", "area", "base", "col", "embed", "source", "track"})
-_NOT_FIELDS = frozenset({"hidden", "submit", "button", "image", "reset"})
 _MAX_OPTIONS = 500
 _MAX_TEXT = 200
 _HIDDEN_STYLE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE)
@@ -39,7 +38,6 @@ _CODE_BTN = re.compile(r"\b(verify|confirm code|submit code|verify email)\b", re
 _REG_BTN = re.compile(r"\b(create\s+(?:an?\s+)?account|register|sign\s*up)\b", re.IGNORECASE)
 _SIGN_BTN = re.compile(r"\b(sign\s*in|log\s*in|login)\b", re.IGNORECASE)
 _CONT_BTN = re.compile(r"^(?:\s*(?:continue|next)\s*)$|\bcontinue\b", re.IGNORECASE)
-_NEXT_BTN = re.compile(r"next|continue", re.IGNORECASE)
 
 
 def _clean(text: str) -> str:
@@ -64,19 +62,17 @@ class _Dom(HTMLParser):
         self.labels: dict[str, str] = {}
         self.frames: list[str] = []
         self.markers: list[str] = []
-        self.texts: dict[str, str] = {}
-        self.final = self.auth = self.has_next_button = False
+        self.final = self.auth = False
         self.auth_controls: list[AuthControl] = []
         self.cues: list[str] = []
         self.auth_step: AuthStepKind = "none"
-        self._label = self._select = self._text = ""
+        self._label = self._select = ""
         self._names: dict[str, list[str]] = {}
         self._stack: list[tuple[str, str, int, bool, int]] = []
         self._options: list[tuple[tuple[str, ...], list[str]]] = []
         self._raw_passwords: list[dict[str, Any]] = []
         self._clickables: list[dict[str, Any]] = []
         self._cue_parts: list[str] = []
-        self._anon = 0
         self._auth_seq = 0
         self.feed(html)
         self._resolve()
@@ -92,7 +88,6 @@ class _Dom(HTMLParser):
         vis = _is_visible(a, self._visible_here())
         self.markers += [a["id"]] if "id" in a else []
         self.markers += a.get("class", "").split()
-        self._text = a.get("id", "")
         self.final |= tag == "form" and "data-final" in a
         self.auth |= tag == "form" and "data-auth" in a
         self._start_element(tag, a, vis)
@@ -115,7 +110,7 @@ class _Dom(HTMLParser):
             self._label = a.get("for", "")
         elif control and a.get("type") == "password":
             self._add_password(a, vis)
-        elif control and (a.get("id") or self._anonymous(a)):
+        elif control and a.get("id"):
             self._add_field(tag, a, vis)
         elif tag == "option" and self._select:
             self.fields[self._select]["options"].append(a.get("value", ""))
@@ -135,7 +130,7 @@ class _Dom(HTMLParser):
         )
         if kind != "file" and not vis:
             return
-        key = a.get("id") or self._anonymous_key(a)
+        key = a["id"]
         if kind == "radio" and key in self.fields and self.fields[key]["kind"] == "radio":
             if a.get("value"):
                 self.fields[key]["options"].append(a["value"])
@@ -155,18 +150,6 @@ class _Dom(HTMLParser):
         })
         return len(self._clickables) - 1
 
-    @staticmethod
-    def _anonymous(a: dict[str, str]) -> bool:
-        if a.get("type") in _NOT_FIELDS:
-            return False
-        return bool(a.get("name") or a.get("aria-labelledby") or a.get("aria-label") or a.get("role") == "combobox")
-
-    def _anonymous_key(self, a: dict[str, str]) -> str:
-        if a.get("name"):
-            return f"\0{a['name']}"
-        self._anon += 1
-        return f"\0#{self._anon}"
-
     def handle_endtag(self, tag: str) -> None:
         if tag in _VOID:
             return
@@ -185,8 +168,6 @@ class _Dom(HTMLParser):
                 self._options[index][1].append(data)
             if click_index >= 0:
                 self._clickables[click_index]["parts"].append(data)
-        if self._text:
-            self.texts.setdefault(self._text, data.strip())
         if self._label and data.strip():
             self.labels[self._label] = data.strip()
             self._label = ""
@@ -272,8 +253,6 @@ class _Dom(HTMLParser):
             text = _clean(" ".join(b["parts"]))
             if not text:
                 continue
-            if (b["tag"] == "button" or b["type"] == "submit") and _NEXT_BTN.search(text):
-                self.has_next_button = True
             kind = _button_kind(b, text, has_native_submit)
             if kind is not None:
                 controls.append(AuthControl(id=b["id"], kind=kind, label=text, visible=True))
@@ -303,10 +282,10 @@ def _is_clickable(tag: str, a: dict[str, str]) -> bool:
 
 
 def _new_field(tag: str, kind: str, a: dict[str, str], vis: bool) -> dict[str, Any]:
-    options = a["data-options"].split("|") if a.get("data-options") else []
     value = a.get("value", "")
+    options: list[str] = []
     if kind == "radio":
-        options = options or ([value] if value else [])
+        options = [value] if value else []
         value = value if "checked" in a else ""
     return {
         "kind": kind,
@@ -314,8 +293,6 @@ def _new_field(tag: str, kind: str, a: dict[str, str], vis: bool) -> dict[str, A
         "options": options,
         "value": value,
         "error": a.get("aria-invalid") == "true",
-        "message": a.get("aria-errormessage", ""),
-        "anon": not a.get("id"),
         "html_id": a.get("id", ""),
         "combobox": tag == "input" and (a.get("role") == "combobox" or a.get("aria-haspopup") == "listbox"),
         # options shown only once the combobox opens; ``readonly`` is a static list, else type-ahead
@@ -374,62 +351,28 @@ class HtmlPage:
     auth_calls: list[tuple[str, str, str, str]] = field(default_factory=list)
     codes: list[str] = field(default_factory=list)
     fill_error: str = ""
-    resnapshots: Mapping[int, str] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
-    unlabeled: set[str] = field(default_factory=set)
-    auth_clicks: Sequence[Mapping[str, int]] = ()
-    hidden_password_fills: int = 0
     clicked_auth: list[str] = field(default_factory=list)
     auth_filled: list[tuple[str, str]] = field(default_factory=list)
-    settles: int = 0
-    cookie_banner: str = ""
-    cookie_survives: bool = False
-    cookie_dismissals: int = 0
-    navigation_guard: bool = False
-    _snaps: dict[int, int] = field(default_factory=dict)
-    _ids: dict[str, str] = field(default_factory=dict)
-    _seq: int = 0
     _rows: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def _dom(self, *, count: bool = True) -> _Dom:
-        index = min(self.index, len(self.pages) - 1)
-        seen = self._snaps.get(index, 0)
-        self._snaps[index] = seen + count
-        html = self.resnapshots[index] if seen >= 1 and index in self.resnapshots else self.pages[index]
-        return _Dom(html)
-
-    def rewind(self) -> None:
-        self._snaps.clear()
-
-    def _fresh(self, key: str, taken: set[str]) -> str:
-        if key not in self._ids:
-            self._seq += 1
-            while f"f{self._seq}" in taken:
-                self._seq += 1
-            self._ids[key] = f"f{self._seq}"
-        return self._ids[key]
+    def _dom(self) -> _Dom:
+        return _Dom(self.pages[min(self.index, len(self.pages) - 1)])
 
     def _index(self, dom: _Dom) -> list[tuple[str, dict[str, Any]]]:
-        taken = {k for k, f in dom.fields.items() if not f["anon"]}
-        rows = [(self._fresh(k, taken) if f["anon"] else k, f) for k, f in dom.fields.items()]
-        self._rows = dict(rows)
-        return rows
+        self._rows = dict(dom.fields)
+        return list(dom.fields.items())
 
     def _go(self, index: int) -> None:
         self.index, self.values = index, {}
-        self._ids, self._rows = {}, {}
+        self._rows = {}
 
     def _next(self) -> None:
         self._go(self.index + 1)
 
     async def snapshot(self) -> PageSnapshot:
-        if self.cookie_banner and not self.cookie_survives:
-            if self.cookie_banner.lower() in ("accept all", "got it"):
-                self.cookie_banner = ""
-                self.cookie_dismissals += 1
         dom = self._dom()
         rows = self._index(dom)
-        self.unlabeled = {i for i, f in rows if not f["label"]}
         fields = tuple(
             FormField(
                 id=i,
@@ -439,7 +382,6 @@ class HtmlPage:
                 options=tuple(f["options"]),
                 value=self.values.get(i, f["value"]),
                 error=f["error"],
-                message=dom.texts.get(f["message"], ""),
                 visible=bool(f.get("visible", True)),
             )
             for i, f in rows
@@ -452,15 +394,13 @@ class HtmlPage:
             auth=dom.auth,
             auth_step=dom.auth_step,
             auth_controls=tuple(dom.auth_controls),
-            has_next_button=dom.has_next_button,
-            cookie_banner_survived=bool(self.cookie_banner),
         )
 
     async def fill(self, field_id: str, value: str) -> None:
         if self.fill_error:
             raise PageError(cast(PageErrorCode, self.fill_error), "fill", field_id)
         if not self._rows:
-            self._index(self._dom(count=False))
+            self._index(self._dom())
         row = self._rows.get(field_id)
         if row is not None and row["combobox"]:
             live = row["options"] or row["live"]
@@ -478,8 +418,6 @@ class HtmlPage:
         self.values.update(self.autofill)
 
     async def advance(self) -> None:
-        if self.navigation_guard and not self._dom(count=False).has_next_button:
-            return
         self.advanced += 1
         self._next()
 
@@ -516,26 +454,18 @@ class HtmlPage:
 
     def _auth_control(self, control_id: str, step: PageStep) -> None:
         """A missing or hidden control fails as the real page does; a hidden password box is counted."""
-        ctrl = next((c for c in self._dom(count=False).auth_controls if c.id == control_id), None)
+        ctrl = next((c for c in self._dom().auth_controls if c.id == control_id), None)
         if ctrl is None:
             raise PageError("field_missing", step, control_id)
         if not ctrl.visible:
-            if ctrl.kind == "password":
-                self.hidden_password_fills += 1
             raise PageError("hidden_input", step, control_id)
 
     async def click_auth(self, control_id: str) -> None:
         self._auth_control(control_id, "click")
         self.clicked_auth.append(control_id)
-        page_idx = min(self.index, len(self.pages) - 1)
-        mapping = self.auth_clicks[page_idx] if page_idx < len(self.auth_clicks) else {}
-        delta = mapping.get(control_id, 0)
-        if delta:
-            self._go(max(0, self.index + int(delta)))
-
     async def fill_auth_control(self, control_id: str, value: str) -> None:
         self._auth_control(control_id, "login")
         self.auth_filled.append((control_id, value))
 
     async def wait_settle(self, timeout_ms: int = 4000) -> None:
-        self.settles += 1
+        return None
