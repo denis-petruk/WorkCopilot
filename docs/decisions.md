@@ -66,6 +66,8 @@ This document summarizes the key active product and architectural decisions behi
 
 **Rejected alternatives:** Passing raw HTML/text directly to a model (high overflow and hallucination rate); multi-pass LLM extraction per section (multiplies latency and call count).
 
+**Posting text is data (`job-model-extract-v10`):** lines addressed to a model are cut before chunking, a country counts only when a location or eligibility line names it, and sponsorship follows the posting's own wording. The line filter is pattern matching, so a rephrased instruction can pass it; the source-line checks and the gate still apply.
+
 ---
 
 ## 7. Group-Based Matching & W3 Ranking
@@ -85,8 +87,9 @@ This document summarizes the key active product and architectural decisions behi
 ## 8. Fact-Cited Tailoring, Document Gate & Deterministic 1-Page PDFs
 
 **Decision:**
-- Generate the résumé summary, fact-cited bullets, and cover letter in one writer call (`tailoring-draft-v9`) with an expanded fact budget (`_FACTS_CAP = 9,000`) and a per-position fact floor, while Python renders contacts, employers, titles, verbatim date precision (year-only stays year-only), education, certifications, and languages from confirmed profile facts.
-- Enforce a deterministic **Document Gate** between tailoring and the browser: hard flags (`letter_length` outside `170–400` words, for a letter of four paragraphs of about 70–90 words each; `commute_unconfirmed`, `gap_admission`, `project_attribution`, `date_mismatch`, `unsupported_employer`, `status_mismatch`, `ownership_mismatch`, `unsupported_summary`) get at most one automatic targeted revision (including exact word-count delta guidance) and otherwise park the posting before the browser opens. Soft flags warn the user without blocking.
+- Generate the résumé summary, fact-cited bullets, and cover letter in one writer call (`tailoring-draft-v10`) with an expanded fact budget (`_FACTS_CAP = 9,000`) and a per-position fact floor, while Python renders contacts, employers, titles, verbatim date precision (year-only stays year-only), education, certifications, and languages from confirmed profile facts.
+- Code repairs the draft before the gate reads it (`tailoring/domain/repair.py`): it writes the letter's opening and closing lines, keeps each sentence and fact once, drops sentences any gate rule rejects and all visa or work-authorization statements, cuts trailing outcomes the facts do not state, and, only for a real but short letter, adds unused confirmed highlights in the candidate's words. A résumé bullet that fails grounding is replaced by the confirmed fact. The floor is 90 words because that is an opening, a few concrete sentences and a close; 170 made a one-role profile pad and repeat.
+- Enforce a deterministic **Document Gate** between tailoring and the browser: hard flags (`letter_length` outside `90–400` words; `commute_unconfirmed`, `gap_admission`, `project_attribution`, `date_mismatch`, `unsupported_employer`, `status_mismatch`, `ownership_mismatch`, `unsupported_summary`) get at most one automatic targeted revision (including exact word-count delta guidance) and otherwise park the posting before the browser opens. Soft flags warn the user without blocking.
 - Auto-fit résumés to one Letter page deterministically in `pdf_writer.py` (gentle font scaling down to 9 pt, then dropping lowest-ranked bullets by tier, with clean inline bold handling, two-column Education/Certifications rows, and non-dangling header separators) and stamp `RESUME_RENDERER_VERSION` into the draft cache digest.
 
 **Why:** Separating prose generation from factual layout guarantees the model can never corrupt dates, employer names, or contact info. Stamping the renderer version into the cache key ensures formatting fixes immediately regenerate stale drafts without needing a prompt bump.

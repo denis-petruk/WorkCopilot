@@ -22,6 +22,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import DRAFT_RETRY
 from job_automation.tailoring.domain.documents import (
+    LETTER_WORDS,
     TAILORING_VERSION,
     Draft,
     FactBullet,
@@ -44,18 +45,22 @@ _RESUME_RULES = """Copy position_id from the bracketed label in <facts>, e.g. P1
 For EACH position_id choose up to 4 distinct facts, strongest match first. Write ONE bullet per selected
 fact_id from that position. Do not pad a short work history or reuse a fact. Keep its numbers verbatim;
 include only tools it names or their aliases.
-Summary: two specific sentences. Start with the strongest relevant work from <facts>. Keep credentials
-in the tense given by <context>. Do not describe a qualification that is only in the posting."""
-_LETTER_RULES = r"""Letter: write 4 paragraphs of about 70-90 words each (170-400 words total).
-Use one JSON string with \n\n between paragraphs. Use first person; no greeting, sign-off, dates or logistics.
-1. Begin: "I am applying for the [exact job title] role at [exact target company]." Connect it to your work.
-2. Explain one relevant action, the tools used and its outcome, based entirely on a fact.
-3. Give a second concrete example showing how another strength fits the duties. Do not repeat bullets verbatim.
-4. Explain what you would bring to a specific duty, naming the company again. Invite a conversation.
+Summary: two short résumé-style sentences about the candidate's strongest relevant work from <facts>. No "I",
+no mention of applying or of the company being applied to. Keep credentials in the tense given by <context>.
+Do not describe a qualification that is only in the posting."""
+_LETTER_RULES = (
+    r"""Letter: the body only, as 3 short paragraphs in one JSON string with \n\n between them. The application adds
+the opening line naming the role and company and the closing line, so write neither, and no greeting or sign-off.
+"""
+    f"Aim for 120-220 words; the whole letter must stay within {LETTER_WORDS[0]}-{LETTER_WORDS[1]} words.\n"
+    """Each paragraph: what you did, with which tools, and what came of it, taken from <facts>, in first person.
+Say each fact exactly once; a short letter is better than a repeated one. Do not copy a bullet word for word.
+Plain statements only: no "demonstrating", "showcasing", "aligns with", "your requirement" or "the posting".
 Focus on strengths. Omit missing requirements entirely; no contrasts, apologies or discussion of gaps.
 Do not discuss location, working arrangements, commuting, relocation, availability or start dates.
 Avoid: passionate, leverage, synergy, "I am confident that", grounded in, drive impact, cutting-edge,
-fast-paced environment, "I am writing to apply"."""
+fast-paced environment."""
+)
 _RULES: Final[Mapping[str, str]] = {
     "draft": (f'Return JSON only: {{"resume":{_RESUME_SHAPE},"letter":str}}.\n'
               f"{_FACT_RULES}\n{_RESUME_RULES}\n{_LETTER_RULES}"),
