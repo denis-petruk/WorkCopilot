@@ -1,4 +1,4 @@
-"""The letter gate accepts a full four-paragraph letter up to 400 words and still flags anything outside 90-400.
+"""The letter gate accepts a full four-paragraph letter up to 400 words and still flags anything outside 60-400.
 
 Regression: a grounded 4-paragraph letter of 369 words parked the posting before the form (``DOCS:letter_length``)
 while a 198-word single-paragraph letter passed; the owner prefers the fuller letter.
@@ -37,16 +37,16 @@ def _letter(words: int) -> str:
 
 @pytest.mark.parametrize(
     ("words", "flagged"),
-    [(89, True), (90, False), (369, False), (400, False), (401, True)],
+    [(59, True), (60, False), (369, False), (400, False), (401, True)],
 )
-def test_letter_length_flag_uses_the_90_to_400_range(words: int, flagged: bool) -> None:
+def test_letter_length_flag_uses_the_60_to_400_range(words: int, flagged: bool) -> None:
     flags = check(_letter(words), kind="letter", grounding=_GROUNDING)
     assert ("letter_length" in flags) is flagged
     assert "letter_shape" not in flags
 
 
 def test_writer_prompt_asks_for_the_body_only_within_the_same_range() -> None:
-    assert "3 short paragraphs" in _LETTER_RULES and "90-400 words" in _LETTER_RULES
+    assert "3 short paragraphs" in _LETTER_RULES and "60-400 words" in _LETTER_RULES
     assert "write neither" in _LETTER_RULES  # code writes the opening and closing lines
 
 

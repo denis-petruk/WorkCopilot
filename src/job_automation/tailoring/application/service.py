@@ -39,6 +39,7 @@ from job_automation.tailoring.domain.documents import (
     ground_bullets,
     grounding_entities,
     hard_flags,
+    has_word,
     letter_delta_feedback,
     posting_brief,
     profile_text,
@@ -73,6 +74,12 @@ def _feedback(kind: Kind, document: Document) -> str:
 def _plain(value: DomainModel) -> Mapping[str, object]:
     """JSON-plain mapping of a model result as returned (writer_raw.json)."""
     return value.model_dump(mode="json")
+
+
+def _stated_skills(reqs: JobRequirements, posting: str) -> tuple[str, ...]:
+    """Skill names the posting itself uses, required ones first, for the letter to quote."""
+    groups = sorted(reqs.professional, key=lambda g: g.importance != "required")
+    return tuple(dict.fromkeys(t.name for g in groups for t in g.terms if has_word(t.name, posting)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +164,7 @@ class TailoringService:
             projects=projects,
             posting=job.description.text,
             today=today,
+            asks=_stated_skills(reqs, job.description.text),
         )
 
     @staticmethod

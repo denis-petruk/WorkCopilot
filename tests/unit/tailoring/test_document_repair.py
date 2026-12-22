@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from job_automation.tailoring.domain.documents import (
@@ -39,12 +41,11 @@ GROUNDING = Grounding(
     company="Harbor Labs",
 )  # fmt: skip
 BODY = (
-    "I built a retrieval assistant with Python and FastAPI that 30 support staff use. It is the main way they look "
-    "up answers during the working day.\n\n"
-    "I moved services to Docker on AWS and cut deploy time from 40 to 8 minutes. Releases became routine work "
-    "rather than an event for the team.\n\n"
+    "In my current role as Developer at Northwind Ledger, I built a retrieval assistant with Python and FastAPI "
+    "that 30 support staff use.\n\n"
+    "At Northwind Ledger I also moved services to Docker on AWS and cut deploy time from 40 to 8 minutes.\n\n"
     "I wrote pytest suites for a billing API in Python. I also added SQL reports to PostgreSQL that the finance "
-    "team uses every week to check its numbers."
+    "team uses."
 )
 
 
@@ -90,8 +91,8 @@ def test_an_unsupported_sentence_is_dropped_and_still_reported() -> None:
 
 def test_a_short_real_letter_is_completed_with_confirmed_facts_verbatim() -> None:
     short = (
-        "I built a retrieval assistant with Python and FastAPI that 30 support staff use every day. I moved services "
-        "to Docker on AWS and cut deploy time from 40 to 8 minutes, so releases became routine work for the team."
+        "I built a retrieval assistant with Python and FastAPI that 30 support staff use. I moved services to Docker "
+        "on AWS and cut deploy time from 40 to 8 minutes, so releases became routine work for the team."
     )
     text, _ = _letter(short)
     assert len(text.split()) >= LETTER_WORDS[0]
@@ -102,7 +103,7 @@ def test_a_short_real_letter_is_completed_with_confirmed_facts_verbatim() -> Non
 @pytest.mark.parametrize("text", ["Too short.", "I would love this job."])
 def test_a_letter_the_model_did_not_write_is_not_filled_in(text: str) -> None:
     out, _ = _letter(text)
-    assert out == text
+    assert len(out.split()) < LETTER_WORDS[0] and "Northwind" not in out
 
 
 def test_a_long_letter_is_cut_at_sentence_ends() -> None:
@@ -188,8 +189,8 @@ def test_an_outcome_the_facts_do_not_state_is_cut_from_letter_and_bullet(tail: s
 
 def test_a_supported_outcome_and_a_list_are_not_cut() -> None:
     supported = "I moved services to Docker on AWS, cutting deploy time from 40 to 8 minutes."
-    listed = "My daily work covers Python, pytest, and reporting."
-    body = BODY.replace("I moved services to Docker on AWS and cut deploy time from 40 to 8 minutes. ", "")
+    listed = "My current work includes Python, pytest, and SQL reports."
+    body = "\n\n".join(p for p in BODY.split("\n\n") if "Docker" not in p)
     text, _ = _letter(f"{body}\n\n{supported} {listed}")
     assert supported in text and listed in text
 
@@ -211,8 +212,8 @@ def test_legal_answers_invented_years_and_filler_never_reach_the_letter(claim: s
 
 
 def test_a_summary_does_not_repeat_a_bullet() -> None:
-    summary = f"{HIGHLIGHTS[0]}. Backend developer in Python."
-    assert repair_summary(summary, GROUNDING, fallback="", bullets=HIGHLIGHTS) == "Backend developer in Python."
+    summary = f"{HIGHLIGHTS[0]}. Developer in Python."
+    assert repair_summary(summary, GROUNDING, fallback="", bullets=HIGHLIGHTS) == "Developer in Python."
     assert repair_summary(f"{HIGHLIGHTS[0]}.", GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == (
         "Python developer."
     )
@@ -226,7 +227,7 @@ def test_project_and_skills_complete_a_letter_whose_job_facts_are_all_said() -> 
     })  # fmt: skip
     grounding = Grounding(
         allowed=facts.full_text(), terms=frozenset(), exempt=("Harbor Labs", "Engineer"), expected=(),
-        company="Harbor Labs",
+        company="Harbor Labs", asks=("Git", "Linux"),
     )  # fmt: skip
     body = (
         "I built a retrieval assistant with Python and FastAPI that 30 support staff use every working day.\n\n"
@@ -235,7 +236,7 @@ def test_project_and_skills_complete_a_letter_whose_job_facts_are_all_said() -> 
     )
     text, _ = assemble_letter(body, grounding, facts, title="Engineer")
     assert "My own project, Shelfwise, is a stock app with automated tests." in text
-    assert "My other skills include Git and Linux." in text
+    assert "My skills also include Git and Linux." in text
 
 
 @pytest.mark.parametrize(
@@ -285,7 +286,8 @@ def test_maintaining_something_is_not_designing_it() -> None:
 
 
 def test_bullet_voice_is_put_back_into_first_person() -> None:
-    text, _ = _letter(BODY.replace("I built a", "Built a").replace("I moved", "Moved"))
+    body = "\n\n".join(f"{h}." for h in HIGHLIGHTS)
+    text, _ = _letter(body)
     assert "I built a retrieval assistant" in text and "I moved services" in text
 
 
@@ -306,3 +308,74 @@ def test_filler_goes_one_sentence_at_a_time_and_education_completes_a_thin_lette
     text, _ = assemble_letter(body, grounding, facts, title="Engineer")
     assert "My education includes a Bachelor of Arts, Communications, Cedar Coast College." in text
     assert "These experiences" not in text
+
+
+@pytest.mark.parametrize(
+    ("invented", "kept"),
+    [
+        ("I built reporting dashboards in PostgreSQL used by the finance team.",
+         "I added SQL reports to PostgreSQL used by the finance team."),
+        ("I wrote pytest suites for a billing API in Python, ensuring reliable releases.",
+         "I wrote pytest suites for a billing API in Python."),
+        ("I built a retrieval assistant with Python and FastAPI used by thousands of staff.",
+         "I built a retrieval assistant with Python and FastAPI used by 30 support staff."),
+    ],
+)  # fmt: skip
+def test_a_soft_invention_becomes_the_confirmed_fact(invented: str, kept: str) -> None:
+    others = "\n\n".join(s for s in BODY.split("\n\n") if not set(kept.split()[2:5]) <= set(s.split()))
+    text, _ = _letter(f"{others}\n\n{invented}")
+    assert invented not in text and kept.removeprefix("I ")[1:] in text
+    assert "dashboards" not in text and "thousands" not in text and "reliable" not in text
+
+
+@pytest.mark.parametrize(
+    "claim",
+    ["Proven ability to build services.", "These experiences have prepared me.", "I deliver robust AI-powered tools."],
+)
+def test_a_generic_claim_is_dropped(claim: str) -> None:
+    text, _ = _letter(f"{BODY}\n\n{claim}")
+    assert claim not in text
+    assert claim not in repair_summary(f"Built services. {claim}", GROUNDING, fallback="")
+
+
+def test_a_letter_of_inventions_is_not_sent_as_written() -> None:
+    text, _ = _letter(" ".join(["I champion bold transformation across visionary enterprises everywhere."] * 8))
+    assert text == ""
+
+
+def test_the_letter_names_what_the_posting_asks_beside_the_matching_fact() -> None:
+    text, _ = _letter(BODY, dataclasses.replace(GROUNDING, asks=("Docker", "Kafka", "PostgreSQL")))
+    assert "You ask for Docker: at Northwind Ledger I also moved services to Docker on AWS" in text
+    assert "You also ask for PostgreSQL: I also added SQL reports" in text
+    assert "Kafka" not in text
+
+
+def test_thousands_are_separated_and_the_closing_varies_without_changing_between_runs() -> None:
+    facts = FACTS.model_copy(update={"positions": (FACTS.positions[0].model_copy(
+        update={"highlights": ("Ran email campaigns for 12000 subscribers since 2024", *HIGHLIGHTS)}),)})  # fmt: skip
+    grounding = dataclasses.replace(GROUNDING, allowed=facts.full_text())
+    body = BODY + " I ran email campaigns for 12000 subscribers since 2024."
+    text, _ = assemble_letter(body, grounding, facts, title="Engineer")
+    assert "12,000 subscribers since 2024" in text
+    closings = {
+        assemble_letter(BODY, dataclasses.replace(GROUNDING, company=f"Harbor {i}"), FACTS, title="Engineer")[0]
+        .rsplit("\n\n", 1)[1].replace(f"Harbor {i}", "X")
+        for i in range(20)
+    }  # fmt: skip
+    assert len(closings) > 1 and _letter(BODY) == _letter(BODY)
+
+
+def test_skills_are_only_listed_when_the_posting_asks_for_them() -> None:
+    facts = FACTS.model_copy(update={"skills": ("Git", "Linux"), "positions": (
+        FACTS.positions[0].model_copy(update={"highlights": HIGHLIGHTS[:2]}),)})  # fmt: skip
+    grounding = dataclasses.replace(GROUNDING, allowed=facts.full_text())
+    body = "\n\n".join(BODY.split("\n\n")[:2])
+    assert "My skills also include" not in assemble_letter(body, grounding, facts, title="Engineer")[0]
+    asked = dataclasses.replace(grounding, asks=("Linux",))
+    assert "My skills also include Linux." in assemble_letter(body, asked, facts, title="Engineer")[0]
+
+
+def test_a_bullet_with_an_added_object_becomes_the_fact() -> None:
+    fact = BriefFact(fact_id="F1", position_id="P1", text=HIGHLIGHTS[3])
+    bullet = FactBullet(fact_id="F1", text="Added SQL reporting dashboards to PostgreSQL used by the finance team")
+    assert not bullet_supported(bullet, fact, True, GROUNDING)

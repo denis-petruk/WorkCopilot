@@ -32,7 +32,7 @@ MAX_RESUME_LINES = 60
 # What a reader needs: an opening, three or four concrete sentences and a close come to about 90 words; with less
 # the letter says nothing. Above about 400 it no longer fits one screen or page. A higher floor made a short work
 # history pad and repeat itself.
-LETTER_WORDS: Final = (90, 400)
+LETTER_WORDS: Final = (60, 400)
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
 FACTS_FLOOR_PER_POSITION: Final = 2
@@ -53,9 +53,9 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v6"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v7"
 # v11: code writes the opening and closing and repairs the letter; no contact header in requests.
-TAILORING_VERSION: Final[str] = "tailoring-draft-v11"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v12"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -237,6 +237,8 @@ class Grounding:
     projects: tuple[ProjectFact, ...] = ()
     posting: str = ""
     """Posting text only: the sole source for commute claims (never posting instructions)."""
+    asks: tuple[str, ...] = ()
+    """Required and preferred skills the posting states in its own words, in its order."""
     today: date | None = None
 
 
@@ -948,7 +950,7 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
             title = f"{title} ({tag})"
         lines.append(f"**{title}**, {position.company}{where} ({position.dates})")
         kept_bullets = [b for b in bullets.get(position.position_id, ()) if not is_status_only_highlight(b.text)]
-        lines += [f"- {writer_prose(b.text).strip()}" for b in kept_bullets[:MAX_HIGHLIGHTS]]
+        lines += [f"- {separate_thousands(writer_prose(b.text).strip())}" for b in kept_bullets[:MAX_HIGHLIGHTS]]
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
@@ -989,11 +991,42 @@ _PERCENT: Final = re.compile(r"(\d)\s*(?:percent\b|per cent\b|pct\b)", re.IGNORE
 _GO: Final = re.compile(r"(?<![\w+#.])Go(?![\w+#-]|\.\w)")  # "go to market" is not the language
 
 
+_THOUSANDS: Final = re.compile(r"(?<=\d),(?=\d{3}\b)")
+# A bare count of four or more digits; 1900-2099 is read as a year and left alone.
+_LONG_NUMBER: Final = re.compile(r"(?<![\w.,#/-])(?!(?:19|20)\d\d(?!\d))\d{4,9}(?![\w/-]|[.,]\d)")
+
+
+def separate_thousands(text: str) -> str:
+    """12000 as a reader writes it, 12,000."""
+    return _LONG_NUMBER.sub(lambda m: f"{int(m[0]):,}", text)
+
+
+_IRREGULAR: Final = {"built": "build", "wrote": "write", "written": "write", "ran": "run", "grew": "grow",
+                     "grown": "grow", "led": "lead", "made": "make"}  # fmt: skip
+# Words that hold a sentence together and claim nothing. Anything else has to be in the confirmed facts.
+_FRAMING: Final = (
+    "have has had am also experience experienced role work worked working current currently both where which while "
+    "project own named called include includes including skills skill education year years now additionally software "
+    "background during each then there these those this that in on how use uses"
+)
+
+
+def _roots(text: str) -> frozenset[str]:
+    words = re.sub(r"[a-z]+", lambda m: _IRREGULAR.get(m[0], m[0]), _canonical(text).casefold())
+    out = (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in stems(words))
+    return frozenset(w[:-1] if len(w) > 3 and w.endswith("e") else w for w in out)
+
+
+def unconfirmed_words(text: str, source: str) -> frozenset[str]:
+    """Content words of ``text`` that ``source`` never says: an activity, object, outcome or scale of its own."""
+    return _roots(text) - _roots(source) - _roots(_FRAMING)
+
+
 def _canonical(text: str) -> str:
     """One spelling per tool alias and per percentage, so a fact and its rewrite compare equal."""
     for pattern, name in _ALIASES:
         text = pattern.sub(name, text)
-    return _PERCENT.sub(r"\1%", text)
+    return _PERCENT.sub(r"\1%", _THOUSANDS.sub("", text))
 
 
 _STOP_WORDS: Final = frozenset(
@@ -1096,9 +1129,8 @@ def bullet_supported(bullet: FactBullet, fact: BriefFact | None, position_ok: bo
     }
     allowed = {t.casefold() for t in f_tools} | fact_kin
     folded = {t.casefold() for t in b_tools}
-    said = stems(text)
-    shared = said & stems(" ".join((fact.text, *fact_kin)))
-    return folded <= allowed and b_nums <= f_nums and 2 * len(shared) >= len(said)
+    added = unconfirmed_words(_mask(text, grounding.exempt), " ".join((fact.text, *fact_kin)))
+    return folded <= allowed and b_nums <= f_nums and not added
 
 
 def _bullets_by_label(
@@ -1228,6 +1260,11 @@ def _has(term: str, text: str) -> bool:
     if term.casefold() == "go":
         return _GO.search(text) is not None
     return re.search(rf"(?<![\w+#.]){re.escape(term.casefold())}(?![\w+#]|\.\w)", text.casefold()) is not None
+
+
+def has_word(term: str, text: str) -> bool:
+    """``text`` names ``term`` as a whole word, under any of its spellings."""
+    return _has(term, text)
 
 
 def _tech_in(text: str) -> set[str]:

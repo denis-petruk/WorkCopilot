@@ -164,7 +164,7 @@ def test_grounding_fills_employers_positions_projects(monkeypatch: pytest.Monkey
         ),
     )
     found = cast(Any, SimpleNamespace(skills=()))
-    reqs = cast(Any, SimpleNamespace(requirements=[]))
+    reqs = cast(Any, SimpleNamespace(requirements=[], professional=()))
     grounding = _service(_Port(), _Repo())._grounding(job, found, evidence, reqs, ())
     assert grounding.posting == "Posting text"
     assert grounding.employers == frozenset({"Acme Corp"})
