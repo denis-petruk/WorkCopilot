@@ -109,6 +109,12 @@ class PostingContext:
     summary: str
 
 
+def is_ambiguous(field: FormField, resolution: Resolution) -> bool:
+    """The resolver owns this choice question but could not tell which option says it."""
+    reason = resolution.reason or ""
+    return bool(field.options) and reason.endswith("_option_ambiguous")
+
+
 def classify_question(label: str) -> QuestionClass | None:
     if is_user_only(label):
         return None
@@ -269,6 +275,28 @@ def _pronouns(field: FormField, facts: ProfileFacts) -> Resolution | None:
     return _choice(field, "pronouns", facts.pronouns)
 
 
+def _residence_country(field: FormField, facts: ProfileFacts) -> Resolution | None:
+    if _NOT_WHERE_YOU_LIVE.search(field.label.casefold()):
+        return None  # "home country" is not the country of the address
+    return _country(field, facts.country)
+
+
+def _location(field: FormField, facts: ProfileFacts) -> Resolution | None:
+    label = field.label.casefold()
+    if _NOT_AN_ADDRESS.search(label):
+        return None  # a preference or a question that only mentions a location is not the current address
+    if re.search(r"\bcity\b", label) and not re.search(r"\blocation\b", label):
+        return _choice(field, "location", facts.city)
+    return _choice(field, "location", ", ".join(p for p in (facts.city, facts.region, facts.country) if p))
+
+
+def _previous_employment(field: FormField, facts: ProfileFacts, posting: PostingContext | None) -> Resolution | None:
+    if posting is None or not field.options or not _asks_about_applicant(field.label, posting.employer):
+        return None
+    worked = _employer_key(posting.employer) in {_employer_key(e) for e in facts.employers}
+    return _pick(field, "previous_employment", "affirmative" if worked else "negative")
+
+
 def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext | None) -> Resolution | None:
     """Python-owned answer for a profile-derived question, or None when the class is not resolver-owned."""
     qclass = classify_question(field.label)
@@ -277,27 +305,17 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
     if qclass in ("sponsorship", "work_authorization"):
         return _legal(field, qclass, facts, posting)
     if qclass == "country":
-        if _NOT_WHERE_YOU_LIVE.search(field.label.casefold()):
-            return None  # "home country" is not the country of the address
-        return _country(field, facts.country)
+        return _residence_country(field, facts)
     if qclass == "region":
         return _choice(field, qclass, facts.region)
     if qclass == "location":
-        if _NOT_AN_ADDRESS.search(field.label.casefold()):
-            return None  # a preference or a question that only mentions a location is not the current address
-        if re.search(r"\bcity\b", field.label.casefold()) and not re.search(r"\blocation\b", field.label.casefold()):
-            return _choice(field, qclass, facts.city)
-        parts = [p for p in (facts.city, facts.region, facts.country) if p]
-        return _choice(field, qclass, ", ".join(parts))
+        return _location(field, facts)
     if qclass == "preferred_name":
         return _choice(field, qclass, facts.first_name)
+    if qclass == "pronouns":
+        return _pronouns(field, facts)
     if qclass == "learn_source":
         if re.search(r"\bwho\b", field.label.casefold()):
             return None  # a person's name is the owner's to give
         return _learn_source(field, posting)
-    if qclass == "pronouns":
-        return _pronouns(field, facts)
-    if posting is None or not field.options or not _asks_about_applicant(field.label, posting.employer):
-        return None
-    worked = _employer_key(posting.employer) in {_employer_key(e) for e in facts.employers}
-    return _pick(field, qclass, "affirmative" if worked else "negative")
+    return _previous_employment(field, facts, posting)

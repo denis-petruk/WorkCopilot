@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from job_automation.forms.application.service import LATER_PAGES, FillStep
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError, PageErrorCode
-from tests.support.forms_rig import _Rig, _sync
+from tests.support.forms_rig import _authorization, _field, _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
-from tests.support.sample_data import make_pair
 
 _AUTHORIZED = "Are you legally authorized to work in Canada?"
 
@@ -41,19 +42,19 @@ def _page(*extra: str, final: bool = True, **refusing: object) -> _Stubborn:
 
 async def _fill(rig: _Rig, page: _Stubborn) -> FillStep:
     rig.service.hand_over = True  # as `auto` and the web page wire it
-    return await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="r.pdf")
+    return await rig.fill(page)
 
 
+@pytest.mark.parametrize("code", ["option_not_found", "option_not_selected", "field_missing"])
 @_sync
-async def test_a_city_that_cannot_be_chosen_is_left_to_the_owner_on_the_open_form(tmp_path: Path) -> None:
-    for code in ("option_not_found", "option_not_selected", "field_missing"):
-        rig = _Rig(tmp_path / code)
-        page = _page(raises={"city": code})
+async def test_a_city_that_cannot_be_chosen_is_left_to_the_owner_on_the_open_form(tmp_path: Path, code: str) -> None:
+    rig = _Rig(tmp_path)
+    page = _page(raises={"city": code})
 
-        step = await _fill(rig, page)
+    step = await _fill(rig, page)
 
-        assert (step.status, step.manual) == ("review", ("Location (City)",))
-        assert set(page.values) == {"fn", "em"} and page.clicks == 0 and rig.repo.parked("job-0") is None
+    assert (step.status, step.manual) == ("review", ("Location (City)",))
+    assert set(page.values) == {"fn", "em"} and page.clicks == 0 and rig.repo.parked("job-0") is None
 
 
 @_sync
@@ -90,13 +91,9 @@ async def test_an_unanswered_legal_question_still_parks_for_the_owner(tmp_path: 
 
 @_sync
 async def test_another_page_failure_still_stops(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    try:
-        await _fill(rig, _page(raises={"city": "browser_error"}))
-    except PageError as exc:
-        assert exc.code == "browser_error"
-    else:
-        raise AssertionError("a broken page is not the owner's to complete")
+    with pytest.raises(PageError) as caught:  # a broken page is not the owner's to complete
+        await _fill(_Rig(tmp_path), _page(raises={"city": "browser_error"}))
+    assert caught.value.code == "browser_error"
 
 
 @_sync
@@ -113,10 +110,27 @@ async def test_a_control_the_model_picks_and_cannot_be_filled_is_left_to_the_own
 @_sync
 async def test_without_an_owner_at_the_browser_the_failure_is_still_raised(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    page = _page(raises={"city": "option_not_found"})
-    try:
-        await rig.service.fill(page, rig.job, make_pair("job-0"), None, resume_path="r.pdf")
-    except PageError as exc:
-        assert exc.code == "option_not_found"
-    else:
-        raise AssertionError("a bounded run parks the posting and records it in the diary")
+    with pytest.raises(PageError) as caught:  # a bounded run parks the posting and records it in the diary
+        await rig.fill(_page(raises={"city": "option_not_found"}))
+    assert caught.value.code == "option_not_found"
+
+
+@_sync
+async def test_the_list_says_later_pages_were_not_checked(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    rig.service.hand_over = True
+    page = HtmlPage([_form(_field("city", "Location (City)")), _form(_field("p", "Phone"), final=True)])
+    page.fill_error = "option_not_found"
+    step = await rig.fill(page)
+    assert any("Later pages were not checked" in name and "legal" in name for name in step.manual), step.manual
+
+
+@_sync
+async def test_the_list_names_an_unticked_box_and_a_file_the_app_lacks(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    rig.service.hand_over = True
+    rig.confirm(_authorization("CA", False, True))
+    box = "Are you authorized to work in Canada without sponsorship?"
+    html = _form(_field("c", box, typ="checkbox"), _field("t", "Transcript", typ="file"), final=True)
+    step = await rig.fill(HtmlPage([html]))
+    assert step.status == "review" and set(step.manual) == {box, "Transcript"}, (step.reasons, step.manual)

@@ -342,6 +342,14 @@ def _same_place(wanted: str, offered: list[str]) -> int | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def _unique_option(wanted: str, offered: list[str]) -> int | None:
+    """The first exact match, else the only option that starts with the wanted text."""
+    if wanted in offered:
+        return offered.index(wanted)
+    prefix = [i for i, t in enumerate(offered) if t.startswith(wanted)]
+    return prefix[0] if len(prefix) == 1 else None
+
+
 def _shows_choice(shown: str, chosen: str, options: list[str]) -> bool:
     """The committed display is the chosen label, or a letter-free whole token of it that no other option is.
 
@@ -548,15 +556,11 @@ class ChromePage:
             if detect_challenge(signals):
                 return signals
             banner = bool(await self._cookie_banners())
-        raw_controls = raw.get("auth_controls") or ()
-        auth_controls = tuple(AuthControl(**c) for c in raw_controls)
+        auth_controls = tuple(AuthControl(**c) for c in raw.get("auth_controls") or ())
         cues = tuple(str(c) for c in (raw.get("cues") or ()))
-        auth_step: AuthStepKind = (
-            classify_auth_page(auth_controls, cues)
-            if (auth_controls or cues)
-            else ("sign_in" if raw.get("auth") else "none")
-        )
-        auth = (auth_step != "none") if (auth_controls or cues) else bool(raw.get("auth"))
+        auth_step: AuthStepKind = "sign_in" if raw.get("auth") else "none"
+        if auth_controls or cues:
+            auth_step = classify_auth_page(auth_controls, cues)
         rows = await self._with_options(raw["fields"])
         final = _is_final(raw)
         return PageSnapshot(
@@ -564,7 +568,7 @@ class ChromePage:
             frames=signals.frames,
             markers=signals.markers,
             final=final,
-            auth=auth,
+            auth=auth_step != "none",
             auth_step=auth_step,
             auth_controls=auth_controls,
             has_next_button=not final and any(_NEXT.fullmatch(b) for b in raw.get("nextButtons", ())),
@@ -637,44 +641,53 @@ class ChromePage:
         if await self._shown(target, field_id) == wanted:
             await _guard(target.evaluate(_REMEMBER_PICK, value), "fill", field_id)
             return
-        failure: PageError | None = None
         editable = await _guard(target.evaluate("e => !e.readOnly"), "fill", field_id)
-        for _ in range(1 + _SELECT_RETRIES):
-            self._check_destination("fill")
-            await _guard(target.click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
-            if editable:
-                self._check_destination("fill")
-                await _guard(target.fill(value), "fill", field_id)
-            texts = await self._read_options(target, field_id, _SELECT_TIMEOUT_MS, False)
-            normed = [_norm(t) for t in texts]
-            exact = [i for i, t in enumerate(normed) if t == wanted]
-            prefix = [i for i, t in enumerate(normed) if t.startswith(wanted)]
-            hit = exact[0] if exact else prefix[0] if len(prefix) == 1 else None
-            if hit is None and editable and "," in value:  # a place box: it suggests for the city name only
-                self._check_destination("fill")
-                await _guard(target.fill(value.split(",")[0].strip()), "fill", field_id)
-                texts = await self._read_options(target, field_id, _PLACE_TIMEOUT_MS, False)
-                normed = [_norm(t) for t in texts]
-                hit = _same_place(value, texts)
-            if hit is None:
-                failure = PageError(  # a type-ahead list derives from the typed value: its count only
-                    "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),
-                    options=() if editable else tuple(texts),
-                )
+        failure = await self._pick_once(target, field_id, value, editable)
+        for _ in range(_SELECT_RETRIES):
+            if failure is None or failure.code == "option_not_found":  # the list will not change on a second try
                 break
-            selector = await self._options_selector(target, field_id)
-            self._check_destination("fill")
-            await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
-            if _shows_choice(await self._shown(target, field_id), normed[hit], normed):
-                await _guard(target.evaluate(_REMEMBER_PICK, value), "fill", field_id)
-                return
-            failure = PageError("option_not_selected", "fill", field_id)
+            failure = await self._pick_once(target, field_id, value, editable)
+        if failure is None:
+            return
         await _guard(target.evaluate(_FORGET_PICK), "fill", field_id)
         if editable:
             self._check_destination("fill")
             await _guard(target.fill(""), "fill", field_id)
         await self._escape()
-        raise failure  # type: ignore[misc]
+        raise failure
+
+    async def _type_and_read(self, target: Locator, field_id: str, typed: str, timeout: int) -> list[str]:
+        self._check_destination("fill")
+        await _guard(target.fill(typed), "fill", field_id)
+        return await self._read_options(target, field_id, timeout, False)
+
+    async def _pick_once(self, target: Locator, field_id: str, value: str, editable: bool) -> PageError | None:
+        """Open the list, click the matching option and check it stuck; the failure when it did not."""
+        self._check_destination("fill")
+        await _guard(target.click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
+        if editable:
+            texts = await self._type_and_read(target, field_id, value, _SELECT_TIMEOUT_MS)
+        else:
+            texts = await self._read_options(target, field_id, _SELECT_TIMEOUT_MS, False)
+        normed = [_norm(t) for t in texts]
+        hit = _unique_option(_norm(value), normed)
+        if hit is None and editable and "," in value:  # a place box: it suggests for the city name only
+            city = value.split(",")[0].strip()
+            texts = await self._type_and_read(target, field_id, city, _PLACE_TIMEOUT_MS)
+            normed = [_norm(t) for t in texts]
+            hit = _same_place(value, texts)
+        if hit is None:
+            return PageError(  # a type-ahead list derives from the typed value: its count only
+                "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),
+                options=() if editable else tuple(texts),
+            )
+        selector = await self._options_selector(target, field_id)
+        self._check_destination("fill")
+        await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
+        if not _shows_choice(await self._shown(target, field_id), normed[hit], normed):
+            return PageError("option_not_selected", "fill", field_id)
+        await _guard(target.evaluate(_REMEMBER_PICK, value), "fill", field_id)
+        return None
 
     async def _locate(self, field_id: str, step: PageStep) -> Locator:
         """The one node carrying this id; zero or several is a typed, value-free error (never ``.first``)."""
@@ -787,6 +800,13 @@ class ChromePage:
     async def wait_settle(self, timeout_ms: int = 4000) -> None:
         await _settle(self.page, "navigate", timeout_ms=min(max(1, timeout_ms), 4000))
 
+    async def _typable(self, selector: str, step: PageStep) -> list[Locator]:
+        """The visible matches; boxes that exist only hidden are an error, never a place to type."""
+        visible, total = await _visible_all(self.page.locator(selector), step)
+        if total and not visible:
+            raise PageError("hidden_input", step)
+        return visible
+
     async def auth(
         self, step: Literal["login", "register", "reset_request", "reset"], email: str, secret: str = "", code: str = ""
     ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]:
@@ -799,17 +819,10 @@ class ChromePage:
             if vis_mails:
                 await _guard(vis_mails[0].fill(email), "login")
         if step in ("login", "register", "reset"):
-            vis_pws, total_pws = await _visible_all(page.locator("input[type=password]"), "login")
-            if total_pws > 0 and not vis_pws:
-                raise PageError("hidden_input", "login")
-            for box in vis_pws:
+            for box in await self._typable("input[type=password]", "login"):
                 await _guard(box.fill(secret), "login")
         if code:
-            vis_codes, total_codes = await _visible_all(
-                page.locator("input[name*=code i],input[name*=token i]"), "code_entry"
-            )
-            if total_codes > 0 and not vis_codes:
-                raise PageError("hidden_input", "code_entry")
+            vis_codes = await self._typable("input[name*=code i],input[name*=token i]", "code_entry")
             if vis_codes:
                 await _guard(vis_codes[0].fill(code), "code_entry")
         await _click_visible_auth_button(page, step, "login")

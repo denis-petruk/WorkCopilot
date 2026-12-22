@@ -100,50 +100,42 @@ def classify_auth_page(
     cues: Sequence[str] = (),
 ) -> AuthStepKind:
     """Classify visible auth controls and page cues into one deterministic auth step."""
-    visible_controls = [c for c in controls if c.visible]
-    kinds = {c.kind for c in visible_controls}
+    visible = [c for c in controls if c.visible]
+    kinds = {c.kind for c in visible}
     cue_text = " ".join(cues).casefold()
-    combined_text = " ".join([*(c.label for c in visible_controls), *cues]).casefold()
+    combined_text = " ".join([*(c.label for c in visible), *cues]).casefold()
 
     if _SECONDARY_MFA_CUE.search(combined_text):
         return "secondary_mfa"
-    if "code" in kinds or "submit_code" in kinds:
+    if kinds & {"code", "submit_code"} or (not visible and _EMAIL_CODE_CUE.search(cue_text)):
         return "code_entry"
-    if not visible_controls and _EMAIL_CODE_CUE.search(cue_text):
-        return "code_entry"
-
-    local_kinds = kinds - {"sso"}
-    if "sso" in kinds and not local_kinds:
+    if not visible:
+        return "sso_only" if _SSO_ONLY_CUE.search(cue_text) else "none"
+    if kinds == {"sso"}:
         return "sso_only"
-    if not visible_controls and _SSO_ONLY_CUE.search(cue_text):
-        return "sso_only"
-    if not visible_controls:
-        return "none"
+    return _password_step(kinds, cue_text) if "password" in kinds else _passwordless_step(kinds)
 
-    if "password" not in kinds:
-        if "email" in kinds or "submit_continue" in kinds:
-            return "email_first"
-        if ("switch_sign_in" in kinds and "switch_register" in kinds) or (
-            "submit_sign_in" in kinds and "submit_register" in kinds
-        ):
-            return "email_first"
-        if "submit_register" in kinds:
-            return "register"
-        return "sign_in"
 
-    if "submit_register" in kinds and "submit_sign_in" not in kinds:
-        return "register"
-    if "submit_sign_in" in kinds and "submit_register" not in kinds:
-        return "sign_in"
-    if "switch_sign_in" in kinds and "switch_register" not in kinds:
-        return "register"
-    if "switch_register" in kinds and "switch_sign_in" not in kinds:
-        return "sign_in"
+def _passwordless_step(kinds: set[AuthControlKind]) -> AuthStepKind:
+    both_offered = {"switch_sign_in", "switch_register"} <= kinds or {"submit_sign_in", "submit_register"} <= kinds
+    if kinds & {"email", "submit_continue"} or both_offered:
+        return "email_first"
+    return "register" if "submit_register" in kinds else "sign_in"
 
-    if _STRONG_REGISTER_CUE.search(cue_text) and not _STRONG_SIGN_IN_CUE.search(cue_text):
-        return "register"
+
+def _password_step(kinds: set[AuthControlKind], cue_text: str) -> AuthStepKind:
+    """Sign-in or registration: the form's own button decides, then its switch link, then the page text."""
+    offers: tuple[tuple[AuthControlKind, AuthControlKind], ...] = (
+        ("submit_register", "submit_sign_in"),
+        ("switch_sign_in", "switch_register"),
+    )
+    for registers, signs_in in offers:  # "switch to sign in" sits on the registration form
+        if (registers in kinds) != (signs_in in kinds):
+            return "register" if registers in kinds else "sign_in"
     if _STRONG_SIGN_IN_CUE.search(cue_text):
         return "sign_in"
+    if _STRONG_REGISTER_CUE.search(cue_text):
+        return "register"
     if _REGISTER_CUE.search(cue_text) and not _SIGN_IN_CUE.search(cue_text):
         return "register"
     return "sign_in"

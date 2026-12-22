@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Final, Literal
 from urllib.parse import urlparse
 
@@ -29,12 +30,13 @@ from job_automation.forms.domain.fill import (
     saved_answer,
     stored_value,
 )
-from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.domain.page import AuthStepKind, FormField, PageSnapshot, detect_challenge
 from job_automation.forms.domain.profile_answers import (
     PostingContext,
     ProfileFacts,
     Resolution,
     classify_question,
+    is_ambiguous,
     profile_facts,
     resolve_field,
 )
@@ -73,6 +75,7 @@ SUMMARY_CHARS = 6_000
 Status = Literal["applied", "unconfirmed", "parked", "skipped", "blocked"]
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
+_SKIPPED_OUTCOMES: Final = {"secondary_mfa": "MFA", "sso_only": "SSO_ONLY"}
 
 
 def form_trace(record: Callable[[dict[str, Any]], None]) -> Callable[[str, Mapping[str, str]], None]:
@@ -157,46 +160,86 @@ def _checklist(manual: tuple[str, ...], final: bool) -> tuple[str, ...]:
     return manual if final or not manual else (*manual, LATER_PAGES)
 
 
-class _CallBudget:
-    """Remaining model calls for one posting; the auth step, every page and the writer draw from it."""
+@dataclass
+class _Prefill:
+    """One page after the deterministic pass: what Python wants in each field and what it left open."""
 
-    def __init__(self, total: int = POSTING_LLM_BUDGET) -> None:
-        self.remaining = total
+    snapshot: PageSnapshot
+    wanted: dict[str, str | None]
+    owned: dict[str, Resolution] = field(default_factory=dict)
+    refused: dict[str, str] = field(default_factory=dict)
+    reasons: set[str] = field(default_factory=set)
+    pronoun_asked: int = 0
 
-    def spend(self, calls: int) -> None:
-        self.remaining = max(0, self.remaining - calls)
+
+@dataclass
+class _Filling:
+    """One `fill` in progress: the posting on the open page, its cursor and what it has spent."""
+
+    page: PagePort
+    job: Job
+    pair: DocumentPair
+    candidate: Candidate
+    posting: PostingContext
+    cursor: FormCursor
+    resume_text: str
+    resume_path: str
+    letter_path: str | None
+    llm_calls_left: int = POSTING_LLM_BUDGET  # the auth step, every page and the writer draw from it
+    calls: int = 0
+
+    @property
+    def site(self) -> str:
+        return urlparse(self.job.apply_page).hostname or ""
+
+    def captcha(self) -> FillStep:
+        return FillStep("captcha", replace(self.cursor, phase="captcha"), (), self.calls)
+
+    def skipped(self, reason: str) -> FillStep:
+        return FillStep("skipped", self.cursor, (reason,), self.calls)
+
+    def mark_filled(self) -> None:
+        self.cursor = replace(self.cursor, filled_pages=(*self.cursor.filled_pages, self.cursor.page_index))
+
+    async def challenged(self) -> bool:
+        return detect_challenge(await self.page.snapshot())
 
 
+@dataclass
+class _StuckGuard:
+    """Counts how often in a row the page came back unchanged."""
+
+    previous: tuple[str, frozenset[str], str] | None = None
+    repeats: int = 0
+
+    def stuck(self, snapshot: PageSnapshot) -> bool:
+        signature = _progress_sig(snapshot)
+        self.repeats = self.repeats + 1 if signature == self.previous else 0
+        self.previous = signature
+        return self.repeats >= STUCK_LIMIT
+
+
+@dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
 class FormService:
-    def __init__(
-        self,
-        *,
-        port: FormAnswerPort,
-        candidate: Callable[[], Candidate | None],
-        repository: ParkStore,
-        gate: SubmissionGate,
-        pause: Callable[[str], Awaitable[bool]],
-        review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
-        account: AccountService | None = None,
-        answers: Callable[[str, str], str | None] | None = None,
-        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
-        trace: Callable[[str, Mapping[str, str]], None] | None = None,
-        pronoun_prompt: PronounPrompt | None = None,
-        profile_writer: ProfileWriter | None = None,
-        tool_loop: FormToolLoopPort | None = None,
-        open_writer: FormOpenWriterPort | None = None,
-        hand_over: bool = False,
-    ) -> None:
-        self.hand_over = hand_over  # an owner waits at the browser: a box that cannot be filled is left to them
-        self._left: set[str] | None = None  # this page's fields that could not be filled; None: a failure raises
-        self.term_expander, self.trace = term_expander, trace
-        self.pronoun_prompt, self.profile_writer = pronoun_prompt, profile_writer
-        self.tool_loop, self.open_writer = tool_loop, open_writer
-        self._memo: dict[tuple[str, str], dict[str, str]] = {}  # (job id, page fingerprint) -> raw model answers
-        self._empty: dict[str, int] = {}  # job id -> empty model results
-        self._pronoun_asked: set[str] = set()  # job ids already asked for pronouns (at most once per form)
-        self.port, self.candidate, self.repository, self.gate = port, candidate, repository, gate
-        self.pause, self.review, self.account, self.answers = pause, review, account, answers
+    port: FormAnswerPort
+    candidate: Callable[[], Candidate | None]
+    repository: ParkStore
+    gate: SubmissionGate
+    pause: Callable[[str], Awaitable[bool]]
+    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]]
+    account: AccountService | None = None
+    answers: Callable[[str, str], str | None] | None = None
+    term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None
+    trace: Callable[[str, Mapping[str, str]], None] | None = None
+    pronoun_prompt: PronounPrompt | None = None
+    profile_writer: ProfileWriter | None = None
+    tool_loop: FormToolLoopPort | None = None
+    open_writer: FormOpenWriterPort | None = None
+    hand_over: bool = False  # an owner waits at the browser: a box that cannot be filled is left to them
+    _left: set[str] | None = field(default=None, init=False)  # this page's unfillable fields; None: a failure raises
+    _memo: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict, init=False)  # raw model answers
+    _empty: dict[str, int] = field(default_factory=dict, init=False)  # job id -> empty model results
+    _pronoun_asked: set[str] = field(default_factory=set, init=False)  # job ids asked, at most once per form
 
     def _candidate(self) -> Candidate:
         found = self.candidate()
@@ -272,9 +315,7 @@ class FormService:
         text = "\x1f".join(f"{f.id}\x1e{f.label}\x1e{'|'.join(f.options)}" for f in fields)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    async def _prefill_page(
-        self, job: Job, candidate: Candidate, page: PagePort, posting: PostingContext
-    ) -> tuple[PageSnapshot, dict[str, str | None], dict[str, Resolution], dict[str, str], set[str], int]:
+    async def _prefill_page(self, job: Job, candidate: Candidate, page: PagePort, posting: PostingContext) -> _Prefill:
         """Fill deterministic profile/resolved answers on the current page with zero model calls."""
         self._left = set() if self.hand_over else None
         snapshot = await page.snapshot()
@@ -282,63 +323,76 @@ class FormService:
             f.id: self._known(candidate, job, f, snapshot.fields, posting)
             for f in snapshot.fields if f.kind != "file"
         }  # fmt: skip
-        for field in snapshot.fields:
-            if wanted.get(field.id) is not None and field.value != wanted[field.id]:
-                await _fill(page, field, str(wanted[field.id]), self._left)
-        for field in snapshot.fields:
-            if hard_pii_category(field.label) is not None and self.trace is not None:
-                self.trace("form_field_bypass", {"field_id": field.id, "category": "hard_pii"})
-        owned: dict[str, Resolution] = {}
-        refused: dict[str, str] = {}
+        for item in snapshot.fields:
+            value = wanted.get(item.id)
+            if value is not None and item.value != value:
+                await _fill(page, item, value, self._left)
+        for item in snapshot.fields:
+            if hard_pii_category(item.label) is not None and self.trace is not None:
+                self.trace("form_field_bypass", {"field_id": item.id, "category": "hard_pii"})
+        pre = _Prefill(snapshot, wanted)
+        await self._resolve_owned(job, candidate, page, posting, pre)
+        return pre
+
+    async def _resolve_owned(
+        self, job: Job, candidate: Candidate, page: PagePort, posting: PostingContext, pre: _Prefill
+    ) -> None:
+        """Answer the profile-derived questions the confirmed facts and saved answers left open."""
         facts = self._facts(candidate)
-        pronoun_asked, pre_reasons = 0, set[str]()
-        for field in snapshot.fields:
-            if field.kind not in ("text", "textarea", "select") or hard_pii_category(field.label) is not None:
+        for item in pre.snapshot.fields:
+            if item.kind not in ("text", "textarea", "select") or hard_pii_category(item.label) is not None:
                 continue
-            if wanted.get(field.id) is not None:
+            if pre.wanted.get(item.id) is not None:
                 continue
-            res = resolve_field(field, facts, posting)
-            if (
-                res is None
-                and facts.pronouns is None
-                and classify_question(field.label) == "pronouns"
-                and self.pronoun_prompt is not None
-                and job.job_id not in self._pronoun_asked
-            ):
-                self._pronoun_asked.add(job.job_id)
-                pronoun_asked += 1
-                given = self.pronoun_prompt.ask_pronouns(field.options)
+            res = resolve_field(item, facts, posting)
+            if res is None and self._may_ask_pronouns(job, item, facts):
+                given = self._ask_pronouns(job, item, pre)
                 if given is not None:
-                    if self.profile_writer is not None:
-                        try:
-                            self.profile_writer.save_pronouns(given)
-                        except ProfileWriteError:
-                            pre_reasons.add("pronoun_persist_failed")
                     facts = replace(facts, pronouns=given)
-                    res = resolve_field(field, facts, posting)
+                    res = resolve_field(item, facts, posting)
             if res is None:
                 continue
-            owned[field.id] = res
-            wanted[field.id] = res.value
+            pre.owned[item.id] = res
+            pre.wanted[item.id] = res.value
             if res.value is not None:
-                if field.value != res.value:
-                    await _fill(page, field, res.value, self._left)
-            elif field.options and res.reason is not None and res.reason.endswith("_option_ambiguous"):
-                refused[field.id] = res.reason
-        reasons = {r.reason for r in owned.values() if r.reason} | pre_reasons
-        return snapshot, wanted, owned, refused, reasons, pronoun_asked
+                if item.value != res.value:
+                    await _fill(page, item, res.value, self._left)
+            elif res.reason is not None and is_ambiguous(item, res):
+                pre.refused[item.id] = res.reason
+        pre.reasons |= {r.reason for r in pre.owned.values() if r.reason}
+
+    def _may_ask_pronouns(self, job: Job, item: FormField, facts: ProfileFacts) -> bool:
+        return (
+            facts.pronouns is None
+            and classify_question(item.label) == "pronouns"
+            and self.pronoun_prompt is not None
+            and job.job_id not in self._pronoun_asked
+        )
+
+    def _ask_pronouns(self, job: Job, item: FormField, pre: _Prefill) -> str | None:
+        """Ask the owner once per form and save what they give; None when they give nothing."""
+        assert self.pronoun_prompt is not None
+        self._pronoun_asked.add(job.job_id)
+        pre.pronoun_asked += 1
+        given = self.pronoun_prompt.ask_pronouns(item.options)
+        if given is not None and self.profile_writer is not None:
+            try:
+                self.profile_writer.save_pronouns(given)
+            except ProfileWriteError:
+                pre.reasons.add("pronoun_persist_failed")
+        return given
 
     async def _refill_newly_mounted(
         self, job: Job, candidate: Candidate, page: PagePort, wanted: dict[str, str | None]
     ) -> PageSnapshot:
         after = await page.snapshot()
         refilled = False
-        for field in after.fields:
-            if field.kind != "file" and field.id not in wanted:
-                known = self._known(candidate, job, field, after.fields)
-                wanted[field.id] = known
-                if known is not None and field.value != known:
-                    await _fill(page, field, known, self._left)
+        for item in after.fields:
+            if item.kind != "file" and item.id not in wanted:
+                known = self._known(candidate, job, item, after.fields)
+                wanted[item.id] = known
+                if known is not None and item.value != known:
+                    await _fill(page, item, known, self._left)
                     refilled = True
         return await page.snapshot() if refilled else after
 
@@ -349,54 +403,73 @@ class FormService:
         """Known values, resolver answers, then one model call for what remains; route from what the page holds."""
         candidate = self._candidate()
         posting = posting or self._posting_context(job)
-        snapshot, wanted, owned, refused, reasons, pronoun_asked = await self._prefill_page(
-            job, candidate, page, posting
-        )
-        ask = [f for f in snapshot.fields if wanted.get(f.id) is None and f.id not in owned and askable(f)]
-        asked_ids = {f.id for f in ask}
+        pre = await self._prefill_page(job, candidate, page, posting)
+        fields = pre.snapshot.fields
+        ask = [f for f in fields if pre.wanted.get(f.id) is None and f.id not in pre.owned and askable(f)]
         calls = accepted = dropped = corrected = 0
         if ask:
-            answers, called = await self._model_answers(
-                job, candidate, snapshot.fields, ask, asked_ids, posting, reasons, resume_text
-            )
+            answers, called = await self._model_answers(job, candidate, pre, ask, posting, resume_text)
             calls = int(called)
-            plain: dict[str, str] = {}
-            for fid, text in answers.items():
-                if fid in asked_ids and text.startswith("ERROR:"):
-                    refused[fid] = text[6:]
-                else:
-                    plain[fid] = text
-            checked = validate_answers([*ask, *(f for f in snapshot.fields if f.id in owned)], plain, owned)
-            corrected = len(checked.corrected)
-            for field in ask:
-                value = checked.accepted.get(field.id)
-                if value is not None and len(value) <= MAX_ANSWER_CHARS and not invented_contact(value, candidate):
-                    await _fill(page, field, value, self._left)
-                    wanted[field.id] = value
-                    accepted += 1
-                elif field.id in plain or field.id in refused:
-                    dropped += 1
+            accepted, dropped, corrected = await self._apply_answers(candidate, page, pre, ask, answers)
             if called and accepted == 0:
                 self._empty[job.job_id] = self._empty.get(job.job_id, 0) + 1
         self._page_trace(
-            snapshot.fields, owned, wanted, len(ask), calls, accepted, dropped, corrected, reasons, pronoun_asked,
+            fields, pre, asked=len(ask), calls=calls, accepted=accepted, dropped=dropped, corrected=corrected,
             page_index=page_index,
-        )
-        final_snap = await self._refill_newly_mounted(job, candidate, page, wanted)
-        return route_page(final_snap, wanted, refused, self._left or ())
+        )  # fmt: skip
+        final_snap = await self._refill_newly_mounted(job, candidate, page, pre.wanted)
+        return route_page(final_snap, pre.wanted, pre.refused, self._left or ())
+
+    async def _apply_answers(
+        self, candidate: Candidate, page: PagePort, pre: _Prefill, ask: Sequence[FormField], answers: dict[str, str]
+    ) -> tuple[int, int, int]:
+        """Fill the model's usable answers; return how many were accepted, dropped and corrected."""
+        asked_ids = {f.id for f in ask}
+        plain: dict[str, str] = {}
+        for fid, text in answers.items():
+            if fid in asked_ids and text.startswith("ERROR:"):
+                pre.refused[fid] = text[6:]
+            else:
+                plain[fid] = text
+        checked = validate_answers([*ask, *(f for f in pre.snapshot.fields if f.id in pre.owned)], plain, pre.owned)
+        accepted = dropped = 0
+        for item in ask:
+            value = checked.accepted.get(item.id)
+            if value is not None and len(value) <= MAX_ANSWER_CHARS and not invented_contact(value, candidate):
+                await _fill(page, item, value, self._left)
+                pre.wanted[item.id] = value
+                accepted += 1
+            elif item.id in plain or item.id in pre.refused:
+                dropped += 1
+        return accepted, dropped, len(checked.corrected)
 
     async def _model_answers(
-        self, job: Job, candidate: Candidate, fields: Sequence[FormField], ask: Sequence[FormField],
-        asked_ids: set[str], posting: PostingContext, reasons: set[str], resume_text: str | None = None,
+        self, job: Job, candidate: Candidate, pre: _Prefill, ask: Sequence[FormField], posting: PostingContext,
+        resume_text: str | None,
     ) -> tuple[dict[str, str], bool]:  # fmt: skip
         """One call per page fingerprint; memoized, capped after repeated empty results, errors keep Python answers."""
-        key = (job.job_id, self._fingerprint(fields))
+        key = (job.job_id, self._fingerprint(pre.snapshot.fields))
         if key in self._memo:
-            reasons.add("memo_hit")
+            pre.reasons.add("memo_hit")
             return self._memo[key], False
         if self._empty.get(job.job_id, 0) >= MAX_EMPTY_CALLS:
-            reasons.add("empty_budget")
+            pre.reasons.add("empty_budget")
             return {}, False
+        request = self._form_request(job, candidate, pre.snapshot.fields, ask, posting, resume_text)
+        try:
+            answers = await self.port.answer(request)
+        except LLMError:
+            pre.reasons.add("llm_error")
+            answers = {}
+        self._memo[key] = answers
+        return answers, True
+
+    def _form_request(
+        self, job: Job, candidate: Candidate, fields: Sequence[FormField], ask: Sequence[FormField],
+        posting: PostingContext, resume_text: str | None,
+    ) -> FormRequest:  # fmt: skip
+        """What the model sees: no hard-PII field, and evidence and résumé text with identifiers redacted."""
+        asked_ids = {f.id for f in ask}
         terms = requirement_terms(job.requirements.requirements) if job.requirements else ()
         if self.term_expander is not None:
             terms = self.term_expander(candidate, terms)
@@ -409,7 +482,7 @@ class FormService:
             if f.kind != "file" and hard_pii_category(f.label) is None
         )  # fmt: skip
         labels = tuple(f.label for f in page_fields)
-        request = FormRequest(
+        return FormRequest(
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
             fields=tuple(
                 AskField(id=f.id, label=f.label, kind=f.kind, options=f.options, required=f.required) for f in ask
@@ -419,30 +492,23 @@ class FormService:
             resume_text=redact_hard_pii(resume_text or select_evidence(candidate, (*terms, *labels)).model_text())[0],
             posting=posting,
         )  # fmt: skip
-        try:
-            answers = await self.port.answer(request)
-        except LLMError:
-            reasons.add("llm_error")
-            answers = {}
-        self._memo[key] = answers
-        return answers, True
 
     def _page_trace(
-        self, fields: Sequence[FormField], owned: Mapping[str, Resolution], wanted: Mapping[str, str | None],
-        asked: int, calls: int, accepted: int, dropped: int, corrected: int, reasons: set[str],
-        pronoun_asked: int = 0, extra: Mapping[str, str] | None = None,
+        self, fields: Sequence[FormField], pre: _Prefill | None = None, *, asked: int = 0, calls: int = 0,
+        accepted: int = 0, dropped: int = 0, corrected: int = 0, extra: Mapping[str, str] | None = None,
         page_index: int = 0, action: str = "fill", reason: str = "",
     ) -> None:  # fmt: skip
         """One `form_page_answers` event: counts and reason codes only, never a label, option or value."""
         sent = [f for f in fields if f.kind != "file" and hard_pii_category(f.label) is None]
         if self.trace is None or (not sent and not extra):
             return
+        pre = pre or _Prefill(PageSnapshot(), {})
         payload = {
             "page": str(page_index), "fields_count": str(len(fields)), "action": action, "reason": reason,
-            "fields": str(len(sent)), "resolved": str(sum(1 for f in sent if wanted.get(f.id) is not None)),
-            "owned": str(len(owned)), "asked": str(asked), "calls": str(calls), "accepted": str(accepted),
+            "fields": str(len(sent)), "resolved": str(sum(1 for f in sent if pre.wanted.get(f.id) is not None)),
+            "owned": str(len(pre.owned)), "asked": str(asked), "calls": str(calls), "accepted": str(accepted),
             "dropped": str(dropped), "option_corrected": str(corrected),
-            "pronoun_asked": str(pronoun_asked), "reasons": ",".join(sorted(reasons)),
+            "pronoun_asked": str(pre.pronoun_asked), "reasons": ",".join(sorted(pre.reasons)),
         }
         if extra:
             payload.update(extra)
@@ -458,194 +524,145 @@ class FormService:
         )  # fmt: skip
         return ApplyResult("parked", reasons)
 
-    async def _captcha(self, page: PagePort) -> bool:
+    def _park_step(self, run: _Filling, reasons: tuple[str, ...], details: tuple[str, ...] = ()) -> FillStep:
+        self._park(run.job, run.pair, run.cursor.page_index, reasons)
+        return FillStep("parked", run.cursor, reasons, run.calls, details)
+
+    async def _solve_captcha(self, page: PagePort) -> bool:
         """Whole run frozen for the human; only confirmed site success resumes, anything unclear stays paused."""
         while await self.pause("CAPTCHA"):
             if await page.captcha_status() == "success":
                 return True
         return False
 
-    def _stopped(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
-        """A page that needs answers only the owner has: keep what Stage 05 needs."""
-        self._park(job, pair, cursor.page_index, route.reasons)
-        return FillStep("parked", cursor, route.reasons, calls)
-
-    def _final(self, cursor: FormCursor, calls: int, manual: tuple[str, ...] = ()) -> FillStep:
+    def _final(self, run: _Filling, manual: tuple[str, ...] = ()) -> FillStep:
         """The last page is filled: user review when the gate asks for it, else the automatic click. A form with
         fields left for the owner is always theirs to review."""
         if manual or self.gate.reviewing():
-            return FillStep("review", replace(cursor, phase="review"), (), calls, manual=manual)
-        return FillStep("auto_submit", replace(cursor, phase="submitting"), (), calls)
+            return FillStep("review", replace(run.cursor, phase="review"), (), run.calls, manual=manual)
+        return FillStep("auto_submit", replace(run.cursor, phase="submitting"), (), run.calls)
+
+    def _routed(self, run: _Filling, route: PageRoute) -> FillStep:
+        if route.route == "continue":
+            return self._final(run, route.manual)
+        return self._park_step(run, route.reasons)
 
     @staticmethod
     def _tool_trace_extra(
-        auth_step: str,
-        outcome_status: str,
-        *,
-        protected_refusals: int = 0,
-        hidden_password_skipped: int = 0,
-        open_drafted: int = 0,
+        auth_step: str, outcome_status: str, refusals: int = 0, hidden_skipped: int = 0, drafted: int = 0
     ) -> dict[str, str]:
         return {
-            "auth_step": auth_step,
-            "form_tool_outcome": outcome_status,
-            "protected_refusals": str(protected_refusals),
-            "hidden_password_skipped": str(hidden_password_skipped),
-            "open_drafted": str(open_drafted),
-        }
+            "auth_step": auth_step, "form_tool_outcome": outcome_status, "protected_refusals": str(refusals),
+            "hidden_password_skipped": str(hidden_skipped), "open_drafted": str(drafted),
+        }  # fmt: skip
 
-    async def _run_tool_loop(
-        self,
-        *,
-        page: PagePort,
-        job: Job,
-        candidate: Candidate,
-        site: str,
-        resume_context: str,
-        posting: PostingContext,
-        budget: _CallBudget,
-    ) -> tuple[FormToolLoopOutcome, FormToolbox]:
+    def _loop_trace_extra(self, auth_step: str, outcome: FormToolLoopOutcome, toolbox: FormToolbox) -> dict[str, str]:
+        return self._tool_trace_extra(
+            auth_step, outcome.status, max(outcome.protected_refusals, toolbox.protected_refusals),
+            toolbox.hidden_password_skipped, max(outcome.open_drafted, toolbox.open_drafted),
+        )  # fmt: skip
+
+    async def _run_tool_loop(self, run: _Filling) -> tuple[FormToolLoopOutcome, FormToolbox]:
         assert self.tool_loop is not None
         vault = SecretVault()
+        account, job = self.account, run.job
         toolbox = FormToolbox(
-            site=site,
-            page=page,
-            candidate=candidate,
-            accounts=self.account.accounts if self.account is not None else None,
-            keys=self.account.keys if self.account is not None else None,
-            mail=self.account.mail if self.account is not None else None,
+            site=run.site,
+            page=run.page,
+            candidate=run.candidate,
+            accounts=account.accounts if account is not None else None,
+            keys=account.keys if account is not None else None,
+            mail=account.mail if account is not None else None,
             open_writer=self.open_writer,
             vault=vault,
             posting_title=job.posting.title,
             company=job.posting.company,
-            resume_context=resume_context,
-            pause=self.account.pause if self.account is not None else self.pause,
+            resume_context=run.resume_text,
+            pause=account.pause if account is not None else self.pause,
             answers=self.answers,
-            posting=posting,
+            posting=run.posting,
             job_id=job.job_id,
             hand_over=self.hand_over,
         )
         reserve = 1 if self.open_writer is not None else 0  # the page's single writer call is outside the loop count
-        base = FormToolLoopRequest(site=site, posting_title=job.posting.title, company=job.posting.company)
-        req = base.model_copy(update={"max_llm_calls": min(base.max_llm_calls, budget.remaining - reserve)})
+        base = FormToolLoopRequest(site=run.site, posting_title=job.posting.title, company=job.posting.company)
+        req = base.model_copy(update={"max_llm_calls": min(base.max_llm_calls, run.llm_calls_left - reserve)})
         try:
             outcome = await self.tool_loop.run(req, toolbox)
         finally:
             vault.clear()
-        budget.spend(outcome.llm_calls_used + toolbox.writer_calls)
+        run.llm_calls_left = max(0, run.llm_calls_left - outcome.llm_calls_used - toolbox.writer_calls)
         return outcome, toolbox
 
-    def _outcome_stop(
-        self,
-        job: Job,
-        pair: DocumentPair,
-        cur: FormCursor,
-        outcome: FormToolLoopOutcome,
-        calls: int,
-    ) -> FillStep | None:
-        if outcome.status == "captcha":
-            return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-        if outcome.status == "secondary_mfa":
-            return FillStep("skipped", cur, ("MFA",), calls)
-        if outcome.status == "sso_only":
-            return FillStep("skipped", cur, ("SSO_ONLY",), calls)
-        if outcome.status == "auth_failed":
-            return FillStep("skipped", cur, (outcome.reason_code or "AUTH_FAILED",), calls)
-        if outcome.status == "budget_exhausted":
-            reason = "TOOL_BUDGET_EXHAUSTED"
-            self._park(job, pair, cur.page_index, (reason,))
-            return FillStep("parked", cur, (reason,), calls)
-        if outcome.status == "unresolvable_field":
-            reason = outcome.reason_code or "UNRESOLVABLE_FIELD"
-            self._park(job, pair, cur.page_index, (reason,))
-            return FillStep("parked", cur, (reason,), calls)
+    def _outcome_stop(self, run: _Filling, outcome: FormToolLoopOutcome) -> FillStep | None:
+        """The step a tool-loop outcome forces, or None when filling goes on."""
+        status = outcome.status
+        if status == "captcha":
+            return run.captcha()
+        if status in _SKIPPED_OUTCOMES:
+            return run.skipped(_SKIPPED_OUTCOMES[status])
+        if status == "auth_failed":
+            return run.skipped(outcome.reason_code or "AUTH_FAILED")
+        if status == "budget_exhausted":
+            return self._park_step(run, ("TOOL_BUDGET_EXHAUSTED",))
+        if status == "unresolvable_field":
+            return self._park_step(run, (outcome.reason_code or "UNRESOLVABLE_FIELD",))
         return None
 
-    async def _fill_form_with_tools(
-        self,
-        *,
-        page: PagePort,
-        job: Job,
-        pair: DocumentPair,
-        candidate: Candidate,
-        site: str,
-        resume_context: str,
-        posting: PostingContext,
-        cur: FormCursor,
-        calls: int,
-        budget: _CallBudget,
-    ) -> tuple[PageRoute | None, FillStep | None, bool]:
-        _, wanted, owned, refused, reasons, pronoun_asked = await self._prefill_page(
-            job, candidate, page, posting
-        )
-        prefilled = await self._refill_newly_mounted(job, candidate, page, wanted)
+    async def _fill_form_with_tools(self, run: _Filling) -> FillStep | tuple[PageRoute, bool]:
+        """Deterministic answers, then the tool loop for what is left. A step stops the fill; else the page's
+        route and whether the loop already opened the next page."""
+        pre = await self._prefill_page(run.job, run.candidate, run.page, run.posting)
+        prefilled = await self._refill_newly_mounted(run.job, run.candidate, run.page, pre.wanted)
         if detect_challenge(prefilled):
-            return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
+            return run.captcha()
         # Only a required field the profile left empty calls for the model; empty optional fields stay empty.
-        targets = [f for f in prefilled.fields if f.required and is_non_legal_model_target(f, candidate)]
+        targets = [f for f in prefilled.fields if f.required and is_non_legal_model_target(f, run.candidate)]
+        index = run.cursor.page_index
         if not targets:
-            self._page_trace(
-                prefilled.fields, owned, wanted, 0, 0, 0, 0, 0, reasons, pronoun_asked,
-                extra=self._tool_trace_extra("none", "deterministic"), page_index=cur.page_index,
-            )  # fmt: skip
-            return route_page(prefilled, wanted, refused, self._left or ()), None, False
+            extra = self._tool_trace_extra("none", "deterministic")
+            self._page_trace(prefilled.fields, pre, extra=extra, page_index=index)
+            return route_page(prefilled, pre.wanted, pre.refused, self._left or ()), False
 
         try:
-            outcome, toolbox = await self._run_tool_loop(
-                page=page, job=job, candidate=candidate, site=site, resume_context=resume_context,
-                posting=posting, budget=budget,
-            )  # fmt: skip
+            outcome, toolbox = await self._run_tool_loop(run)
         except LLMError:
-            self._park(job, pair, cur.page_index, ("LLM_ERROR",))
-            return None, FillStep("parked", cur, ("LLM_ERROR",), calls), False
+            return self._park_step(run, ("LLM_ERROR",))
 
-        extra = self._tool_trace_extra(
-            toolbox.last_auth_step,
-            outcome.status,
-            protected_refusals=max(outcome.protected_refusals, toolbox.protected_refusals),
-            hidden_password_skipped=toolbox.hidden_password_skipped,
-            open_drafted=max(outcome.open_drafted, toolbox.open_drafted),
-        )
-        # A model's park is a request, not a verdict: the page read back below decides (it names any empty field).
-        model_park = (outcome.reason_code or toolbox.parked_reason or "UNRESOLVABLE_FIELD") \
-            if outcome.status == "unresolvable_field" else ""
-        if model_park:
-            extra["model_park_rechecked"] = "1"  # codes only in the trace: the model's text stays out
-        stopped = None if model_park else self._outcome_stop(job, pair, cur, outcome, calls)
-        if stopped is not None:
-            self._page_trace(
-                prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
-            )  # fmt: skip
-            return None, stopped, False
-        if toolbox.parked_reason is not None and not model_park:
-            self._page_trace(
-                prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
-            )  # fmt: skip
-            self._park(job, pair, cur.page_index, (toolbox.parked_reason,))
-            return None, FillStep("parked", cur, (toolbox.parked_reason,), calls), False
-        if toolbox.pages_advanced > 0:
-            self._page_trace(
-                prefilled.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-                len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
-            )  # fmt: skip
-            return PageRoute("continue"), None, True
+        extra = self._loop_trace_extra(toolbox.last_auth_step, outcome, toolbox)
+        trace = partial(
+            self._page_trace, pre=pre, asked=len(targets), calls=outcome.llm_calls_used,
+            accepted=len(toolbox.filled_non_legal_ids), extra=extra, page_index=index,
+        )  # fmt: skip
+        stopped = self._loop_stop(run, outcome, toolbox, extra)
+        if stopped is not None or toolbox.pages_advanced > 0:
+            trace(prefilled.fields)
+            return stopped or (PageRoute("continue"), True)
 
         if self._left is not None:
             self._left |= toolbox.unfillable
-        after = await self._refill_newly_mounted(job, candidate, page, wanted)
+        after = await self._refill_newly_mounted(run.job, run.candidate, run.page, pre.wanted)
         if detect_challenge(after):
-            return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
+            return run.captcha()
         filled_set = set(toolbox.filled_non_legal_ids)
-        for field in after.fields:
-            if field.id in filled_set and field.id not in wanted and field.value.strip():
-                wanted[field.id] = field.value
-        self._page_trace(
-            after.fields, owned, wanted, len(targets), outcome.llm_calls_used,
-            len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
-        )  # fmt: skip
-        return route_page(after, wanted, refused, self._left or ()), None, False
+        for item in after.fields:
+            if item.id in filled_set and item.id not in pre.wanted and item.value.strip():
+                pre.wanted[item.id] = item.value
+        trace(after.fields)
+        return route_page(after, pre.wanted, pre.refused, self._left or ()), False
+
+    def _loop_stop(
+        self, run: _Filling, outcome: FormToolLoopOutcome, toolbox: FormToolbox, extra: dict[str, str]
+    ) -> FillStep | None:
+        """A model's park is a request, not a verdict: after `unresolvable_field` the page read back decides
+        (it names any empty field)."""
+        if outcome.status == "unresolvable_field":
+            extra["model_park_rechecked"] = "1"  # codes only in the trace: the model's text stays out
+            return None
+        stopped = self._outcome_stop(run, outcome)
+        if stopped is None and toolbox.parked_reason is not None:
+            return self._park_step(run, (toolbox.parked_reason,))
+        return stopped
 
     async def fill(
         self,
@@ -660,158 +677,149 @@ class FormService:
         resume_context: str | None = None,
     ) -> FillStep:
         """Fill from the cursor until the first CAPTCHA, the final page, or a park/skip; never clicks submit."""
-        candidate, calls, budget = self._candidate(), 0, _CallBudget()
+        candidate = self._candidate()
         self.repository.begin_posting(job.job_id)
-        cur = cursor or FormCursor(job.job_id, 0, (), "open", None)
         res_text = without_contact_header(resume_context if resume_context is not None else pair.resume.text)
         if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
             res_text = ""
-        site = urlparse(job.apply_page).hostname or ""
-        posting = self._posting_context(job)
-        if recheck:  # changes requested at the final review: the current page only, once
-            if detect_challenge(await page.snapshot()):
-                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-            if self.tool_loop is None:
-                direct_route = await self.fill_page(job, page, resume_text=res_text)
-                if detect_challenge(await page.snapshot()):
-                    return FillStep("captcha", replace(cur, phase="captcha"), (), 1)
-                return self._routed(job, pair, cur, direct_route, 1)
-            route, stopped, _ = await self._fill_form_with_tools(
-                page=page, job=job, pair=pair, candidate=candidate, site=site,
-                resume_context=res_text, posting=posting, cur=cur, calls=1, budget=budget,
-            )  # fmt: skip
-            return stopped if stopped is not None else self._routed(job, pair, cur, route or PageRoute("continue"), 1)
-        filled = list(cur.filled_pages)
-        start = cur.page_index  # A CAPTCHA does not advance the application page.
-        previous_sig: tuple[str, frozenset[str], str] | None = None
-        stuck = 0
-        for step in range(start, MAX_PAGES):
-            cur = replace(cur, page_index=step, filled_pages=tuple(filled), phase="filling")
-            snapshot = await page.snapshot()
-            if detect_challenge(snapshot):
-                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-            signature = _progress_sig(snapshot)
-            stuck = stuck + 1 if signature == previous_sig else 0
-            previous_sig = signature
-            if stuck >= STUCK_LIMIT:
-                reason = "cookie_blocked" if snapshot.cookie_banner_survived else "stuck_no_progress"
-                detail = f"page={step} fields={len(snapshot.fields)} action=none reason={reason}"
-                self._page_trace(snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(), extra={"guard": "stuck"},
-                                 page_index=step, action="none", reason=reason)
-                self._park(job, pair, step, (reason,))
-                return FillStep("parked", cur, (reason,), calls, (detail,))
-            auth_step = effective_auth_step(snapshot)
-            if snapshot.auth or auth_step != "none":
-                if auth_step == "secondary_mfa":
-                    self._page_trace(
-                        snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
-                        extra=self._tool_trace_extra("secondary_mfa", "secondary_mfa"), page_index=step,
-                    )
-                    return FillStep("skipped", cur, ("MFA",), calls)
-                if auth_step == "sso_only":
-                    self._page_trace(
-                        snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
-                        extra=self._tool_trace_extra("sso_only", "sso_only"), page_index=step,
-                    )
-                    return FillStep("skipped", cur, ("SSO_ONLY",), calls)
-                if self.account is None:
-                    return FillStep("skipped", cur, ("ACCOUNT_REQUIRED",), calls)
-                if self.tool_loop is not None and snapshot.auth_controls:
-                    try:
-                        outcome, toolbox = await self._run_tool_loop(
-                            page=page, job=job, candidate=candidate, site=site, resume_context=res_text,
-                            posting=posting, budget=budget,
-                        )  # fmt: skip
-                    except LLMError:
-                        self._park(job, pair, cur.page_index, ("LLM_ERROR",))
-                        return FillStep("parked", cur, ("LLM_ERROR",), calls)
-                    extra = self._tool_trace_extra(
-                        toolbox.last_auth_step if toolbox.last_auth_step != "none" else auth_step,
-                        outcome.status,
-                        protected_refusals=max(outcome.protected_refusals, toolbox.protected_refusals),
-                        hidden_password_skipped=toolbox.hidden_password_skipped,
-                        open_drafted=max(outcome.open_drafted, toolbox.open_drafted),
-                    )
-                    self._page_trace(
-                        snapshot.fields, {}, {}, 0, outcome.llm_calls_used, 0, 0, 0, set(), extra=extra, page_index=step
-                    )
-                    stopped = self._outcome_stop(job, pair, cur, outcome, calls)
-                    if stopped is not None:
-                        return stopped
-                    if toolbox.parked_reason is not None:
-                        self._park(job, pair, cur.page_index, (toolbox.parked_reason,))
-                        return FillStep("parked", cur, (toolbox.parked_reason,), calls)
-                    after_auth = await page.snapshot()
-                    if after_auth.auth or effective_auth_step(after_auth) != "none":
-                        return FillStep("skipped", cur, ("AUTH_INCOMPLETE",), calls)
-                    continue
-                access = await self.account.access(site, candidate.personal_info.email or "", page)
-                self._page_trace(
-                    snapshot.fields, {}, {}, 0, 0, 0, 0, 0, set(),
-                    extra=self._tool_trace_extra(auth_step, "account_ok" if access.ok else access.reason),
-                    page_index=step,
-                )
-                if not access.ok:
-                    return FillStep("skipped", cur, (access.reason,), calls)
-                continue
-            files = [f for f in snapshot.fields if f.kind == "file"]
-            letters = [f for f in files if _LETTER.search(f.label)]
-            resumes = [f for f in files if f not in letters and _RESUME.search(f.label)]
-            if len(resumes) == 1 and not cur.uploaded:
-                await page.upload(resumes[0].id, resume_path)
-                cur = replace(cur, uploaded=True)
-                if detect_challenge(await page.snapshot()):
-                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-            if len(letters) == 1 and letter_path and not cur.letter_sent:
-                await page.upload(letters[0].id, letter_path)
-                cur = replace(cur, letter_sent=True)
-                if detect_challenge(await page.snapshot()):
-                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-            if self.tool_loop is None:
-                route = await self.fill_page(job, page, resume_text=res_text, page_index=step)
-                calls += 1
-                after = await page.snapshot()
-                if detect_challenge(after):
-                    return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-                if route.route != "continue":
-                    return self._stopped(job, pair, cur, route, calls)
-                filled.append(step)
-                cur = replace(cur, filled_pages=tuple(filled))
-                if route.manual or after.final:  # the next page cannot open with a field still empty
-                    return self._final(cur, calls, _checklist(route.manual, after.final))
-                await page.advance()
-                continue
-            route, stopped, already_advanced = await self._fill_form_with_tools(
-                page=page, job=job, pair=pair, candidate=candidate, site=site,
-                resume_context=res_text, posting=posting, cur=cur, calls=calls + 1, budget=budget,
-            )  # fmt: skip
-            calls += 1
-            if stopped is not None:
-                return stopped
-            assert route is not None
-            if route.route != "continue":
-                return self._stopped(job, pair, cur, route, calls)
-            if step not in filled:
-                filled.append(step)
-            cur = replace(cur, filled_pages=tuple(filled))
-            if route.manual:
-                return self._final(cur, calls, _checklist(route.manual, (await page.snapshot()).final))
-            if already_advanced:
-                continue
-            after = await page.snapshot()
-            if detect_challenge(after):
-                return FillStep("captcha", replace(cur, phase="captcha"), (), calls)
-            if after.final:
-                return self._final(cur, calls)
-            await page.advance()
-        cur = replace(cur, page_index=MAX_PAGES)
-        self._park(job, pair, MAX_PAGES, ("PAGE_LIMIT",))
-        return FillStep("parked", cur, ("PAGE_LIMIT",), calls)
+        run = _Filling(
+            page, job, pair, candidate, self._posting_context(job),
+            cursor or FormCursor(job.job_id, 0, (), "open", None), res_text, resume_path, letter_path,
+        )  # fmt: skip
+        if recheck:
+            return await self._recheck(run)
+        guard = _StuckGuard()
+        for index in range(run.cursor.page_index, MAX_PAGES):  # A CAPTCHA does not advance the application page.
+            run.cursor = replace(run.cursor, page_index=index, phase="filling")
+            step = await self._visit_page(run, guard)
+            if step is not None:
+                return step
+        run.cursor = replace(run.cursor, page_index=MAX_PAGES)
+        return self._park_step(run, ("PAGE_LIMIT",))
 
-    def _routed(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
-        if route.route == "continue":
-            return self._final(cursor, calls, route.manual)
-        return self._stopped(job, pair, cursor, route, calls)
+    async def _recheck(self, run: _Filling) -> FillStep:
+        """Changes requested at the final review: the current page only, once."""
+        if await run.challenged():
+            return run.captcha()
+        run.calls = 1
+        if self.tool_loop is None:
+            route = await self.fill_page(run.job, run.page, resume_text=run.resume_text)
+            return run.captcha() if await run.challenged() else self._routed(run, route)
+        result = await self._fill_form_with_tools(run)
+        return result if isinstance(result, FillStep) else self._routed(run, result[0])
+
+    async def _visit_page(self, run: _Filling, guard: _StuckGuard) -> FillStep | None:
+        """Work on the page now shown; None means read the page again."""
+        snapshot = await run.page.snapshot()
+        if detect_challenge(snapshot):
+            return run.captcha()
+        if guard.stuck(snapshot):
+            return self._park_stuck(run, snapshot)
+        auth_step = effective_auth_step(snapshot)
+        if snapshot.auth or auth_step != "none":
+            return await self._authenticate(run, snapshot, auth_step)
+        if await self._upload_documents(run, snapshot):
+            return run.captcha()
+        return await (self._direct_page(run) if self.tool_loop is None else self._tool_page(run))
+
+    def _park_stuck(self, run: _Filling, snapshot: PageSnapshot) -> FillStep:
+        index = run.cursor.page_index
+        reason = "cookie_blocked" if snapshot.cookie_banner_survived else "stuck_no_progress"
+        detail = f"page={index} fields={len(snapshot.fields)} action=none reason={reason}"
+        self._page_trace(snapshot.fields, extra={"guard": "stuck"}, page_index=index, action="none", reason=reason)
+        return self._park_step(run, (reason,), (detail,))
+
+    async def _authenticate(self, run: _Filling, snapshot: PageSnapshot, auth_step: AuthStepKind) -> FillStep | None:
+        """Get past a sign-in or registration page; None means it may be behind us."""
+        index = run.cursor.page_index
+        if auth_step in _SKIPPED_OUTCOMES:
+            extra = self._tool_trace_extra(auth_step, auth_step)
+            self._page_trace(snapshot.fields, extra=extra, page_index=index)
+            return run.skipped(_SKIPPED_OUTCOMES[auth_step])
+        if self.account is None:
+            return run.skipped("ACCOUNT_REQUIRED")
+        if self.tool_loop is not None and snapshot.auth_controls:
+            return await self._authenticate_with_tools(run, snapshot, auth_step)
+        access = await self.account.access(run.site, run.candidate.personal_info.email or "", run.page)
+        extra = self._tool_trace_extra(auth_step, "account_ok" if access.ok else access.reason)
+        self._page_trace(snapshot.fields, extra=extra, page_index=index)
+        return None if access.ok else run.skipped(access.reason)
+
+    async def _authenticate_with_tools(
+        self, run: _Filling, snapshot: PageSnapshot, auth_step: AuthStepKind
+    ) -> FillStep | None:
+        try:
+            outcome, toolbox = await self._run_tool_loop(run)
+        except LLMError:
+            return self._park_step(run, ("LLM_ERROR",))
+        seen = toolbox.last_auth_step if toolbox.last_auth_step != "none" else auth_step
+        self._page_trace(
+            snapshot.fields, calls=outcome.llm_calls_used, extra=self._loop_trace_extra(seen, outcome, toolbox),
+            page_index=run.cursor.page_index,
+        )  # fmt: skip
+        stopped = self._outcome_stop(run, outcome)
+        if stopped is not None:
+            return stopped
+        if toolbox.parked_reason is not None:
+            return self._park_step(run, (toolbox.parked_reason,))
+        after = await run.page.snapshot()
+        if after.auth or effective_auth_step(after) != "none":
+            return run.skipped("AUTH_INCOMPLETE")
+        return None
+
+    async def _upload_documents(self, run: _Filling, snapshot: PageSnapshot) -> bool:
+        """Attach each document once to its one matching box; True when a CAPTCHA appeared."""
+        files = [f for f in snapshot.fields if f.kind == "file"]
+        letters = [f for f in files if _LETTER.search(f.label)]
+        resumes = [f for f in files if f not in letters and _RESUME.search(f.label)]
+        if len(resumes) == 1 and not run.cursor.uploaded:
+            await run.page.upload(resumes[0].id, run.resume_path)
+            run.cursor = replace(run.cursor, uploaded=True)
+            if await run.challenged():
+                return True
+        if len(letters) == 1 and run.letter_path and not run.cursor.letter_sent:
+            await run.page.upload(letters[0].id, run.letter_path)
+            run.cursor = replace(run.cursor, letter_sent=True)
+            return await run.challenged()
+        return False
+
+    async def _direct_page(self, run: _Filling) -> FillStep | None:
+        """Fill one page without the tool loop and move on."""
+        route = await self.fill_page(run.job, run.page, resume_text=run.resume_text, page_index=run.cursor.page_index)
+        run.calls += 1
+        after = await run.page.snapshot()
+        if detect_challenge(after):
+            return run.captcha()
+        if route.route != "continue":
+            return self._park_step(run, route.reasons)
+        run.mark_filled()
+        if route.manual or after.final:  # the next page cannot open with a field still empty
+            return self._final(run, _checklist(route.manual, after.final))
+        await run.page.advance()
+        return None
+
+    async def _tool_page(self, run: _Filling) -> FillStep | None:
+        """Fill one page with the tool loop and move on."""
+        run.calls += 1
+        result = await self._fill_form_with_tools(run)
+        if isinstance(result, FillStep):
+            return result
+        route, already_advanced = result
+        if route.route != "continue":
+            return self._park_step(run, route.reasons)
+        if run.cursor.page_index not in run.cursor.filled_pages:
+            run.mark_filled()
+        if route.manual:
+            return self._final(run, _checklist(route.manual, (await run.page.snapshot()).final))
+        if already_advanced:
+            return None
+        after = await run.page.snapshot()
+        if detect_challenge(after):
+            return run.captcha()
+        if after.final:
+            return self._final(run)
+        await run.page.advance()
+        return None
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
         """The one click: authorize, persist the attempt, click, confirm. A second call is refused by the gate."""
@@ -836,21 +844,15 @@ class FormService:
         resume_context: str | None = None,
     ) -> ApplyResult:
         """Facade over `fill` and `submit`: the callbacks answer the CAPTCHA pause and the final review."""
-        step = await self.fill(
-            page, job, pair, None, resume_path=resume_path, letter_path=letter_path, resume_context=resume_context
-        )
+        refill = partial(
+            self.fill, page, job, pair,
+            resume_path=resume_path, letter_path=letter_path, resume_context=resume_context,
+        )  # fmt: skip
+        step = await refill(None)
         while step.status == "captcha":
-            if not await self._captcha(page):
+            if not await self._solve_captcha(page):
                 return self._park(job, pair, step.cursor.page_index, ("CAPTCHA_TIMEOUT",))
-            step = await self.fill(
-                page,
-                job,
-                pair,
-                step.cursor,
-                resume_path=resume_path,
-                letter_path=letter_path,
-                resume_context=resume_context,
-            )
+            step = await refill(step.cursor)
         if step.manual:  # no open browser is handed over here, so nothing is clicked on an unfinished form
             return self._park(job, pair, step.cursor.page_index, tuple(f"ERROR:{name}" for name in step.manual))
         if step.status == "review":
@@ -858,16 +860,7 @@ class FormService:
                 rows = tuple((f.label, f.value) for f in (await page.snapshot()).fields if f.kind != "file")
                 if await self.review(rows) == "submit":
                     break
-                step = await self.fill(  # changes: back to filling, then review again
-                    page,
-                    job,
-                    pair,
-                    step.cursor,
-                    resume_path=resume_path,
-                    letter_path=letter_path,
-                    recheck=True,
-                    resume_context=resume_context,
-                )
+                step = await refill(step.cursor, recheck=True)  # changes: back to filling, then review again
                 if step.status != "review":
                     break
             else:

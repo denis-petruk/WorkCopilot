@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import imaplib
-from collections.abc import Callable
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,74 +14,41 @@ from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.shared.errors import DomainError
 
 
-class _Box:
-    def __init__(
-        self, host: str, *, timeout: float, on_login: Callable[[], None], on_select: Callable[[], None]
-    ) -> None:
-        self.timeout = timeout
-        self._login, self._select = on_login, on_select
+def _mail(monkeypatch: pytest.MonkeyPatch, failing: str = "", exc: BaseException | None = None,
+          host: str = "imap.example.test") -> tuple[ImapMail, list[float]]:
+    """An IMAP box whose ``failing`` call raises ``exc``, and the timeouts it was opened with."""
+    timeouts: list[float] = []
 
-    def __enter__(self) -> _Box:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        return None
-
-    def login(self, user: str, password: str) -> None:
-        self._login()
-
-    def select(self, *args: Any, **kwargs: Any) -> None:
-        self._select()
-
-    def search(self, *args: Any) -> tuple[str, list[bytes]]:
-        return "OK", [b""]
-
-
-def _mail(monkeypatch: pytest.MonkeyPatch, *, login: Callable[[], None] = lambda: None,
-          select: Callable[[], None] = lambda: None, host: str = "imap.example.test") -> ImapMail:
-    seen: list[float] = []
-
-    def factory(h: str, **kwargs: Any) -> _Box:
-        seen.append(kwargs["timeout"])
-        return _Box(h, timeout=kwargs["timeout"], on_login=login, on_select=select)
+    def factory(_: str, *, timeout: float) -> Any:
+        timeouts.append(timeout)
+        box = MagicMock()
+        box.__enter__.return_value = box
+        box.search.return_value = "OK", [b""]
+        if failing:
+            getattr(box, failing).side_effect = exc
+        return box
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", factory)
-    box = ImapMail(host, "user@example.test", KeyringStore.__new__(KeyringStore))
-    box.timeouts = seen  # type: ignore[attr-defined]
-    return box
+    return ImapMail(host, "user@example.test", KeyringStore.__new__(KeyringStore)), timeouts
 
 
-def _raise(exc: BaseException) -> Callable[[], None]:
-    def go() -> None:
-        raise exc
-
-    return go
-
-
-@pytest.mark.parametrize(
-    ("login", "select", "kind", "auth"),
-    [
-        (_raise(TimeoutError()), None, "mail:unavailable:timeout", False),
-        (_raise(imaplib.IMAP4.abort("x")), None, "mail:unavailable:abort", False),
-        (_raise(imaplib.IMAP4.error("bad")), None, "mail:login_failed", True),
-        (None, _raise(imaplib.IMAP4.error("bad")), "mail:unavailable:protocol", False),
-        (_raise(OSError("down")), None, "mail:unavailable:network", False),
-    ],
-)
+@pytest.mark.parametrize(("failing", "exc", "kind", "auth"), [
+    ("login", TimeoutError(), "mail:unavailable:timeout", False),
+    ("login", imaplib.IMAP4.abort("x"), "mail:unavailable:abort", False),
+    ("login", imaplib.IMAP4.error("bad"), "mail:login_failed", True),
+    ("select", imaplib.IMAP4.error("bad"), "mail:unavailable:protocol", False),
+    ("login", OSError("down"), "mail:unavailable:network", False),
+])  # fmt: skip
 def test_imap_timeout_and_errors_mapped(
-    monkeypatch: pytest.MonkeyPatch, login: Callable[[], None] | None, select: Callable[[], None] | None,
-    kind: str, auth: bool,
+    monkeypatch: pytest.MonkeyPatch, failing: str, exc: BaseException, kind: str, auth: bool
 ) -> None:
-    mail = _mail(monkeypatch, login=login or (lambda: None), select=select or (lambda: None))
+    mail, timeouts = _mail(monkeypatch, failing, exc)
     with pytest.raises(MailNotAuthorized if auth else DomainError) as caught:
         mail._fetch("jobs.example.com", "verification", "pw")
-    assert kind in str(caught.value)
-    assert not auth or isinstance(caught.value, MailNotAuthorized)
-    assert mail.timeouts == [20]  # type: ignore[attr-defined]
-    assert caught.value.__cause__ is not None
+    assert kind in str(caught.value) and timeouts == [20] and caught.value.__cause__ is not None
 
 
 def test_imap_empty_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    mail = _mail(monkeypatch, host="")
+    mail, _ = _mail(monkeypatch, host="")
     with pytest.raises(MailNotAuthorized, match="mail:host_missing"):
         mail._fetch("jobs.example.com", "verification", "pw")
