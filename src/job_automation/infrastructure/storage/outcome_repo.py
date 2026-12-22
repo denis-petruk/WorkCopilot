@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.jobs.domain.policies import PostingPrint
 from job_automation.orchestration.run_edges import DocRef, OutcomeRecord, ParkedRecord, SeenRecord, VersionStamp
 
 
@@ -80,12 +81,29 @@ class SQLiteOutcomeStore:
                 result[key] = self._from_legacy(key, legacy_row)
         return result
 
+    def prints(self) -> dict[str, tuple[PostingPrint, str]]:
+        """What each recorded posting was, and its link, independent of the run folders."""
+        with self._database.transaction(write=False) as connection:
+            rows = connection.execute("SELECT * FROM posting_prints").fetchall()
+        return {
+            row["posting_key"]: (
+                PostingPrint(row["company"], row["title"], row["location"], tuple(json.loads(row["sketch"]))),
+                row["url"],
+            )
+            for row in rows
+        }
+
     def record(self, run_id: str, key: str, row: OutcomeRecord) -> None:
         """Append one outcome (idempotent on run, key, outcome) and dual-write the first outcome of the key."""
         stamp = row.stamp
         now = _now()
         detail = row.detail
         with self._database.transaction() as connection:
+            if (seen := row.seen_as) is not None:
+                connection.execute(
+                    "INSERT OR REPLACE INTO posting_prints VALUES (?, ?, ?, ?, ?, ?)",
+                    (key, seen.company, seen.title, seen.location, row.url, json.dumps(seen.sketch)),
+                )
             if row.outcome == "failed":  # every failed attempt counts, also within one run (D13): re-insert as newest
                 old = connection.execute(
                     "SELECT detail FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = 'failed'",

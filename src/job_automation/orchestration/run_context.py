@@ -30,6 +30,7 @@ from job_automation.jobs.application.pipeline import (
     TailoredPosting,
 )
 from job_automation.jobs.domain.models import Job, ProviderPosting
+from job_automation.jobs.domain.policies import place_of, posting_print
 from job_automation.jobs.ports import PostingScratch, RunSession
 from job_automation.orchestration.run_edges import (
     DocRef,
@@ -205,11 +206,14 @@ class RunContext:
     def persist(self, item: Scored, status: OutcomeStatus, reasons: tuple[str, ...], detail: str | None = None) -> None:
         store = self.ports.outcomes
         assert store is not None
+        facts = item.posting.facts
         store.record(
             self.ports.run_id,
             item.identity,
             OutcomeRecord(
-                status, ",".join(reasons) or None, detail, self.stamp(), tuple(self.doc_refs(item.key)), item.key
+                status, ",".join(reasons) or None, detail, self.stamp(), tuple(self.doc_refs(item.key)), item.key,
+                seen_as=posting_print(facts.company, facts.title, place_of(facts), item.jd),
+                url=item.posting.apply_url or item.posting.alias.url,
             ),
         )
 

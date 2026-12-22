@@ -126,8 +126,15 @@ class _Owner:
             self.cancelled = True
         return None
 
+    async def may_fill(self) -> bool:
+        """Checked again before every form: twins and reopened postings may only now be repeats."""
+        try:
+            return await self._apply_again()
+        except ReviewCancelled:  # stopped at the question: not filled, kept aside and listed for the owner
+            return False
+
     async def _apply_again(self) -> bool:
-        """A repost of a job already applied to needs an explicit yes before its review."""
+        """A repost or twin of a job already applied to needs an explicit yes."""
         job = self.job
         if job is None or f"repeat|{job.job_id}" in self.asked or (earlier := self.repeat_of(job)) is None:
             return True
@@ -208,6 +215,10 @@ class _FormSteps:
         letter_path: str | None = None, recheck: bool = False, resume_context: str | None = None,
     ) -> FillStep:  # fmt: skip
         self.owner.job = job
+        if not await self.owner.may_fill():
+            self.owner.say("skipped", "Not filled: it looks like a job you already applied to. It is kept aside.")
+            untouched = FormCursor(job.job_id, 0, (), "review", None)
+            return FillStep("parked", untouched, ("REPEAT_APPLICATION",))
         self.owner.say("form", f"Filling the form for {job.posting.title} at {job.posting.company}.")
         outages = llm_retry.give_ups()
         step = await self.inner.fill(

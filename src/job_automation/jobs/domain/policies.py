@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections import defaultdict
@@ -9,7 +10,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from difflib import SequenceMatcher
 from typing import Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -236,28 +236,79 @@ def former_fingerprints(posting: ProviderPosting) -> tuple[JobFingerprint, ...]:
     )
 
 
+_COMPANY_SUFFIXES: Final = frozenset(
+    "ab ag bv co company corp corporation gmbh inc incorporated kk limited llc llp lp ltd nv oy plc pte pty sa sas srl"
+    .split()
+)
+_WORK_MODE: Final = re.compile(r"\b(?:fully[ -])?(?:remote|hybrid|on[ -]?site)\b", re.IGNORECASE)
+_BRACKET: Final = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+_SKETCH_SIZE: Final = 256
+_SHINGLE: Final = 3
+_SAME_TEXT: Final = 0.8  # share of three-word runs two descriptions of one job have in common
+
+
 @dataclass(frozen=True, slots=True)
-class PostingText:
-    """What a person would recognise a job by; a repost gets a new board id but keeps these."""
+class PostingPrint:
+    """What a person would recognise a job by, small enough to keep: a repost gets a new board id but keeps these.
+
+    The description is kept only as a sketch: the smallest hashes of its three-word runs.
+    """
 
     company: str
     title: str
     location: str
-    text: str
+    sketch: tuple[int, ...]
 
 
-def same_application(one: PostingText, other: PostingText) -> bool:
+def place_of(facts: JobPostingFacts) -> str:
+    """The posting's stated place in one line; remote countries when it names none."""
+    at = facts.location
+    parts = [p for p in (at.city, at.region, at.country_code) if p] if at is not None else []
+    return ", ".join(parts) or ", ".join(facts.remote_country_codes)
+
+
+def _sketch(text: str) -> tuple[int, ...]:
+    words = re.findall(r"\w+", _WORK_MODE.sub(" ", text).casefold())
+    runs = {" ".join(words[i : i + _SHINGLE]) for i in range(max(1, len(words) - _SHINGLE + 1))} if words else set()
+    hashes = (int.from_bytes(hashlib.blake2b(run.encode(), digest_size=8).digest(), "big") for run in runs)
+    return tuple(sorted(hashes)[:_SKETCH_SIZE])
+
+
+def posting_print(company: str, title: str, location: str, text: str) -> PostingPrint:
+    return PostingPrint(company, title, location, _sketch(text))
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", normalize_label(text))
+
+
+def _company_name(name: str) -> str:
+    words = _words(name.replace(".", ""))  # "S.A." and "Inc." read as one word
+    while len(words) > 1 and words[-1] in _COMPANY_SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
+def _undecorated(text: str) -> str:
+    """A title or place without the work mode boards add to it: "(Remote)", "- Hybrid", "Remote - Canada"."""
+    text = _BRACKET.sub(lambda found: " " if _WORK_MODE.search(found.group()) else found.group(), text)
+    return " ".join(_words(_WORK_MODE.sub(" ", text)))
+
+
+def same_application(one: PostingPrint, other: PostingPrint) -> bool:
     """Same company, title and place (when both state one) and near-identical description."""
-    if normalize_label(one.company) != normalize_label(other.company):
+    if _company_name(one.company) != _company_name(other.company):
         return False
-    if normalize_label(one.title) != normalize_label(other.title):
+    if _undecorated(one.title) != _undecorated(other.title):
         return False
-    if one.location and other.location and normalize_label(one.location) != normalize_label(other.location):
+    here, there = _undecorated(one.location), _undecorated(other.location)
+    if here and there and here != there:
         return False
-    words, other_words = one.text.casefold().split(), other.text.casefold().split()
-    if not words or not other_words:
+    if not one.sketch or not other.sketch:
         return False
-    return SequenceMatcher(None, words, other_words, autojunk=False).ratio() >= 0.9
+    mine, theirs = set(one.sketch), set(other.sketch)
+    smallest = sorted(mine | theirs)[:_SKETCH_SIZE]  # an estimate of the overlap of the full sets
+    return sum(h in mine and h in theirs for h in smallest) / len(smallest) >= _SAME_TEXT
 
 
 def title_level(title: str) -> str | None:

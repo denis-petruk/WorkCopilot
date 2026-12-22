@@ -28,7 +28,7 @@ def test_migration_0007_applies_after_0006(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(storage_module, "_MIGRATIONS", migrations[:6])
     assert db.apply_migrations() == (1, 2, 3, 4, 5, 6)
     monkeypatch.undo()
-    assert db.apply_migrations() == (7,)
+    assert db.apply_migrations() == (7, 8)
     with db.transaction() as con:
         con.execute("INSERT INTO board_catalog (slug, added_at) VALUES ('synthetic-board', 'now')")
         row = con.execute("SELECT status, job_count FROM board_catalog").fetchone()
