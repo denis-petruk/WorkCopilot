@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from job_automation.candidate.domain.identity import WithheldIdentity, withhold_identity
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.shared.egress import Identifiers, mask
+from job_automation.tailoring.domain.documents import context_block
 
 _ROLE = "Developer, Example Corp (2021 - 2024)\n- Served 2,000 users with Python 3 under ISO 27001\n"
 _WORK = ("Example Corp", "Served 2,000 users with Python 3 under ISO 27001")
@@ -83,10 +86,10 @@ def test_nothing_unclassified_is_sent_without_a_work_heading() -> None:
 
 
 def test_a_line_the_owner_marks_is_removed() -> None:
-    text = f"Zephyrine Quillfeather\n\nExperience\n{_ROLE}The old mill cottage\n"
-    assert "The old mill cottage" in _held(text).text
-    held = _held(text, ("Zephyrine", "Quillfeather"), "The old mill cottage")
-    assert "mill" not in held.text and "The old mill cottage" in held.withheld
+    text = f"Zephyrine Quillfeather\n\nExperience\n{_ROLE}Lesser Wapping\n"
+    assert "Lesser Wapping" in _held(text).text
+    held = _held(text, ("Zephyrine", "Quillfeather"), "Lesser Wapping")
+    assert "Wapping" not in held.text and "Lesser Wapping" in held.withheld
 
 
 @pytest.mark.parametrize(
@@ -111,3 +114,120 @@ def test_the_profile_keeps_what_was_withheld(block: str, street: str, code: str,
 @pytest.mark.parametrize("phone", ["020 7946 0958", "06 12 34 56 78", "030 1234567", "8 701 123 45 67"])
 def test_the_guard_masks_national_phone_formats(phone: str) -> None:
     assert phone not in mask(f"Reach me on {phone}.", Identifiers())[0]
+
+
+def _section(line: str, heading: str = "Experience") -> str:
+    return f"Zephyrine Quillfeather\n\nExperience\n{_ROLE}\n{heading}\n{line}\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Married, two children",
+        "Marital status: single",
+        "Born 4 May 1990 in Testville",
+        "Religion: Buddhist",
+        "Registered disabled",
+        "Member of the Teachers Union",
+        "Expected salary: 90000 EUR",
+        "Nationalité : française",
+        "Verheiratet, zwei Kinder",
+        "Estado civil: casado, dos hijos",
+        "Estado de saúde: bom",
+        "Семейное положение: замужем",
+        "Referee: Jordan Vale, Example Corp",
+        "Dr. Jordan Vale, Head of Engineering",
+        "zq dot synthetic at example dot test",
+        "zq.synthetic [at] example.test",
+        "Rose Cottage, Little Snoring",
+        "Vivekananda Layout",
+        "Instagram: zq.synthetic",
+        "Twitter - zq_synthetic",
+        "Telegram: zqsynthetic",
+        "GitHub: zq-synthetic",
+    ],
+)
+def test_private_attributes_referees_and_handles_are_withheld(line: str) -> None:
+    held = _held(_section(line))
+    assert line not in held.text, held.text
+    assert all(fact in held.text for fact in _WORK)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "3 Django services",
+        "12 Factor App",
+        "GitHub: Actions, Copilot",
+        "Mobile: Kotlin, Swift",
+        "@dataclass and @angular/core",
+        "- Rebuilt 12 Wall Street trading feeds",
+        "AWS Certified Developer, ID 1234567890",
+        "US Patent No. 9876543",
+        "- Built 2 health check endpoints and a salary calculator for payroll",
+    ],
+)
+def test_work_that_looks_personal_is_kept(line: str) -> None:
+    assert line in _held(_section(line)).text
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["References", "Personal details", "Declaration", "Interests", "Additional information", "Family",
+     "Referências", "Личные данные", "THINGS ABOUT ME", "Outside of the office:"],
+)
+def test_a_closing_or_unknown_heading_ends_the_work_section(heading: str) -> None:
+    held = _held(_section("Jordan Vale keeps bees", heading))
+    assert "bees" not in held.text and "Example Corp" in held.text
+
+
+def test_a_two_column_line_keeps_the_job_beside_the_contact() -> None:
+    text = (
+        "Zephyrine Quillfeather\nContact                      Experience\n"
+        "zq@example.test              Developer, Example Corp (2021 - 2024)\n"
+        "07700 900123                 - Served 2,000 users with Python 3 under ISO 27001\n"
+    )
+    held = _held(text)
+    assert all(fact in held.text for fact in _WORK)
+    assert "zq@" not in held.text and "900123" not in held.text
+
+
+def test_a_job_after_a_contact_sidebar_is_kept() -> None:
+    held = _held(f"Contact\nzq@example.test\nZephyrine Quillfeather\n{_ROLE}")
+    assert all(fact in held.text for fact in _WORK)
+
+
+def test_portuguese_and_spanish_sections_are_work() -> None:
+    held = _held(
+        "Zephyrine Quillfeather\n\nExperiência profissional\nExample Lda\nFormação\nUniversidade de Testes\n"
+        "Competências\nPython, Django\nHabilidades\nDocker\n"
+    )
+    for kept in ("Example Lda", "Universidade de Testes", "Python, Django", "Docker"):
+        assert kept in held.text
+
+
+def test_a_brazilian_postcode_is_not_the_phone_and_a_street_is_not_the_city() -> None:
+    held = _held("Zephyrine Quillfeather\nRua das Acácias 10, 01310-000\n+55 11 91234-5678\n\nExperience\n" + _ROLE)
+    assert held.local.postal_code == "01310-000"
+    assert held.local.phone_number and "91234" in held.local.phone_number
+    assert held.local.city is None
+
+
+def test_a_released_line_is_sent_with_identifiers_still_masked() -> None:
+    lines = (
+        "Jordan Vale keeps bees",
+        "Call 07700 900123 or zq@example.test, SW1A 1AA",
+        "Zephyrine Quillfeather, passport number AB1234567",
+    )
+    text = _section("\n".join(lines), "Interests")
+    held = withhold_identity(
+        text, extract_and_scrub_local_pii(text), ("Zephyrine", "Quillfeather"), released_lines=lines
+    )
+    assert "Jordan Vale keeps bees" in held.text
+    for secret in ("900123", "zq@example", "SW1A", "Zephyrine", "Quillfeather", "AB1234567"):
+        assert secret not in held.text, held.text
+    assert "bees" not in _held(text).text
+
+
+def test_a_writing_request_carries_no_candidate_location() -> None:
+    assert context_block(date(2026, 12, 22), ()) == "Date: 2026-12-22"

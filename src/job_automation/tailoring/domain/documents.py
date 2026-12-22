@@ -1240,13 +1240,9 @@ def ground_bullets(
     return parts.model_copy(update={"positions": tuple(out)}), tuple(reasons)
 
 
-def context_block(
-    today: date, creds: tuple[CredentialStatus, ...], *, location: str | None = None, cap: int = 200
-) -> str:
-    """Dated head plus optional candidate location and one line per credential; whole trailing lines drop to fit."""
+def context_block(today: date, creds: tuple[CredentialStatus, ...], *, cap: int = 200) -> str:
+    """Date and one line per credential, whole trailing lines dropped to fit. No candidate location."""
     head = [f"Date: {today.isoformat()}"]
-    if location and location.strip():
-        head.append(f"Location: {location.strip()}")
     items = [
         f"- {c.name}: expected, ends {c.end or 'unknown'}" if c.expected
         else f"- {c.name}: completed, ended {c.end or 'unknown'}"

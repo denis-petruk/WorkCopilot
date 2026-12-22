@@ -147,10 +147,11 @@ class CandidateIntakeService:
         expected_revision: int | None = None,
         owner_name: str | None = None,
         private_lines: Sequence[str] | None = None,
+        released_lines: Sequence[str] = (),
     ) -> tuple[Candidate, IntakeReviewState]:
         """Before any model call, raises ``OwnerNameRequiredError`` when the name cannot be read with confidence
         and ``SendReviewRequiredError`` until ``private_lines`` says the owner has checked what will be sent
-        (empty when nothing more is personal)."""
+        (empty when nothing more is personal). ``released_lines`` are withheld lines the owner lets go."""
         document = self._decoder.decode(raw_bytes, filename=filename, media_type=media_type)
         with self._artifacts.import_lock() as acquired:
             if not acquired:
@@ -172,11 +173,15 @@ class CandidateIntakeService:
                 info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
                 candidate = candidate.model_copy(update={"personal_info": info})
             # Decided by code, then checked by the owner, before anything is stored or sent.
-            held = withhold_identity(document.text, local, words, private_lines=tuple(private_lines or ()))
+            held = withhold_identity(
+                document.text, local, words,
+                private_lines=tuple(private_lines or ()), released_lines=tuple(released_lines),
+            )  # fmt: skip
             local = held.local
             if private_lines is None:
                 shown = tuple(line for line in held.text.splitlines() if line.strip())
-                raise SendReviewRequiredError(shown, held.withheld)
+                links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
+                raise SendReviewRequiredError(shown, held.withheld, links)
 
             pending: PendingArtifact | None = None
             now = self._clock()

@@ -11,7 +11,7 @@ import pycountry
 
 from job_automation.shared.egress import EMAIL as _EMAIL
 from job_automation.shared.egress import PHONE as _PHONE
-from job_automation.shared.egress import strip_placeholders
+from job_automation.shared.egress import REFERENCE_NUMBER, strip_placeholders
 
 PLACEHOLDER_HARD_PII = "[REDACTED_HARD_PII]"
 PLACEHOLDER_CONTACT = "[REDACTED_CONTACT]"
@@ -169,6 +169,14 @@ _CONTACT_ALIASES = {
 }
 _ADDRESS_FIELDS = frozenset({"address", "location"})
 _CONTACT_HEADINGS = frozenset({"contact", "contact information", "contact & profile"})
+
+
+def _not_a_number(match: re.Match[str]) -> bool:
+    """"Mobile: Kotlin, Swift" is a skills line: a phone label needs digits."""
+    label = match["label"].lower()
+    return _CONTACT_ALIASES.get(label, label) in ("phone", "phone_number", "phone number") and not any(
+        c.isdigit() for c in match["value"]
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -486,11 +494,19 @@ def _extract_and_scrub_local_pii(
         if match := _EMAIL.search(result):
             contacts.setdefault("email", match[0])
             result = _EMAIL.sub(PLACEHOLDER_CONTACT, result)
+        numbers: list[str] = []  # certificate and patent numbers are not phone numbers
+
+        def hold(found: re.Match[str]) -> str:
+            numbers.append(found[0])
+            return "\x00"
+
+        result = REFERENCE_NUMBER.sub(hold, result)
         result, count = _sub_outside_urls(_PHONE, result, PLACEHOLDER_CONTACT)
         if count and "phone_number" not in contacts:
-            if match := _search_outside_urls(_PHONE, text_value):
+            if match := _search_outside_urls(_PHONE, REFERENCE_NUMBER.sub("", text_value)):
                 contacts.setdefault("phone_number", match[0])
-        return result
+        restored = iter(numbers)
+        return re.sub("\x00", lambda _: next(restored), result)
 
     def scrubbed_line(had_hard_pii: bool) -> str:
         return f"{PLACEHOLDER_HARD_PII} {PLACEHOLDER_CONTACT}" if had_hard_pii else PLACEHOLDER_CONTACT
@@ -510,7 +526,7 @@ def _extract_and_scrub_local_pii(
             return fragment, False
 
         clean_probe = clean_contact_probe(probe)
-        if clean_probe and (contact_match := _CONTACT_LINE.fullmatch(clean_probe)):
+        if clean_probe and (contact_match := _CONTACT_LINE.fullmatch(clean_probe)) and not _not_a_number(contact_match):
             label = contact_match["label"].lower()
             field = _CONTACT_ALIASES.get(label, label.replace(" ", "_"))
             record_contact(field, clean_contact_probe(contact_match["value"]))
@@ -712,7 +728,7 @@ def _extract_and_scrub_local_pii(
                     matched_continuation = False
                     for cand_probe, cand_head, cand_sep in probe_candidates:
                         combined_match = _CONTACT_LINE.fullmatch(cand_probe + "\n" + next_probe)
-                        if combined_match is None:
+                        if combined_match is None or _not_a_number(combined_match):
                             continue
                         label = combined_match["label"].lower()
                         field = _CONTACT_ALIASES.get(label, label.replace(" ", "_"))

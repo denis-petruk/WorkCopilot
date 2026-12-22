@@ -153,6 +153,7 @@ def load_resume(
     owner_name: str | None = None,
     ask: Callable[[str], str] | None = None,
     private_lines: Sequence[str] | None = None,
+    released_lines: Sequence[str] = (),
 ) -> Candidate:
     """Decode and save a résumé. The owner checks what will be sent (with ``ask``, or by passing
     ``private_lines``) before the first model call. An incomplete role recovery is saved for review, not for a run.
@@ -168,14 +169,15 @@ def load_resume(
         expected = current[0].revision if current is not None else None
         candidate, review = _intake.with_owner_name(
             lambda name: _intake.with_send_review(
-                lambda private: asyncio.run(
+                lambda private, released: asyncio.run(
                     container.service.ingest_and_extract_resume(
                         raw_bytes=raw, filename=resume_path.name, expected_revision=expected, owner_name=name,
-                        private_lines=private,
+                        private_lines=private, released_lines=released,
                     )
                 ),
                 ask,
                 private_lines,
+                released_lines,
             ),
             owner_name,
             ask,

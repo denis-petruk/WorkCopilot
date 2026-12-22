@@ -16,8 +16,8 @@ from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Candidate, plausible_person_name
 from job_automation.candidate.domain.privacy import (
     LocalPIIExtraction,
-    extract_and_scrub_local_pii,
     recognize_country_name,
+    redact_hard_pii,
     trim_url_punctuation,
     url_spans,
 )
@@ -60,11 +60,7 @@ def _with_address(local: LocalPIIExtraction, held: Private, withheld: tuple[str,
     if not local.city and (town := next((m[1] for p in segments if (m := _TOWN.search(p))), None)):
         local = replace(local, city=town)
     if held.postal_codes and not local.postal_code:
-        code = held.postal_codes[0]
-        part = next((p for line in withheld for p in _SEGMENTS.split(line) if code in p), "").strip()
-        rest = [w.strip().removeprefix("г. ") for w in part.replace(code, ",").split(",")]
-        city = next((w for w in rest if len(w) > 2 and w.replace(" ", "").replace("-", "").isalpha()), None)
-        local = replace(local, postal_code=code, city=local.city or city)
+        local = replace(local, postal_code=held.postal_codes[0])  # a city beside it is a guess: the owner is asked
     if not local.phone_number and held.phones:
         local = replace(local, phone_number=held.phones[0].strip())
     if not local.country:
@@ -133,14 +129,21 @@ def _tokenise_links(line: str, name_parts: tuple[str, ...], urls: dict[str, str]
 
 
 def withhold_identity(
-    source_text: str, local: LocalPIIExtraction, words: tuple[str, ...], *, private_lines: tuple[str, ...] = (),
+    source_text: str, local: LocalPIIExtraction, words: tuple[str, ...], *,
+    private_lines: tuple[str, ...] = (), released_lines: tuple[str, ...] = (),
 ) -> WithheldIdentity:
     """``text`` is exactly what may be sent: work lines only, masked. Code reads everything else.
 
-    ``private_lines`` are lines of ``text`` that the owner marked; they are removed too.
+    ``private_lines`` are lines of ``text`` that the owner marked; they are removed too. ``released_lines`` are
+    withheld lines that the owner lets go; names, phones, emails, postcodes and ID numbers in them stay masked.
     """
-    lines = classify(source_text, name=words)
+    released = frozenset(line.strip() for line in released_lines if line.strip())
+    lines = classify(source_text, name=words, released=released)
     held = private_values(lines.withheld)
+    freed = private_values(lines.released)
+    phone = local.phone_number
+    if phone and not any(phone in line for line in lines.withheld):  # a certificate number the scrubber misread
+        local = replace(local, phone_number=None)
     local = _with_address(local, held, lines.withheld)
     name_parts = tuple(
         _folded(p) for w in words if w.casefold() not in _PARTICLES for p in w.split("-") if len(p) > 2
@@ -156,18 +159,18 @@ def withhold_identity(
     urls: dict[str, str] = {}
     sent = [
         _tokenise_links(line, name_parts, urls, links)
-        for line in extract_and_scrub_local_pii("\n".join(lines.kept)).llm_safe_text.splitlines()
+        for line in redact_hard_pii("\n".join(lines.kept))[0].splitlines()  # contacts are handled above
     ]
     own = tuple(dict.fromkeys(links))
     parts = tuple(w for w in words if w.casefold() not in _PARTICLES and len(w) > 1)
     identifiers = Identifiers(
         names=(" ".join(words), *parts),
-        emails=tuple(dict.fromkeys(filter(None, (local.email, *held.emails)))),
-        phones=tuple(dict.fromkeys(filter(None, (local.phone_number, *held.phones)))),
+        emails=tuple(dict.fromkeys(filter(None, (local.email, *held.emails, *freed.emails)))),
+        phones=tuple(dict.fromkeys(filter(None, (local.phone_number, *held.phones, *freed.phones)))),
         streets=tuple(dict.fromkeys(filter(None, (local.street, *held.streets)))),
-        postal_codes=tuple(dict.fromkeys(filter(None, (local.postal_code, *held.postal_codes)))),
+        postal_codes=tuple(dict.fromkeys(filter(None, (local.postal_code, *held.postal_codes, *freed.postal_codes)))),
         links=own,
-        handles=held.handles,
+        handles=(*held.handles, *freed.handles),
     )
     marked = {line.strip() for line in private_lines if line.strip()}
     shown = mask("\n".join(sent), identifiers)[0].splitlines()
