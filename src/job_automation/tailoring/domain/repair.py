@@ -65,6 +65,7 @@ _FIRST_PERSON: Final = re.compile(r"^I(?: have|['’]ve| also)? (?!am\b|will\b|c
 _PAST: Final = re.compile(r"^(?:[A-Z][a-z]+ed|Built|Grew|Wrote|Ran|Led|Cut|Made|Set|Took|Drove|Won|Taught)\b")
 
 
+_BOAST: Final = re.compile(r"\bproven\b|\btrack record\b", re.IGNORECASE)
 _UNWANTED: Final = (_POSTING_TALK, _LEGAL, _ARRANGEMENT)
 
 
@@ -155,7 +156,8 @@ def _other_facts(
             if facts.index(highlight) not in said and highlight.startswith(("A ", "An ")):
                 line = f"{highlight[0].lower()}{highlight[1:].rstrip('.')}"
                 yield f"My own project, {project.name}, is {line}."
-    written = stems(" ".join(s for p in body for s in p))
+    # A word of the candidate's own job title ("Marketing") reads oddly listed as a skill.
+    written = stems(" ".join((*(s for p in body for s in p), *(p.title for p in evidence.positions))))
     other = [skill for skill in evidence.skills if not stems(skill) <= written][:4]
     if len(other) > 1:
         yield f"My other skills include {', '.join(other[:-1])} and {other[-1]}."
@@ -192,7 +194,8 @@ def repair_summary(summary: str, grounding: Grounding, *, fallback: str, bullets
                 continue
             sentence = _FIRST_PERSON.sub("", trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed))
             sentence = sentence[:1].upper() + sentence[1:]
-            if sentence_flags(sentence, grounding)[1] or any(p.search(sentence) for p in _UNWANTED):
+            rejected = sentence_flags(sentence, grounding)[1] or _BOAST.search(sentence)
+            if rejected or any(p.search(sentence) for p in _UNWANTED):
                 continue
             words = stems(sentence)
             if sentence not in kept and not any(10 * len(words & b) >= 7 * len(words) for b in printed):

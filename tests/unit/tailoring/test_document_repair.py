@@ -258,3 +258,27 @@ def test_skill_recitals_and_arrangement_claims_are_dropped(sentence: str) -> Non
 def test_a_summary_sentence_contained_in_a_bullet_is_dropped() -> None:
     summary = "Built a retrieval assistant with Python and FastAPI at Northwind."
     assert repair_summary(summary, GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == "Python developer."
+
+
+def test_boasts_vague_goals_and_the_job_title_as_a_skill_are_left_out() -> None:
+    summary = "Proven ability to build reporting frameworks."
+    assert repair_summary(summary, GROUNDING, fallback="Python developer.") == "Python developer."
+    facts = FACTS.model_copy(update={"skills": ("Developer", "Git", "Linux")})
+    grounding = Grounding(
+        allowed=facts.full_text(), terms=frozenset(), exempt=GROUNDING.exempt, expected=(), company="Harbor Labs"
+    )
+    body = (
+        "I built a retrieval assistant with Python and FastAPI used by 30 support staff to support conversion goals."
+        "\n\nI moved services to Docker on AWS and cut deploy time from 40 to 8 minutes. I wrote pytest suites for a "
+        "billing API in Python. I added SQL reports to PostgreSQL used by the finance team."
+    )
+    text, _ = assemble_letter(body, grounding, facts, title="Engineer")
+    assert "conversion" not in text and "include Developer" not in text
+
+
+def test_maintaining_something_is_not_designing_it() -> None:
+    grounding = Grounding(
+        allowed="Maintained REST endpoints and Git based review", terms=frozenset(), exempt=(), expected=(), company=""
+    )
+    assert "ownership_mismatch" in check("I designed REST endpoints.", kind="letter", grounding=grounding)
+    assert "ownership_mismatch" not in check("I maintained REST endpoints.", kind="letter", grounding=grounding)
