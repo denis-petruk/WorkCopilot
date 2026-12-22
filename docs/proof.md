@@ -29,7 +29,7 @@ Run time 8 min 37 s with the person's steps; 28 model requests, all HTTP 200; 51
 - Fixed after rehearsals: a certification answered by the person never reached the form; the email was cut off. The key-prompt fix did not work.
 - Open ([known issues](known-issues.md)): notice period typed as `0`; "CA" for Canada; documents re-approved after Stop; a progress line cut.
 - The city box offered no suggestions; the person typed it.
-- Not tested: a real employer's form, a CAPTCHA, a system keychain, the desktop launchers. Not rerun here: terminal `auto`, real postings, an older profile.
+- Not tested: a real employer's form, a CAPTCHA, a system keychain, the macOS and Windows launchers. The Linux launcher started from a fresh download and served the page. Not rerun here: terminal `auto`, real postings, an older profile.
 
 ## Repeat it
 
