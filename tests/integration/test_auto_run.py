@@ -307,6 +307,7 @@ def test_a_skipped_job_is_not_offered_again(monkeypatch: pytest.MonkeyPatch, tmp
     rig.owner.decision = "skip"
     assert rig.run() == 0
     assert rig.outcomes() == [("skipped", "OWNER_SKIPPED")] and rig.pages == []
+    assert not any("did not match" in event.text for event in rig.events), "the owner skipped it"
     assert rig.run() == 0 and len(rig.owner.reviews) == 1
 
 
