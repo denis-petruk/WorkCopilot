@@ -322,6 +322,7 @@ def test_a_question_is_asked_during_the_run_and_the_form_continues(
     rig = _rig(monkeypatch, tmp_path, jobs=1, extra=_REF)
     assert rig.run() == 0
     assert rig.owner.questions == ["Who referred you to us?"]
+    assert any("asked after the others" in event.text for event in rig.events)  # the owner is told why the run moved on
     assert rig.pages[-1].values["ref"] == "A synthetic friend"
     assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
     assert all("synthetic friend" not in request for request in rig.wire.requests)
@@ -359,6 +360,16 @@ def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatc
     code = rig.run()
     assert sum(e.kind == "cycle" for e in rig.events) <= _auto.STALL_LIMIT + 2
     assert rig.owner.reviews == [] and code in (0, 1)
+
+
+def test_an_unconfirmed_profile_stops_before_any_request_and_says_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = _rig(monkeypatch, tmp_path)
+    with rig.db.transaction() as conn:
+        conn.execute("UPDATE candidates SET intake_status = 'in_review', confirmed_at = NULL")
+    assert rig.run() == 1
+    assert "run `confirm`" in rig.finished() and rig.wire.requests == []
 
 
 def test_another_active_run_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

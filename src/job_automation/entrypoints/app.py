@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -628,6 +629,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | None = None) -> int:
     """The single entry point: no arguments opens the terminal app; subcommands run directly."""
+    # Plain input() holds the C stdin lock, so a review left waiting after Ctrl-C would block the exit.
+    with contextlib.suppress(ImportError):  # readline reads without that lock; Windows has no readline
+        import readline  # noqa: F401, PLC0415
     raw = list(sys.argv[1:] if argv is None else argv)
     if not raw:
         return run_terminal_app()
@@ -675,7 +679,8 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         except (DomainError, LLMError) as exc:
             _report_load_error(exc)
             return 1
-        print("Loaded and ready:")
+        confirmed = candidate.intake_status == "ready"
+        print("Loaded and ready:" if confirmed else "Loaded. Check it with `profile`, then run `confirm`:")
         print(format_profile_summary(candidate))
         return 0
     if action == "traces":

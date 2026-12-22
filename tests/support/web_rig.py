@@ -86,9 +86,16 @@ class ScriptedRun:
     def __init__(self, title: str = HOSTILE) -> None:
         self.title = title
         self.answers: dict[str, Any] = {}
+        self.search: tuple[str, str] = ("", "")
         self.submitted = threading.Event()
+        self.rewrites_once = False
 
-    def __call__(self, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event) -> int:
+    def __call__(
+        self, settings: object, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event,
+        *, title: str = "", location: str = "",
+    ) -> int:
+        self.search = (title, location)
+
         async def go() -> None:
             on_event(RunEvent("searching", "Searching company job boards."))
             on_event(RunEvent(
@@ -96,6 +103,8 @@ class ScriptedRun:
                 url="https://jobs.example.test/j1",
             ))  # fmt: skip
             self.answers["review"] = await prompts.review(pair())
+            if self.answers["review"].action == "revise" and self.rewrites_once:
+                await prompts.review(pair())  # the same documents again
             self.answers["ask"] = await prompts.ask(
                 {"id": "q", "scope": "Example Robotics", "label": "What salary do you expect?", "choices": []}
             )
@@ -159,7 +168,7 @@ class Page:
 
 @contextmanager
 def serving(monkeypatch: pytest.MonkeyPatch, run: AutoRun) -> Iterator[Page]:
-    for name in (_web_owner.KEY_ENV, "NVIDIA_API_KEY", _web_owner.TITLE_ENV, _web_owner.LOCATION_ENV):
+    for name in (_web_owner.KEY_ENV, "NVIDIA_API_KEY"):
         monkeypatch.setenv(name, "")  # restored afterwards, whatever the server sets
     MemoryKeys.saved = {}
     monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)

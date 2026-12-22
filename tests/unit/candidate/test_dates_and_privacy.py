@@ -894,3 +894,19 @@ def test_encoded_path_parameter_identifiers_are_redacted() -> None:
         local = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
         assert "123456789" not in local.llm_safe_text
         assert PLACEHOLDER_HARD_PII in local.llm_safe_text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "88 Placeholder Crescent, Unit 1407, Toronto, ON M5V 0Z9",
+        "88 Placeholder Crescent, Toronto, ON M5V 0Z9",
+        "88 Placeholder Street, Unit 1407, Toronto, ON M5V 0Z9",
+        "88 Placeholder Terrace Apt 9, Toronto, ON M5V 0Z9",
+        "88 Placeholder Place, Toronto, ON M5V 0Z9",
+    ],
+)
+def test_a_canadian_address_is_redacted_and_read_into_city_and_region(line: str) -> None:
+    found = extract_and_scrub_local_pii(f"Summary\nDeveloper.\n\nContact\n{line}\n")
+    assert "Placeholder" not in found.llm_safe_text and "M5V" not in found.llm_safe_text
+    assert (found.city, found.region, found.postal_code) == ("Toronto", "ON", "M5V 0Z9")

@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from job_automation.entrypoints import _job_search
 from job_automation.entrypoints._prompts import AutoRun, HandoffResult, RunEvent
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.ports import ReviewCancelled
 from job_automation.tailoring.application.service import Decision
@@ -137,12 +138,12 @@ class WebPrompts:
         ]
 
         def parse(payload: dict[str, Any]) -> Decision:
-            if payload["action"] == "approve":
-                return Decision("approve")
-            kind, feedback = payload["kind"], str(payload["feedback"]).strip()
-            if payload["action"] != "revise" or kind not in ("resume", "letter") or not feedback:
+            if payload["action"] in ("approve", "skip"):
+                return Decision(payload["action"])
+            kind = payload["kind"]
+            if payload["action"] != "revise" or kind not in ("resume", "letter"):
                 raise ValueError("review")
-            return Decision("revise", kind, feedback[:2000])
+            return Decision("revise", kind)
 
         def cancelled() -> Decision:
             raise ReviewCancelled
@@ -224,7 +225,7 @@ class RunController:
     def active(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self) -> None:
+    def start(self, title: str, location: str) -> None:
         with self._lock:
             if self.active:
                 raise NotAllowed("A search is already running.")
@@ -236,12 +237,13 @@ class RunController:
             self.prompts = WebPrompts(self.stop_event)
             self._events, self._counts, self._postings = [], Counter(), set()
             self._status, self._message = "running", ""
-            self._thread = threading.Thread(target=self._drive, args=(run,), daemon=True)
+            self._thread = threading.Thread(target=self._drive, args=(run, title, location), daemon=True)
             self._thread.start()
 
-    def _drive(self, run: AutoRun) -> None:
+    def _drive(self, run: AutoRun, title: str, location: str) -> None:
         try:
-            code = run(self.prompts, self.on_event, self.stop_event)
+            settings = AppSettings()  # read now, so the key saved on the page is in it
+            code = run(settings, self.prompts, self.on_event, self.stop_event, title=title, location=location)
         except ReviewCancelled:
             code = 0
         except Exception as exc:  # the thread must report, not die silently

@@ -40,8 +40,6 @@ from job_automation.shared.llm import LLMError
 
 KEY_REF = "job-automation:nvidia_api_key"
 KEY_ENV = "JOB_AGENT_NVIDIA_API_KEY"
-TITLE_ENV = "JOB_AGENT_RUN_TITLE"
-LOCATION_ENV = "JOB_AGENT_RUN_LOCATION"
 _CHROME_PATHS = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     str(Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
@@ -82,19 +80,15 @@ class KeyHolder:
             self.where = "session"
 
 
-def set_search(title: str, location: str) -> None:
-    """Hand the search to the run through the settings it already reads."""
+def search_terms(title: str, location: str) -> tuple[str, str]:
+    """The title and location typed on the page, checked."""
     title, location = title.strip(), location.strip()
     if not location or len(location) > 120 or len(title) > 120 or not (title + location).isprintable():
         raise NotAllowed("Enter a location such as CA, or City, Region, CC.")
     parts = [part.strip() for part in location.split(",")]
     if len(parts) not in (1, 3) or not pycountry.countries.get(alpha_2=parts[-1].upper()):
         raise NotAllowed("Use a two-letter country code such as CA, or City, Region, CC.")
-    if title:
-        os.environ[TITLE_ENV] = title
-    else:
-        os.environ.pop(TITLE_ENV, None)
-    os.environ[LOCATION_ENV] = location
+    return title, location
 
 
 def _state() -> tuple[Candidate, IntakeReviewState | None] | None:
@@ -168,10 +162,6 @@ def profile() -> dict[str, Any]:
     location = info.location or Location()
     values = {key: getattr(info, attr) for key, attr in _intake._PERSONAL_ATTR.items()}
     values |= {"city": location.city, "country": location.country, "region": location.region}
-    title = next(
-        (p.title for e in candidate.employment for p in e.positions if p.is_current),
-        next((p.title for e in candidate.employment for p in e.positions), ""),
-    )
     return {
         "revision": candidate.revision,
         "ready": candidate.intake_status == "ready",
@@ -194,7 +184,8 @@ def profile() -> dict[str, Any]:
         "education": [", ".join(filter(None, (e.program, e.institution))) for e in candidate.education],
         "skills": [s.name for s in candidate.skills],
         "pending": _pending(review),
-        "search": {"title": title, "location": app._start_location(candidate)},
+        # no title is suggested: one phrase would narrow the search that an empty box does from the whole résumé
+        "search": {"location": app._start_location(candidate)},
     }
 
 

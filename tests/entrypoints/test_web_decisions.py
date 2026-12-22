@@ -45,7 +45,7 @@ def test_every_decision_round_trips(page: Page, run: ScriptedRun) -> None:
     assert status == 200 and pdf.startswith(b"%PDF-") and headers["Content-Type"] == "application/pdf"
     assert page.request("GET", f"/files/{review['id']}/resume.pdf", token="")[0] == 401
     assert _answer(page, review, {"action": "submit"}) == 409  # not understood: the question stays open
-    assert _answer(page, review, {"action": "revise", "kind": "letter", "feedback": "Shorter."}) == 200
+    assert _answer(page, review, {"action": "revise", "kind": "letter"}) == 200
 
     ask = page.decision("ask")
     assert ask["label"] == "What salary do you expect?"
@@ -59,7 +59,7 @@ def test_every_decision_round_trips(page: Page, run: ScriptedRun) -> None:
     page.server.run.join(10)
 
     assert run.answers == {
-        "review": Decision("revise", "letter", "Shorter."), "ask": "90000", "pause": True,
+        "review": Decision("revise", "letter"), "ask": "90000", "pause": True,
         "handoff": "not_submitted", "select": {"finish": ["j2"], "close": []},
     }  # fmt: skip
     state = page.state()["run"]
@@ -106,12 +106,15 @@ def test_a_missing_or_crashing_run_is_reported_without_its_message() -> None:
         raise ImportError("no module")
 
     with pytest.raises(Exception, match="does not include"):
-        RunController(missing).start()
+        RunController(missing).start("", "CA")
 
-    def crash(prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event) -> int:
+    def crash(
+        settings: object, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event,
+        *, title: str = "", location: str = "",
+    ) -> int:
         raise RuntimeError("secret detail about alex@example.test")
 
     controller = RunController(lambda: crash)
-    controller.start()
+    controller.start("", "CA")
     controller.join(5)
     assert controller.state()["status"] == "failed" and "alex" not in controller.state()["message"]
