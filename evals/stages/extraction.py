@@ -64,6 +64,9 @@ def run(world: World, cases: list[Case], cache: Cache) -> StageResult:
         names = set() if model is None else {s.name.casefold() for s in model.required_skills}
         skills[0] += sum(n.casefold() in names for n in want["required_skills"])
         skills[1] += len(want["required_skills"])
+        if model is not None and (missed := [n for n in want["required_skills"] if n.casefold() not in names]):
+            got_names = ", ".join(s.name for s in model.required_skills)
+            failures.append(f"{case.id}: required skills missed {missed} (got: {got_names})")
         if model is None:
             failures.append(f"{case.id}: call failed ({got.error}); counted as wrong")
             continue
