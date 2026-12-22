@@ -1,4 +1,4 @@
-"""Failure details for the Ollama adapter and resume trace rows (S37-02): codes, counts and locations only."""
+"""The Ollama adapter: error classification, usage, its runnable cache, and what a failed trace row may hold."""
 
 from __future__ import annotations
 
@@ -7,13 +7,26 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import ollama
 import pytest
 from pydantic import BaseModel
 
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.infrastructure.llm.ollama import (
+    OllamaLLMAdapter,
+    _classify_ollama_response_error,
+    _extract_usage,
+)
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser, ResumeExtraction
 from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMError, LLMPriority, LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm import (
+    LLMContextOverflow,
+    LLMError,
+    LLMPriority,
+    LLMRequest,
+    LLMResult,
+    LLMUnsupportedCapability,
+    UsageSnapshot,
+)
 from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 
 _SENTINEL = "SYNTHETIC-EMAIL-SENTINEL-9731@example.invalid"
@@ -176,3 +189,32 @@ def test_runnable_cache_is_keyed_by_schema_class_not_name() -> None:  # FLS-03
     assert first_runnable is not second_runnable
     assert adapter._build_runnable("synthetic-extract", first, request) is first_runnable
     assert adapter._build_runnable("synthetic-extract", second, request) is second_runnable
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "kind", "message"),
+    [
+        ("model not found", 404, LLMUnsupportedCapability, "MODEL_FORM model is unavailable in Ollama"),
+        ("context length exceeded", 400, LLMContextOverflow, "local Ollama request exceeded context window"),
+        ("invalid model name", 400, LLMError, "invalid model name"),
+        ("first line\n" + "x" * 1000, 500, LLMError, "local Ollama returned error status 500: first line x"),
+    ],
+)
+def test_response_errors_keep_a_short_one_line_detail(
+    body: str, status: int, kind: type[LLMError], message: str
+) -> None:  # FIX-R2-04
+    error = _classify_ollama_response_error(ollama.ResponseError(body, status), "MODEL_FORM")
+    assert isinstance(error, kind) and message in str(error)
+    assert "\n" not in str(error) and len(str(error)) <= 210
+
+
+@pytest.mark.parametrize(
+    ("metadata", "usage_metadata", "prompt", "completion"),
+    [({"prompt_eval_count": 123, "eval_count": 45}, {}, 123, 45), ({}, None, 0, 0)],
+)
+def test_ollama_eval_counts_map_to_usage(
+    metadata: dict[str, int], usage_metadata: dict[str, int] | None, prompt: int, completion: int
+) -> None:  # S23-02
+    raw = SimpleNamespace(response_metadata=metadata, usage_metadata=usage_metadata)
+    usage = _extract_usage(raw, elapsed_ms=10.0)
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.calls) == (prompt, completion, 1)

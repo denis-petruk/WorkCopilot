@@ -81,18 +81,19 @@ def test_a_second_schema_failure_raises_after_two_calls_without_chaining_the_fir
     assert len(port.requests) == 2 and DRAFT_RETRY.get() is False
 
 
-@pytest.mark.parametrize("error", [LLMTimeout("synthetic"), LLMError("synthetic")])
-def test_other_errors_are_not_retried(error: LLMError) -> None:
+@pytest.mark.parametrize(
+    ("error", "revise"),
+    [
+        (LLMTimeout("synthetic"), False),
+        (LLMError("synthetic"), False),
+        (LLMSchemaError("synthetic", reason=SchemaFailure.INVALID_JSON), True),
+    ],
+)
+def test_other_errors_and_revisions_are_not_retried(error: LLMError, revise: bool) -> None:
     port = _Port(error)
+    writer = LLMTailoringWriter(port)
     with pytest.raises(type(error)):
-        asyncio.run(LLMTailoringWriter(port).draft(_REQUEST))
-    assert len(port.requests) == 1
-
-
-def test_revise_is_not_retried() -> None:
-    port = _Port(LLMSchemaError("synthetic", reason=SchemaFailure.INVALID_JSON))
-    with pytest.raises(LLMSchemaError):
-        asyncio.run(LLMTailoringWriter(port).revise(_REQUEST, "letter", "old", "longer"))
+        asyncio.run(writer.revise(_REQUEST, "letter", "old", "longer") if revise else writer.draft(_REQUEST))
     assert len(port.requests) == 1 and port.flags == [False]
 
 

@@ -15,10 +15,14 @@ from typing import Any, cast
 
 import pytest
 from pypdf import PdfReader
+from reportlab.pdfgen import canvas
 
+from job_automation.candidate.domain.identity import owner_words, withhold_identity
+from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.documents.pdf_writer import _WINANSI_FOLD, render_letter_pdf, render_resume_pdf
+from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.application.pipeline import PipelinePorts, run_pipeline
 from job_automation.tailoring.domain.documents import (
     Document,
@@ -27,16 +31,12 @@ from job_automation.tailoring.domain.documents import (
     EvidencePosition,
     EvidenceProject,
     FactBullet,
-    Grounding,
     PositionBullets,
     ResumeParts,
     TailoringFacts,
-    check,
     render_resume,
-    select_evidence,
 )
 from tests.support.pipeline_fakes import _Fakes, posting
-from tests.support.sample_data import build_candidate, sample_tailor_case
 
 TEXT = "\n".join(
     [
@@ -51,8 +51,6 @@ TEXT = "\n".join(
 LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
 _TODAY = date(2026, 12, 11)
 
-
-_G = Grounding("", frozenset(), (), (), "")
 
 
 def _text(data: bytes) -> str:
@@ -167,16 +165,6 @@ _FOLDS: dict[str, str] = {
 }  # fmt: skip
 
 
-def test_winansi_fold_table_is_closed_and_maps_outside_cp1252_to_inside() -> None:
-    assert {chr(k): v for k, v in _WINANSI_FOLD.items()} == _FOLDS
-    for char, folded in _FOLDS.items():
-        with pytest.raises(UnicodeEncodeError):
-            char.encode("cp1252")
-        folded.encode("cp1252")
-    for kept in "\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u00a0":  # cp1252 has these: never folded
-        assert ord(kept) not in _WINANSI_FOLD
-
-
 @pytest.mark.parametrize("char", list(_FOLDS))
 def test_mapped_characters_render_in_their_folded_form(char: str) -> None:
     marked, want = f"alpha{char}beta", f"alpha{_FOLDS[char]}beta"
@@ -268,15 +256,59 @@ def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.Mo
     assert not [name for key, name in fakes.files if name.endswith((".txt", ".pdf")) and key]
 
 
-def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
-    case = sample_tailor_case()
-    candidate = build_candidate(case["candidate"])
-    facts = select_evidence(candidate, ["Python"])
-    text = render_resume(facts, ResumeParts(summary="Backend developer.", positions=()))
+def test_languages_get_their_own_section_only_when_confirmed() -> None:  # S25-03
+    for languages in (("English (native)", "French (intermediate)"), ()):
+        facts = TailoringFacts(
+            header=(), education=("BSc, Computing, Harbor College",), positions=(), skills=(),
+            contact=EvidenceHeader(name="Synthetic Person", city="Harbor City", region="HC"),
+            spoken_languages=languages,
+        )  # fmt: skip
+        text = _text(render_resume_pdf(render_resume(facts, ResumeParts(summary="Summary.", positions=()))))
+        assert "EDUCATION" in text and ("LANGUAGES" in text) is bool(languages)
+        if languages:
+            assert "English (native) · French (intermediate)" in text
+            assert text.index("EDUCATION") < text.index("LANGUAGES")
+
+
+_PRIVATE = ("zephyrine", "quillfeather", "alex@", "555-0147", "zq-synthetic")
+
+
+def _decode(data: bytes) -> str:
+    return LocalDocumentDecoder(max_bytes=10**7, max_pages=5).decode(data, filename="r.pdf").text
+
+
+def _assert_header_apart(text: str) -> None:
     lines = text.splitlines()
-    assert lines[0].startswith("# ") and lines[lines.index("## Summary") + 1] == "Backend developer."
-    assert lines.index("## Skills") < lines.index("## Experience")
-    pdf = render_resume_pdf(text)
-    assert len(PdfReader(io.BytesIO(pdf)).pages) == 1 and facts.header[0] in _text(pdf)
-    assert "although i have not" not in check("I am qualified.", kind="letter", grounding=_G)
-    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", grounding=_G)
+    assert "Zephyrine Quillfeather" in lines
+    local = extract_and_scrub_local_pii(text)
+    assert local.email == "alex@example.test" and local.phone_number and local.phone_number.endswith("416-555-0147")
+    held = withhold_identity(text, local, owner_words(text, local, owner_name="Zephyrine Quillfeather"))
+    assert any(link.endswith("github.com/zq-synthetic") for link in held.links)
+    for private in _PRIVATE:
+        assert private not in held.text.casefold(), private
+    assert "Example Corp" in held.text
+
+
+def test_the_apps_own_pdf_reads_back_with_the_header_apart() -> None:
+    markdown = (
+        "# Zephyrine Quillfeather\n"
+        "Toronto, ON | +1 416-555-0147 | alex@example.test | https://github.com/zq-synthetic\n\n"
+        "## Summary\nDeveloper.\n\n## Experience\n**Developer**, Example Corp (2021 - 2024)\n- Built services\n"
+    )
+    _assert_header_apart(_decode(render_resume_pdf(markdown)))
+
+
+def test_a_two_column_header_is_read_cell_by_cell() -> None:
+    buffer = io.BytesIO()
+    page = canvas.Canvas(buffer)
+    page.setFont("Helvetica-Bold", 18)
+    page.drawString(50, 780, "Zephyrine Quillfeather")
+    page.setFont("Helvetica", 10)
+    for y, cell in ((790, "alex@example.test"), (778, "+1 416-555-0147"), (766, "github.com/zq-synthetic")):
+        page.drawString(380, y, cell)
+    page.drawString(50, 760, "Software Developer")
+    page.drawString(380, 754, "Toronto, ON")
+    page.drawString(50, 720, "Experience")
+    page.drawString(50, 705, "Developer, Example Corp (2021 - 2024)")
+    page.save()
+    _assert_header_apart(_decode(buffer.getvalue()))

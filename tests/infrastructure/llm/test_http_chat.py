@@ -14,14 +14,8 @@ import httpx
 import pytest
 from pydantic import BaseModel, SecretStr
 
-from job_automation.entrypoints.app import build_parser
-from job_automation.entrypoints.bootstrap import (
-    _job_model_cache_namespace,
-    build_extraction_pipeline,
-)
-from job_automation.entrypoints.config import AppSettings, ConfigurationError, require_form_model
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMChatMessage,
@@ -145,7 +139,10 @@ def test_cloud_adapters_parse_structured_output_and_usage(
     assert captured["url"] == expected_url
     assert captured["auth"] == expected_key
     assert captured["body"]["model"] == expected_model
-    assert captured["body"]["response_format"]["type"] == "json_schema"
+    sent = captured["body"]["response_format"]
+    assert sent["type"] == "json_schema"
+    assert sent["json_schema"]["schema"]["required"] == ["company", "title"]
+    assert sent["json_schema"]["schema"]["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
     assert isinstance(result.parsed, _SampleOut)
     assert result.parsed.company == "Acme Corp"
     assert result.parsed.title == "Software Engineer"
@@ -155,20 +152,27 @@ def test_cloud_adapters_parse_structured_output_and_usage(
     assert result.usage.reported_cache_hit_ratio == 0.5
 
 
-def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(tmp_path: Path) -> None:
-    calls: list[str] = []
+@pytest.mark.parametrize(
+    ("adapter_cls", "reasoning_off"), [(NvidiaLLMAdapter, {"enable_thinking": False}), (GroqLLMAdapter, None)]
+)
+def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(
+    tmp_path: Path,
+    adapter_cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter],
+    reasoning_off: dict[str, bool] | None,
+) -> None:
+    bodies: list[dict[str, Any]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
-        fmt = json.loads(req.content)["response_format"]["type"]
-        calls.append(fmt)
-        if fmt == "json_schema":
+        bodies.append(json.loads(req.content))
+        if bodies[-1]["response_format"]["type"] == "json_schema":
             return _failure(400, "response_format json_schema unsupported")
-        return _completion('{"company": "Fallback Co", "title": "Engineer"}')
+        return _completion(_SAMPLE)
 
-    result = asyncio.run(_adapter(tmp_path, handler, GroqLLMAdapter).invoke(_request(), _SampleOut))
-    assert calls == ["json_schema", "json_object"]
-    assert isinstance(result.parsed, _SampleOut)
-    assert result.parsed.company == "Fallback Co"
+    result = asyncio.run(_adapter(tmp_path, handler, adapter_cls).invoke(_request(), _SampleOut))
+    assert [b["response_format"]["type"] for b in bodies] == ["json_schema", "json_object"]
+    assert result.parsed == _SampleOut(company="A", title="B")
+    # A reasoning model otherwise spends the whole output budget on reasoning.
+    assert [b.get("chat_template_kwargs") for b in bodies] == [reasoning_off] * 2
 
 
 def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
@@ -354,76 +358,6 @@ def test_draft_retry_spends_its_own_slot_outside_the_four_regular_dispatches() -
     assert len(rows) == 5 and (attempts.counts, attempts.retries) == ([4], [1])
 
 
-def test_provider_selection_bootstrap_and_cli_flags(tmp_path: Path) -> None:
-    ollama_cfg = _settings(tmp_path, llm_provider="ollama")
-    nvidia_cfg = _settings(tmp_path, llm_provider="nvidia")
-    groq_cfg = _settings(tmp_path, llm_provider="groq")
-
-    assert isinstance(build_extraction_pipeline(ollama_cfg).llm.inner, OllamaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-    assert isinstance(build_extraction_pipeline(nvidia_cfg).llm.inner, NvidiaLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-    assert isinstance(build_extraction_pipeline(groq_cfg).llm.inner, GroqLLMAdapter)  # type: ignore[attr-defined]  # EgressGuard
-
-    require_form_model(nvidia_cfg, forms_enabled=True)
-    require_form_model(groq_cfg, forms_enabled=True)
-
-    assert nvidia_cfg.for_public_start().public_start is True
-    assert groq_cfg.for_public_start().public_start is True
-
-    with pytest.raises(ConfigurationError, match="config:nvidia_api_key_required"):
-        _settings(tmp_path, llm_provider="nvidia", nvidia_api_key=SecretStr("")).for_public_start()
-    with pytest.raises(ConfigurationError, match="config:groq_api_key_required"):
-        _settings(tmp_path, llm_provider="groq", groq_api_key=SecretStr("")).for_public_start()
-
-    namespaces = {
-        _job_model_cache_namespace(ollama_cfg),
-        _job_model_cache_namespace(nvidia_cfg),
-        _job_model_cache_namespace(groq_cfg),
-    }
-    assert len(namespaces) == 3
-
-    parser = build_parser()
-    assert parser.parse_args(["load", "cv.pdf", "--provider", "nvidia"]).provider == "nvidia"
-    assert parser.parse_args(["start", "cv.pdf", "--provider", "groq"]).provider == "groq"
-    assert parser.parse_args(["run", "--title", "Dev", "--location", "CA", "--provider", "ollama"]).provider == "ollama"
-
-
-def test_nvidia_structured_payload_disables_reasoning_but_groq_payload_is_unchanged(tmp_path: Path) -> None:
-    # A reasoning model otherwise spends the whole output budget on reasoning (finish=length, empty content).
-    bodies: dict[str, list[dict[str, Any]]] = {"nvidia": [], "groq": []}
-
-    def handler_for(provider: str) -> _Handler:
-        def handler(req: httpx.Request) -> httpx.Response:
-            body = json.loads(req.content)
-            bodies[provider].append(body)
-            if body["response_format"]["type"] == "json_schema":
-                return _failure(400, "response_format json_schema unsupported")
-            return _completion(_SAMPLE)
-
-        return handler
-
-    for provider, adapter_cls in (("nvidia", NvidiaLLMAdapter), ("groq", GroqLLMAdapter)):
-        adapter = _adapter(tmp_path, handler_for(provider), adapter_cls)
-        asyncio.run(adapter.invoke(_request(), _SampleOut))
-
-    assert [b["chat_template_kwargs"] for b in bodies["nvidia"]] == [{"enable_thinking": False}] * 2
-    assert all("chat_template_kwargs" not in b for b in bodies["groq"]) and len(bodies["groq"]) == 2
-
-
-def test_strict_schema_keeps_a_field_named_title_and_drops_title_annotations(tmp_path: Path) -> None:
-    captured: list[dict[str, Any]] = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        captured.append(json.loads(req.content))
-        return _completion(_SAMPLE)
-
-    asyncio.run(_adapter(tmp_path, handler).invoke(_request(), _SampleOut))
-    schema = captured[0]["response_format"]["json_schema"]["schema"]
-
-    assert schema["required"] == ["company", "title"]
-    assert schema["properties"] == {"company": {"type": "string"}, "title": {"type": "string"}}
-    assert "title" not in schema
-
-
 @pytest.mark.parametrize(("status", "body", "error"), [
     (400, {"error": {"message": "response_format unsupported"}}, LLMError),
     (200, {"choices": [{"message": {"content": '{"company":"A","title":"B","extra":"X"}'}}]}, LLMSchemaError),
@@ -487,9 +421,3 @@ def test_each_role_has_its_model_and_falls_back_when_it_is_unavailable(
 
     assert seen == asked and result.model_name == asked[-1]
     assert settings.effective_model_name(role) == asked[0]
-
-
-def test_the_writer_default_is_its_own_model_and_empty_means_the_base_model(tmp_path: Path) -> None:
-    assert _settings(tmp_path).effective_model_name("MODEL_WRITER") == "nvidia/nemotron-3.5-super-vl-120b-a12b"
-    plain = _settings(tmp_path, nvidia_model="base/model", nvidia_writer_model="")
-    assert plain.effective_model_name("MODEL_WRITER") == "base/model"

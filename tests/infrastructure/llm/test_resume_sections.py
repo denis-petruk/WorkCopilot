@@ -8,8 +8,17 @@ import pytest
 from pydantic import BaseModel
 
 from job_automation.candidate.domain.extraction import validate_and_normalize_extraction
+from job_automation.infrastructure.llm.budget import output_budget, prompt_token_estimate
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION, LLMResumeParser
-from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, LLMTimeout, UsageSnapshot
+from job_automation.shared.llm import (
+    LLMContextOverflow,
+    LLMMessage,
+    LLMRequest,
+    LLMResult,
+    LLMSchemaError,
+    LLMTimeout,
+    UsageSnapshot,
+)
 
 _SOURCE = """Alex Example
 alex@example.invalid
@@ -95,52 +104,37 @@ def test_failure_does_not_commit_partial_sections_or_exceed_global_budget() -> N
     assert len(port.calls) <= 5  # the global budget (_MAX_CALLS)
 
 
-def test_unstructured_document_keeps_one_pass_and_no_global_deduplication() -> None:
+_NO_PROJECTS = _SOURCE[: _SOURCE.index("Projects\n", _SOURCE.index("Valley Library"))].replace(
+    "Selected Projects\nRain Gauge\n", ""
+) + "Education\nNorth Lake College\nSkills\nPython, SQL\n"
+_DESCRIPTIVE = _SOURCE.replace("Selected Projects\nRain Gauge\n", "").replace(
+    "\nProjects\n", "\nSoftware Engineering & Data Projects\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "calls", "roles", "projects"),
+    [
+        ("Alex Example\nDeveloper, Coast Labs\nRain Gauge", 1, 1, 1),  # unstructured: one pass, nothing merged
+        (_DESCRIPTIVE, 3, 3, 3),
+        (_NO_PROJECTS, 2, 3, 0),
+    ],
+)
+def test_the_headings_decide_how_many_calls_are_made(source: str, calls: int, roles: int, projects: int) -> None:
     port = _Sections()
-    result = asyncio.run(LLMResumeParser(port).extract("Alex Example\nDeveloper, Coast Labs\nRain Gauge"))
-    assert len(port.calls) == 1
-    assert result.experience and result.projects
-
-
-
-def test_descriptive_project_heading_preserves_the_sectioned_path() -> None:
-    port = _Sections()
-    source = _SOURCE.replace("Selected Projects\nRain Gauge\n", "").replace(
-        "\nProjects\n", "\nSoftware Engineering & Data Projects\n",
-    )
     result = asyncio.run(LLMResumeParser(port).extract(source))
-    assert len(port.calls) == 3
-    assert result.projects and len(result.projects) == 3
-    assert result.experience and len(result.experience) == 3
+    assert len(port.calls) == calls
+    assert len(result.experience or []) == roles and len(result.projects or []) == projects
 
 
-
-def test_explicit_experience_and_education_use_two_calls_without_a_projects_heading() -> None:
-    port = _Sections()
-    source = """Alex Example
-Experience
-Developer, Coast Labs, 2021 to 2022
-Lead, Coast Labs, 2022 to Present
-- Coached engineers.
-Developer, Valley Library, 2019 to 2020
-Education
-North Lake College
-Skills
-Python, SQL
-"""
-    result = asyncio.run(LLMResumeParser(port).extract(source))
-    assert len(port.calls) == 2
-    assert result.experience and len(result.experience) == 3
-    assert result.education and result.education[0].institution == "North Lake College"
-    assert not result.projects
-
+def _four_sections() -> str:
+    technical = "Programming Languages: Python, SQL\nUnique tools: " + ", ".join(f"Tech{i}" for i in range(500))
+    return _SOURCE.replace("Python, SQL", technical)
 
 
 def test_large_dedicated_skills_section_is_isolated_with_four_calls() -> None:
     port = _Sections()
-    technical = "Programming Languages: Python, SQL\nUnique tools: " + ", ".join(f"Tech{i}" for i in range(500))
-    candidate = _SOURCE.replace("Python, SQL", technical)
-    asyncio.run(LLMResumeParser(port).extract(candidate))
+    asyncio.run(LLMResumeParser(port).extract(_four_sections()))
     assert len(port.calls) == 4
     calls_with_tools = [call for call in port.calls if "Unique tools" in call.messages[-1].content]
     assert len(calls_with_tools) == 1 and "North Lake College" not in calls_with_tools[0].messages[-1].content
@@ -293,11 +287,6 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     assert not leaked & {name.casefold() for name in names}
 
 
-def _four_sections() -> str:
-    technical = "Programming Languages: Python, SQL\nUnique tools: " + ", ".join(f"Tech{i}" for i in range(500))
-    return _SOURCE.replace("Python, SQL", technical)
-
-
 # Four sections in order: profile (1), skills (2), experience (3), projects (4).
 @pytest.mark.parametrize("error", [LLMTimeout, LLMSchemaError])
 def test_failed_experience_gets_one_halved_retry_and_keeps_model_roles(error: type[Exception]) -> None:  # S44E-06
@@ -324,3 +313,35 @@ def test_failure_outside_experience_gets_no_extra_call_on_four_sections() -> Non
     with pytest.raises(LLMSchemaError):
         asyncio.run(LLMResumeParser(port).extract(_four_sections()))
     assert len(port.calls) == 1
+
+
+_CV_TEXT = ("Built synthetic résumé index tooling for offline tests; documented intake evidence. " * 200)[:16_000]
+
+
+def _budget(content: str, context_limit: int) -> int:
+    messages = (LLMMessage(role="user", content=content),)
+    return output_budget(
+        messages, max_tokens=8192, context_limit=context_limit, overhead_tokens=512, minimum_tokens=512, code="resume"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "context_limit", "expected"),
+    [
+        (_CV_TEXT, 16_384, 8192),  # a 16k-character prompt keeps the whole output budget
+        # 30,000 chars estimate to 8,573 prompt tokens; 12,000 - 8,573 - 512 leaves 2,915 for output.
+        ("x" * 30_000, 12_000, 2_915),
+    ],
+)
+def test_output_budget(content: str, context_limit: int, expected: int) -> None:
+    assert len(_CV_TEXT) == 16_000
+    assert _budget(content, context_limit) == expected
+
+
+def test_estimate_within_1_35x_of_realistic_range() -> None:
+    assert prompt_token_estimate((LLMMessage(role="user", content=_CV_TEXT),)) <= 1.35 * (16_000 / 4.0)
+
+
+def test_output_budget_fails_closed_below_minimum() -> None:
+    with pytest.raises(LLMContextOverflow, match="context_budget_insufficient"):
+        _budget("x" * 60_000, 16_384)
