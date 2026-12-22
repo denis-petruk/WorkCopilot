@@ -40,7 +40,7 @@ Changing any of these needs the owner's approval first. Details are in [docs/sec
 ## Conventions
 
 - Layering is enforced by `tests/architecture/`. Wire concrete adapters only in `entrypoints/bootstrap.py`.
-- `langgraph` is imported only in `run_graph.py`, `form_graph.py` and `entrypoints/bootstrap.py`. Browser automation is Patchright, never Playwright.
+- `langgraph` is imported only in `run_graph.py` (assembly and driver), the node files that call `interrupt` (`document_nodes.py`, `form_nodes.py`, `resolve_nodes.py`, and only `interrupt` there), `form_graph.py` and `entrypoints/bootstrap.py`. Browser automation is Patchright, never Playwright.
 - mypy is strict and `type: ignore` needs an error code; add the reason beside it.
 - Quality claims about model behavior come from live runs, not replayed answers, which have scored perfectly while the live model failed. Use the `live-eval` skill.
 - Commits and PRs carry the owner's name only: no AI co-author or tool attribution lines.

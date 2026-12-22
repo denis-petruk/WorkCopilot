@@ -41,11 +41,11 @@ class SkillCatalogService:
             return catalog
         merged = {skill.skill_id: skill for skill in catalog.skills}
         merged.update((skill.skill_id, skill) for skill in skills)
-        SkillCatalog(skills=tuple(merged.values()), relations=(*catalog.relations, *relations))
+        SkillCatalog(skills=tuple(merged.values()), relations=catalog.relations)
         for skill in skills:
             self._repository.upsert_skill(skill)
-        if relations:
-            self._repository.upsert_relations(relations)
+        # A shipped relation that would close a cycle with a stored one is left out, not fatal.
+        self._persist_new(self.catalog(), relations)
         return self.catalog()
 
     async def enrich(self, skill_names: Sequence[str]) -> SkillCatalog:
@@ -105,6 +105,14 @@ class SkillCatalogService:
             (relation.source_skill_id, relation.target_skill_id, relation.relation_type)
             for relation in catalog.relations
         }
+        fresh = [r for r in relations if (r.source_skill_id, r.target_skill_id, r.relation_type) not in known]
+        try:
+            SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *fresh))
+            if fresh:
+                self._repository.upsert_relations(fresh)
+            return
+        except SkillCatalogInvariantError:
+            pass
         accepted: list[SkillRelation] = []
         for relation in relations:
             key = (relation.source_skill_id, relation.target_skill_id, relation.relation_type)

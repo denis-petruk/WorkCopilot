@@ -37,9 +37,6 @@ class _Forms:
             return FillStep("parked", cur, ("MISSING:Why us?",))
         return FillStep("review", cur)
 
-    async def submit(self, page: Any, cursor: Any) -> Any:
-        raise AssertionError("no code path clicks Submit")
-
 
 class _Resolver:
     def __init__(self) -> None:

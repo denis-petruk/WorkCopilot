@@ -116,7 +116,7 @@ def test_bounded_form_run_stops_at_no_submit(
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, checkpoint or resolve capability constructed")
 
-    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "SQLiteSubmitLedger", "open_run_state"):
+    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _board(_postings()))
     wired = httpx.MockTransport(dispatch)  # the form tool loop posts synchronously, extract/tailor asynchronously

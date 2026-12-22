@@ -164,7 +164,7 @@ class RunState(TypedDict):
     run_max_postings: int  # tailored postings per run (P3, D19); absent = 1
     resolve_rounds: int  # question rounds of the posting being resolved (P3, D21); absent = 0
     form_sites: NotRequired[list[str] | None]  # S35 D1/D4: site kinds to keep; absent or None = no filter
-    no_submit: NotRequired[bool]  # S35 D14: short-circuit before SubmitLedger.reserve; absent = False
+    no_submit: NotRequired[bool]  # kept in saved state; no node clicks Submit
     requests_left: NotRequired[int]  # S41 D1: page requests left after the last record; absent = 0 (fail closed)
 
 
@@ -311,15 +311,6 @@ def route_after_captcha(state: RunState) -> Literal["form_fill", "record"]:
     if deadline is None or _deadline_passed(deadline):
         return "record"
     return "form_fill"
-
-
-def route_after_final_review(state: RunState) -> Literal["submit", "form_fill", "record"]:
-    decision = state["last_decision"]
-    if decision == "submit":
-        return "submit"
-    if decision == "changes":
-        return "form_fill" if state["review_rounds"] < MAX_REVISIONS else "record"
-    return "record"
 
 
 def sanitize_label(text: str) -> str:

@@ -4,7 +4,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 1. A local app with one model provider
 
-**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. The Ollama and Groq adapters are frozen.
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers. The Ollama and Groq adapters are frozen.
 **Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
 **Rejected:** Ollama as the default, because the local model dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
 **Costs:** Work history leaves the machine, and one service can stop a run.
@@ -42,7 +42,7 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 
 ## 6. Split the posting, keep its exact words
 
-**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. Results are cached by text and prompt version.
+**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
 **Why:** Most of a posting is not about requirements, and a model can invent one.
 **Rejected:** Sending the raw page, and one call per section.
 **Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.
@@ -52,7 +52,7 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 **What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
-**Costs:** The skill catalog needs upkeep. It ships with 22 names, all from software. For other professions, only exact wording counts, so good matches are missed.
+**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A required line that names no listed skill is reported as "could not check" and never counts as covered.
 
 ## 8. Every bullet cites a fact
 

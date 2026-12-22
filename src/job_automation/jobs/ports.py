@@ -31,7 +31,6 @@ if TYPE_CHECKING:
         ApplyResult,
         FillStep,
         FormCursor,
-        SubmitStep,
     )
     from job_automation.forms.ports import PagePort
     from job_automation.orchestration.run_edges import (
@@ -347,12 +346,6 @@ class InterruptHandler(Protocol):
     def __call__(self, payload: InterruptPayload) -> ResumeValue: ...
 
 
-class SubmitLedger(Protocol):
-    """Persist a submit reservation before the click; False when already reserved, so never click (D22)."""
-
-    def reserve(self, idem_key: str, run_id: str, key: str) -> bool: ...
-
-
 class RunLease(Protocol):
     """An acquired run lock; releasing twice is harmless."""
 
@@ -382,7 +375,7 @@ class ResolvePort(Protocol):
 
 
 class FormStepPort(Protocol):
-    """Step API of the form service (S5): fill stops at CAPTCHA/review, submit is the single click."""
+    """Step API of the form service (S5): fill stops at a CAPTCHA or at the end. There is no submit."""
 
     async def fill(
         self,
@@ -396,5 +389,3 @@ class FormStepPort(Protocol):
         recheck: bool = False,
         resume_context: str | None = None,
     ) -> FillStep: ...
-
-    async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep: ...

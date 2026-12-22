@@ -119,7 +119,7 @@ def test_resolving_a_not_submitted_job_asks_first(word: str, kept: list[str], re
         raise AssertionError("not used")
 
     handler = TerminalInterruptHandler(
-        pause=nothing, final_review=nothing, review=nothing, box=PairBox(), session=None, select=select, ask=ask,
+        pause=nothing, review=nothing, box=PairBox(), session=None, select=select, ask=ask,
         mark_submitted=marked.append,
     )
     entry = ParkedItem(job_key="k", employer="Example Corp", reasons=["NOT_SUBMITTED"], resumable=True)

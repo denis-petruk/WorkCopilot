@@ -17,10 +17,7 @@ def test_a_test_browser_cannot_reach_an_outside_host() -> None:
 
     async def go() -> None:
         async with start_runtime() as runtime:
-            try:
-                browser = await runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
-            except Error:
-                pytest.skip("Chrome is not installed")
+            browser = await runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
             try:
                 with pytest.raises(Error, match="ERR_NAME_NOT_RESOLVED"):
                     await (await browser.new_page()).goto("https://www.recaptcha.net/")

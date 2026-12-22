@@ -62,7 +62,6 @@ from job_automation.jobs.ports import (
     RunSession,
     SearchQuery,
     SearchStats,
-    SubmitLedger,
 )
 from job_automation.orchestration.run_edges import (
     LoopStop,
@@ -353,7 +352,6 @@ class PipelinePorts:
     write: Callable[[str, str, object], None]  # (posting key or "", file name, JSON data or text)
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
     ready: Callable[[], str | None] = lambda: None  # a not-ready reason such as "run:no_candidate"
-    form: Callable[[Job, str], Awaitable[FormOutcome]] | None = None  # the apply stage; None stops after tailoring
     close: Callable[[], None] = lambda: None  # releases the run's resources, called once in ``finally``
     profile: Callable[[], PrescreenProfile] | None = None  # owned skills and clearance; None skips the pre-screen
     background: Callable[[], CandidateBackground] | None = None  # None = years and degree stay unknown (D5)
@@ -363,10 +361,9 @@ class PipelinePorts:
     session: RunSession | None = None  # run-scoped scratch objects; None = a private in-memory session
     run_max_postings: int = 1  # tailored postings per run (P1 = one)
     checkpointer: object | None = None  # opaque here (None -> InMemorySaver); keeps langgraph out of jobs/
-    interrupts: InterruptHandler | None = None  # P2: answers each pending interrupt; None keeps the legacy form path
+    interrupts: InterruptHandler | None = None  # answers each pending interrupt
     resolver: ResolvePort | None = None  # P3 (D21): the split resolve methods; None = no resolve after the run
-    submit_ledger: SubmitLedger | None = None  # P2: reserve before the click; None = an in-memory ledger
-    form_steps: FormStepPort | None = None  # P2: the step API; None keeps the legacy `form` callback
+    form_steps: FormStepPort | None = None  # the form stage; None stops after the documents
     trace: Callable[[dict[str, Any]], None] | None = None  # S41 D8: orchestration-only trace rows; None = no trace
     # (exception, step, posting key, company, title) of a run-stopping failure; company/title only scrub labels
     on_failure: Callable[[BaseException, str, str | None, str | None, str | None], None] | None = None
@@ -383,7 +380,7 @@ class PipelinePorts:
     run_lock: RunLock | None = None  # P3 (R8): one run or resume at a time; None = unlocked (tests, benches)
     dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
     form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
-    no_submit: bool = False  # S35 D13: stop as a cancel before SubmitLedger.reserve
+    no_submit: bool = False  # recorded in the run state; no code path clicks Submit
     # manual handoff while the browser session is still open; may answer "submitted", "not_submitted" or "stop"
     on_form_ready: Callable[[], object] | None = None
     owner_submits: bool = False  # the handoff waits for the owner's click: mark the posting before it
@@ -400,8 +397,7 @@ class PipelinePorts:
             # S44B: the step-API form stage (session, form_steps, interrupts, handoff) may run; it always stops
             # before Submit because no_submit is required. Nothing durable or submitting is ever wired.
             forbidden = (
-                self.jd_page, self.form, self.resolver,
-                self.checkpointer, self.submit_ledger, self.outcomes, self.record,
+                self.jd_page, self.resolver, self.checkpointer, self.outcomes, self.record,
             )
             if (type(self.max_postings) is not int or not 1 <= self.max_postings <= 3
                     or not self.query.greenhouse_board or "," in self.query.greenhouse_board
@@ -410,7 +406,7 @@ class PipelinePorts:
                 raise ValueError("run:unsafe_document_ports")
         if not self.provisional:
             return
-        live = (self.form, self.form_steps, self.interrupts, self.resolver, self.checkpointer, self.on_form_ready)
+        live = (self.form_steps, self.interrupts, self.resolver, self.checkpointer, self.on_form_ready)
         if not self.query.greenhouse_board or not self.no_submit or any(port is not None for port in live):
             raise ValueError("run:unsafe_draft_ports")
 

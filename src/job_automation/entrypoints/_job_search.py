@@ -366,7 +366,6 @@ def _with_interrupts(
     session = BrowserRunSession(launch)
     handler = TerminalInterruptHandler(
         pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
-        final_review=_terminal_final_review,
         review=prompts.review if prompts else _terminal_review,
         box=box,
         session=session,

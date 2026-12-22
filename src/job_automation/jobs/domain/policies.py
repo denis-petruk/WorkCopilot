@@ -41,8 +41,9 @@ from job_automation.jobs.domain.models import (
     YearsCheck,
     YearsReason,
 )
+from job_automation.skills.domain.mentions import mention_pattern
 
-MATCHER_VERSION: Final[str] = "matcher-v7"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v8"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -594,6 +595,45 @@ def states_no_required_skills(lines: Iterable[str]) -> bool:
     return any(_NO_REQUIRED_SKILLS.search(line) for line in lines)
 
 
+# A line that asks for a specific ability; one of these naming no listed skill is an unmet requirement.
+_SKILL_CUE: Final = re.compile(
+    r"\b(?:experience (?:with|in|using)|proficien\w+|knowledge of|familiar\w* with|expertise|skilled (?:in|with)"
+    r"|hands[- ]on|fluen\w+ (?:in|with)|working with)\b",
+    re.IGNORECASE,
+)
+_SOFT_LINE: Final = re.compile(r"communicat|interpersonal|teamwork|team player|collaborat|problem[- ]solving", re.I)
+_CHECKED_ELSEWHERE: Final = re.compile(
+    r"\bdegree\b|\bbachelor|\bmaster['’]?s\b|\bph\.?d\b|\bdiploma\b|authori[sz]ed to work|work (?:authori|permit)"
+    r"|eligible to work|sponsorship|\bclearance\b|citizen",
+    re.IGNORECASE,
+)
+_UNREAD_CAP: Final = 0.99  # a posting with any line the app did not check never reads as fully covered
+
+
+def unread_requirements(model: JobModel) -> tuple[list[str], list[str]]:
+    """Required lines that name no listed skill and that no other check covers: (asks for a skill, other)."""
+    names = [*(skill.name for skill in model.required_skills), *model.preferred_skills]
+    asks: list[str] = []
+    other: list[str] = []
+    preferred_block = False
+    elsewhere = {item.line for item in model.non_skill_requirements if item.kind != "tool_familiarity"}
+    for raw in model.requirements:
+        line = raw.strip().lstrip("-*• ").strip()
+        heading = len(line) <= 60 and (line.endswith(":") or bool(re.search(REQUIREMENT_HEADING, line, re.I)))
+        if heading and len(line.split()) <= 8:
+            preferred_block = _PREFERRED_CUE.search(line) is not None
+            continue
+        if (
+            preferred_block or not line or _PREFERRED_CUE.search(line) or _CHECKED_ELSEWHERE.search(line)
+            or _OVERALL_YEARS.match(line) or _NO_REQUIRED_SKILLS.search(line)
+            or any(supports_name(line, name) for name in names)
+        ):
+            continue
+        skill_line = _SKILL_CUE.search(line) and not _SOFT_LINE.search(line) and raw not in elsewhere
+        (asks if skill_line else other).append(line)
+    return asks, other
+
+
 def match_job(
     model: JobModel,
     evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
@@ -622,7 +662,16 @@ def match_job(
             if not full:
                 (short if bare else absent).append(mark.label)
     stated_no_skills = states_no_required_skills(model.requirements)
+    listed_total = required_total
+    unread_skills, unread_other = unread_requirements(model)
+    for line in unread_skills:  # a skill the app could not read is a requirement not covered, never a silent pass
+        missing.append(GroupMark(label=f"could not check: {line}"[:200], importance="required"))
+        required_total += 1
     coverage = met_required / required_total if required_total else float(stated_no_skills)
+    if unread_other:
+        coverage = min(coverage, _UNREAD_CAP)
+    unread = [*unread_skills, *unread_other]
+    not_checked = f"could not check: {'; '.join(unread)}"[:500] if unread else ""
     duties = model.duties
     duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
     mandatory_degree = _stated_mandatory_degree(model, background)
@@ -640,6 +689,7 @@ def match_job(
     def result(
         route: Literal["proceed", "skip"], reason: SkipReason | None, cover: float, detail: str = ""
     ) -> MatchResult:
+        detail = detail or not_checked
         return MatchResult(
             route=route,
             reason=reason,
@@ -686,9 +736,9 @@ def match_job(
         return result("skip", "hard_years", 0.0, years_detail)
     if mandatory_degree is not None and degree.status in ("missing", "unknown", "met_expected"):
         return result("skip", "hard_degree", 0.0, f"mandatory degree: {degree.status}")
-    if required_total and coverage < 0.6:
+    if listed_total and coverage < 0.6:
         return result("skip", "skills_below_60", coverage)
-    if not required_total and not stated_no_skills:  # nothing to compare: not a match
+    if not listed_total and not stated_no_skills:  # nothing to compare: not a match
         return result("skip", "no_required_skills", 0.0, _UNREAD_SKILLS)
     if draft_country is not None:
         reason: SkipReason = "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
@@ -939,6 +989,8 @@ def _tokens(value: str) -> tuple[str, ...]:
 
 
 def supports_name(quote: str, name: str) -> bool:
+    if pattern := mention_pattern(name):
+        return pattern.search(quote) is not None
     required = _tokens(name)
     quoted = set(_tokens(quote))
     return bool(required) and all(token in quoted for token in required)

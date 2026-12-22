@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections import Counter
 from typing import Any
 
@@ -86,7 +87,9 @@ def test_dirty_system_and_user_text_is_masked_and_only_counts_are_recorded() -> 
     (row,) = rows
     assert row["event"] == "egress.masked" and row["count"] > 10
     assert set(row["kinds"].split(",")) == {"name", "email", "phone", "address", "postal_code", "link", "handle"}
-    assert not [p for p in _PRIVATE if p in json.dumps(row).casefold()]
+    # Compare whole values: a random id or timestamp can contain three digits such as "212" by chance.
+    words = set(re.split(r"[^\w@.-]+", json.dumps(row).casefold()))
+    assert not [p for p in _PRIVATE if p in words or (len(p) > 3 and p in json.dumps(row).casefold())]
 
 
 def test_tool_arguments_and_tool_results_are_masked() -> None:

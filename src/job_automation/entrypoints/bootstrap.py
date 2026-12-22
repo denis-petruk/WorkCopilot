@@ -64,7 +64,7 @@ from job_automation.infrastructure.storage.candidate_repo import CandidateProfil
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
-from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, SQLiteSubmitLedger, read_latest
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, read_latest
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
@@ -902,6 +902,8 @@ def build_pipeline_ports(
     _, inference_lock = job_locks(settings.app_data_root)
     history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
     catalog = SQLiteSkillRepository(database).load_catalog()
+    if catalog.skills:  # an existing user gets the shipped catalog before the run stamps its version
+        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
@@ -1100,11 +1102,10 @@ def build_pipeline_ports(
         run_max_postings=tailor_limit,
         max_postings=max_postings,
         form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
-        no_submit=documents_only or no_submit,  # S35 D13: --no-submit stops before SubmitLedger.reserve
+        no_submit=documents_only or no_submit,
         checkpointer=None if settings.public_start else checkpointer,
         outcomes=outcomes,
         versions=versions,
-        submit_ledger=None if documents_only else SQLiteSubmitLedger(database),
         resolver=(
             build_resolve_service(settings, database, outcomes, counters=counters)
             if outcomes is not None and not settings.public_start else None

@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.application.pipeline import TailoredPosting
@@ -87,7 +87,6 @@ class TerminalInterruptHandler:
         self,
         *,
         pause: Callable[[str], Awaitable[bool]],
-        final_review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
         review: Callable[[DocumentPair], Awaitable[Decision]],
         box: PairBox,
         session: BrowserRunSession | None = None,
@@ -97,7 +96,7 @@ class TerminalInterruptHandler:
         mark_submitted: Callable[[str], None] | None = None,
     ) -> None:
         self._mark_submitted = mark_submitted
-        self._pause, self._final, self._review, self._box = pause, final_review, review, box
+        self._pause, self._review, self._box = pause, review, box
         self._session = session
         self._select, self._ask, self._save = select, ask, save_answer
 
@@ -124,16 +123,11 @@ class TerminalInterruptHandler:
         """Runs in the graph's thread (R1): each prompt is its own `asyncio.run`; Ctrl-C propagates (paused)."""
         kind = payload.get("kind")
         data: Any = payload
-        if kind in ("doc_review", "final_review") and not self._box.holds(self._session, data["job_key"]):
+        if kind == "doc_review" and not self._box.holds(self._session, data["job_key"]):
             return "cancel"  # the box holds another posting's documents: never review or fill them
         try:
             if kind == "captcha":
                 return "done" if asyncio.run(_wait(self._pause("CAPTCHA"))) else "timeout"
-            if payload["kind"] == "final_review":
-                live = self._session.field_rows(payload["job_key"]) if self._session is not None else ()
-                return asyncio.run(
-                    _wait(self._final((*live, *_rows(payload["pages"], payload["unresolved_labels"]))))
-                )
             if kind == "doc_review" and self._box.pair is not None:
                 decision = asyncio.run(_wait(self._review(self._box.pair)))
                 if decision.action in ("approve", "skip"):
@@ -157,10 +151,6 @@ class TerminalInterruptHandler:
 
 async def _wait(awaitable: Awaitable[_T]) -> _T:
     return await awaitable
-
-
-def _rows(pages: int, labels: list[str]) -> tuple[tuple[str, str], ...]:
-    return (("Pages filled", str(pages)), *(("Unresolved", label) for label in labels))
 
 
 Launcher = Callable[[str, str], AbstractAsyncContextManager[PagePort]]
@@ -199,14 +189,6 @@ class BrowserRunSession:
         self._contexts.append(context)
         self._pages[job_key] = page
         return page
-
-    def field_rows(self, job_key: str) -> tuple[tuple[str, str], ...]:
-        """Label/value of every non-file field on the live page (as `apply` shows); called from the graph's thread."""
-        page = self._pages.get(job_key)
-        if page is None or self.loop is None:
-            return ()
-        snapshot = asyncio.run_coroutine_threadsafe(page.snapshot(), self.loop).result()
-        return tuple((f.label, f.value) for f in snapshot.fields if f.kind != "file")
 
     def scratch(self, job_key: str) -> PostingScratch | None:
         return self._scratch.get(job_key)

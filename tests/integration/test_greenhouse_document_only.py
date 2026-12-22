@@ -138,7 +138,7 @@ def test_bounded_documents(
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, browser or checkpoint capability constructed")
 
-    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "SQLiteSubmitLedger", "open_run_state"):
+    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(_job_search, "attach_form_stage", forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)

@@ -24,11 +24,6 @@ from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.sample_data import make_pair
 
 
-class _NoReservation:
-    def reserve(self, idem_key: str, run_id: str, key: str) -> bool:
-        raise AssertionError("A dry run must stop before reserving a submission")
-
-
 @pytest.mark.parametrize("review", [True, False], ids=["final-review", "auto-submit"])
 @pytest.mark.parametrize(
     ("saved", "repeat"), [(False, False), (True, False), (False, True)], ids=["new-flag", "saved-flag", "paused-again"]
@@ -72,7 +67,7 @@ def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved:
         ports = replace(
             io.ports(), read=read, tailor=tailor, stored_pair=make_pair, form_steps=rig.service,
             checkpointer=saver, interrupts=pause, no_submit=saved,
-            submit_ledger=_NoReservation(), on_form_ready=handoff,
+            on_form_ready=handoff,
         )
         try:
             assert (await run_pipeline(ports, max_requests=1, backoff=0)).stopped == "paused"
