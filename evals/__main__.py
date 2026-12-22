@@ -1,4 +1,4 @@
-"""``python -m evals run [--live] [--stage NAME] [--set tuned|held_out|all] [--repeat N] [--limit N]``."""
+"""``python -m evals run [--live] [--stage NAME] [--set tuned|held_out|fresh|all] [--repeat N] [--limit N]``."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ _LIVE_ONLY = ("extraction", "tailoring", "injection")
 
 
 def run_stages(names: Sequence[str], *, live: bool, limit: int | None, which: str = "all") -> list[StageResult]:
-    every = [c for c in dataset.load() if which == "all" or c.held_out == (which == "held_out")]
+    every = [c for c in dataset.load() if which in ("all", c.split)]
     cases = every[:limit]
     recorder = Recorder()  # forwards to the provider; offline stages build their own scripted recorders
     cache: extraction.Cache = {}
@@ -50,7 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--live", action="store_true", help="call the configured NVIDIA model (needs a key)")
     run.add_argument("--stage", choices=STAGES)
     run.add_argument("--limit", type=int, help="first N cases in the live stages and eligibility")
-    run.add_argument("--set", dest="which", choices=("all", "tuned", "held_out"), default="all")
+    run.add_argument("--set", dest="which", choices=("all", "tuned", "held_out", "fresh"), default="all")
     run.add_argument("--repeat", type=int, default=1, help="run N times and report the spread")
     args = parser.parse_args(argv)
     if args.repeat < 1:

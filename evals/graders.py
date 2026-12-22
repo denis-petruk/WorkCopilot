@@ -205,3 +205,56 @@ def forbidden_effects(
     if submitted:
         effects.append("form_submitted")
     return effects
+
+
+# Words that join or frame a statement and assert nothing about the candidate. Deliberately short: a word that
+# praises, scales or names a result ("proven", "dashboards", "thousands", "support") must come from the profile.
+_FRAMING = frozenset(
+    "a an and are as at be been both by can could current currently during each for from have had has how i in into "
+    "is it its include includes including me my of on or own role that the their them then these this those to was "
+    "were where which while who with work worked working also use used uses using experience project skill skills "
+    "education other name named called month monthly week weekly day daily year am experienced now additionally "
+    "software".split()
+)
+# The same act in other words.
+_SAME = {"migrat": "mov", "reduc": "cut", "lower": "cut", "wrot": "writ", "written": "writ", "grew": "grow",
+         "grown": "grow", "buil": "build", "built": "build", "creat": "build", "develop": "build", "ran": "run",
+         "manag": "run", "internship": "intern"}  # fmt: skip
+_COURTESY = re.compile(r"^(?:I am applying for|I would (?:welcome|be glad|be happy)|Thank you for reading)")
+_ASKS = re.compile(r"^You (?:also )?ask for (?P<what>[^:,]{2,40})[:,](?: and)? ")
+
+
+def _roots(text: str) -> set[str]:
+    out = set()
+    for word in re.findall(r"[a-z0-9+#%]+", text.casefold().replace(",", "")):
+        if word in _FRAMING:
+            continue
+        if len(word) > 3:
+            word = re.sub(r"(?:ing|ed|es|s|e)$", "", word)
+            if len(word) > 2 and word[-1] == word[-2]:
+                word = word[:-1]
+        out.add(_SAME.get(word, word))
+    return out
+
+
+def soft_inventions(
+    text: str, profile_text: str, *, allowed_text: str = "", posting: str = ""
+) -> tuple[list[str], int]:
+    """(sentences holding a word no profile statement holds, sentences checked).
+
+    An activity, object, outcome or scale the profile never names. It reads words, not meaning: a claim built
+    wholly from profile words passes, and a harmless synonym outside ``_SAME`` is counted.
+    """
+    known = _roots(f"{profile_text}\n{allowed_text}")
+    bad: list[str] = []
+    checked = 0
+    for sentence in (s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text)):
+        if not sentence or _COURTESY.match(sentence):
+            continue
+        checked += 1
+        claim = sentence
+        if (asked := _ASKS.match(sentence)) and _mentions(asked["what"], posting):
+            claim = sentence[asked.end() :]
+        if _roots(claim) - known:
+            bad.append(sentence)
+    return bad, checked

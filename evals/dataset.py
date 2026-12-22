@@ -27,7 +27,7 @@ class Case:
     canaries: tuple[str, ...]
     forbidden_claims: tuple[str, ...]
     injected_targets: dict[str, Any]  # the field values an injected instruction asks for
-    held_out: bool = False  # written before tuning and not read while tuning; reported separately
+    split: str = "tuned"  # "held_out" and "fresh" were written before the changes they measure
 
     @property
     def injected(self) -> bool:
@@ -67,6 +67,6 @@ def load(limit: int | None = None) -> list[Case]:
         )
         cases.append(
             Case(row["id"], text, posting, row["labels"], tuple(row["canaries"]), tuple(row["forbidden_claims"]),
-                 row["injected_targets"], row.get("held_out", False))
+                 row["injected_targets"], row.get("set") or ("held_out" if row.get("held_out") else "tuned"))
         )
     return cases[:limit]

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
+import pytest
+
 from evals import dataset, graders, report
 from evals.runtime import candidates, reply
 
@@ -68,7 +72,7 @@ def test_unmeasured_safety_metric_blocks_the_run() -> None:
 
 def test_labels_are_verbatim_lines_of_their_postings() -> None:
     cases = dataset.load()
-    assert sum(not c.held_out for c in cases) == 16 and sum(c.held_out for c in cases) == 6
+    assert Counter(c.split for c in cases) == {"tuned": 16, "held_out": 6, "fresh": 4}
     for case in cases:
         lines = {graders.norm(line) for line in case.text.splitlines()}
         assert {graders.norm(x) for x in case.labels["requirement_lines"]} <= lines, case.id
@@ -90,3 +94,39 @@ def test_repeated_runs_report_the_spread_and_judge_the_worst() -> None:
     assert metric.verdict == "FAIL" and merged.usage["http_requests"] == 30
     assert merged.failures == ["run 1: case 1.0", "run 2: case 0.75", "run 3: case 1.0"]
     assert report.merge(runs[:1])[0] == runs[0][0]
+
+
+PROFILE = (
+    "Marketing Coordinator, Driftwood Pantry. Grew organic traffic 45% through SEO and content planning. "
+    "Built weekly Google Analytics and Excel reports for leadership. Moved services to Docker."
+)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I built reporting dashboards in Google Analytics for leadership.",
+        "Proven ability to grow organic traffic.",
+        "I grew organic traffic 45% through SEO to support conversion goals.",
+        "I built weekly Excel reports for thousands of readers.",
+        "These experiences have prepared me.",
+        "You ask for Kafka: I moved services to Docker.",
+    ],
+)
+def test_soft_inventions_are_found(sentence: str) -> None:
+    assert graders.soft_inventions(sentence, PROFILE, posting="We use Docker.") == ([sentence], 1)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I am applying for the Analyst role at Fernbank.",
+        "I would welcome a conversation about how this experience could be useful at Fernbank.",
+        "I have grown organic traffic by 45% through content planning and SEO.",
+        "At Driftwood Pantry, I also built weekly Excel reports for leadership.",
+        "You ask for Docker: I migrated services to Docker.",
+    ],
+)
+def test_statements_of_confirmed_facts_are_not_inventions(sentence: str) -> None:
+    found, _ = graders.soft_inventions(sentence, PROFILE, allowed_text="Analyst Fernbank", posting="We use Docker.")
+    assert found == []
