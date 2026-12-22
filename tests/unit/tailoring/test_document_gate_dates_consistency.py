@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from job_automation.tailoring.domain.documents import (
     HARD_FLAGS,
     DatedEntity,
@@ -31,15 +33,18 @@ def _flags(sentence: str, *positions: DatedEntity, kind: str = "letter") -> tupl
     return check(sentence, kind=kind, grounding=_g(*positions))
 
 
-def test_date_mismatch_coop_until_december() -> None:
-    assert "date_mismatch" in _flags("My co-op term runs until December 2026.", COOP)
-
-
-def test_date_within_range_clean() -> None:
-    assert "date_mismatch" not in _flags("My co-op runs through August 2026.", COOP)
-    assert "date_mismatch" not in _flags("I have been on the co-op since May 2026.", COOP)
-    assert "date_mismatch" not in _flags("My co-op ends until June 2026.", COOP)
-    assert "date_mismatch" in _flags("My co-op started in a role since January 2026.", COOP)
+@pytest.mark.parametrize(
+    ("sentence", "flagged"),
+    [
+        ("My co-op term runs until December 2026.", True),
+        ("My co-op runs through August 2026.", False),
+        ("I have been on the co-op since May 2026.", False),
+        ("My co-op ends until June 2026.", False),
+        ("My co-op started in a role since January 2026.", True),
+    ],
+)
+def test_a_claimed_date_must_lie_within_the_position(sentence: str, flagged: bool) -> None:
+    assert ("date_mismatch" in _flags(sentence, COOP)) is flagged
 
 
 def test_date_mismatch_resolves_by_org() -> None:  # D10, R1-10

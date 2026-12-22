@@ -20,8 +20,23 @@ from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import _WINANSI_FOLD, render_letter_pdf, render_resume_pdf
 from job_automation.jobs.application.pipeline import PipelinePorts, run_pipeline
-from job_automation.tailoring.domain.documents import Document, DocumentPair, Grounding
+from job_automation.tailoring.domain.documents import (
+    Document,
+    DocumentPair,
+    EvidenceHeader,
+    EvidencePosition,
+    EvidenceProject,
+    FactBullet,
+    Grounding,
+    PositionBullets,
+    ResumeParts,
+    TailoringFacts,
+    check,
+    render_resume,
+    select_evidence,
+)
 from tests.support.pipeline_fakes import _Fakes, posting
+from tests.support.sample_data import build_candidate, sample_tailor_case
 
 TEXT = "\n".join(
     [
@@ -60,7 +75,8 @@ def test_resume_pdf_is_structured_deterministic_times() -> None:
     text = _text(first)
     for part in ("Pat Doe", "pat@example.com · 555-0100 · Harbor City, HC", "SUMMARY", "SKILLS", "Languages: Go, SQL",
                  "EXPERIENCE", "Engineer · Harbor Tools", "2020 – present", "PROJECTS", "Ledger Lab", "CERTIFICATIONS",
-                 "EDUCATION", "BSc, Computing, Harbor College", "tester."):
+                 "EDUCATION", "BSc, Computing, Harbor College", "tester.",
+                 "Cut load time by 30%", "A small ledger", "Data Workshop"):
         assert part in text, part
     assert "**" not in text and "## " not in text
     fonts = _fonts(first)
@@ -69,17 +85,6 @@ def test_resume_pdf_is_structured_deterministic_times() -> None:
 
 
 def test_writer_emphasis_and_blank_project_stack_render_as_grounded_text() -> None:
-    from job_automation.tailoring.domain.documents import (
-        EvidenceHeader,
-        EvidencePosition,
-        EvidenceProject,
-        FactBullet,
-        PositionBullets,
-        ResumeParts,
-        TailoringFacts,
-        render_resume,
-    )
-
     facts = TailoringFacts(
         header=(), contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"),
         education=("BSc, Harbor College",), skills=("Python",),
@@ -145,13 +150,6 @@ def test_tiers_apply_in_order_project_then_position() -> None:  # BP-02
     assert "R0B6 " not in text and "Project1" not in text and "Co3" not in text
     assert all(part in text for part in ("Pat Doe", "pat@example.com", "Languages: Go, SQL", "Project0", "Co2"))
     assert all(f"R{role}B{b} " in text for role in range(3) for b in range(3))
-
-
-def test_fitting_resume_untouched_and_deterministic() -> None:  # BP-02
-    first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
-    assert _text(first) == _text(second) and len(PdfReader(io.BytesIO(first)).pages) == 1
-    for part in ("Cut load time by 30%", "Ledger Lab", "A small ledger", "Data Workshop"):
-        assert part in _text(first)
 
 
 @pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
@@ -271,9 +269,6 @@ def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
-    from job_automation.tailoring.domain.documents import ResumeParts, check, render_resume, select_evidence
-    from tests.support.sample_data import build_candidate, sample_tailor_case
-
     case = sample_tailor_case()
     candidate = build_candidate(case["candidate"])
     facts = select_evidence(candidate, ["Python"])

@@ -15,6 +15,10 @@ _GROUNDING = Grounding("built services at harbor tools", frozenset(), (), (), "E
         "I am eager to partner with Security, IT, and Engineering on reliable systems.",
         "I would collaborate with Product and Design on every release.",
         "I enjoy working with Platform Engineering and Data Science teams.",
+        "I built services at Harbor Tools.",  # a known employer
+        "I am eager to partner with Security. I bring rigor to every release.",
+        "I work closely with Engineering. My focus is quality.",
+        "I would partner with Trust & Safety and Customer Success on launches.",
     ],
 )
 def test_team_names_are_not_unsupported_employers(sentence: str) -> None:
@@ -30,24 +34,6 @@ def test_team_names_are_not_unsupported_employers(sentence: str) -> None:
 )
 def test_an_unknown_company_is_still_flagged(sentence: str) -> None:
     assert "unsupported_employer" in check(sentence, kind="resume", grounding=_GROUNDING)
-
-
-def test_a_known_employer_is_not_flagged() -> None:
-    assert "unsupported_employer" not in check(
-        "I built services at Harbor Tools.", kind="resume", grounding=_GROUNDING
-    )
-
-
-@pytest.mark.parametrize(
-    "sentence",
-    [
-        "I am eager to partner with Security. I bring rigor to every release.",
-        "I work closely with Engineering. My focus is quality.",
-        "I would partner with Trust & Safety and Customer Success on launches.",
-    ],
-)
-def test_a_team_name_at_a_sentence_end_is_not_an_employer(sentence: str) -> None:
-    assert "unsupported_employer" not in check(sentence, kind="resume", grounding=_GROUNDING)
 
 
 def test_a_letter_naming_posting_teams_is_not_flagged() -> None:

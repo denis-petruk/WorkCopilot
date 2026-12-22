@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import date
 from types import SimpleNamespace
@@ -233,7 +234,7 @@ def test_grounding_coop_alias() -> None:  # real chain: Candidate -> grounding_e
 
 def test_tailor_letter_gets_resume_mismatch_flag(stubs: None) -> None:
     port = _Port(draft=_draft("Skills: Python", "I used Tableau daily."))
-    pair = asyncio_run(_service(port, _Repo()).tailor(cast(Any, SimpleNamespace(job_id="job-1")), "advance"))
+    pair = asyncio.run(_service(port, _Repo()).tailor(cast(Any, SimpleNamespace(job_id="job-1")), "advance"))
     assert pair is not None
     assert "letter_resume_mismatch" in pair.letter.flags
 
@@ -242,27 +243,27 @@ def test_tailor_non_model_draft_raises_not_empty_raw(stubs: None) -> None:
     """R2-01: a port that breaks the Draft contract must fail loudly, not write ``"draft": {}``."""
     port = _Port(draft=SimpleNamespace(resume=_parts("Skills: Python"), letter="I used Python."))
     with pytest.raises(AttributeError):
-        asyncio_run(_service(port, _Repo()).gated(cast(Any, SimpleNamespace(job_id="job-1"))))
+        asyncio.run(_service(port, _Repo()).gated(cast(Any, SimpleNamespace(job_id="job-1"))))
 
 
 def test_revise_resume_recomputes_mismatch(stubs: None) -> None:
     stale = _pair("Skills: Python", "I used Tableau daily.", ("letter_resume_mismatch",))
     port = _Port(revision=_parts("Skills: Python, Tableau"))
     svc_obj = _service(port, _Repo(stored=(stale, "digest")))
-    pair = asyncio_run(svc_obj.revise(cast(Any, SimpleNamespace(job_id="job-1")), "resume", "tighten"))
+    pair = asyncio.run(svc_obj.revise(cast(Any, SimpleNamespace(job_id="job-1")), "resume", "tighten"))
     assert "letter_resume_mismatch" not in pair.letter.flags
 
 
 def test_tailor_calls_unchanged(stubs: None) -> None:
     fresh_port = _Port(draft=_draft("Skills: Python", "I used Python."))
     job = cast(Any, SimpleNamespace(job_id="job-1"))
-    asyncio_run(_service(fresh_port, _Repo()).tailor(job, "advance"))
+    asyncio.run(_service(fresh_port, _Repo()).tailor(job, "advance"))
     assert fresh_port.draft_calls == 1
 
     cached = _pair("Skills: Python", "I used Python.")
     hit_port = _Port(draft=_draft("x", "x"))
     repo = _Repo(stored=(cached, hashlib.sha256(b"payload").hexdigest()))
-    result = asyncio_run(_service(hit_port, repo).tailor(job, "advance"))
+    result = asyncio.run(_service(hit_port, repo).tailor(job, "advance"))
     assert hit_port.draft_calls == 0
     assert result is not None
     assert result.letter.text == cached.letter.text
@@ -274,9 +275,3 @@ def test_grounding_entities_from_candidate() -> None:
     assert "Harbor Tools" in employers
     assert any(p.org == "Harbor Tools" and p.start == date(2022, 1, 1) for p in positions)
     assert all(isinstance(p, ProjectFact) for p in projects)
-
-
-def asyncio_run(coro: Any) -> Any:
-    import asyncio
-
-    return asyncio.run(coro)

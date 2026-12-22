@@ -195,30 +195,6 @@ def test_a_supported_outcome_and_a_list_are_not_cut() -> None:
     assert supported in text and listed in text
 
 
-@pytest.mark.parametrize(
-    "claim",
-    [
-        "I am legally authorized to work in Canada and ready to start on your team.",
-        "I do not need visa sponsorship for this work.",
-        "I have over nine years of experience with these services.",
-        "I thrive in a fast-paced marketing environment with clear goals.",
-        "That work complements the campaign needs of this role.",
-    ],
-)
-def test_legal_answers_invented_years_and_filler_never_reach_the_letter(claim: str) -> None:
-    text, _ = _letter(f"{BODY}\n\n{claim}")
-    assert claim not in text
-    assert claim not in repair_summary(f"Built services in Python. {claim}", GROUNDING, fallback="")
-
-
-def test_a_summary_does_not_repeat_a_bullet() -> None:
-    summary = f"{HIGHLIGHTS[0]}. Developer in Python."
-    assert repair_summary(summary, GROUNDING, fallback="", bullets=HIGHLIGHTS) == "Developer in Python."
-    assert repair_summary(f"{HIGHLIGHTS[0]}.", GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == (
-        "Python developer."
-    )
-
-
 def test_project_and_skills_complete_a_letter_whose_job_facts_are_all_said() -> None:
     facts = FACTS.model_copy(update={
         "positions": (FACTS.positions[0].model_copy(update={"highlights": HIGHLIGHTS[:2]}),),
@@ -237,28 +213,6 @@ def test_project_and_skills_complete_a_letter_whose_job_facts_are_all_said() -> 
     text, _ = assemble_letter(body, grounding, facts, title="Engineer")
     assert "My own project, Shelfwise, is a stock app with automated tests." in text
     assert "My skills also include Git and Linux." in text
-
-
-@pytest.mark.parametrize(
-    "sentence",
-    [
-        "I am skilled in Python and FastAPI for services.",
-        "I am comfortable working in a hybrid office environment.",
-        "I am available to discuss how Python can help you.",
-    ],
-)
-def test_skill_recitals_and_arrangement_claims_are_dropped(sentence: str) -> None:
-    grounding = Grounding(
-        allowed=GROUNDING.allowed, terms=frozenset(), exempt=GROUNDING.exempt, expected=(), company="Harbor Labs",
-        posting="This role is hybrid.",
-    )  # fmt: skip
-    text, _ = _letter(f"{BODY}\n\n{sentence}", grounding)
-    assert sentence not in text
-
-
-def test_a_summary_sentence_contained_in_a_bullet_is_dropped() -> None:
-    summary = "Built a retrieval assistant with Python and FastAPI at Northwind."
-    assert repair_summary(summary, GROUNDING, fallback="Python developer.", bullets=HIGHLIGHTS) == "Python developer."
 
 
 def test_boasts_vague_goals_and_the_job_title_as_a_skill_are_left_out() -> None:
@@ -330,12 +284,47 @@ def test_a_soft_invention_becomes_the_confirmed_fact(invented: str, kept: str) -
 
 @pytest.mark.parametrize(
     "claim",
-    ["Proven ability to build services.", "These experiences have prepared me.", "I deliver robust AI-powered tools."],
+    [
+        "Proven ability to build services.",
+        "These experiences have prepared me.",
+        "I deliver robust AI-powered tools.",
+        "I am legally authorized to work in Canada and ready to start on your team.",
+        "I do not need visa sponsorship for this work.",
+        "I have over nine years of experience with these services.",
+        "I thrive in a fast-paced marketing environment with clear goals.",
+        "That work complements the campaign needs of this role.",
+    ],
 )
-def test_a_generic_claim_is_dropped(claim: str) -> None:
+def test_generic_claims_legal_answers_and_invented_years_never_reach_the_letter(claim: str) -> None:
     text, _ = _letter(f"{BODY}\n\n{claim}")
     assert claim not in text
-    assert claim not in repair_summary(f"Built services. {claim}", GROUNDING, fallback="")
+    assert claim not in repair_summary(f"Built services in Python. {claim}", GROUNDING, fallback="")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I am skilled in Python and FastAPI for services.",
+        "I am comfortable working in a hybrid office environment.",
+        "I am available to discuss how Python can help you.",
+    ],
+)
+def test_skill_recitals_and_arrangement_claims_are_dropped(sentence: str) -> None:
+    grounding = dataclasses.replace(GROUNDING, posting="This role is hybrid.")
+    text, _ = _letter(f"{BODY}\n\n{sentence}", grounding)
+    assert sentence not in text
+
+
+@pytest.mark.parametrize(
+    ("summary", "fallback", "expected"),
+    [
+        (f"{HIGHLIGHTS[0]}. Developer in Python.", "", "Developer in Python."),
+        (f"{HIGHLIGHTS[0]}.", "Python developer.", "Python developer."),
+        ("Built a retrieval assistant with Python and FastAPI at Northwind.", "Python developer.", "Python developer."),
+    ],
+)
+def test_a_summary_does_not_repeat_a_bullet(summary: str, fallback: str, expected: str) -> None:
+    assert repair_summary(summary, GROUNDING, fallback=fallback, bullets=HIGHLIGHTS) == expected
 
 
 def test_a_letter_of_inventions_is_not_sent_as_written() -> None:

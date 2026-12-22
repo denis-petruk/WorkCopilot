@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from job_automation.tailoring.domain.documents import (
     DatedEntity,
     Grounding,
@@ -71,20 +73,20 @@ def test_attribution_generic_title_no_flag() -> None:  # D9
     )
 
 
-def test_gap_admission_run1_sentence_flags() -> None:  # S30-02 failure
-    assert "gap_admission" in check(RUN1_GAP, kind="letter", grounding=_g())
-    para = "Dear team,\n\nI am keen to join Zed. " + RUN1_GAP + " Thank you for your time."
-    assert "gap_admission" in check(para, kind="letter", grounding=_g())
-
-
-def test_gap_admission_paraphrases_flag() -> None:  # S30-02
-    limited = "I bring energy, but I have limited experience with BI tools."
-    chance = "I have not yet had the chance to build a warehouse, but I learn fast."
-    background = "Although my background is in software development, I can ramp up quickly."
-    opportunity = "I have not had the opportunity to lead a migration."
-    while_bg = "While my background is in support, I am eager to learn."
-    for text in (limited, chance, background, opportunity, while_bg):
-        assert "gap_admission" in check(text, kind="letter", grounding=_g()), text
+@pytest.mark.parametrize(
+    "text",
+    [
+        RUN1_GAP,
+        "Dear team,\n\nI am keen to join Zed. " + RUN1_GAP + " Thank you for your time.",
+        "I bring energy, but I have limited experience with BI tools.",
+        "I have not yet had the chance to build a warehouse, but I learn fast.",
+        "Although my background is in software development, I can ramp up quickly.",
+        "I have not had the opportunity to lead a migration.",
+        "While my background is in support, I am eager to learn.",
+    ],
+)
+def test_gap_admission_sentences_flag(text: str) -> None:  # S30-02
+    assert "gap_admission" in check(text, kind="letter", grounding=_g())
 
 
 def test_gap_admission_clean_letters_no_flag() -> None:  # S30-02 happy

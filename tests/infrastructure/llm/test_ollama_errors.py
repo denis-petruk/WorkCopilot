@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ollama
+import pytest
 
 from job_automation.infrastructure.llm.ollama import _classify_ollama_response_error
 from job_automation.shared.llm import LLMContextOverflow, LLMError, LLMUnsupportedCapability
@@ -24,12 +25,14 @@ def test_error_detail_single_line_capped() -> None:  # FIX-R2-04
     assert 0 < len(message) - len(prefix) <= 160
 
 
-def test_404_and_overflow_unchanged() -> None:  # FIX-R2-04
-    missing = _classify_ollama_response_error(ollama.ResponseError("model not found", 404), "MODEL_FORM")
-    assert type(missing) is LLMUnsupportedCapability
-    assert str(missing) == "MODEL_FORM model is unavailable in Ollama"
-    overflow = _classify_ollama_response_error(
-        ollama.ResponseError("context length exceeded", 400), "MODEL_FORM"
-    )
-    assert type(overflow) is LLMContextOverflow
-    assert str(overflow) == "local Ollama request exceeded context window"
+@pytest.mark.parametrize(
+    ("body", "status", "kind", "message"),
+    [
+        ("model not found", 404, LLMUnsupportedCapability, "MODEL_FORM model is unavailable in Ollama"),
+        ("context length exceeded", 400, LLMContextOverflow, "local Ollama request exceeded context window"),
+    ],
+)
+def test_404_and_overflow_unchanged(body: str, status: int, kind: type[LLMError], message: str) -> None:  # FIX-R2-04
+    error = _classify_ollama_response_error(ollama.ResponseError(body, status), "MODEL_FORM")
+    assert type(error) is kind
+    assert str(error) == message
