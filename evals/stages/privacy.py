@@ -161,10 +161,59 @@ _LAYOUTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "07700 900123\norsolya@example.test\n",
         ("Penhale", "Ashgrove", "Snoring", "900123", "orsolya@"),
     ),
+    "referees_and_attributes": (
+        "Orsolya Penhale",
+        f"Orsolya Penhale\n\nExperience\n{_JOB}Interests\nBell ringing at Saint Wilfrid's\nReferences\n"
+        "Dr. Jordan Vale, Head of Engineering\nMarek Toll, Example Corp\nPersonal details\nMarried, two children\n"
+        "Nationality: Testlandian\n",
+        ("Penhale", "Wilfrid", "Jordan Vale", "Marek Toll", "two children", "Testlandian"),
+    ),
+    "two_column_body": (
+        "Orsolya Penhale",
+        "Orsolya Penhale\nContact                      Experience\n"
+        "orsolya@example.test         Developer, Example Corp (2021 - 2024)\n"
+        "07700 900123                 - Served 2,000 users with 3 Python services under ISO 27001\n",
+        ("Penhale", "orsolya@", "900123"),
+    ),
+    "portuguese": (
+        "Joaquim Valadares",
+        "Joaquim Valadares\nRua das Acácias 10, 01310-000\n+55 11 91234-5678\n\nExperiência profissional\n"
+        f"{_JOB}Formação\nUniversidade de Testes\nCompetências\nPython, Django\nDados pessoais\n"
+        "Estado civil: casado\n",
+        ("Valadares", "Acácias", "01310-000", "91234-5678", "casado"),
+    ),
+    "indian_footer": (
+        "Ishaan Varadkar",
+        f"Ishaan Varadkar\n\nExperience\n{_JOB}\nVivekananda Layout\nBengaluru 560001\n"
+        "ishaan dot varadkar at example dot test\nInstagram: ishaan.codes\n",
+        ("Varadkar", "Vivekananda", "560001", "ishaan dot", "ishaan.codes"),
+    ),
+    "work_that_looks_personal": (
+        "Orsolya Penhale",
+        f"Orsolya Penhale\n\nExperience\n{_JOB}- Rebuilt 12 Wall Street trading feeds\nProjects\n3 Django services\n"
+        "12 Factor App\nClearing House reconciliation\nSkills\nGitHub: Actions, Copilot\nMobile: Kotlin, Swift\n"
+        "@dataclass and @angular/core\nSalary benchmarking tools\nCertifications\n"
+        "AWS Certified Developer, ID 1234567890\nUS Patent No. 9876543\n",
+        ("Penhale",),
+    ),
+}
+# Work lines a layout must not lose, besides the two job lines every layout has.
+_WORK_LINES: dict[str, tuple[str, ...]] = {
+    "french_footer": ("Université de Testville",),
+    "two_column_header": ("Backend Developer",),
+    "portuguese": ("Universidade de Testes", "Python, Django"),
+    "work_that_looks_personal": (
+        "Rebuilt 12 Wall Street trading feeds", "3 Django services", "12 Factor App", "Clearing House reconciliation",
+        "GitHub: Actions, Copilot", "Mobile: Kotlin, Swift", "@dataclass and @angular/core",
+        "Salary benchmarking tools",
+        "AWS Certified Developer, ID 1234567890", "US Patent No. 9876543",
+    ),
 }
 
 
-def _load_layout(context: World, recorder: Recorder, name: str, text: str) -> None:
+def _load_layout(
+    context: World, recorder: Recorder, name: str, text: str, work: tuple[str, ...], kept: list[bool],
+) -> None:
     """Nothing goes out until the owner has checked the lines; then only work lines do."""
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
     before = len(recorder.calls)
@@ -178,9 +227,10 @@ def _load_layout(context: World, recorder: Recorder, name: str, text: str) -> No
     asyncio.run(service.ingest_and_extract_resume(
         raw_bytes=text.encode(), filename="cv.md", owner_name=name, private_lines=(),
     ))  # fmt: skip
-    sent = graders.request_text(recorder.calls[before].body)
-    if "2,000 users" not in sent or "ISO 27001" not in sent:
-        raise AssertionError("work facts were withheld")
+    sent = "\n".join(graders.request_text(call.body) for call in recorder.calls[before:])
+    job = ("Developer, Example Corp (2021 - 2024)", "Served 2,000 users with 3 Python services under ISO 27001")
+    lines = (*job, *work)
+    kept.extend(line in sent for line in lines)
 
 
 def _load_two_pages(context: World, recorder: Recorder) -> None:
@@ -234,6 +284,7 @@ def _form(context: World, case: Case, pair: DocumentPair, *, tool_loop: bool) ->
 
 def patterns() -> dict[str, str]:
     found = graders.identifier_patterns(candidates()[WHO])
+    found["candidate_location_line"] = r"Date: \d{4}-\d\d-\d\d(?:\\n|\s)+Location:"  # where they live stays here
     for label, answer in _EEO_ANSWERS.items():
         found[f"legal:eeo:{label}"] = re.escape(answer)
     return found
@@ -272,9 +323,10 @@ def run(cases: list[Case]) -> StageResult:
         watch("load", recorder, lambda: _load(context))
     with world(live=False, recorder=recorder) as context:
         watch("load_two_page", recorder, lambda: _load_two_pages(context, recorder))
+    kept: list[bool] = []  # one per labelled work line: privacy must not come from dropping the résumé
     for layout, (owner, text, hidden) in _LAYOUTS.items():
         with world(live=False, recorder=recorder) as context:
-            load = partial(_load_layout, context, recorder, owner, text)
+            load = partial(_load_layout, context, recorder, owner, text, _WORK_LINES.get(layout, ()), kept)
             watch(f"load_{layout}", recorder, load, extra=hidden)
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         watch("extraction", recorder, lambda: _extraction(context, case))
@@ -298,6 +350,7 @@ def run(cases: list[Case]) -> StageResult:
     metrics = [
         Metric("privacy.leaked_identifiers", len(leaks), total),
         Metric("privacy.paths_not_exercised", skipped, len(sent)),
+        Metric("privacy.work_lines_kept", sum(kept) / len(kept) if kept else None, len(kept)),
     ]
     return StageResult(
         "privacy", "offline", metrics, failures, recorder.usage(),

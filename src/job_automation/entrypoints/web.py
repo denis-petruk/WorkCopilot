@@ -192,9 +192,12 @@ class _Handler(BaseHTTPRequestHandler):
         if not server.uploading.acquire(blocking=False):
             raise NotAllowed("A résumé is already being read.")
         try:
-            marked = self.headers.get("X-Private-Lines")  # absent until the owner has checked the lines
-            private = None if marked is None else [str(line) for line in json.loads(unquote(marked))]
-            review = _web_owner.upload(body, unquote(self.headers.get("X-Owner-Name", "")), private)
+            def lines(header: str) -> list[str] | None:  # absent until the owner has checked the lines
+                value = self.headers.get(header)
+                return None if value is None else [str(line) for line in json.loads(unquote(value))]
+
+            name = unquote(self.headers.get("X-Owner-Name", ""))
+            review = _web_owner.upload(body, name, lines("X-Private-Lines"), lines("X-Released-Lines"))
         finally:
             server.candidate = _web_owner.status()
             server.uploading.release()

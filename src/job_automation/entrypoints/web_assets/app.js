@@ -265,6 +265,9 @@ $("key-form").addEventListener("submit", (event) => {
 });
 
 // Nothing is sent to the model until the owner has seen the lines; privateLines is null until then.
+// releasedLines are kept lines the owner chose to send; they are shown again before anything goes.
+let releasedLines = [];
+
 function upload(privateLines) {
   const name = $("owner-name").value.trim();
   if (!name) return $("owner-name").focus();
@@ -275,8 +278,10 @@ function upload(privateLines) {
     $("send-form").hidden = true;
     $("upload").disabled = true;
     $("upload").textContent = "Reading your résumé. This can take a minute.";
+    const encoded = (lines) => encodeURIComponent(JSON.stringify(lines));
     const headers = { "X-Owner-Name": encodeURIComponent(name) };  // headers: never in the address
-    if (privateLines) headers["X-Private-Lines"] = encodeURIComponent(JSON.stringify(privateLines));
+    if (privateLines) headers["X-Private-Lines"] = encoded(privateLines);
+    if (releasedLines.length) headers["X-Released-Lines"] = encoded(releasedLines);
     try {
       const state = await call("/api/resume", $("file").files[0], "application/pdf", headers);
       busy = false;
@@ -290,8 +295,8 @@ function upload(privateLines) {
   });
 }
 
-function showSend({ sent, withheld }) {
-  $("sent-lines").replaceChildren(...sent.map((line) => {
+function tickList(id, lines) {
+  $(id).replaceChildren(...lines.map((line) => {
     const label = document.createElement("label");
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -299,24 +304,39 @@ function showSend({ sent, withheld }) {
     label.append(box, ` ${line}`);
     return label;
   }));
-  $("withheld-lines").replaceChildren(...withheld.map((line) => {
+}
+
+const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
+
+function showSend({ sent, withheld, links }) {
+  tickList("sent-lines", sent);
+  tickList("withheld-lines", withheld);
+  $("link-lines").replaceChildren(...links.map((link) => {
     const item = document.createElement("li");
-    item.textContent = line;
+    item.textContent = `${link} (added back on this computer; later requests can carry it)`;
     return item;
   }));
+  $("send-lines").textContent = "Send these lines";
   $("send-form").hidden = false;
 }
 
 $("upload-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  releasedLines = [];
   upload(null);
 });
 
 $("upload-form").addEventListener("change", () => { $("send-form").hidden = true; });
 
+$("withheld-lines").addEventListener("change", () => {
+  $("send-lines").textContent = ticked("withheld-lines").length ? "Show the lines again" : "Send these lines";
+});
+
 $("send-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  upload([...$("sent-lines").querySelectorAll("input:checked")].map((box) => box.value));
+  const release = ticked("withheld-lines");
+  releasedLines = releasedLines.concat(release);
+  upload(release.length ? null : ticked("sent-lines"));
 });
 
 $("add-auth").addEventListener("click", () => $("auths").append(authRow()));

@@ -69,6 +69,11 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         assert "alex@example.test" not in tab.locator("#sent-lines").inner_text()
         assert "alex@example.test" in tab.locator("#withheld-lines").inner_text()
         shoot("send")
+        assert tab.locator("#send-form input:checked").count() == 0  # nothing is preselected
+        tab.locator("#withheld-lines label", has_text="alex@example.test").locator("input").check()
+        tab.get_by_role("button", name="Show the lines again").click()
+        tab.locator("#sent-lines label", has_text="[EMAIL]").wait_for()  # released, still masked
+        assert "alex@example.test" not in tab.locator("#sent-lines").inner_text()
         tab.get_by_role("button", name="Send these lines").click()
         tab.get_by_text("Check what was found").wait_for()
         for label, value in (("First name", "Alex"), ("Last name", "Example"), ("Country", "Canada")):
