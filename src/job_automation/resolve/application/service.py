@@ -14,7 +14,13 @@ import pycountry
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormError, FormService
-from job_automation.forms.domain.fill import choices_of, country_codes, is_country_question, is_one_time
+from job_automation.forms.domain.fill import (
+    choices_of,
+    country_codes,
+    is_country_question,
+    is_one_time,
+    legal_question,
+)
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.jobs.ports import OutcomeStore
@@ -34,24 +40,39 @@ def _yes(value: str) -> bool:
     return value.strip().casefold() in ("y", "yes", "true")
 
 
-def _plan_labels(company: str, labels: Sequence[str]) -> tuple[list[tuple[str, str]], set[str]]:
-    """The one pure split of question labels: employer-scoped (scope, label) pairs and the country codes named."""
+def _missing_fact(label: str, entries: Sequence[WorkAuthorization]) -> tuple[str, bool] | None:
+    """The country whose missing profile fact would let code answer this question, and whether the question needs
+    the sponsorship fact; None asks the question itself."""
+    kind = legal_question(label)
+    named = country_codes(label.partition(" — choose one: ")[0]) if kind is not None else []
+    if len(named) != 1 or (country := pycountry.countries.get(alpha_2=named[0])) is None:
+        return None
+    entry = next((e for e in entries if e.country_code == named[0]), None)
+    sponsorship = kind != "authorization"
+    return (named[0], sponsorship) if _country_question(entry, country.name, sponsorship) is not None else None
+
+
+def _plan_labels(
+    company: str, labels: Sequence[str], entries: Sequence[WorkAuthorization]
+) -> tuple[list[tuple[str, str]], dict[str, bool]]:
+    """The one pure split of question labels: employer-scoped (scope, label) pairs and the countries to ask about,
+    each with whether a form asks about sponsorship there."""
     employer: list[tuple[str, str]] = []
-    countries: set[str] = set()
+    countries: dict[str, bool] = {}
     for label in labels:
-        named = country_codes(label) if is_country_question(label) else []
-        if named:
-            countries.add(named[0])
+        fact = _missing_fact(label, entries) if is_country_question(label) else None
+        if fact is not None:
+            countries[fact[0]] = countries.get(fact[0], False) or fact[1]
         else:
             employer.append((company, label))
     return employer, countries
 
 
-def _country_question(entry: WorkAuthorization | None, name: str) -> str | None:
+def _country_question(entry: WorkAuthorization | None, name: str, sponsorship_asked: bool = False) -> str | None:
     """The next missing country fact: authorization first, sponsorship only once authorized (no entry -> ask first)."""
     if entry is None:
         return f"Authorized to work in {name}?"
-    if entry.authorized and entry.requires_sponsorship is None:
+    if (entry.authorized or sponsorship_asked) and entry.requires_sponsorship is None:
         return f"Will you require visa sponsorship to work in {name}?"
     return None
 
@@ -79,7 +100,7 @@ class ResolveService:
             raise FormError("forms:no_candidate")
         return candidate.application_profile
 
-    def _ask_country(self, code: str, ask: Callable[[Question], str]) -> None:
+    def _ask_country(self, code: str, ask: Callable[[Question], str], sponsorship: bool = False) -> None:
         """Ask only the missing country facts and save each answer to the profile as soon as it is given."""
         profile = self._profile()
         entry = next((e for e in profile.work_authorizations if e.country_code == code), None)
@@ -93,7 +114,7 @@ class ResolveService:
                 country_code=code, authorized=_yes(ask(Question(PROFILE, label))), confirmed_at=utc_now()
             )  # fmt: skip
             self._store(profile, entry)
-        if (label := _country_question(entry, name)) is not None:  # a "no" never reaches the sponsorship question
+        if (label := _country_question(entry, name, sponsorship)) is not None:  # after a "no": only if a form asks
             answer = ask(Question(PROFILE, label))
             self._store(self._profile(), entry.model_copy(update={"requires_sponsorship": _yes(answer)}))
 
@@ -101,9 +122,10 @@ class ResolveService:
         kept = [e for e in profile.work_authorizations if e.country_code != entry.country_code]
         self.save_profile(profile.model_copy(update={"work_authorizations": [*kept, entry]}))
 
-    def _ask_labels(self, item: Parked, labels: Sequence[str], ask: Callable[[Question], str]) -> set[str]:
+    def _ask_labels(self, item: Parked, labels: Sequence[str], ask: Callable[[Question], str]) -> dict[str, bool]:
         """Ask employer-scoped questions; country questions are returned for the profile batch."""
-        employer, countries = _plan_labels(item.job.posting.company, labels)
+        entries = self._profile().work_authorizations
+        employer, countries = _plan_labels(item.job.posting.company, labels, entries)
         for company, label in employer:
             posting = item.job.job_id if is_one_time(label) else ""
             if (key := (company, normalize_label(label), posting)) not in self._asked:
@@ -136,7 +158,7 @@ class ResolveService:
         items = [self._held.get(s) if isinstance(s, str) else s for s in selected]
         out: list[QuestionItem] = []
         seen: set[tuple[str, str, str]] = set()
-        countries: set[str] = set()
+        countries: dict[str, bool] = {}
 
         def add(scope: str, label: str, posting: str = "") -> None:
             if (key := (scope, normalize_label(label), posting)) not in seen:
@@ -147,15 +169,17 @@ class ResolveService:
         for item in items:
             if item is None:
                 continue
-            employer, named = _plan_labels(item.job.posting.company, item.questions)
-            countries |= named
+            entries = self._profile().work_authorizations
+            employer, named = _plan_labels(item.job.posting.company, item.questions, entries)
+            for code, sponsorship in named.items():
+                countries[code] = countries.get(code, False) or sponsorship
             for scope, label in employer:
                 add(scope, label, item.job.job_id if is_one_time(label) else "")
         for code in sorted(countries):
             if (country := pycountry.countries.get(alpha_2=code)) is None:
                 continue
             entry = next((e for e in self._profile().work_authorizations if e.country_code == code), None)
-            if (profile_label := _country_question(entry, country.name)) is not None:
+            if (profile_label := _country_question(entry, country.name, countries[code])) is not None:
                 add(PROFILE, profile_label)
         return out
 
@@ -186,7 +210,7 @@ class ResolveService:
                     WorkAuthorization(country_code=country.alpha_2, authorized=_yes(value), confirmed_at=utc_now()),
                 )
                 return
-            if entry is not None and label == _country_question(entry, country.name):
+            if entry is not None and label == _country_question(entry, country.name, sponsorship_asked=True):
                 self._store(profile, entry.model_copy(update={"requires_sponsorship": _yes(value)}))
                 return
 
@@ -213,8 +237,8 @@ class ResolveService:
                 missing = [r.partition(":")[2] for r in reasons if r.startswith("MISSING:")]
                 if result.status != "parked" or not missing:
                     return result.status, reasons, result.details
-                for code in self._ask_labels(item, missing, ask):
-                    self._ask_country(code, ask)
+                for code, sponsorship in self._ask_labels(item, missing, ask).items():
+                    self._ask_country(code, ask, sponsorship)
         return "skipped", ("UNRESOLVED", *reasons), ()
 
     async def run(
@@ -235,12 +259,13 @@ class ResolveService:
             if item.job.job_id not in chosen:
                 self.repo.unpark(item.job.job_id)
                 report.skipped[item.job.job_id] = ("NOT_SELECTED",)
-        countries = {*close_countries}
+        countries = dict.fromkeys(close_countries, False)
         for item in selected:  # an attestation is asked when its own form is open, not ahead of time
             upfront = [label for label in item.questions if not is_one_time(label)]
-            countries |= self._ask_labels(item, upfront, ask)
+            for code, sponsorship in self._ask_labels(item, upfront, ask).items():
+                countries[code] = countries.get(code, False) or sponsorship
         for code in sorted(countries):
-            self._ask_country(code, ask)
+            self._ask_country(code, ask, countries[code])
         applied: list[str] = []
         joined = list(pool)
         for item in selected:

@@ -78,14 +78,15 @@ async def test_authorized_country_no_sponsorship(tmp_path: Path) -> None:
 
 
 @_sync
-async def test_ambiguous_sponsorship_options_fail_closed(tmp_path: Path) -> None:
+async def test_ambiguous_sponsorship_options_are_left_to_the_owner(tmp_path: Path) -> None:
     """S34-03"""
     rig = _Rig(tmp_path, posting=_posting("US"))
     _only(rig, country_code="US", authorized=True, requires_sponsorship=False)
     page = HtmlPage([_form(_select("s1", "Do you require sponsorship?", ("Option A", "Option B")))])
     route = await rig.service.fill_page(rig.job, page, rig.posting)
     assert page.filled == [] and rig.llm.dispatched_calls == 0
-    assert route.route == "skip" and route.reasons[0].startswith("ERROR:Do you require sponsorship?")
+    assert route.route == "park"
+    assert route.reasons == ("MISSING:Do you require sponsorship? — choose one: Option A / Option B",)
 
 
 @_sync

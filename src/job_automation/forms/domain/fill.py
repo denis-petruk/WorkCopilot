@@ -93,6 +93,7 @@ _THE_COUNTRY = re.compile(
     r"the country of (?:this|the) (?:job|role|position)|this country)\b"
 )
 _CHOOSE = " — choose one: "
+_PLACEHOLDER = re.compile(r"(select|choose|please (select|choose))\b|-+$")
 LegalKind = Literal["authorization", "sponsorship", "without_sponsorship"]
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
@@ -282,7 +283,13 @@ def open_label(field: FormField, fields: Sequence[FormField]) -> str:
         if parts and parts[0][0] and len({question for question, _, _ in parts}) == 1:
             return f"{parts[0][0]}{_CHOOSE}{' / '.join(option for _, _, option in parts)}"
         return field.label
-    return f"{field.label}{_CHOOSE}yes / no" if field.kind == "checkbox" else field.label
+    if field.kind == "checkbox":
+        return f"{field.label}{_CHOOSE}yes / no"
+    offered = [o for o in field.options if o.strip() and not _PLACEHOLDER.match(o.strip().casefold())]
+    plain = {o.strip().casefold() for o in offered} <= {"yes", "no"}
+    if not plain and is_country_question(field.label) and not any(" / " in o for o in offered):
+        return f"{field.label}{_CHOOSE}{' / '.join(offered)}"  # the owner picks among the form's own words
+    return field.label
 
 
 def stored_value(field: FormField, value: str | None) -> str | None:
@@ -370,7 +377,7 @@ def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: d
             why = " ".join(field.message.split())[:120]
             why = why or ("marked invalid by the page" if field.error else "value did not stay after filling")
             details.append(f"{field.label}: {why}")
-        elif field.id in refused and not field.value.strip():
+        elif field.id in refused and not field.value.strip() and not is_country_question(field.label):
             errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
             details.append(f"{field.label}: {refused[field.id]}")
         elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
