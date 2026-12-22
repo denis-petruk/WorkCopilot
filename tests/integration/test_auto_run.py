@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -14,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
-from job_automation.entrypoints import _auto, _job_search, bootstrap
+from job_automation.entrypoints import _auto, _job_search, app, bootstrap
 from job_automation.entrypoints._prompts import HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
@@ -29,7 +30,7 @@ from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.forms_rig import _KNOWN, _form
 from tests.support.html_page import HtmlPage
 from tests.support.offline import seed_candidate
-from tests.support.sample_data import sample_tailor_case
+from tests.support.sample_data import make_pair, sample_tailor_case
 
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
@@ -165,7 +166,7 @@ class _Rig:
 
 def _rig(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, jobs: int = 2, extra: str = "", captcha: bool = False,
-    **settings: str,
+    profile: dict[str, Any] | None = None, **settings: str,
 ) -> _Rig:
     root = tmp_path / "data"
     env = {"APP_DATA_ROOT": str(root), "NVIDIA_API_KEY": "fiction-secret", "TRACE": "1", **settings}
@@ -175,7 +176,7 @@ def _rig(
         monkeypatch.delenv(name, raising=False)
     db = SQLiteDatabase(root / "application.db")
     db.apply_migrations()
-    seed_candidate(db)
+    seed_candidate(db, profile)
     SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
     rows = [
         {"id": n, "title": f"Software Engineer {n}", "company_name": "Example Corp",
@@ -376,3 +377,75 @@ def test_a_captcha_waits_for_the_owner(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert rig.run() == 0
     assert rig.owner.captchas == 1 and rig.owner.handoffs == 1
     assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+
+
+def test_missing_work_authorization_is_asked_before_scoring_and_needs_a_yes_or_no(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = _rig(monkeypatch, tmp_path, jobs=1, profile={"work_authorizations": []})
+    answers = iter(["probably", "yes", "no"])
+
+    async def ask(question: Any) -> str:
+        assert rig.wire.requests == []  # asked first, and never of a model
+        rig.owner.questions.append(question["label"])
+        return next(answers)
+
+    rig.owner.ask = ask  # type: ignore[method-assign]
+    assert rig.run() == 0
+    assert len(rig.owner.questions) == 3 and "sponsor" in rig.owner.questions[-1].lower()
+    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
+
+
+def test_watch_searches_again_until_stopped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = _rig(monkeypatch, tmp_path, jobs=1)
+    stop = threading.Event()
+
+    def sleep(seconds: float) -> None:
+        rig.pauses.append(seconds)
+        if sum(rig.pauses) >= 120:
+            stop.set()
+
+    code = _auto.run_auto(
+        rig.settings, rig.owner, rig.events.append, stop, title="Software Engineer", location="CA",
+        greenhouse_board="example", watch_minutes=1, sleep=sleep,
+    )  # fmt: skip
+    assert code == 0 and sum(rig.pauses) == 120
+    assert sum(event.kind == "searching" for event in rig.events) == 3 and rig.owner.handoffs == 1
+
+
+def test_the_auto_command_passes_its_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def run_auto(settings: object, prompts: object, on_event: object, stop: object, **options: Any) -> int:
+        assert isinstance(prompts, _auto.TerminalPrompts)
+        seen.append(options)
+        return 0
+
+    monkeypatch.setattr(_auto, "run_auto", run_auto)
+    assert app.main(["auto", "--watch", "30", "--location", "CA"]) == 0
+    assert seen == [{"title": "", "location": "CA", "greenhouse_board": None, "watch_minutes": 30.0}]
+    assert app.main(["auto", "--watch", "0"]) == 2 and len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("typed", "action"), [("a", "approve"), ("s", "skip"), ("l", "revise"), ("r", "revise")]
+)
+def test_terminal_review_choices(
+    monkeypatch: pytest.MonkeyPatch, typed: str, action: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(_job_search, "_ask", lambda _: typed)
+    decision = asyncio.run(_auto.TerminalPrompts().review(make_pair("job")))
+    assert decision.action == action and "COVER LETTER" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("seen", "typed", "result"),
+    [(True, [""], "submitted"), (False, ["", "n"], "not_submitted"), (False, ["", "y"], "submitted"),
+     (False, ["s"], "stop")],
+)  # fmt: skip
+def test_terminal_handoff_never_assumes_a_submit(
+    monkeypatch: pytest.MonkeyPatch, seen: bool, typed: list[str], result: str
+) -> None:
+    answers = iter(typed)
+    monkeypatch.setattr(_job_search, "_ask", lambda _: next(answers))
+    assert asyncio.run(_auto.TerminalPrompts().handoff("job", lambda: seen)) == result

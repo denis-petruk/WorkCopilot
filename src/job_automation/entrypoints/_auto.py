@@ -347,7 +347,9 @@ def run_auto(
             outages = 0
             if report.nothing_left:
                 if not watch_minutes:
-                    return finished("Nothing left: every matching job is handled.")
+                    missed = report.search.boards_failed
+                    unread = f" {missed} job boards could not be read; run again later." if missed else ""
+                    return finished(f"Nothing left: every matching job is handled.{unread}")
                 owner.say("waiting", f"Nothing left. Searching again in {watch_minutes:g} minutes.")
                 _wait(watch_minutes * 60, owner, sleep)
                 stalled = 0
