@@ -11,27 +11,29 @@ This is the practical day-to-day guide for running `job_automation` locally—ho
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
-### One-command application
+### One command: `auto`
 
 ```bash
-.venv/bin/python -m job_automation start /path/to/resume.pdf --provider nvidia
+.venv/bin/python -m job_automation load /path/to/resume.pdf   # once, or after the résumé changes
+.venv/bin/python -m job_automation auto
+.venv/bin/python -m job_automation auto --watch 60            # search again every 60 minutes
 ```
 
-Use `start` when you want the full bounded Greenhouse route. A live form can store answers or receive files before submission. For a document-only check, use `load` + `run --no-form` below.
+`auto` searches, scores, writes the documents, fills the form and goes on to the next posting until nothing is left. `start /path/to/resume.pdf` loads the file and leads into the same run when work authorization and sponsorship are confirmed for the search country.
 
-- **Search terms:** `JOB_AGENT_RUN_TITLE` (or `--title`) takes precedence. Otherwise the titles come from the profile with 0 model calls: role families from your position titles and skill clusters, your own titles, and no title more senior than your experience supports (under 4 years: up to intermediate; under 7: senior; under 10: staff). The run prints the families it searches. A résumé that names no title searches any title in `start`, and `run` stops with `run:title_required`. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country, then `CA`. A search location is never evidence of work authorization.
-- **Sources:** by default the app searches its shipped catalog of 294 public Greenhouse boards, stored in the app database on first use. Boards are listed without job descriptions; a description is downloaded only when a posting reaches the job-description step. A listing that fails with HTTP 429 or 5xx is tried at most 3 times; a timeout is not retried. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests. For debugging, `JOB_AGENT_GREENHOUSE_BOARDS` replaces the catalog with 1–5 comma-separated public board slugs, with no spaces; leave it empty for the catalog. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
-- **Inference:** Uses NVIDIA Build behind `LLMPort` / `LLMToolPort` (paused providers still selectable). Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
-- **Eligibility:** On `load`, when the résumé address names a recognizable country, that home country is recorded as authorized to work with no sponsorship required (the `load` summary shows, for example, `Work auth: CA:yes/no-spon`). No other country is ever inferred, neither from the résumé nor from the search location, and a résumé without a recognizable country records nothing. Check this default and correct it in **2. View / edit profile** (or `profile`) if it is wrong; an answer you enter there always wins and is kept across later `load` calls. If work authorization or sponsorship for the chosen country is still unconfirmed, only provisional drafts are generated and no form opens. Denied or expired authorization stops the run. You review every answer before any Submit.
-- **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
+It stops for four things only:
 
-### Check which sources are wired in
+1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. If tailoring still fails its checks, you get your unchanged master résumé, rendered by code and flagged `fallback_master_resume`; a letter that failed is left out, never invented.
+2. **Questions only you can answer:** work authorization and sponsorship for the search country (asked before scoring; yes or no), and required form fields the profile cannot fill (asked after the round's postings; the form is then filled again). Press Enter to leave one blank; it is not asked again in that run and nothing is assumed.
+3. **A CAPTCHA:** solve it in the open Chrome window, then confirm in the terminal.
+4. **Submit:** you click it in Chrome, then press Enter. The posting is recorded as `applied` (`OWNER_SUBMITTED`) only when a confirmation page appears or you say you submitted; otherwise it is kept aside (`NOT_SUBMITTED`). A posting handed to you is marked before you can click, so a crash never offers it twice. No code path clicks Submit.
 
-```bash
-.venv/bin/python -m job_automation sources
-```
+It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, default 10 submitted applications), after three rounds that settle nothing, when you quit a review, or on `Ctrl-C`. When the model service or every job board is rate limiting or down, each request is retried after 5, 15 and 45 seconds (or the `Retry-After` it sends, up to 120); then the run pauses 5, 15 and 30 minutes before giving up. Nothing is counted against a posting during an outage. Boards that could not be read are counted in the round's summary.
 
-This is an offline inventory, not a connectivity check. It lists one source, the public Greenhouse Job Board API. Discovery alone does not mean a form can be filled. The Indeed search was removed: the legacy `search` and `resume-search` commands stop with `search:indeed_removed` (exit 2).
+- **Search terms:** `--title` and `--location`, else `JOB_AGENT_RUN_TITLE` / `JOB_AGENT_RUN_LOCATION`, else the profile. Titles come from the profile with 0 model calls: role families from your position titles and skill clusters, your own titles, and none more senior than your experience supports. A search location is never evidence of work authorization.
+- **Sources:** by default the shipped catalog of public Greenhouse boards, stored in the app database on first use. Each round reads it again. Boards are listed without job descriptions. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests; `JOB_AGENT_GREENHOUSE_BOARDS` or `--greenhouse-board` replaces the catalog with 1–5 public board slugs for debugging. The Indeed search was removed.
+- **Eligibility:** on `load`, when the résumé address names a recognizable country, that country is recorded as authorized with no sponsorship required. Check it in **2. View / edit profile** (or `profile`); your answer always wins. Denied or expired authorization stops `start`.
+- **One run at a time:** `auto` holds the run lock across rounds. It keeps no checkpoint; run it again and settled postings are not offered twice.
 
 ### Pick a public Greenhouse board
 
@@ -118,7 +120,7 @@ For payment, identity checks or required video interviews, stop and review the r
 
 ### What changes as v1 lands
 
-The commands above are today's. v1 replaces them step by step (see the roadmap in the README): the board catalog has removed the 5-board limit (45a, done), the profile-built search has made `--title` optional and dropped the remote-only `--location` rule (45b, done), one run mode replaces `--max-postings` bounded runs (45d), document review and the Enter handoff are replaced by Submit detection (45e, 45f), and `python -m job_automation` with no arguments becomes the one entry (45k). This runbook is updated with each ticket.
+`auto` covers the loop, the document review, the rate limits and Submit detection (45d–45f). The bounded `run --max-postings` checks above and `run --resume` still work as described. A local web page and `python -m job_automation` with no arguments as the one entry (45k) are not part of this runbook yet.
 
 ---
 
@@ -151,6 +153,7 @@ A posting is **parked** whenever the app needs human input before moving forward
 - A parked application is **never** submitted automatically.
 - At the end of a `run` (and during `run --resume`), the built-in `resolve` step lists parked postings from the current and previous runs.
 - From that prompt, you can pick which postings to supply answers for and finish, leave others parked for later, or close one permanently (`x<n>`).
+- `auto` does not show that list: it reopens, once per session, the parked postings that wait only for an answer, and closes none.
 
 ---
 

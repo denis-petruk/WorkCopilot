@@ -39,28 +39,30 @@ flowchart LR
 
 ---
 
-## The v1 Loop (target, tickets 45a–45m)
+## The Automatic Loop (`auto`)
 
-Today a `run` is one LangGraph graph over a bounded set of postings. v1 wraps small runs of that graph in an outer supervisor loop, so one command can work through every matching Greenhouse posting without the run state, the checkpoint database or memory growing with it. Boxes marked *planned* do not exist yet.
+`run_auto` (`entrypoints/_auto.py`) wraps small runs of the run graph in an outer loop, so one command works through every matching Greenhouse posting without the run state or memory growing with it. Each round has fresh ports and a new run id, at most five postings, and no checkpoint; the run lock is held across rounds.
 
 ```mermaid
 flowchart TD
-    START["python -m job_automation (planned 45k)"] --> PROF{"Confirmed profile?"}
-    PROF -- no --> LOAD["load résumé + one inline confirm"]
-    LOAD --> PLAN
-    PROF -- yes --> PLAN["Search plan from profile, 0 model calls"]
-    PLAN --> LIST["Board catalog, list without content"]
-    LIST --> GATE["Cheap gates: location, title family, seniority, handled, clearance, years, skills (age: planned)"]
+    START["auto, or start resume.pdf"] --> FACTS["Ask missing work authorization"]
+    FACTS --> LIST["Board catalog, list without content"]
+    LIST --> GATE["Cheap gates, 0 model calls"]
     GATE --> EMPTY{"Anything left?"}
-    EMPTY -- no --> DONE["Summary, exit"]
-    EMPTY -- yes --> CYCLE["One small graph cycle: extract, match, tailor (planned 45d, 45e)"]
-    CYCLE --> FILL["Fill form; ask inline for missing answers (planned 45g); hand over the tab for unfillable fields (planned 45h)"]
-    FILL --> WAIT["Submit by mode chosen at run start: wait for your click, or one gated click (planned 45f)"]
-    WAIT --> RECORD["Record applied / skipped / parked"]
-    RECORD --> GATE
+    EMPTY -- no --> DONE["Summary, exit (or wait, with --watch)"]
+    EMPTY -- yes --> CYCLE["One graph run: extract, match, tailor"]
+    CYCLE --> REVIEW["Owner approves, rewrites or skips"]
+    REVIEW --> FILL["Fill the form; owner solves any CAPTCHA"]
+    FILL --> SUBMIT["Owner clicks Submit; a new confirmation is detected"]
+    SUBMIT --> ASK["Ask unanswered questions, fill those forms again"]
+    ASK --> GATE
 ```
 
-Rules the loop keeps: one posting at a time; a failure of one posting parks that posting only; a provider failure (429, outage, authentication) pauses the loop with backoff instead of failing postings; every outcome, including a form left at `NO_SUBMIT`, is recorded so a posting is never picked twice; `Ctrl-C` finishes recording the current posting before exiting.
+The owner is reached through one protocol, `OwnerPrompts` (`entrypoints/_prompts.py`): `review`, `pause`, `select`, `ask` and `handoff`, with `RunEvent` progress messages that carry no contact details. The terminal implements it; a web page can implement the same one.
+
+The loop ends on nothing left, the daily application cap, a stop request, or three rounds that settle nothing new. A posting handed to the owner is recorded as `parked: SUBMIT_UNCONFIRMED` before the click, then `applied: OWNER_SUBMITTED` or `parked: NOT_SUBMITTED`. When tailoring fails its gate, `TailoringService.fallback` renders the confirmed profile as the master résumé by code.
+
+**Rate limits and outages.** The HTTP adapter raises `LLMUnavailable` (429, 5xx, connection errors) with `Retry-After`. `RetryingLLMPort` (`shared/llm_retry.py`) waits and retries it, outside the serialising lock and the egress guard, so every attempt is masked and a waiting request blocks nobody. If it still fails, the run stops with `run:model_unavailable`, records nothing for the posting, and `auto` pauses before the next round.
 
 ---
 
@@ -72,7 +74,9 @@ src/job_automation/
 ├── entrypoints/
 │   ├── app.py               # Single CLI argparse tree + interactive terminal menu
 │   ├── _intake.py           # Intake & profile CLI command handlers
-│   ├── _job_search.py       # Search, tailor, and run command handlers
+│   ├── _job_search.py       # `run` and `extract` commands, terminal prompts, form stage wiring
+│   ├── _auto.py             # `auto`: the unattended loop and its terminal prompts
+│   ├── _prompts.py          # What a front end asks the owner (OwnerPrompts, RunEvent)
 │   ├── _run_driver.py       # Live run session & interactive interrupt driver
 │   ├── bootstrap.py         # The ONLY composition root wiring concrete adapters
 │   ├── run_diary.py         # Anonymized Markdown run diary (did / expected / actual + issue entries)
