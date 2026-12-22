@@ -127,8 +127,9 @@ _CONTACT_LINE = re.compile(
 )
 _STREET_LINE = re.compile(
     r"(?im)^[ \t]*(?P<number>[0-9]+)[ \t]+(?P<street>[\w][^\r\n,]*?"
-    r"[ \t]+(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|way|court|ct))\.?"
-    r"(?:[ \t]+(?:apt\.?|unit|suite|#)[ \t]*(?P<unit>[\w-]+))?"
+    r"[ \t]+(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|way|court|ct|"
+    r"crescent|cres|place|pl|circle|terrace|trail|parkway|pkwy|square))\.?"
+    r"(?:[ \t]*,?[ \t]+(?:apt\.?|apartment|unit|suite|#)[ \t]*(?P<unit>[\w-]+))?"
     r"(?:[ \t]*,(?P<locality>[^\r\n]+))?[ \t]*(?=\r?$)",
 )
 _UNIT_LINE = re.compile(
