@@ -54,9 +54,14 @@ def test_the_page_runs_the_real_search_skips_a_job_and_records_the_owners_word(
         _answer(page, "handoff", {"result": "submitted"})  # the page never showed a confirmation
         page.server.run.join(30)
         state = page.state()
+        assert page.request("POST", "/api/start", {"title": "Software Engineer", "location": "CA"})[0] == 200
+        page.server.run.join(30)
+        again = page.state()
 
     assert state["run"]["status"] == "finished", state["run"]
     assert state["run"]["counts"] == {"postings": 2, "submitted": 1, "skipped": 1}
+    assert again["run"]["counts"] == {"postings": 0, "submitted": 0, "skipped": 0}  # nothing is offered twice
+    assert again["run"]["events"][-1]["text"].startswith("Nothing left")
     # the second posting is marked before the handoff, then recorded on the owner's word
     assert rig.outcomes() == [
         ("skipped", "OWNER_SKIPPED"), ("parked", "SUBMIT_UNCONFIRMED"), ("applied", "OWNER_SUBMITTED"),
