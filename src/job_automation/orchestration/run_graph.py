@@ -498,6 +498,8 @@ class _Run:
         reason = (reasons[0] if reasons and reasons[0] else "parked") if status == "parked" else None
         if reason:
             detail = detail or f"{reason}; posting requires review"
+        if not detail and item.match.detail.startswith("could not check"):
+            detail = item.match.detail
         self.handled.add(item.key)
         self.outcomes.append(
             PostingOutcome(

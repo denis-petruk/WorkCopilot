@@ -51,8 +51,9 @@ from job_automation.shared.llm import (
     salvage,
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
+from job_automation.skills.domain.mentions import mention_pattern
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v11"
+JOB_MODEL_VERSION: Final = "job-model-extract-v12"
 
 
 class NonSkillExtraction(BaseModel):
@@ -300,15 +301,21 @@ def verbatim_keyword_recall(
     return (*skills, *added), len(added)
 
 
+def _within(part: str, whole: str) -> bool:
+    return re.search(rf"(?<![\w+#]){re.escape(part)}(?![\w+#])", whole) is not None
+
+
 def catalog_recall(names: Sequence[str], lines: Sequence[str], existing: Sequence[str]) -> tuple[str, ...]:
     """Catalog skills written on a requirement line that the model left out. An acronym must match its case."""
     have = [name.casefold() for name in existing]
     found: list[str] = []
     for name in names:
         flags = 0 if name.isupper() else re.IGNORECASE
-        pattern = re.compile(rf"(?<![\w+#.]){re.escape(name)}(?![\w+#]|\.\w)", flags)
+        pattern = mention_pattern(name) or re.compile(rf"(?<![\w+#.]){re.escape(name)}(?![\w+#]|\.\w)", flags)
         folded = name.casefold()
-        if not any(folded in h or h in folded for h in have) and any(pattern.search(line) for line in lines):
+        # Whole words only: "R" is not already listed because "Docker" is.
+        held = any(_within(folded, h) or _within(h, folded) for h in have)
+        if not held and any(pattern.search(line) for line in lines):
             found.append(name)
             have.append(folded)
     return tuple(found)

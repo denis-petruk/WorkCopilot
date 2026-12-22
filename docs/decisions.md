@@ -52,7 +52,7 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 **What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
-**Costs:** The skill catalog needs upkeep. It ships with 22 names, all from software. For other professions, only exact wording counts, so good matches are missed.
+**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A required line that names no listed skill is reported as "could not check" and never counts as covered.
 
 ## 8. Every bullet cites a fact
 

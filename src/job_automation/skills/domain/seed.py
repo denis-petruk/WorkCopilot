@@ -1,7 +1,11 @@
-"""Deterministic, industry-neutral seed catalog."""
+"""The shipped skill catalog, read from ``catalog.txt``, and the upgrade of a stored one."""
 
 from __future__ import annotations
 
+import re
+from importlib.resources import files
+
+from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import (
     CanonicalSkill,
     SkillCatalog,
@@ -10,77 +14,49 @@ from job_automation.skills.domain.models import (
     normalize_skill_name,
 )
 
-SEED_SKILLS: tuple[CanonicalSkill, ...] = (
-    CanonicalSkill(skill_id="sk-ml", canonical_name="Machine Learning", aliases=("ML",)),
-    CanonicalSkill(skill_id="sk-py", canonical_name="Python"),
-    CanonicalSkill(skill_id="sk-fastapi", canonical_name="FastAPI"),
-    CanonicalSkill(skill_id="sk-web-api", canonical_name="Backend Web APIs"),
-    CanonicalSkill(skill_id="sk-sql", canonical_name="SQL"),
-    CanonicalSkill(skill_id="sk-sqlite", canonical_name="SQLite"),
-    CanonicalSkill(skill_id="sk-pg", canonical_name="PostgreSQL", aliases=("Postgres",)),
-    CanonicalSkill(skill_id="sk-docker", canonical_name="Docker"),
-    CanonicalSkill(
-        skill_id="sk-sql-server",
-        canonical_name="SQL Server",
-        aliases=("MS SQL", "Microsoft SQL Server", "MSSQL"),
-    ),
-    CanonicalSkill(skill_id="sk-tsql", canonical_name="T-SQL", aliases=("TSQL", "Transact-SQL")),
-    CanonicalSkill(skill_id="sk-ssms", canonical_name="SSMS", aliases=("SQL Server Management Studio",)),
-    CanonicalSkill(skill_id="sk-azure-sql", canonical_name="Azure SQL", aliases=("Azure SQL Database",)),
-    CanonicalSkill(skill_id="sk-unit-testing", canonical_name="unit testing", aliases=("unit tests",)),
-    CanonicalSkill(skill_id="sk-xunit", canonical_name="xUnit"),
-    CanonicalSkill(skill_id="sk-mstest", canonical_name="MSTest"),
-    CanonicalSkill(skill_id="sk-pytest", canonical_name="pytest"),
-    CanonicalSkill(skill_id="sk-junit", canonical_name="JUnit"),
-    CanonicalSkill(skill_id="sk-tdd", canonical_name="TDD", aliases=("test-driven development",)),
-    CanonicalSkill(skill_id="sk-html", canonical_name="HTML", aliases=("HTML5",)),
-    CanonicalSkill(skill_id="sk-cicd", canonical_name="CI/CD", aliases=("CI/CD pipelines",)),
-    CanonicalSkill(skill_id="sk-github-actions", canonical_name="GitHub Actions"),
-    CanonicalSkill(skill_id="sk-rest", canonical_name="REST", aliases=("REST APIs", "RESTful APIs")),
-)
 
-_NEW_ROWS: tuple[tuple[str, str, SkillRelationType], ...] = (
-    ("sk-tsql", "sk-sql", "implies"),
-    ("sk-sql-server", "sk-sql", "implies"),
-    ("sk-ssms", "sk-sql-server", "implies"),
-    ("sk-xunit", "sk-unit-testing", "implies"),
-    ("sk-mstest", "sk-unit-testing", "implies"),
-    ("sk-pytest", "sk-unit-testing", "implies"),
-    ("sk-junit", "sk-unit-testing", "implies"),
-    ("sk-github-actions", "sk-cicd", "implies"),
-    ("sk-azure-sql", "sk-sql-server", "related_to"),
-)
+def _slug(name: str) -> str:
+    return "sk-" + re.sub(r"[^a-z0-9]+", "-", name.casefold().replace("+", "p").replace("#", "sharp")).strip("-")
 
-SEED_RELATIONS: tuple[SkillRelation, ...] = (
-    SkillRelation(
-        source_skill_id="sk-fastapi",
-        target_skill_id="sk-py",
-        relation_type="implies",
-        source="seed",
-    ),
-    SkillRelation(
-        source_skill_id="sk-sqlite",
-        target_skill_id="sk-sql",
-        relation_type="implies",
-        source="seed",
-    ),
-    SkillRelation(
-        source_skill_id="sk-pg",
-        target_skill_id="sk-sql",
-        relation_type="implies",
-        source="seed",
-    ),
-    SkillRelation(
-        source_skill_id="sk-sqlite",
-        target_skill_id="sk-pg",
-        relation_type="related_to",
-        source="seed",
-    ),
-    *(
-        SkillRelation(source_skill_id=source, target_skill_id=target, relation_type=kind, source="seed")
-        for source, target, kind in _NEW_ROWS
-    ),
-)
+
+def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, ...]]:
+    """Parse ``catalog.txt``; ``SkillCatalog`` validates the result."""
+    skills: list[CanonicalSkill] = []
+    links: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, aliases, relations = (part.strip() for part in [*line.split("|"), "", ""][:3])
+        skill_id = None
+        if name.startswith("["):
+            skill_id, name = (part.strip() for part in name[1:].split("]", 1))
+        skills.append(
+            CanonicalSkill(
+                skill_id=skill_id or _slug(name),
+                canonical_name=name,
+                aliases=tuple(alias.strip() for alias in aliases.split(";") if alias.strip()),
+            )
+        )
+        links.extend((skills[-1].skill_id, link.strip()) for link in relations.split(",") if link.strip())
+    ids = {skill.canonical_name: skill.skill_id for skill in skills}
+    rows: dict[tuple[str, str, str], SkillRelation] = {}
+    pairs: set[frozenset[str]] = set()
+    for source, link in links:
+        kind: SkillRelationType = "implies" if link.startswith(">") else "related_to"
+        target = ids.get(link[1:])
+        if target is None:
+            raise SkillCatalogInvariantError("skill_catalog:unknown_skill_name")
+        if kind == "related_to":  # one row per pair: the relation reads both ways
+            if frozenset((source, target)) in pairs:
+                continue
+            pairs.add(frozenset((source, target)))
+        rows[source, target, kind] = SkillRelation(
+            source_skill_id=source, target_skill_id=target, relation_type=kind, source="seed"
+        )
+    return tuple(skills), tuple(rows.values())
+
+
+SEED_SKILLS, SEED_RELATIONS = _load(files(__package__).joinpath("catalog.txt").read_text(encoding="utf-8"))
 
 
 def build_seed_catalog() -> SkillCatalog:

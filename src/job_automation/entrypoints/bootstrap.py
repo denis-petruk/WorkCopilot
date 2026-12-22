@@ -850,6 +850,8 @@ def build_pipeline_ports(
     _, inference_lock = job_locks(settings.app_data_root)
     history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
     catalog = SQLiteSkillRepository(database).load_catalog()
+    if catalog.skills:  # an existing user gets the shipped catalog before the run stamps its version
+        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)

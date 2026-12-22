@@ -137,6 +137,7 @@ class SkillCatalog(_SkillModel):
     relations: tuple[SkillRelation, ...] = ()
 
     _components: dict[str, frozenset[str]] = PrivateAttr(default_factory=dict)
+    _by_name: dict[str, CanonicalSkill] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def _valid_catalog(self) -> Self:
@@ -151,6 +152,7 @@ class SkillCatalog(_SkillModel):
                 owner = normalized_names.setdefault(key, skill.skill_id)
                 if owner != skill.skill_id:
                     raise SkillCatalogInvariantError("skill_catalog:duplicate_name")
+                self._by_name[key] = skill
         edges: list[tuple[str, str]] = []
         seen: set[tuple[str, str, str]] = set()
         for relation in self.relations:
@@ -186,15 +188,7 @@ class SkillCatalog(_SkillModel):
         return self
 
     def resolve_canonical(self, name: str) -> CanonicalSkill | None:
-        normalized = normalize_skill_name(name)
-        if not normalized:
-            return None
-        for skill in self.skills:
-            if normalize_skill_name(skill.canonical_name) == normalized:
-                return skill
-            if any(normalize_skill_name(alias) == normalized for alias in skill.aliases):
-                return skill
-        return None
+        return self._by_name.get(normalize_skill_name(name))
 
     def equivalent_component(self, skill_id: str) -> frozenset[str]:
         return self._components.get(skill_id, frozenset({skill_id}))

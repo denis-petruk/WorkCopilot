@@ -74,7 +74,7 @@ The repair and that grader look for the same thing, although they are written se
 - Every possible attack. Forms are tested with one hostile script on three small pages.
 - A false link made of true words, such as crediting a result to the wrong project.
 - Generalisation. The postings, the labels and the code share an author, including the held-out and fresh ones.
-- Professions outside software and marketing. The skill catalog holds 22 names, all from software, so other profiles depend on exact wording and good matches are missed.
+- Professions outside software and marketing. The skill catalog is mostly software and AI, so other profiles depend more on exact wording and good matches are missed.
 - Real employer sites. No stage opens one.
 
 More detail on the data is in the [harness README](../evals/README.md).

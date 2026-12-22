@@ -1,0 +1,394 @@
+# One skill per line:  [id] Name | alias; alias | >implied skill, ~related skill
+# ">" means holding this skill proves the other one. "~" is a neighbour and never counts as owned.
+# id is optional (default: sk-<slug of name>). Keep names unique across all names and aliases.
+
+## AI and machine learning
+[sk-ml] Machine Learning | ML | >Artificial Intelligence
+Artificial Intelligence |
+Deep Learning |  | >Machine Learning
+Generative AI | GenAI; Gen AI | >Artificial Intelligence, ~Large Language Models
+Large Language Models | LLM; LLMs; Large Language Model | >Artificial Intelligence, ~Generative AI
+Natural Language Processing | NLP | ~Large Language Models
+Computer Vision |  | ~Deep Learning
+Recommender Systems | recommendation systems; recommendation engines | ~Machine Learning
+Reinforcement Learning |  | >Machine Learning
+Time Series Forecasting | time-series forecasting; time series analysis | ~Machine Learning
+Feature Engineering |  | ~Machine Learning
+Model Training |  | ~Machine Learning
+Model Evaluation |  | ~LLM Evaluation
+Statistics | statistical analysis; statistical modeling | ~Data Science
+Data Science |  | ~Machine Learning
+
+## LLM engineering and agents
+Prompt Engineering | prompt design; prompting techniques | ~Large Language Models
+Retrieval-Augmented Generation | RAG; retrieval augmented generation | ~Large Language Models, ~Vector Databases
+Embeddings | text embeddings; vector embeddings | ~Vector Databases
+Vector Databases | vector database; vector store; vector stores; vector DB | ~Embeddings
+Semantic Search | vector search; similarity search | ~Embeddings
+Pinecone |  | >Vector Databases
+Weaviate |  | >Vector Databases
+Qdrant |  | >Vector Databases
+Milvus |  | >Vector Databases
+ChromaDB | Chroma | >Vector Databases
+pgvector |  | >Vector Databases, ~PostgreSQL
+FAISS |  | ~Vector Databases
+LLM Evaluation | evals; LLM evals; LLM-as-a-judge; eval frameworks | ~Model Evaluation
+Fine-Tuning | fine tuning; finetuning; model fine-tuning | ~Large Language Models
+LoRA | QLoRA; PEFT | >Fine-Tuning
+RLHF | reinforcement learning from human feedback; DPO | ~Fine-Tuning
+AI Agents | agentic AI; agentic systems; agentic workflows; LLM agents; AI agent; agent orchestration | ~Large Language Models
+Multi-Agent Systems | multi-agent; multiagent systems | >AI Agents
+Tool Calling | function calling; tool use | ~AI Agents
+Model Context Protocol | MCP; MCP servers | ~Tool Calling
+LangChain |  | ~LlamaIndex, ~LangGraph
+LangGraph |  | ~LangChain, ~AI Agents
+LlamaIndex | llama-index; Llama Index | ~LangChain
+DSPy |  | ~Prompt Engineering
+Semantic Kernel |  | ~LangChain
+Pydantic |  | ~FastAPI
+OpenAI API | OpenAI APIs; Azure OpenAI; Azure OpenAI Service | ~Large Language Models
+Anthropic API | Claude API | ~Large Language Models
+Amazon Bedrock | AWS Bedrock; Bedrock | ~AWS
+Vertex AI |  | ~Google Cloud
+Azure AI | Azure AI Foundry; Azure AI Studio; Azure ML; Azure Machine Learning | ~Azure
+Amazon SageMaker | SageMaker | ~AWS
+NVIDIA NIM | NIM microservices | ~Inference Serving
+Hugging Face | HuggingFace | ~Hugging Face Transformers
+Hugging Face Transformers | transformers library | ~Hugging Face
+Ollama |  | ~Inference Serving
+AI Safety |  | ~Responsible AI
+Responsible AI | AI ethics | ~AI Governance
+AI Governance | model governance; model risk management | ~Responsible AI
+Human-in-the-Loop | human in the loop; HITL | ~AI Agents
+GitHub Copilot |  | >AI-Assisted Development
+AI-Assisted Development | AI coding tools; AI-assisted coding; AI coding assistants; agentic coding | ~Prompt Engineering
+
+## Inference and MLOps
+Inference Serving | model serving; LLM serving; model deployment; inference infrastructure | ~MLOps
+Inference Optimization | inference performance; latency optimization | ~Inference Serving
+vLLM |  | ~Inference Serving
+TensorRT | TensorRT-LLM | ~Inference Optimization
+Ray | Ray Serve | ~Distributed Training
+Distributed Training |  | ~Model Training
+GPU Programming | GPU computing; GPU optimization | ~CUDA
+CUDA |  | >GPU Programming
+MLOps | ML Ops; ML operations | ~DevOps
+MLflow |  | ~Experiment Tracking
+Weights & Biases | Weights and Biases; wandb; W&B | >Experiment Tracking
+Experiment Tracking |  | ~MLOps
+Kubeflow |  | ~MLOps
+Model Monitoring | drift detection; model drift | ~MLOps
+Feature Stores | feature store; Feast | ~MLOps
+Data Labeling | data annotation | ~Feature Engineering
+LangSmith |  | ~LLM Observability
+Langfuse |  | ~LLM Observability
+LLM Observability | AI observability; LLM tracing | ~Observability
+
+## ML libraries
+PyTorch |  | ~Python, ~Deep Learning
+TensorFlow |  | ~Python, ~Deep Learning
+ONNX | ONNX Runtime | ~Inference Optimization
+scikit-learn | sklearn; scikit learn | ~Machine Learning
+XGBoost | LightGBM; gradient boosting | ~Machine Learning
+pandas |  | ~NumPy
+NumPy |  | ~pandas
+Matplotlib |  | ~Data Visualization
+Jupyter | Jupyter Notebooks; Jupyter Notebook | ~Python
+spaCy |  | ~Natural Language Processing
+OpenCV |  | >Computer Vision
+Streamlit |  | ~Python
+Gradio |  | ~Python
+
+## Programming languages
+[sk-py] Python
+Java
+JavaScript |  | ~TypeScript
+TypeScript |  | >JavaScript
+C++ |  | ~C
+C | C language | ~C++
+C# |  | ~.NET
+Go | Golang
+Rust
+Ruby
+PHP
+Swift
+Kotlin |  | ~Java
+Scala |  | ~Java
+R | R programming; RStudio
+MATLAB
+Bash | Shell scripting; shell scripts | ~Linux
+PowerShell
+[sk-sql] SQL
+[sk-html] HTML | HTML5
+CSS | CSS3 | ~HTML
+
+## Backend and architecture
+[sk-web-api] Backend Web APIs
+[sk-fastapi] FastAPI |  | >Python
+Django |  | >Python
+Flask |  | >Python
+asyncio | async Python | >Python
+Celery |  | >Python
+SQLAlchemy |  | >Python, ~SQL
+Node.js | NodeJS; Node | ~JavaScript
+Express.js | ExpressJS; Express | >Node.js
+NestJS | Nest.js | >Node.js, ~TypeScript
+Spring | Spring Framework | ~Java
+Spring Boot | SpringBoot | >Spring
+Hibernate |  | ~Java
+.NET | .NET Core; dotnet | ~C#
+ASP.NET | ASP.NET Core | >.NET
+Entity Framework |  | >.NET
+Ruby on Rails | Rails | >Ruby
+Laravel |  | >PHP
+[sk-rest] REST | REST APIs; RESTful APIs; RESTful; REST API | ~GraphQL
+GraphQL |  | ~REST
+gRPC |  | ~REST
+WebSockets | WebSocket
+OpenAPI | Swagger | ~REST
+API Design | API development
+Microservices | microservice architecture; micro-services | ~Distributed Systems
+Distributed Systems | distributed computing | ~Microservices
+Event-Driven Architecture | event driven architecture; event sourcing | ~Kafka
+System Design | systems design; software architecture | ~Distributed Systems
+Serverless |  | ~AWS Lambda
+Object-Oriented Programming | OOP; object-oriented design
+Data Structures and Algorithms | data structures; algorithms
+Performance Optimization | performance tuning
+Caching
+Kafka | Apache Kafka | ~RabbitMQ
+RabbitMQ |  | ~Kafka
+Message Queues | message queue; message brokers | ~Kafka
+
+## Frontend and mobile
+React | React.js; ReactJS | ~JavaScript
+React Native |  | ~React
+Next.js | NextJS | >React
+Angular | AngularJS | ~TypeScript
+Vue.js | Vue; VueJS | ~JavaScript
+Svelte | SvelteKit | ~JavaScript
+Redux |  | ~React
+Tailwind CSS | TailwindCSS; Tailwind | ~CSS
+Web Accessibility | accessibility standards; WCAG
+Responsive Design | responsive web design | ~CSS
+Flutter
+Android Development | Android | ~Kotlin
+iOS Development | iOS | ~Swift
+
+## Databases
+[sk-pg] PostgreSQL | Postgres | >SQL, ~SQLite
+[sk-sqlite] SQLite |  | >SQL
+MySQL | MariaDB | >SQL
+[sk-sql-server] SQL Server | MS SQL; Microsoft SQL Server; MSSQL | >SQL
+[sk-tsql] T-SQL | TSQL; Transact-SQL | >SQL
+[sk-ssms] SSMS | SQL Server Management Studio | >SQL Server
+[sk-azure-sql] Azure SQL | Azure SQL Database | ~SQL Server
+Oracle Database | Oracle DB; PL/SQL | >SQL
+NoSQL | NoSQL databases
+MongoDB |  | >NoSQL
+DynamoDB |  | >NoSQL, ~AWS
+Cassandra | Apache Cassandra | >NoSQL
+Redis |  | ~Caching
+Elasticsearch | OpenSearch; ELK stack | ~Semantic Search
+Graph Databases | graph database
+Neo4j |  | >Graph Databases
+ClickHouse |  | ~SQL
+Firebase | Firestore
+Data Modeling | data modelling; database design; schema design
+Query Optimization
+
+## Data engineering and analytics
+Data Engineering
+Data Pipelines | data pipeline; ETL pipelines | ~Data Engineering
+ETL | ELT; ETL/ELT | ~Data Pipelines
+Data Warehousing | data warehouse; data warehouses | ~SQL
+Data Lakes | data lake; lakehouse | ~Data Warehousing
+Apache Spark | Spark; PySpark | ~Data Engineering
+Apache Flink | Flink | ~Stream Processing
+Stream Processing | real-time data processing; streaming data | ~Kafka
+Hadoop | HDFS | ~Apache Spark
+Airflow | Apache Airflow | ~Data Pipelines
+Dagster |  | ~Airflow
+dbt | data build tool | ~SQL
+Snowflake |  | ~Data Warehousing
+BigQuery | Google BigQuery | ~Data Warehousing
+Redshift | Amazon Redshift | ~Data Warehousing
+Databricks |  | ~Apache Spark
+Data Governance |  | ~Data Quality
+Data Quality | data validation | ~Data Governance
+Data Analysis | data analytics | ~SQL
+Data Visualization | dashboards; dashboarding | ~Business Intelligence
+Business Intelligence |  | ~Data Visualization
+Tableau |  | ~Business Intelligence
+Power BI | PowerBI | ~Business Intelligence
+Looker | Looker Studio | ~Business Intelligence
+A/B Testing | A/B tests; experimentation frameworks; split testing | ~Statistics
+Product Analytics |  | ~Data Analysis
+
+## Cloud and DevOps
+AWS | Amazon Web Services
+Azure | Microsoft Azure
+Google Cloud | GCP; Google Cloud Platform
+AWS Lambda |  | >AWS, ~Serverless
+Amazon S3 | S3 | >AWS
+Amazon EC2 | EC2 | >AWS
+Amazon EKS | EKS | >AWS, ~Kubernetes
+Amazon ECS | ECS | >AWS, ~Docker
+CloudFormation | AWS CDK | ~AWS
+Cloud Infrastructure | cloud platforms; cloud computing; cloud services
+[sk-docker] Docker |  | >Containerization
+Containerization | containers; containerisation
+Kubernetes | K8s | ~Docker
+Helm |  | ~Kubernetes
+Terraform |  | >Infrastructure as Code
+Infrastructure as Code | IaC
+Ansible |  | ~Infrastructure as Code
+Linux | Unix
+Networking | TCP/IP; computer networking
+Nginx
+DevOps |  | ~CI/CD
+Site Reliability Engineering | SRE | ~DevOps
+Platform Engineering |  | ~DevOps
+[sk-cicd] CI/CD | CI/CD pipelines; continuous integration; continuous delivery; continuous deployment
+[sk-github-actions] GitHub Actions |  | >CI/CD
+GitLab CI |  | >CI/CD
+Jenkins |  | ~CI/CD
+Argo CD | ArgoCD; GitOps | ~Kubernetes
+Git |  | ~GitHub
+GitHub | | ~Git
+Version Control | source control
+Code Review | code reviews
+Observability |  | ~Monitoring
+Monitoring | alerting | ~Observability
+OpenTelemetry | distributed tracing | ~Observability
+Prometheus |  | ~Grafana
+Grafana |  | ~Prometheus
+Datadog |  | ~Observability
+Splunk
+Incident Response | incident management; on-call | ~Site Reliability Engineering
+
+## Testing and quality
+Software Testing | automated testing; test automation; automated tests | ~unit testing
+[sk-unit-testing] unit testing | unit tests; unit test
+Integration Testing | integration tests; end-to-end testing; E2E testing | ~unit testing
+Performance Testing | load testing | ~Performance Optimization
+[sk-tdd] TDD | test-driven development | ~unit testing
+[sk-pytest] pytest |  | >unit testing, >Python
+[sk-junit] JUnit |  | >unit testing
+[sk-xunit] xUnit | NUnit | >unit testing
+[sk-mstest] MSTest |  | >unit testing
+Jest | Vitest; Mocha | >unit testing, ~JavaScript
+Selenium |  | >Software Testing
+Playwright | Patchright | ~Selenium
+Cypress |  | >Software Testing
+Postman |  | ~REST
+Quality Assurance | software quality assurance | ~Software Testing
+
+## Security
+Application Security | AppSec; secure coding | ~Cybersecurity
+Cybersecurity | cyber security; information security; InfoSec
+OAuth | OAuth2; OAuth 2.0; OpenID Connect; OIDC | ~Authentication
+JWT | JSON Web Tokens | ~Authentication
+Authentication | authorization and authentication; identity and access management; IAM | ~OAuth
+RBAC | role-based access control | ~Authentication
+Encryption | cryptography
+Privacy Engineering | data privacy; data protection | ~Regulatory Compliance
+GDPR |  | ~Privacy Engineering
+Regulatory Compliance |
+
+## Product and delivery
+Agile | agile methodologies; agile development
+Scrum |  | >Agile
+Kanban |  | >Agile
+SAFe | Scaled Agile Framework | >Agile
+Jira |  | ~Confluence
+Confluence |  | ~Jira
+Product Management |  | ~Product Strategy
+Product Strategy | product roadmap; roadmapping | ~Product Management
+Project Management |  | ~Program Management
+Program Management |  | ~Project Management
+Requirements Gathering | requirements analysis; business analysis
+Stakeholder Management |  | ~Project Management
+Technical Writing | technical documentation
+Solution Architecture | solutions architecture | ~System Design
+Technical Leadership | tech lead experience | ~Mentoring
+Mentoring | mentorship; coaching engineers | ~Technical Leadership
+People Management | team management; managing a team | ~Technical Leadership
+Technical Consulting | solutions engineering; pre-sales | ~Solution Architecture
+
+## Marketing
+Digital Marketing | online marketing
+Content Marketing |  | ~Digital Marketing
+Email Marketing |  | ~Marketing Automation
+SEO | search engine optimization | ~Digital Marketing
+SEM | search engine marketing; paid search | ~Google Ads
+PPC | pay-per-click | ~Google Ads
+Paid Social | paid media; social advertising | ~Social Media Marketing
+Social Media Marketing | social media management; social media | ~Content Marketing
+Performance Marketing |  | ~Paid Social
+Growth Marketing | growth hacking | ~Performance Marketing
+Product Marketing | go-to-market strategy; go-to-market | ~Product Strategy
+Lifecycle Marketing | CRM marketing; retention marketing | ~Email Marketing
+Demand Generation | demand gen; lead generation
+Brand Management | brand strategy; brand marketing
+Campaign Management | marketing campaigns; campaign planning
+Marketing Analytics | marketing attribution; attribution modeling | ~Data Analysis
+Marketing Automation |  | ~HubSpot
+Conversion Rate Optimization | CRO | ~A/B Testing
+Copywriting | copy writing | ~Content Writing
+Content Writing | content creation | ~Copywriting
+Content Strategy |  | ~Content Marketing
+Editing | copy editing; proofreading
+Public Relations | media relations | ~Communications Strategy
+Communications Strategy | internal communications; corporate communications
+Event Marketing | event planning; event management
+Market Research | competitive analysis; competitive research
+Community Management | community building
+Google Analytics | GA4 | ~Marketing Analytics
+Google Ads | AdWords | ~PPC
+HubSpot |  | ~Marketing Automation, ~CRM
+WordPress |  | ~Content Management Systems
+Webflow |  | ~Content Management Systems
+Content Management Systems | CMS | ~WordPress
+
+## Design
+UX Design | user experience design | ~UI Design
+UI Design | user interface design | ~UX Design
+Product Design |  | ~UX Design
+User Research | usability testing | ~UX Design
+Wireframing | wireframes; prototyping | ~UX Design
+Design Systems | design system | ~UI Design
+Graphic Design | visual design
+Video Editing | video production
+Figma |  | ~UI Design
+Adobe Creative Suite | Adobe Creative Cloud
+Photoshop | Adobe Photoshop | ~Adobe Creative Suite
+Illustrator | Adobe Illustrator | ~Adobe Creative Suite
+Canva |  | ~Graphic Design
+
+## Support, sales, operations and finance
+Customer Support | customer service; technical support
+Customer Success |  | ~Account Management
+Zendesk |  | ~Customer Support
+ServiceNow |  | ~Customer Support
+CRM | customer relationship management | ~Salesforce
+Salesforce | SFDC | >CRM
+Account Management |  | ~Customer Success
+B2B Sales | SaaS sales; enterprise sales | ~Account Management
+Sales Operations | revenue operations; RevOps | ~CRM
+Microsoft Excel | Excel; MS Excel | ~Spreadsheets
+Spreadsheets | Google Sheets | ~Microsoft Excel
+Microsoft Office | Microsoft 365; Office 365
+Operations Management | business operations
+Supply Chain Management | supply chain | ~Procurement
+Procurement | vendor management | ~Supply Chain Management
+Lean Methodology | Lean Six Sigma; Lean | ~Process Improvement
+Six Sigma |  | ~Process Improvement
+Process Improvement | process optimization
+Financial Modeling | financial modelling | ~Financial Analysis
+Financial Analysis | FP&A; financial planning and analysis | ~Accounting
+Accounting | GAAP; bookkeeping | ~Financial Analysis
+Budgeting | budget management; forecasting and budgeting | ~Financial Analysis
+SAP |  | ~ERP
+ERP | enterprise resource planning; NetSuite | ~SAP
+Recruiting | talent acquisition; technical recruiting

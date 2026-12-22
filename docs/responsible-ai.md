@@ -32,6 +32,6 @@ When you load a résumé, the app records the country of your address as one whe
 - **The gate checks facts, not meaning.** A sentence can use true facts and still give a wrong impression. That is why a person approves it.
 - **Injection filtering can be rephrased around.** The lasting protection is that a model has little power: it cannot submit, answer a legal question or change a protected field.
 - **Forms can send data early.** An employer's page may store typed values or uploads before Submit. Use `run --no-form` when nothing may reach it.
-- **Eligibility can be wrong.** A mistake can hide a job you could have had. This is more likely outside software, because the skill catalog holds only software names. Skips are recorded with a reason, so you can check them.
+- **Eligibility can be wrong.** A mistake can hide a job you could have had. This is more likely outside software and AI, where the skill catalog is thin. Lines the app could not check are listed as "could not check". Skips are recorded with a reason, so you can check them.
 - **Approval can become a habit.** After ten good letters it is easy to stop reading. No code fixes that.
 - **Employers may have rules about AI use.** The app does not check them. That is on the person applying.

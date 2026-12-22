@@ -90,7 +90,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
 - Postings with form controls the app cannot fill, such as some city search boxes, are set aside.
 - The full path ran live against a stand-in site, not a real employer. Tests and evaluations never submit an application.
-- The skill catalog holds 22 names, all from software. For other professions, matching relies on exact wording, so it misses good jobs.
+- The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
 
 See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md).
 
