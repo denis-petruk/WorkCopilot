@@ -212,7 +212,6 @@ function showProfile(data) {
     ["Education", data.education], ["Skills", [data.skills.join(", ")]]].flatMap(([title, items]) =>
     [el("h3", {}, title), el("ul", {}, ...items.filter(Boolean).map((text) => el("li", {}, text)))]));
   $("profile-state").textContent = data.ready ? "Confirmed." : "";
-  if (!$("title").value) $("title").value = data.search.title;
   if (!$("location").value) $("location").value = data.search.location;
 }
 

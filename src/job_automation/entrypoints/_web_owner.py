@@ -162,10 +162,6 @@ def profile() -> dict[str, Any]:
     location = info.location or Location()
     values = {key: getattr(info, attr) for key, attr in _intake._PERSONAL_ATTR.items()}
     values |= {"city": location.city, "country": location.country, "region": location.region}
-    title = next(
-        (p.title for e in candidate.employment for p in e.positions if p.is_current),
-        next((p.title for e in candidate.employment for p in e.positions), ""),
-    )
     return {
         "revision": candidate.revision,
         "ready": candidate.intake_status == "ready",
@@ -188,7 +184,8 @@ def profile() -> dict[str, Any]:
         "education": [", ".join(filter(None, (e.program, e.institution))) for e in candidate.education],
         "skills": [s.name for s in candidate.skills],
         "pending": _pending(review),
-        "search": {"title": title, "location": app._start_location(candidate)},
+        # no title is suggested: one phrase would narrow the search that an empty box does from the whole résumé
+        "search": {"location": app._start_location(candidate)},
     }
 
 
