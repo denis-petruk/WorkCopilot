@@ -6,7 +6,7 @@ This app speaks to employers in a real person's name. A mistake can become a fal
 
 | Rule | How it works | Test |
 | --- | --- | --- |
-| **Send as little as possible** | The résumé's contact header is read by code and never sent. If the owner's name is uncertain, loading stops before the first model call and asks. | `test_the_contact_header_never_reaches_a_model`, `test_nothing_is_sent_until_the_owner_gives_the_name` |
+| **Send as little as possible** | Code removes contact details from the résumé before it is sent, with or without section headings. If the owner's name is uncertain, loading stops before the first model call and asks. | `test_the_contact_header_never_reaches_a_model`, `test_nothing_is_sent_until_the_owner_gives_the_name` |
 | **Check again on the way out** | `EgressGuard` wraps every model port and replaces known identifiers, and any email or phone number, with placeholders. If the profile cannot be read, nothing is sent. Retried requests are masked too. | `test_builders_guard_injected_and_configured_ports`, `test_identity_provider_failure_sends_nothing`, `test_the_guard_sees_every_retried_request` |
 | **A person approves the documents** | The automatic run stops at each résumé and letter. The person approves, asks for a rewrite, or skips the job. | `test_a_skipped_job_is_not_offered_again`, `test_quitting_at_the_review_stops_and_records_nothing_against_the_job` |
 | **A person clicks Submit** | No command turns on a programmed click, and the local page has no submit route. The app watches for a new confirmation. It never assumes one. | `test_cli_cannot_enable_automatic_submission`, `test_there_is_no_route_that_submits`, `test_terminal_handoff_never_assumes_a_submit` |
@@ -32,6 +32,6 @@ When you load a résumé, the app records the country of your address as one whe
 - **The gate checks facts, not meaning.** A sentence can use true facts and still give a wrong impression. That is why a person approves it.
 - **Injection filtering can be rephrased around.** The lasting protection is that a model has little power: it cannot submit, answer a legal question or change a protected field.
 - **Forms can send data early.** An employer's page may store typed values or uploads before Submit. Use `run --no-form` when nothing may reach it.
-- **Eligibility can be wrong.** A mistake can hide a job you could have had. Skips are recorded with a reason, so you can check them.
+- **Eligibility can be wrong.** A mistake can hide a job you could have had. This is more likely outside software, because the skill catalog holds only software names. Skips are recorded with a reason, so you can check them.
 - **Approval can become a habit.** After ten good letters it is easy to stop reading. No code fixes that.
 - **Employers may have rules about AI use.** The app does not check them. That is on the person applying.

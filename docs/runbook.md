@@ -50,7 +50,7 @@ Without `--greenhouse-board`, `run` searches the whole catalog; pick a board onl
 
 - `--greenhouse-board TOKEN` (debug) searches these public boards instead of the catalog. `--form-site greenhouse` filters application destinations; it does not select the source.
 - `--location CA` searches the whole country: onsite and hybrid places in it, remote open to it, and region-wide remote ("Remote - North America", "Americas", "Anywhere"), where the job description decides the country. Remote limited to another country is rejected. `--location "Toronto, ON, CA"` keeps onsite and hybrid postings in that city only.
-- Leave `--title` out to search from the profile, or pass a phrase present in the listing. A posting whose link points to the employer's own site uses Greenhouse's embedded form for the same job; the browser form stage does not accept that URL yet (see known issues). Applied, parked and skipped postings are removed before the batch of 20 is cut, so each run sees new ones; `nothing_left: true` in the summary means no unhandled posting matched on the boards that answered.
+- Leave `--title` out to search from the profile, or pass a phrase present in the listing. A posting whose link points to the employer's own site opens Greenhouse's embedded form for the same job. Applied, parked and skipped postings are removed before the batch of 20 is cut, so each run sees new ones; `nothing_left: true` in the summary means no unhandled posting matched on the boards that answered.
 - If a board has no matches, check the title, location and link format. A failed board request is not the same as a successful search with no eligible jobs. Stop on access denial or a rate limit.
 
 ### Optional: stop at the PDFs
@@ -124,12 +124,6 @@ Two more real failures you can produce on purpose, with the same expectations (e
 If a posting is received by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
 
 For payment, identity checks or required video interviews, stop and review the requirement yourself.
-
----
-
-### What changes as v1 lands
-
-`auto` covers the loop, the document review, the rate limits and Submit detection (45d–45f). The bounded `run --max-postings` checks above and `run --resume` still work as described. A local web page and `python -m job_automation` with no arguments as the one entry (45k) are not part of this runbook yet.
 
 ---
 

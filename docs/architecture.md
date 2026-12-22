@@ -113,7 +113,7 @@ flowchart TD
 
 **Interrupts.** `doc_review`, `captcha`, `final_review` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
-**Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` keeps no checkpoint between rounds: recorded outcomes already stop a posting from being offered twice.
+**Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` holds its state in memory for one round only: recorded outcomes already stop a posting from being offered twice.
 
 A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. If the program crashes at that moment, the posting is not offered again.
 
