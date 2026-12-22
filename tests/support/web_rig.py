@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from pydantic import BaseModel
-from reportlab.pdfgen import canvas  # type: ignore[import-untyped]  # reportlab ships no stubs
+from reportlab.pdfgen import canvas
 
 from job_automation.entrypoints import _web_owner, web
 from job_automation.entrypoints._prompts import AutoRun, OwnerPrompts, RunEvent
