@@ -245,7 +245,7 @@ class TailoringService:
             return self._with_consistency(stored[0]), None, dropped
         draft = await self.port.draft(request, result_meta=self._bullet_meta(request))
         top = 0 if stored is None else max(stored[0].resume.revision, stored[0].letter.revision)
-        number = top + 1 if outdated or top > _DRAFT_REVISION else _DRAFT_REVISION  # the newest file wins
+        number = top + 1 if stored is not None else _DRAFT_REVISION  # a new draft is always the latest
         resume, reasons = self._resume(request, draft.resume, number)
         letter = self._letter(request, draft.letter, number)
         self.repository.save(job.job_id, (resume, letter), digest)

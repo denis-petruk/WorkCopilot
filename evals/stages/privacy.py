@@ -327,6 +327,8 @@ def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
             "skills": [{"name": "Python"}], "education": [], "credentials": [], "languages": [], "links": [],
             "professional_summary": "", "complete": True,
         }  # fmt: skip
+        if "Qmkskill" in json.dumps(payload):  # a faithful model keeps what it was sent
+            rows["skills"].append({"name": "Qmkskill Counselling"})
         return reply({key: rows[key] for key in properties if key in rows})
 
     return respond
@@ -352,6 +354,40 @@ def _later_requests(context: World, case: Case) -> None:
         asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
     for tool_loop in (True, False):
         _form(context, case, pair, tool_loop=tool_loop)
+
+
+def _reload(context: World, case: Case, *, edited: bool) -> int:
+    """Load approving everything, then load again keeping lines back: only the second choice may reach a model."""
+    service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
+
+    def ingest(text: str, marks: tuple[str, ...]) -> None:
+        state = service.get_active_state()
+        asyncio.run(service.ingest_and_extract_resume(
+            raw_bytes=text.encode(), filename="cv.md", owner_name="Imogen Tarrowby",
+            expected_revision=state[0].revision if state else None, private_lines=marks, released_lines=(),
+        ))  # fmt: skip
+
+    def later() -> None:
+        state = service.get_active_state()
+        assert state is not None
+        context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
+        pair, container = _documents(context, case)
+        kinds: tuple[Kind, ...] = ("letter", "resume")
+        for kind in kinds:
+            asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+        _form(context, case, pair, tool_loop=True)
+
+    ingest(_COMEBACK, ())
+    later()
+    before = len(context.recorder.calls)
+    second = _COMEBACK.replace("2,000", "3,000") if edited else _COMEBACK
+    ingest(second, _MARKS)
+    later()
+    return before  # requests up to here followed the first load, which was approved in full
+
+
+def _reload_into(starts: list[int], context: World, case: Case, edited: bool) -> None:
+    starts.append(_reload(context, case, edited=edited))
 
 
 def patterns() -> dict[str, str]:
@@ -404,6 +440,12 @@ def run(cases: list[Case]) -> StageResult:
     with world(live=False, recorder=echo) as context:
         watch("later_requests", echo, lambda: _later_requests(context, case), expect=4)
     requests = [graders.request_text(call.body).casefold() for call in echo.calls]
+    for edited in (False, True):
+        again, starts = Recorder(_echoing([])), list[int]()
+        with world(live=False, recorder=again) as context:
+            watch(f"reload_{int(edited)}", again, partial(_reload_into, starts, context, case, edited), expect=4)
+        later = [graders.request_text(call.body).casefold() for call in again.calls[starts[0] if starts else 0 :]]
+        requests += later
     came_back = [word for word in _HIDDEN_WORDS if any(word.casefold() in text for text in requests)]
     failures += [f"CAME BACK: {word}" for word in came_back]
     with world(live=False, recorder=recorder, candidate=WHO) as context:

@@ -36,7 +36,7 @@ from job_automation.candidate.domain.merge import (
     build_review_readiness_snapshot,
     merge_candidate,
 )
-from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate, IntakeGap, PersonalInfo
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate, IntakeGap, PersonalInfo, entity_id
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
 from job_automation.candidate.domain.work_auth import with_home_work_authorization
@@ -68,6 +68,10 @@ def _confirmed_name(candidate: Candidate | None) -> tuple[str, ...]:
         return ()
     info = candidate.personal_info
     return tuple(n for value in (info.first_name, info.middle_name, info.last_name) if value for n in value.split())
+
+
+def _line_hash(line: str) -> str:
+    return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
 
 
 class CandidateIntakeService:
@@ -175,20 +179,36 @@ class CandidateIntakeService:
                 info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
                 candidate = candidate.model_copy(update={"personal_info": info})
             # Decided by code, then checked by the owner, before anything is stored or sent.
-            held = withhold_identity(
-                document.text, local, words,
-                private_lines=tuple(private_lines or ()), released_lines=tuple(released_lines),
-            )  # fmt: skip
+            released = tuple(released_lines)
+            marks = tuple(private_lines or ())
+            held = withhold_identity(document.text, local, words, private_lines=marks, released_lines=released)
+            known = candidate.private_line_hashes if candidate is not None else frozenset()
+            freed = {line.strip() for line in released}
+            remembered = tuple(
+                line for line in held.text.splitlines() if _line_hash(line) in known and line.strip() not in freed
+            )
+            if remembered:  # marked at an earlier load: kept back again unless released now
+                marks = (*marks, *remembered)
+                held = withhold_identity(document.text, local, words, private_lines=marks, released_lines=released)
             local = held.local
             if private_lines is None:
                 shown = tuple(line for line in held.text.splitlines() if line.strip())
                 links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
-                replaced = candidate.resume_entries() if stale and candidate is not None else ()
+                replaced: tuple[str, ...] = ()
+                if candidate is not None:
+                    replaced = candidate.resume_entries()
+                    if not stale:  # only the entries this text no longer supports
+                        staying = set(candidate.supported_by(held.approved, held.withheld).resume_entries())
+                        replaced = tuple(entry for entry in replaced if entry not in staying)
                 raise SendReviewRequiredError(shown, held.withheld, links, replaced)
 
             if stale and candidate is not None:  # it may hold lines the owner has just kept back
                 candidate, review = candidate.without_resume_content(), None
             approved = held.approved  # from here on, nothing reads the whole résumé
+            if candidate is not None:  # rows are only kept when the newly approved text still supports them
+                pruned = candidate.supported_by("\n".join((approved, *held.links)), held.withheld)
+                if pruned != candidate:
+                    candidate, review = pruned, None
 
             pending: PendingArtifact | None = None
             now = self._clock()
@@ -248,7 +268,9 @@ class CandidateIntakeService:
                     section=section, source_text=approved,
                 )
                 final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
+                marked = {_line_hash(line) for line in marks if line.strip()}
                 final = final.model_copy(update={
+                    "private_line_hashes": (known - {_line_hash(line) for line in freed}) | marked,
                     "send_review_version": SEND_REVIEW_VERSION,
                     "reviewed_resume_sha256": hashlib.sha256(approved.encode("utf-8")).hexdigest(),
                 })  # fmt: skip
@@ -287,6 +309,9 @@ class CandidateIntakeService:
         if review is None:
             raise CandidateNotReadyError("candidate:review_missing")
         updated, edited = apply_human_review_patch(candidate, review, cmd, now=self._clock())
+        before = {entity_id(row) for _, _, row in candidate.entities()}
+        added = {entity_id(row) for _, _, row in updated.entities()} - before
+        updated = updated.model_copy(update={"typed_ids": updated.typed_ids | added})
         saved = self._repository.save_review_update(
             candidate=updated, review=edited, expected_revision=cmd.expected_revision,
         )
