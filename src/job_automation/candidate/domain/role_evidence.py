@@ -88,9 +88,8 @@ class _Anchor:
         return (match_text(self.title), match_text(self.company), self.start, self.end)
 
 
-def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
-    """Yield each dated 'title — organization' entry under the given section keys, with its bullets."""
-    lines = strip_control_glyphs(source).splitlines()
+def _headers(lines: list[str], sections: frozenset[str]) -> Iterator[tuple[int, str, str | None]]:
+    """(index, line, section) for every line inside the given sections that may head an entry."""
     in_roles = False
     section: str | None = None
     for index, raw in enumerate(lines):
@@ -101,42 +100,62 @@ def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
             continue
         if _UNVERIFIED.match(line) and not line.startswith(ROLE_BULLETS):
             in_roles = False
-        if not in_roles or not line or line.startswith(ROLE_BULLETS):
-            continue
-        date = ROLE_DATES.search(line)
-        metadata_index = index
-        header = line[:date.start()] if date else line
-        if date is None and index + 1 < len(lines):
-            date = role_metadata_dates(lines[index + 1].strip())
-            metadata_index += 1
-        if date is None:
-            continue
-        identity = _identity(header)
-        if identity is None and section == "leadership" and metadata_index != index:
-            identity = _single_identity(header)  # heading line, then a 'place | dates' metadata line
-        if identity is None:
-            continue
-        try:
-            start, end = parse_partial_date(date[1]), parse_partial_date(date[2])
-        except (ValidationError, CandidateInvariantError):
-            continue
-        if not start.precedes_or_equals(end) or not (start_text := format_partial_date(start)):
-            continue
-        end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
-        if end_text is None:
-            continue
-        location = None
-        if metadata_index != index:
-            prefix = lines[metadata_index].strip()[:date.start()].strip().rstrip("(|·;").strip()
-            location = sanitize_redacted_values(prefix) or None
-        bullets: list[str] = []
-        for raw_bullet in lines[metadata_index + 1:]:
-            bullet = raw_bullet.strip()
-            if not bullet.startswith(ROLE_BULLETS):
-                break
-            if fact := sanitize_redacted_values(bullet[2:]):
-                bullets.append(fact)
-        yield _Anchor(*identity, start_text, end_text, date[0], location, tuple(bullets))
+        if in_roles and line and not line.startswith(ROLE_BULLETS):
+            yield index, line, section
+
+
+def _date_texts(date: re.Match[str]) -> tuple[str, str] | None:
+    """The stated range as stored dates; None when it is not a usable range."""
+    try:
+        start, end = parse_partial_date(date[1]), parse_partial_date(date[2])
+    except (ValidationError, CandidateInvariantError):
+        return None
+    if not start.precedes_or_equals(end) or not (start_text := format_partial_date(start)):
+        return None
+    end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
+    return None if end_text is None else (start_text, end_text)
+
+
+def _bullets(lines: list[str]) -> tuple[str, ...]:
+    """The bullets that directly follow an entry."""
+    bullets: list[str] = []
+    for raw in lines:
+        bullet = raw.strip()
+        if not bullet.startswith(ROLE_BULLETS):
+            break
+        if fact := sanitize_redacted_values(bullet[2:]):
+            bullets.append(fact)
+    return tuple(bullets)
+
+
+def _anchor(lines: list[str], index: int, line: str, section: str | None) -> _Anchor | None:
+    """The entry headed by this line, whose dates are on it or on the next one."""
+    date = ROLE_DATES.search(line)
+    header = line[:date.start()] if date else line
+    metadata_index = index
+    if date is None and index + 1 < len(lines):
+        date = role_metadata_dates(lines[index + 1].strip())
+        metadata_index += 1
+    if date is None:
+        return None
+    identity = _identity(header)
+    if identity is None and section == "leadership" and metadata_index != index:
+        identity = _single_identity(header)  # heading line, then a 'place | dates' metadata line
+    if identity is None or (span := _date_texts(date)) is None:
+        return None
+    location = None
+    if metadata_index != index:
+        prefix = lines[metadata_index].strip()[:date.start()].strip().rstrip("(|·;").strip()
+        location = sanitize_redacted_values(prefix) or None
+    return _Anchor(*identity, *span, date[0], location, _bullets(lines[metadata_index + 1:]))
+
+
+def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:
+    """Yield each dated 'title — organization' entry under the given section keys, with its bullets."""
+    lines = strip_control_glyphs(source).splitlines()
+    for index, line, section in _headers(lines, sections):
+        if anchor := _anchor(lines, index, line, section):
+            yield anchor
 
 
 def _merged_bullets(previous: list[str] | None, anchor: _Anchor) -> list[str]:
