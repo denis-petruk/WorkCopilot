@@ -115,8 +115,8 @@ class TerminalInterruptHandler:
                 )
             if kind == "doc_review" and self._box.pair is not None:
                 decision = asyncio.run(_wait(self._review(self._box.pair)))
-                if decision.action == "approve":
-                    return "approve"
+                if decision.action in ("approve", "skip"):
+                    return cast(ResumeValue, decision.action)
                 self._box.revise_kind = decision.kind
                 return "revise"
             if kind == "resolve_select" and self._select is not None:

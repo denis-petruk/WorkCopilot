@@ -393,7 +393,7 @@ class AnsweredIds(TypedDict):
 
 InterruptPayload = CaptchaPayload | DocReviewPayload | FinalReviewPayload | ResolveSelectPayload | ResolveAskPayload
 ResumeValue = (
-    Literal["done", "timeout", "approve", "revise", "cancel", "changes", "submit", "eof"]
+    Literal["done", "timeout", "approve", "revise", "skip", "cancel", "changes", "submit", "eof"]
     | SelectDecision
     | AnsweredIds
 )

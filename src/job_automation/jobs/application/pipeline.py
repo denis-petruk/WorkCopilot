@@ -384,7 +384,9 @@ class PipelinePorts:
     dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
     form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
     no_submit: bool = False  # S35 D13: stop as a cancel before SubmitLedger.reserve
-    on_form_ready: Callable[[], None] | None = None  # manual handoff while the browser session is still open
+    # manual handoff while the browser session is still open; may answer "submitted", "not_submitted" or "stop"
+    on_form_ready: Callable[[], object] | None = None
+    owner_submits: bool = False  # the handoff waits for the owner's click: mark the posting before it
     provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
     cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
     # 45a D3: the detail text of a listed (deferred) posting; None = such a posting fails closed as jd_not_found

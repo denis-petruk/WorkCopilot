@@ -72,7 +72,7 @@ def _plain(value: DomainModel) -> Mapping[str, object]:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    action: Literal["approve", "revise"]
+    action: Literal["approve", "revise", "skip"]
     kind: Kind = "letter"
     feedback: str = ""
 
@@ -299,6 +299,8 @@ class TailoringService:
             reviewing = self.repository.document_review()
             for attempt in range(MAX_REVISIONS + 1):
                 decision = await review(pair) if reviewing else Decision("approve")
+                if decision.action == "skip":
+                    break
                 if decision.action == "approve":
                     approved = True
                     break
