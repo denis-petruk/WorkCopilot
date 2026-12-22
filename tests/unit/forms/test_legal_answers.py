@@ -28,11 +28,8 @@ def _posting(country: str) -> PostingContext:
     return PostingContext(employer="Acme", title="Engineer", country=country, source=None, summary="")
 
 
-@_sync
-async def test_unauthorized_country_requires_sponsorship(tmp_path: Path) -> None:
-    """S34-03"""
-    rig = _Rig(tmp_path, posting=_posting("US"))
-    page = HtmlPage(
+def _sponsorship_questions() -> HtmlPage:
+    return HtmlPage(
         [
             _form(
                 _select("s1", "Will you require sponsorship to work in the US?", _YN),
@@ -41,6 +38,24 @@ async def test_unauthorized_country_requires_sponsorship(tmp_path: Path) -> None
             )
         ]
     )
+
+
+@_sync
+async def test_a_country_without_a_confirmed_entry_is_left_to_the_user(tmp_path: Path) -> None:
+    """S34-03"""
+    rig = _Rig(tmp_path, posting=_posting("US"))
+    page = _sponsorship_questions()
+    route = await rig.service.fill_page(rig.job, page, rig.posting)
+    assert page.filled == [] and rig.llm.dispatched_calls == 0
+    assert route.route == "park" and len(route.reasons) == 3 and all(r.startswith("MISSING:") for r in route.reasons)
+
+
+@_sync
+async def test_unauthorized_country_requires_sponsorship(tmp_path: Path) -> None:
+    """S34-03"""
+    rig = _Rig(tmp_path, posting=_posting("US"))
+    _only(rig, country_code="US", authorized=False, requires_sponsorship=True)
+    page = _sponsorship_questions()
     route = await rig.service.fill_page(rig.job, page, rig.posting)
     assert await _values(page) == {"s1": "Yes", "s2": _DESC[0], "w1": "No"}
     assert route.route == "continue" and rig.llm.dispatched_calls == 0
@@ -66,6 +81,7 @@ async def test_authorized_country_no_sponsorship(tmp_path: Path) -> None:
 async def test_ambiguous_sponsorship_options_fail_closed(tmp_path: Path) -> None:
     """S34-03"""
     rig = _Rig(tmp_path, posting=_posting("US"))
+    _only(rig, country_code="US", authorized=True, requires_sponsorship=False)
     page = HtmlPage([_form(_select("s1", "Do you require sponsorship?", ("Option A", "Option B")))])
     route = await rig.service.fill_page(rig.job, page, rig.posting)
     assert page.filled == [] and rig.llm.dispatched_calls == 0

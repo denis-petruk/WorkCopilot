@@ -390,3 +390,20 @@ def test_upload_input_takes_its_group_name_not_the_attach_button() -> None:
         assert files == ["Resume/CV*", "Cover Letter"]
 
     _run(scenario, _UPLOAD_GROUPS)
+
+
+def test_radio_group_legend_is_part_of_each_option_label() -> None:
+    html = (
+        "<form><fieldset><legend>Are you a protected veteran?</legend>"
+        "<input type='radio' id='r1' name='vet' value='1' required><label for='r1'>Yes</label>"
+        "<input type='radio' id='r2' name='vet' value='0'><label for='r2'>No</label></fieldset></form>"
+    )
+
+    async def scenario(tab: Any, page: ChromePage) -> tuple[FormField, ...]:
+        return (await page.snapshot()).fields
+
+    fields = _run(scenario, html)
+    assert [(f.label, f.group) for f in fields] == [
+        ("Are you a protected veteran? — Yes", "vet"),
+        ("Are you a protected veteran? — No", "vet"),
+    ]

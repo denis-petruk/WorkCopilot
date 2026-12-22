@@ -76,6 +76,7 @@ class FormField(DomainModel):
     error: bool = False
     message: str = ""
     visible: bool = True
+    group: str = ""  # the radio group this option belongs to; one checked member answers the group
 
 
 class PageSnapshot(DomainModel):

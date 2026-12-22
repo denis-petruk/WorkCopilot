@@ -156,7 +156,10 @@ async def test_legal_answers_use_confirmed_scoped_facts_and_private_data_never_r
     route = await rig.service.fill_page(rig.job, page)
     values = await _values(page)
     assert values["ca"] == "Yes" and values["dob"] == "1990-02-03"
-    assert values["us"] == "No" and route.reasons == ("MISSING:Social security number",)  # stage-34 D7
+    assert values["us"] == ""  # no confirmed entry for this country: the user answers, never "No"
+    assert route.reasons == (  # stage-34 D7
+        "MISSING:Social security number", "MISSING:Are you legally authorized to work in the United States?",
+    )
     sent = rig.prompts()
     assert rig.llm.dispatched_calls == 1
     for private in ("mina@example.test", "555-0100", "1990-02-03", "Social security"):
