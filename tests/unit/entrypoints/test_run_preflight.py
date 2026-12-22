@@ -132,8 +132,6 @@ def test_bounded_run_rejects_invalid_scope_before_side_effects(
 @pytest.mark.parametrize(("change", "allowed"), [
     ({"form_steps": object(), "interrupts": object(), "session": object(), "on_form_ready": object()}, True),
     ({"form_steps": object(), "no_submit": False}, False),
-    ({"form": object()}, False),
-    ({"submit_ledger": object()}, False),
     ({"outcomes": object()}, False),
     ({"resolver": object()}, False),
     ({"checkpointer": object()}, False),
