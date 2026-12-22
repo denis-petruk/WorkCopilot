@@ -73,6 +73,15 @@ def _str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _strs(value: object) -> list[str]:
+    return [item for item in _rows(value) if isinstance(item, str)]
+
+
+def _fields(item: Mapping[str, object], *same: str, **renamed: str) -> dict[str, object]:
+    """Text fields under their new names; anything that is not text becomes None."""
+    return {new: _str(item.get(old)) for new, old in (*zip(same, same, strict=True), *renamed.items())}
+
+
 def _detail(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
@@ -114,7 +123,7 @@ def _render_achievements(values: object) -> list[str]:
 
 
 def _responsibilities(item: Mapping[str, object]) -> list[str]:
-    return [str(value) for value in _rows(item.get("responsibilities")) if isinstance(value, str) and value.strip()]
+    return [value for value in _strs(item.get("responsibilities")) if value.strip()]
 
 
 def _id_of(item: Mapping[str, object], id_key: str, prefix: str, name_key: str) -> str:
@@ -137,13 +146,8 @@ def _base_highlights(raw_candidate: Mapping[str, object]) -> dict[str, list[str]
 
 def _highlights(item: Mapping[str, object], field_key: str, gaps: list[IntakeGap]) -> list[str]:
     """Responsibilities and rendered achievements; losing the structure of an outcome is reported."""
-    highlights = _responsibilities(item)
-    flattened = False
-    for achievement in _rows(item.get("achievements")):
-        if rendered := _render_achievement(achievement):
-            highlights.append(rendered)
-        flattened = flattened or bool(_rows(_dict(achievement).get("outcomes")))
-    if flattened:
+    highlights = [*_responsibilities(item), *_render_achievements(item.get("achievements"))]
+    if any(_rows(_dict(achievement).get("outcomes")) for achievement in _rows(item.get("achievements"))):
         detail = "Structured Outcome metadata flattened to highlights and conflict string_list"
         gaps.append(_legacy_gap(field_key, "achievements.outcomes", detail))
     return highlights
@@ -196,24 +200,15 @@ def _location(raw: object, gaps: list[IntakeGap]) -> dict[str, object] | None:
         gaps.append(_legacy_gap("personal_info.location.street", "location.address", address))
     return {
         "street": composed or address or None,
-        "unit": _str(item.get("apartment")),
-        "city": _str(item.get("city")),
-        "region": _str(item.get("province")),
-        "postal_code": _str(item.get("postal_code")),
-        "country": _str(item.get("country")),
+        **_fields(item, "city", "postal_code", "country", unit="apartment", region="province"),
     }
 
 
 def _personal_info(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
     item = _dict(raw)
     return {
-        "first_name": _str(item.get("first_name")),
-        "middle_name": _str(item.get("middle_name")),
-        "last_name": _str(item.get("last_name")),
-        "preferred_name": _str(item.get("preferred_name")),
+        **_fields(item, "first_name", "middle_name", "last_name", "preferred_name", "phone_number", "email"),
         "location": _location(item.get("location"), gaps),
-        "phone_number": _str(item.get("phone_number")),
-        "email": _str(item.get("email")),
         "date_of_birth": item.get("date_of_birth"),
     }
 
@@ -223,17 +218,15 @@ def _application_profile(raw: object) -> dict[str, object]:
     authorizations: list[dict[str, object]] = []
     for entry in _rows(item.get("work_authorizations")):
         auth = _dict(entry)
-        authorizations.append(
-            {
-                "country_code": _str(auth.get("country_code")) or "",
-                "authorized": bool(auth.get("authorized")),
-                "requires_sponsorship": auth.get("requires_sponsorship"),
-                "authorization_type": _str(auth.get("authorization_type")),
-                "valid_until": _date(auth.get("valid_until"))[0],
-                "source": "human_confirmed",
-                "confirmed_at": auth.get("confirmed_at"),
-            }
-        )
+        authorizations.append({
+            **_fields(auth, "authorization_type"),
+            "country_code": _str(auth.get("country_code")) or "",
+            "authorized": bool(auth.get("authorized")),
+            "requires_sponsorship": auth.get("requires_sponsorship"),
+            "valid_until": _date(auth.get("valid_until"))[0],
+            "source": "human_confirmed",
+            "confirmed_at": auth.get("confirmed_at"),
+        })  # fmt: skip
     return {
         "work_authorizations": authorizations,
         "notice_period_days": item.get("notice_period_days", 0),
@@ -257,6 +250,10 @@ def _link(raw: object, gaps: list[IntakeGap], field_key: str) -> dict[str, objec
     }
 
 
+def _links(raw: object, gaps: list[IntakeGap], field_key: str) -> list[dict[str, object]]:
+    return [link for entry in _rows(raw) if (link := _link(entry, gaps, field_key)) is not None]
+
+
 def _skill(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
     item = _dict(raw)
     skill_id = _id_of(item, "candidate_skill_id", "csk", "name")
@@ -266,9 +263,9 @@ def _skill(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
     return {
         "candidate_skill_id": skill_id,
         "name": _str(item.get("name")) or "",
-        "source_category": _str(item.get("category")),
-        "position_ids": [value for value in _rows(item.get("position_ids")) if isinstance(value, str)],
-        "project_ids": [value for value in _rows(item.get("project_ids")) if isinstance(value, str)],
+        **_fields(item, source_category="category"),
+        "position_ids": _strs(item.get("position_ids")),
+        "project_ids": _strs(item.get("project_ids")),
         "education_ids": [],
         "credential_ids": [],
     }
@@ -297,14 +294,13 @@ def _position(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
         field_key = f"position:{position_id}.employment_type"
         gaps.append(intake_gap(field_key, "misplaced_prose_recovered", blocking=True, detail=employment_type))
         employment_type = None
-    start_date, _ = _date(item.get("start"))
     end_date, is_current = _date(item.get("end"))
     return {
         "position_id": position_id,
         "title": _str(item.get("title")) or "",
         "employment_type": employment_type,
         "location": _str(item.get("location")) or "",
-        "start_date": start_date,
+        "start_date": _date(item.get("start"))[0],
         "end_date": end_date,
         "is_current": is_current,
         "highlights": highlights,
@@ -328,21 +324,15 @@ def _project(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
     if retired:
         detail = "; ".join(f"{key}={value}" for key, value in retired.items())
         gaps.append(_legacy_gap(f"project:{project_id}.name", ",".join(retired), detail))
-    start_date, _ = _date(item.get("start"))
+    links = _links(item.get("links"), gaps, f"project:{project_id}.links")
     end_date, is_current = _date(item.get("end"))
-    links = [
-        link
-        for raw_link in _rows(item.get("links"))
-        if (link := _link(raw_link, gaps, f"project:{project_id}.links")) is not None
-    ]
     return {
         "project_id": project_id,
         "name": _str(item.get("name")) or "",
-        "description": _str(item.get("description")),
-        "start_date": start_date,
+        **_fields(item, "description", "position_id"),
+        "start_date": _date(item.get("start"))[0],
         "end_date": end_date,
         "is_current": is_current,
-        "position_id": _str(item.get("position_id")),
         "highlights": highlights,
         "links": links,
     }
@@ -363,16 +353,14 @@ def _education(raw: object, gaps: list[IntakeGap]) -> dict[str, object]:
             else _detail(level)
         )
         gaps.append(_legacy_gap(f"education:{education_id}.credential", "level", detail))
-    start_date, _ = _date(item.get("start"))
-    end_date, _ = _date(item.get("end"))
     return {
         "education_id": education_id,
         "institution": _str(item.get("school")) or "",
         "program": _str(item.get("field_of_study")) or None,
         "credential": credential,
         "location": None,
-        "start_date": start_date,
-        "end_date": end_date,
+        "start_date": _date(item.get("start"))[0],
+        "end_date": _date(item.get("end"))[0],
         "end_date_status": None,
         "coursework": [],
     }
@@ -394,21 +382,17 @@ def _language(raw: object) -> dict[str, object]:
     return {
         "language_id": _id_of(item, "language_id", "lang", "name"),
         "name": _str(item.get("name")) or "",
-        "proficiency": _str(item.get("proficiency")),
+        **_fields(item, "proficiency"),
     }
 
 
 def _interests(raw: object) -> list[str]:
-    if isinstance(raw, list):
-        return [value for value in _rows(raw) if isinstance(value, str)]
-    return [value for value in _rows(_dict(raw).get("items")) if isinstance(value, str)]
+    return _strs(raw if isinstance(raw, list) else _dict(raw).get("items"))
 
 
 def _remap_keys(values: object) -> list[str]:
     keys: list[str] = []
-    for value in _rows(values):
-        if not isinstance(value, str):
-            continue
+    for value in _strs(values):
         remapped = _remap_field_key(value)
         if remapped is not None and remapped not in keys:
             keys.append(remapped)
@@ -429,15 +413,12 @@ def _conflict(
     item = _dict(raw)
     field_key = _remap_field_key(_str(item.get("field_key")) or "")
     if field_key is None:
-        gaps.append(
-            _legacy_gap("resume", "conflict", _detail(item))
-        )
+        gaps.append(_legacy_gap("resume", "conflict", _detail(item)))
         return None
     original_type = _str(item.get("value_type")) or "string"
     if original_type == "partial_date":
-        gaps.append(
-            _legacy_gap(field_key, original_type, _detail(item.get("existing_value") or item.get("incoming_value")))
-        )
+        detail = _detail(item.get("existing_value") or item.get("incoming_value"))
+        gaps.append(_legacy_gap(field_key, original_type, detail))
         value_type = "string"
     elif original_type == "achievements":
         value_type = "string_list"
@@ -489,10 +470,8 @@ def _ambiguity(raw: object, gaps: list[IntakeGap]) -> dict[str, object] | None:
         "ambiguity_id": _str(item.get("ambiguity_id")) or stable_id("ambiguity", kind),
         "entity_kind": kind,
         "parent_entity_id": item.get("parent_entity_id"),
-        "candidate_entity_ids": [value for value in _rows(item.get("candidate_entity_ids")) if isinstance(value, str)],
         "incoming_entity": incoming_entity,
-        "linked_skill_names": [value for value in _rows(item.get("linked_skill_names")) if isinstance(value, str)],
-        "linked_project_ids": [value for value in _rows(item.get("linked_project_ids")) if isinstance(value, str)],
+        **{key: _strs(item.get(key)) for key in ("candidate_entity_ids", "linked_skill_names", "linked_project_ids")},
         "resolution_status": _str(item.get("resolution_status")) or "pending",
         "resolved_target_id": item.get("resolved_target_id"),
         "resolved_at": item.get("resolved_at"),
@@ -554,15 +533,13 @@ def _v1_review_to_v2_payload(
         field_key = _remap_field_key(_str(gap.get("field_key")) or "")
         if field_key is None:
             continue
-        migrated_gaps.append(
-            {
-                "gap_id": _str(gap.get("gap_id")) or stable_id("gap", field_key, _str(gap.get("reason")) or ""),
-                "field_key": field_key,
-                "reason": _str(gap.get("reason")) or "legacy_gap",
-                "blocking": bool(gap.get("blocking")),
-                "detail": _str(gap.get("detail")),
-            }
-        )
+        migrated_gaps.append({
+            "gap_id": _str(gap.get("gap_id")) or stable_id("gap", field_key, _str(gap.get("reason")) or ""),
+            "field_key": field_key,
+            "reason": _str(gap.get("reason")) or "legacy_gap",
+            "blocking": bool(gap.get("blocking")),
+            "detail": _str(gap.get("detail")),
+        })  # fmt: skip
     ambiguities = [payload for entry in _rows(item.get("ambiguities")) if (payload := _ambiguity(entry, gaps))]
     conflicts = [
         conflict
@@ -593,12 +570,8 @@ def _v1_payload_to_v2(
         "master_artifact_id": data.get("master_artifact_id"),
         "personal_info": _personal_info(data.get("personal_info"), gaps),
         "application_profile": _application_profile(data.get("application_profile")),
-        "professional_summary": _str(data.get("professional_summary")),
-        "links": [
-            link
-            for raw_link in _rows(data.get("links"))
-            if (link := _link(raw_link, gaps, "links")) is not None
-        ],
+        **_fields(data, "professional_summary"),
+        "links": _links(data.get("links"), gaps, "links"),
         "employment": [_employment(entry, gaps) for entry in _rows(data.get("employment"))],
         "projects": [_project(entry, gaps) for entry in _rows(data.get("projects"))],
         "skills": [_skill(entry, gaps) for entry in _rows(data.get("skills"))],
@@ -608,9 +581,7 @@ def _v1_payload_to_v2(
         "interests": _interests(data.get("interests")),
         "confirmed_fields": _remap_keys(data.get("confirmed_fields")),
         "cleared_fields": _remap_keys(data.get("cleared_fields")),
-        "deleted_entity_keys": [
-            value for value in _rows(data.get("deleted_entity_keys")) if isinstance(value, str)
-        ],
+        "deleted_entity_keys": _strs(data.get("deleted_entity_keys")),
         "confirmed_at": data.get("confirmed_at"),
     }
     review_payload = (
@@ -723,19 +694,10 @@ def _v2_payload_to_v3(
     payload["projects"], retired_projects = _v2_projects(payload.get("projects"))
     for key_field in ("confirmed_fields", "cleared_fields"):
         if key_field in payload:
-            payload[key_field] = [
-                key
-                for key in _rows(payload.get(key_field))
-                if isinstance(key, str) and not _is_retired_project_field_key(key)
-            ]
+            payload[key_field] = [k for k in _strs(payload.get(key_field)) if not _is_retired_project_field_key(k)]
     if "deleted_entity_keys" in payload:
-        payload["deleted_entity_keys"] = list(
-            dict.fromkeys(
-                _rewrite_v2_tombstone(key)
-                for key in _rows(payload.get("deleted_entity_keys"))
-                if isinstance(key, str)
-            )
-        )
+        keys = map(_rewrite_v2_tombstone, _strs(payload.get("deleted_entity_keys")))
+        payload["deleted_entity_keys"] = list(dict.fromkeys(keys))
 
     review, retired_conflicts = _v2_review(raw_review, gaps) if raw_review is not None else (None, 0)
     if retired_projects or retired_conflicts:
@@ -753,15 +715,15 @@ def _review_state_from_payload(
     item = _dict(raw)
     migrated = [IntakeGap.model_validate(entry) for entry in _rows(item.get("gaps"))]
     merged: dict[str, IntakeGap] = {gap.gap_id: gap for gap in (*migrated, *extra_gaps)}
-    ambiguities = [MergeAmbiguity.model_validate(entry) for entry in _rows(item.get("ambiguities"))]
-    conflicts = [MergeConflict.model_validate(entry) for entry in _rows(item.get("conflicts"))]
+    ambiguities = tuple(MergeAmbiguity.model_validate(entry) for entry in _rows(item.get("ambiguities")))
+    conflicts = tuple(MergeConflict.model_validate(entry) for entry in _rows(item.get("conflicts")))
     base_revision = item.get("base_revision", 0)
     return IntakeReviewState(
         base_revision=base_revision if isinstance(base_revision, int) else 0,
         upfront_facts_reviewed=bool(item.get("upfront_facts_reviewed")),
         gaps=tuple(merged.values()),
-        ambiguities=tuple(ambiguities),
-        conflicts=tuple(conflicts),
+        ambiguities=ambiguities,
+        conflicts=conflicts,
     )
 
 

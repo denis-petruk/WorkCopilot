@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast, overload
 from urllib.parse import unquote, unquote_plus
@@ -303,6 +304,13 @@ def _url_view_is_sensitive(view: str) -> bool:
     )
 
 
+def _fully_decoded(value: str, decode: Callable[[str], str] = unquote_plus) -> str:
+    """Percent-decoded until nothing changes, so double encoding hides nothing."""
+    while (decoded := decode(value)) != value:
+        value = decoded
+    return value
+
+
 def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
     """Remove URLs carrying sensitive numeric sequences, including encoded forms."""
     pieces: list[str] = []
@@ -315,12 +323,8 @@ def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
         authority_end = next(
             (i for i in range(authority_start, len(token)) if token[i] in "/?#"), len(token)
         )
-        authority = token[authority_start:authority_end]
-        while (unquoted := unquote_plus(authority)) != authority:
-            authority = unquoted
-        decoded = token
-        while (unquoted := unquote(decoded)) != decoded:
-            decoded = unquoted
+        authority = _fully_decoded(token[authority_start:authority_end])
+        decoded = _fully_decoded(token, unquote)
         views = (decoded, unquote_plus(decoded))
         pieces.append(text[previous:start])
         if (
@@ -341,10 +345,7 @@ def _decoded_label(label_text: str) -> str:
     """The line with its percent-encoded URLs decoded, so a label inside one is found."""
     decoded = label_text
     for start, end in reversed(url_spans(label_text)):
-        token = label_text[start:end]
-        while (unquoted := unquote_plus(token)) != token:
-            token = unquoted
-        decoded = decoded[:start] + token + decoded[end:]
+        decoded = decoded[:start] + _fully_decoded(label_text[start:end]) + decoded[end:]
     return decoded
 
 

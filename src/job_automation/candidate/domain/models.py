@@ -284,6 +284,11 @@ def intake_gap(field_key: str, reason: str, *, blocking: bool = False, detail: s
     )
 
 
+def moved_gap(gap: IntakeGap, field_key: str, *id_parts: str) -> IntakeGap:
+    """The same finding about another field."""
+    return gap.model_copy(update={"field_key": field_key, "gap_id": stable_id("gap", field_key, *id_parts)})
+
+
 class MergeAmbiguity(CandidateModel):
     ambiguity_id: NonBlank
     entity_kind: EntityKind
@@ -546,25 +551,17 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
     if ":" in where:
         kind, row_id = where.split(":", maxsplit=1)
         model_cls = ENTITY_TYPES.get(kind) if kind in ENTITY_TYPES else None
-        if not row_id or model_cls is None:
+        if not row_id or model_cls is None or row_id != target_entity_id or len(parts) != 2:
             return False
-        if row_id != target_entity_id:
-            return False
-        return (
-            len(parts) == 2
-            and parts[1] in model_cls.model_fields
-            and parts[1] not in {ENTITY_ID_FIELDS[model_cls], "positions", "links"}
-        )
+        return parts[1] in model_cls.model_fields.keys() - {ENTITY_ID_FIELDS[model_cls], "positions", "links"}
     if target_entity_id is not None:
         return False
     if field_key in {"professional_summary", "interests"}:
         return True
-    if where == "personal_info":
-        if len(parts) == 2:
-            return parts[1] in PersonalInfo.model_fields
-        if len(parts) == 3 and parts[1] == "location":
-            return parts[2] in Location.model_fields
-        return False
+    if where == "personal_info" and len(parts) == 3:
+        return parts[1] == "location" and parts[2] in Location.model_fields
+    if where == "personal_info" and len(parts) == 2:
+        return parts[1] in PersonalInfo.model_fields
     if where == "application_profile" and len(parts) == 2:
         return parts[1] in ApplicationProfile.model_fields
     return False

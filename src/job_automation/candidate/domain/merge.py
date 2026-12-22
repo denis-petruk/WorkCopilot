@@ -43,6 +43,7 @@ from job_automation.candidate.domain.models import (
     entity_id,
     intake_gap,
     is_valid_editable_field_key,
+    moved_gap,
 )
 from job_automation.shared.errors import CandidateInvariantError, StaleRevisionError
 from job_automation.shared.ids import stable_id
@@ -102,13 +103,12 @@ def compute_intake_gaps(
     extra_gaps: Sequence[IntakeGap] = (),
 ) -> list[IntakeGap]:
     result = [
-        intake_gap(field, "required_fact_missing", blocking=True) for field in candidate.missing_required_fields()
+        *(intake_gap(f, "required_fact_missing", blocking=True) for f in candidate.missing_required_fields()),
+        *(intake_gap(f, "local_fact_missing") for f in _missing_local_facts(candidate)),
+        *(intake_gap(f, "date_precision_unknown") for f in _unknown_dates(candidate)),
+        *([intake_gap("resume", "sensitive_content_requires_local_review")] if sensitivity_flags else []),
+        *(intake_gap(f, "explicit_empty_kept_existing") for f in sorted(set(empty_collection_notices))),
     ]
-    result.extend(intake_gap(field, "local_fact_missing") for field in _missing_local_facts(candidate))
-    result.extend(intake_gap(field, "date_precision_unknown") for field in _unknown_dates(candidate))
-    if sensitivity_flags:
-        result.append(intake_gap("resume", "sensitive_content_requires_local_review"))
-    result.extend(intake_gap(field, "explicit_empty_kept_existing") for field in sorted(set(empty_collection_notices)))
     gaps: dict[str, IntakeGap] = {}
     for gap in (*result, *extra_gaps):
         gaps.setdefault(gap.gap_id, gap)
@@ -726,33 +726,18 @@ def _reconcile_extraction_gaps(
     live_entities = {entity_id(row): (kind, row) for kind, _, row in candidate.entities()}
     reconciled: list[IntakeGap] = []
     for gap in extraction_gaps:
-        if ":" not in gap.field_key:
-            reconciled.append(gap)
-            continue
-        where, _, field = gap.field_key.partition(".")
-        kind, _, incoming_id = where.partition(":")
-        target_id = editor.reconciled_ids.get(incoming_id)
-        entry = live_entities.get(target_id) if target_id is not None else None
-        if entry is not None and entry[0] == kind and field in type(entry[1]).model_fields:
-            if target_id == incoming_id:
-                reconciled.append(gap)
-            else:
-                new_key = f"{kind}:{target_id}.{field}"
-                reconciled.append(
-                    gap.model_copy(
-                        update={"field_key": new_key, "gap_id": stable_id("gap", new_key, gap.reason)}
-                    )
-                )
-            continue
-        scoped_key = ENTITY_COLLECTIONS.get(cast(EntityKind, kind), "employment" if kind == "position" else "resume")
-        reconciled.append(
-            gap.model_copy(
-                update={
-                    "field_key": scoped_key,
-                    "gap_id": stable_id("gap", scoped_key, field, gap.reason, gap.detail or ""),
-                }
-            )
-        )
+        if ":" in gap.field_key:
+            where, _, field = gap.field_key.partition(".")
+            kind, _, incoming_id = where.partition(":")
+            target_id = editor.reconciled_ids.get(incoming_id)
+            entry = live_entities.get(target_id) if target_id is not None else None
+            if entry is None or entry[0] != kind or field not in type(entry[1]).model_fields:
+                fallback = "employment" if kind == "position" else "resume"
+                scoped_key = ENTITY_COLLECTIONS.get(cast(EntityKind, kind), fallback)
+                gap = moved_gap(gap, scoped_key, field, gap.reason, gap.detail or "")
+            elif target_id != incoming_id:
+                gap = moved_gap(gap, f"{kind}:{target_id}.{field}", gap.reason)
+        reconciled.append(gap)
     return tuple(reconciled)
 
 

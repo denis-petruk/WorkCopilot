@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -104,7 +104,7 @@ def _headers(lines: list[str], sections: frozenset[str]) -> Iterator[tuple[int, 
             yield index, line, section
 
 
-def _date_texts(date: re.Match[str]) -> tuple[str, str] | None:
+def date_texts(date: re.Match[str]) -> tuple[str, str] | None:
     """The stated range as stored dates; None when it is not a usable range."""
     try:
         start, end = parse_partial_date(date[1]), parse_partial_date(date[2])
@@ -116,13 +116,14 @@ def _date_texts(date: re.Match[str]) -> tuple[str, str] | None:
     return None if end_text is None else (start_text, end_text)
 
 
-def _bullets(lines: list[str]) -> tuple[str, ...]:
+def bullet_facts(lines: Sequence[str]) -> tuple[str, ...]:
+    """The bullets that open ``lines``, scrubbed."""
     bullets: list[str] = []
     for raw in lines:
         bullet = raw.strip()
         if not bullet.startswith(ROLE_BULLETS):
             break
-        if fact := sanitize_redacted_values(bullet[2:]):
+        if fact := sanitize_redacted_values(bullet[2:].strip()):
             bullets.append(fact)
     return tuple(bullets)
 
@@ -140,13 +141,13 @@ def _anchor(lines: list[str], index: int, line: str, section: str | None) -> _An
     identity = _identity(header)
     if identity is None and section == "leadership" and metadata_index != index:
         identity = _single_identity(header)  # heading line, then a 'place | dates' metadata line
-    if identity is None or (span := _date_texts(date)) is None:
+    if identity is None or (span := date_texts(date)) is None:
         return None
     location = None
     if metadata_index != index:
         prefix = lines[metadata_index].strip()[:date.start()].strip().rstrip("(|·;").strip()
         location = sanitize_redacted_values(prefix) or None
-    return _Anchor(*identity, *span, date[0], location, _bullets(lines[metadata_index + 1:]))
+    return _Anchor(*identity, *span, date[0], location, bullet_facts(lines[metadata_index + 1:]))
 
 
 def _anchors(source: str, sections: frozenset[str]) -> Iterator[_Anchor]:

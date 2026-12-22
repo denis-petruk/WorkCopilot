@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from job_automation.candidate.domain.dates import (
     EducationEndStatus,
+    PartialDate,
     format_partial_date,
     parse_education_end_date,
     parse_iso_partial_date,
@@ -43,6 +44,7 @@ from job_automation.candidate.domain.models import (
     intake_gap,
     is_http_url,
     is_prose_employment_type,
+    moved_gap,
     plausible_person_name,
 )
 from job_automation.candidate.domain.privacy import (
@@ -61,17 +63,17 @@ from job_automation.candidate.domain.role_evidence import (
     ROLE_DATES,
     anchored_leadership_projects,
     anchored_role_evidence,
+    bullet_facts,
+    date_texts,
     role_metadata_dates,
 )
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, strip_control_glyphs
 from job_automation.candidate.domain.skill_names import match_text as match_text
 from job_automation.shared.errors import CandidateInvariantError
-from job_automation.shared.ids import stable_id
 from job_automation.shared.llm import salvage
 from job_automation.skills.domain.models import CandidateSkill
 
 NoticeKind = Literal["position", "project", "education", "resume"]
-_PRESENT_VALUES = {"present", "current"}
 _SKILLS_HEADING = re.compile(r"[^:,;]{0,24}\bskills?\b[^:,;]{0,24}", re.IGNORECASE)
 _TOP_LEVEL_COMMA = re.compile(r"[;,](?![^()]*\))")
 _NON_SKILL_WORDS = frozenset({"skills", "tools", "technologies", "frameworks", "languages", "other", "misc"})
@@ -167,6 +169,23 @@ class NormalizedExtraction:
     notices: tuple[ExtractionNotice, ...]
 
 
+Planned = tuple[tuple[str, ...], tuple[str, ...]]  # (verified lines, unverified lines)
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """What every correction step reads, and where it records what it changed."""
+
+    text: str
+    lines: Planned
+    notices: list[ExtractionNotice]
+
+    def note(
+        self, kind: NoticeKind, index: int, field: str, reason: str, blocking: bool, detail: str | None
+    ) -> None:
+        self.notices.append(ExtractionNotice(kind, index, field, reason, blocking, detail))
+
+
 def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
@@ -200,36 +219,32 @@ def _valid_url_authority(netloc: str, hostname: str | None, port: int | None) ->
     return port is None or 0 <= port <= 65535
 
 
+def _url_parts(url: str) -> tuple[str, ...] | None:
+    """The comparable parts of a URL with a well-formed host and port."""
+    try:
+        parsed = urlparse(url)
+        if not _valid_url_authority(parsed.netloc, parsed.hostname, parsed.port):
+            return None
+    except ValueError:
+        return None
+    return (parsed.scheme.casefold(), parsed.netloc.casefold(), *parsed[2:])
+
+
+def _with_scheme(url: str) -> str:
+    return url if url.lower().startswith(("http://", "https://")) else "https://" + url
+
+
 def _supported_url(url: object, source_text: str) -> bool:
+    """An absolute web address that the résumé itself writes."""
     if not isinstance(url, str):
         return False
     try:
-        if not is_http_url(url):
-            return False
-        parsed = urlparse(url.strip())
-        if not _valid_url_authority(parsed.netloc, parsed.hostname, parsed.port):
-            return False
-        probe = (
-            parsed.scheme.casefold(), parsed.netloc.casefold(), parsed.path, parsed.params, parsed.query,
-            parsed.fragment,
-        )
-        for start, end in url_spans(source_text):
-            token = source_text[start:end]
-            try:
-                source = urlparse(token if token.lower().startswith(("http://", "https://")) else "https://" + token)
-                if not _valid_url_authority(source.netloc, source.hostname, source.port):
-                    continue
-            except ValueError:
-                continue
-            source_parts = (
-                source.scheme.casefold(), source.netloc.casefold(), source.path, source.params, source.query,
-                source.fragment,
-            )
-            if probe == source_parts:
-                return True
+        probe = _url_parts(url.strip()) if is_http_url(url) else None
     except ValueError:
         return False
-    return False
+    return probe is not None and any(
+        probe == _url_parts(_with_scheme(source_text[start:end])) for start, end in url_spans(source_text)
+    )
 
 
 _MODEL_NOTE = re.compile(r"^\s*(?:reasoning|thinking|analysis|chain[- ]of[- ]thought)\s*:", re.IGNORECASE)
@@ -288,21 +303,6 @@ def _header_dates(lines: tuple[str, ...], i: int, title: str, company: str) -> t
     return role_metadata_dates(following), i + 1
 
 
-def _role_range(dates: re.Match[str]) -> tuple[str, str] | None:
-    try:
-        start = parse_partial_date(dates[1])
-        end = parse_partial_date(dates[2])
-    except (ValidationError, CandidateInvariantError):
-        return None
-    if not start.year or end.kind == "unknown" or not start.precedes_or_equals(end):
-        return None
-    start_text = format_partial_date(start)
-    end_text = "Present" if end.kind == "ongoing" else format_partial_date(end)
-    if start_text is None or end_text is None:
-        return None
-    return start_text, end_text
-
-
 def _restore_position_evidence(entry: dict[str, object], lines: tuple[str, ...]) -> None:
     """Restore a unique range from the exact role header or its adjacent metadata."""
     title, company = match_text(_text(entry.get("title")) or ""), match_text(_text(entry.get("company")) or "")
@@ -315,14 +315,10 @@ def _restore_position_evidence(entry: dict[str, object], lines: tuple[str, ...])
         dates, last = header
         if dates is None and last + 1 < len(lines) and (dates := role_metadata_dates(lines[last + 1])):
             last += 1
-        if dates is None or (role_range := _role_range(dates)) is None:
+        if dates is None or (role_range := date_texts(dates)) is None:
             continue
         bullets = matches.setdefault(role_range, [])
-        for following in lines[last + 1:]:
-            if not following.startswith(ROLE_BULLETS):
-                break
-            if (bullet := sanitize_redacted_values(following[2:].strip())) and bullet not in bullets:
-                bullets.append(bullet)
+        bullets.extend(fact for fact in dict.fromkeys(bullet_facts(lines[last + 1 :])) if fact not in bullets)
     if len(matches) != 1:
         return
     (start_text, end_text), bullets = next(iter(matches.items()))
@@ -331,17 +327,13 @@ def _restore_position_evidence(entry: dict[str, object], lines: tuple[str, ...])
         entry["highlights"] = bullets
 
 
-def _recover_employment_type(
-    entry: dict[str, object], index: int, notices: list[ExtractionNotice]
-) -> None:
+def _recover_employment_type(entry: dict[str, object], index: int, source: _Source) -> None:
     raw = entry.get("employment_type")
     if not isinstance(raw, str) or not is_prose_employment_type(raw):
         return
     entry["employment_type"] = None
     entry["highlights"] = [*_strings(entry.get("highlights")), raw.strip()]
-    notices.append(
-        ExtractionNotice("position", index, "employment_type", "misplaced_prose_recovered", True, raw.strip())
-    )
+    source.note("position", index, "employment_type", "misplaced_prose_recovered", True, raw.strip())
 
 
 def _resolve_education_end_status(
@@ -356,53 +348,48 @@ def _resolve_education_end_status(
     return detected
 
 
-def _reject_dates(
-    entry: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice], stated: str,
-) -> None:
-    entry["start_date"] = None
-    entry["end_date"] = None
+def _parsed(raw: str | None) -> PartialDate | None:
+    """``raw`` as a date; None when it is not a calendar date."""
+    try:
+        return parse_partial_date(raw)
+    except (ValidationError, CandidateInvariantError):
+        return None
+
+
+def _reject_dates(entry: dict[str, object], kind: NoticeKind, index: int, source: _Source, stated: str) -> None:
+    entry.update(start_date=None, end_date=None)
     if kind == "education":
         entry["end_date_status"] = None
-    notices.append(ExtractionNotice(kind, index, "end_date", "date_consistency_requires_review", True, stated))
+    source.note(kind, index, "end_date", "date_consistency_requires_review", True, stated)
 
 
-def _normalize_entry_dates(
-    entry: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice]
-) -> None:
-    start_raw = _text(entry.get("start_date"))
-    end_raw = _text(entry.get("end_date"))
-    try:
-        start = parse_partial_date(start_raw)
-        end = parse_partial_date(end_raw)
-    except (ValidationError, CandidateInvariantError):
-        return _reject_dates(entry, kind, index, notices, f"{start_raw} .. {end_raw}")
-    if start.kind == "ongoing":
-        start = parse_partial_date(None)
-    if start.year is not None and end.year is not None and not start.precedes_or_equals(end):
-        return _reject_dates(entry, kind, index, notices, f"{start_raw} .. {end_raw}")
+def _normalize_entry_dates(entry: dict[str, object], kind: NoticeKind, index: int, source: _Source) -> None:
+    start_raw, end_raw = _text(entry.get("start_date")), _text(entry.get("end_date"))
+    start, end = _parsed(start_raw), _parsed(end_raw)
+    if start is not None and start.kind == "ongoing":
+        start = PartialDate()
+    if start is None or end is None or not start.precedes_or_equals(end):
+        return _reject_dates(entry, kind, index, source, f"{start_raw} .. {end_raw}")
     entry["start_date"] = format_partial_date(start)
     entry["end_date"] = "Present" if end.kind == "ongoing" else format_partial_date(end)
 
 
-def _normalize_education_dates(entry: dict[str, object], index: int, notices: list[ExtractionNotice]) -> None:
-    start_raw = _text(entry.get("start_date"))
-    end_raw = _text(entry.get("end_date"))
+def _normalize_education_dates(entry: dict[str, object], index: int, source: _Source) -> None:
+    start_raw, end_raw = _text(entry.get("start_date")), _text(entry.get("end_date"))
     try:
         start_iso = format_partial_date(parse_partial_date(start_raw))
         end_iso, detected = parse_education_end_date(end_raw)
     except (ValidationError, CandidateInvariantError):
-        return _reject_dates(entry, "education", index, notices, f"{start_raw} .. {end_raw}")
-    if start_iso is not None and end_iso is not None:
-        if not parse_iso_partial_date(start_iso).precedes_or_equals(parse_iso_partial_date(end_iso)):
-            return _reject_dates(entry, "education", index, notices, f"{start_raw} .. {end_raw}")
-    entry["start_date"] = start_iso
-    entry["end_date"] = end_iso
+        return _reject_dates(entry, "education", index, source, f"{start_raw} .. {end_raw}")
+    if start_iso and end_iso and not parse_iso_partial_date(start_iso).precedes_or_equals(
+        parse_iso_partial_date(end_iso)
+    ):
+        return _reject_dates(entry, "education", index, source, f"{start_raw} .. {end_raw}")
+    entry.update(start_date=start_iso, end_date=end_iso)
     entry["end_date_status"] = _resolve_education_end_status(end_iso, detected, entry.get("end_date_status"))
 
 
-def _filter_links(
-    container: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice], source_text: str
-) -> None:
+def _filter_links(container: dict[str, object], kind: NoticeKind, index: int, source: _Source) -> None:
     links = container.get("links")
     if not isinstance(links, list):
         return
@@ -410,21 +397,15 @@ def _filter_links(
     for link in cast(list[object], links):
         url = link.get("url") if isinstance(link, dict) else None
         if isinstance(url, str):
-            candidate = trim_url_punctuation(url.strip())
-            if not candidate.lower().startswith(("http://", "https://")):
-                candidate = "https://" + candidate
-            if _supported_url(candidate, source_text):
-                url = candidate
+            candidate = _with_scheme(trim_url_punctuation(url.strip()))
+            if _supported_url(candidate, source.text):
                 assert isinstance(link, dict)
-                link["url"] = url
-        if _supported_url(url, source_text):
+                url = link["url"] = candidate
+        if _supported_url(url, source.text):
             kept.append(link)
-            continue
-        notices.append(
-            ExtractionNotice(kind, index, "links", "unsupported_url_dropped", False, _text(url))
-        )
+        else:
+            source.note(kind, index, "links", "unsupported_url_dropped", False, _text(url))
     container["links"] = kept
-
 
 def split_project_name(name: str, description: str | None) -> tuple[str, str | None]:
     """Conservatively split 'Name — Subtitle' into (name, description) when description is empty."""
@@ -660,16 +641,11 @@ def _text_mentions_skill(blob: str, name: str) -> bool:
 
 
 def is_planned_skill(
-    name: str,
-    source_category: str | None,
-    *,
-    verified_lines: tuple[str, ...],
-    unverified_lines: tuple[str, ...],
-    from_planned_entry: bool = False,
+    name: str, source_category: str | None, lines: Planned, *, from_planned_entry: bool = False
 ) -> bool:
     """True when a skill comes only from planned/unverified/current-study text and is unverified elsewhere."""
-    verified_blob = _normalize_blob(verified_lines)
-    if _text_mentions_skill(verified_blob, name):
+    verified_lines, unverified_lines = lines
+    if _text_mentions_skill(_normalize_blob(verified_lines), name):
         return False
     if from_planned_entry:
         return True
@@ -681,8 +657,7 @@ def is_planned_skill(
             or cat_key in {"planned", "current study", "study"}
         ):
             return True
-    unverified_blob = _normalize_blob(unverified_lines)
-    return _text_mentions_skill(unverified_blob, name)
+    return _text_mentions_skill(_normalize_blob(unverified_lines), name)
 
 
 def _is_planned_entry_dict(entry: Mapping[str, object]) -> bool:
@@ -709,19 +684,12 @@ def clean_skills(
     skills: Sequence[ExtractedSkill], *, names: SkillNames, source_text: str | None = None,
 ) -> list[ExtractedSkill]:
     """Filter non-skills and unverified planned skills, then dedup by ``names.key`` (D5)."""
-    verified_lines, unverified_lines = (
-        partition_planned_lines(source_text) if source_text is not None else ((), ())
-    )
+    lines = partition_planned_lines(source_text) if source_text is not None else None
     groups: dict[str, list[ExtractedSkill]] = {}
     for skill in skills:
         if not is_skill_name(skill.name, names=names):
             continue
-        if source_text is not None and is_planned_skill(
-            skill.name,
-            skill.source_category,
-            verified_lines=verified_lines,
-            unverified_lines=unverified_lines,
-        ):
+        if lines is not None and is_planned_skill(skill.name, skill.source_category, lines):
             continue
         groups.setdefault(names.key(skill.name), []).append(skill)
     kept: list[ExtractedSkill] = []
@@ -741,23 +709,13 @@ def clean_candidate_skills(
 ) -> list[CandidateSkill]:
     """Filter non-skills & planned skills (human-confirmed exempt), dedup by ``names.key``, union refs (D5, D6)."""
     sect = section or {}
-    verified_lines, unverified_lines = (
-        partition_planned_lines(source_text) if source_text is not None else ((), ())
-    )
+    lines = partition_planned_lines(source_text) if source_text is not None else None
     groups: dict[str, list[CandidateSkill]] = {}
     for skill in skills:
         is_confirmed = any(path.startswith(f"skill:{skill.candidate_skill_id}.") for path in confirmed)
-        if not is_confirmed and not is_skill_name(skill.name, names=names):
-            continue
-        if (
-            not is_confirmed
-            and source_text is not None
-            and is_planned_skill(
-                skill.name,
-                skill.source_category,
-                verified_lines=verified_lines,
-                unverified_lines=unverified_lines,
-            )
+        if not is_confirmed and (
+            not is_skill_name(skill.name, names=names)
+            or (lines is not None and is_planned_skill(skill.name, skill.source_category, lines))
         ):
             continue
         groups.setdefault(names.key(skill.name), []).append(skill)
@@ -799,7 +757,7 @@ def remap_review_skill_ids(review: IntakeReviewState, mapping: Mapping[str, str 
         if field_key is None:
             continue
         if field_key != gap.field_key:
-            gap = gap.model_copy(update={"field_key": field_key, "gap_id": stable_id("gap", field_key, gap.reason)})
+            gap = moved_gap(gap, field_key, gap.reason)
         gaps.setdefault(gap.gap_id, gap)
     ambiguities: list[MergeAmbiguity] = []
     for item in review.ambiguities:
@@ -1173,13 +1131,13 @@ def _merge_projects(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return merged
 
 
-def _is_planned_entry(entry: Mapping[str, object], verified: tuple[str, ...], planned: tuple[str, ...]) -> bool:
+def _is_planned_entry(entry: Mapping[str, object], lines: Planned) -> bool:
     """An entry named only in a planned block or on a line labelled as planned or current study."""
     name = _text(entry.get("name"))
-    return name is not None and is_planned_skill(name, None, verified_lines=verified, unverified_lines=planned)
+    return name is not None and is_planned_skill(name, None, lines)
 
 
-def _filter_entry_skills(entry: dict[str, object], verified: tuple[str, ...], unverified: tuple[str, ...]) -> None:
+def _filter_entry_skills(entry: dict[str, object], lines: Planned) -> None:
     raw_skills = entry.get("skills")
     if not isinstance(raw_skills, list):
         return
@@ -1187,18 +1145,13 @@ def _filter_entry_skills(entry: dict[str, object], verified: tuple[str, ...], un
     entry["skills"] = [
         item
         for item in cast(list[object], raw_skills)
-        if isinstance(item, str)
-        and not is_planned_skill(
-            item, None, verified_lines=verified, unverified_lines=unverified, from_planned_entry=planned_entry
-        )
+        if isinstance(item, str) and not is_planned_skill(item, None, lines, from_planned_entry=planned_entry)
     ]
 
 
-def _normalize_experience(
-    data: dict[str, object], source_text: str, verified: tuple[str, ...], unverified: tuple[str, ...],
-    notices: list[ExtractionNotice], *, role_evidence_only: bool,
-) -> None:
-    source_key = match_text(source_text).replace("-", " ")
+def _normalize_experience(data: dict[str, object], source: _Source, *, role_evidence_only: bool) -> None:
+    source_key = match_text(source.text).replace("-", " ")
+    verified = source.lines[0]
     headings = {
         _role_identity(h["label"]) for line in verified if (h := resume_heading(line)) and not h["inline"]
     }
@@ -1215,24 +1168,20 @@ def _normalize_experience(
             _MODEL_NOTE.match(kind) or len(kind) > 300 or match_text(kind).replace("-", " ") not in source_key
         ):
             entry["employment_type"] = None
-        _recover_employment_type(entry, index, notices)
-        _normalize_entry_dates(entry, "position", index, notices)
+        _recover_employment_type(entry, index, source)
+        _normalize_entry_dates(entry, "position", index, source)
         if not role_evidence_only:
-            _backfill_position_location(entry, source_text)
-        _filter_entry_skills(entry, verified, unverified)
+            _backfill_position_location(entry, source.text)
+        _filter_entry_skills(entry, source.lines)
 
 
-def _normalize_projects(
-    data: dict[str, object], source_text: str, verified: tuple[str, ...], unverified: tuple[str, ...],
-    notices: list[ExtractionNotice],
-) -> None:
-    status_caveats = _extract_status_caveats(source_text)
+def _normalize_projects(data: dict[str, object], source: _Source) -> None:
+    status_caveats = _extract_status_caveats(source.text)
     for index, entry in enumerate(_rows(data.get("projects"))):
-        raw_name = entry.get("name")
-        raw_desc = entry.get("description")
+        raw_name, raw_desc = entry.get("name"), entry.get("description")
         if isinstance(raw_name, str) and (raw_desc is None or isinstance(raw_desc, str)):
             entry["name"], entry["description"] = split_project_name(raw_name, raw_desc)
-        _filter_links(entry, "project", index, notices, source_text)
+        _filter_links(entry, "project", index, source)
         caveat = status_caveats.get(match_text(str(entry.get("name", "")))) or (
             status_caveats.get(match_text(split_project_name(raw_name, None)[0]))
             if isinstance(raw_name, str)
@@ -1242,36 +1191,24 @@ def _normalize_projects(
             highlights = _strings(entry.get("highlights"))
             if not any(caveat.casefold() in h.casefold() for h in highlights):
                 entry["highlights"] = [*highlights, caveat]
-        _filter_entry_skills(entry, verified, unverified)
+        _filter_entry_skills(entry, source.lines)
 
 
-def _drop_planned_entries(data: dict[str, object], source_text: str, verified: tuple[str, ...]) -> None:
+def _drop_planned_entries(data: dict[str, object], source: _Source) -> None:
     """Projects and credentials that are only planned or being studied are not facts yet."""
-    _, planned = partition_planned_lines(source_text, explicit_only=True)
-    if "projects" in data:
-        data["projects"] = _merge_projects(
-            [entry for entry in _rows(data.get("projects")) if not _is_planned_entry(entry, verified, planned)]
-        )
-    if "credentials" in data:
-        data["credentials"] = [
-            entry for entry in _rows(data.get("credentials")) if not _is_planned_entry(entry, verified, planned)
-        ]
+    lines = (source.lines[0], partition_planned_lines(source.text, explicit_only=True)[1])
+    for field in ("projects", "credentials"):
+        if field in data:
+            kept = [entry for entry in _rows(data.get(field)) if not _is_planned_entry(entry, lines)]
+            data[field] = _merge_projects(kept) if field == "projects" else kept
 
 
-def _normalize_skill_rows(
-    data: dict[str, object], source_text: str, names: SkillNames, verified: tuple[str, ...],
-    unverified: tuple[str, ...],
-) -> None:
-    section = {match_text(name): (name, category) for name, category in section_skills(source_text, names)}
+def _normalize_skill_rows(data: dict[str, object], source: _Source, names: SkillNames) -> None:
+    section = {match_text(name): (name, category) for name, category in section_skills(source.text, names)}
     rows = [
         row
         for row in _rows(data.get("skills"))
-        if not is_planned_skill(
-            str(row.get("name", "")),
-            _text(row.get("source_category")),
-            verified_lines=verified,
-            unverified_lines=unverified,
-        )
+        if not is_planned_skill(str(row.get("name", "")), _text(row.get("source_category")), source.lines)
     ]
     for row in rows:
         key = match_text(str(row.get("name", "")))
@@ -1292,39 +1229,34 @@ def validate_and_normalize_extraction(
 ) -> NormalizedExtraction:
     """Apply deterministic corrections the model cannot be trusted to make."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
-    notices: list[ExtractionNotice] = []
-    verified, unverified = partition_planned_lines(source_text)
+    source = _Source(source_text, partition_planned_lines(source_text), [])
     if not payload.role_evidence_only:  # Partial recovery permits only the rows proved by the role scanner.
         _recover_leadership_entries(data, source_text)
-    _normalize_experience(
-        data, source_text, verified, unverified, notices, role_evidence_only=payload.role_evidence_only
-    )
-    _normalize_projects(data, source_text, verified, unverified, notices)
-    _drop_planned_entries(data, source_text, verified)
+    _normalize_experience(data, source, role_evidence_only=payload.role_evidence_only)
+    _normalize_projects(data, source)
+    _drop_planned_entries(data, source)
     for index, entry in enumerate(_rows(data.get("education"))):
-        _normalize_education_dates(entry, index, notices)
+        _normalize_education_dates(entry, index, source)
         _split_education_credential(entry, source_text)
-        _filter_entry_skills(entry, verified, unverified)
+        _filter_entry_skills(entry, source.lines)
     for entry in _rows(data.get("credentials")):
         _backfill_credential_issuer(entry, source_text)
-        _restore_credential_year(entry, verified)
-        _filter_entry_skills(entry, verified, unverified)
-    _filter_links(data, "resume", 0, notices, source_text)
-    _normalize_skill_rows(data, source_text, names, verified, unverified)
+        _restore_credential_year(entry, source.lines[0])
+        _filter_entry_skills(entry, source.lines)
+    _filter_links(data, "resume", 0, source)
+    _normalize_skill_rows(data, source, names)
     normalized = salvage(ExtractedResume, data)  # one bad item or field is dropped, not the whole résumé
     if normalized is None or (
         any(data.get(field) for field in (*_ENTRY_FIELDS, "skills"))
         and not any(getattr(normalized, field) for field in (*_ENTRY_FIELDS, "skills"))
     ):
         raise CandidateInvariantError("candidate:invalid_extracted_field")
-    return NormalizedExtraction(normalized, tuple(notices))
+    return NormalizedExtraction(normalized, tuple(source.notices))
 
 
 def _iso_date(raw: str | None) -> str | None:
-    try:
-        return format_partial_date(parse_partial_date(raw))
-    except (ValidationError, CandidateInvariantError):
-        return None
+    parsed = _parsed(raw)
+    return None if parsed is None else format_partial_date(parsed)
 
 
 def _education_end(raw: str | None) -> tuple[str | None, EducationEndStatus | None]:
@@ -1335,14 +1267,11 @@ def _education_end(raw: str | None) -> tuple[str | None, EducationEndStatus | No
 
 
 def _is_current(raw: str | None) -> bool | None:
-    if raw is None:
+    if raw is None or (parsed := _parsed(raw)) is None:
         return None
-    if raw.strip().casefold() in _PRESENT_VALUES:
+    if parsed.kind == "ongoing":
         return True
-    try:
-        return False if parse_partial_date(raw).year is not None else None
-    except (ValidationError, CandidateInvariantError):
-        return None
+    return False if parsed.year is not None else None
 
 
 def _map_links(links: Sequence[object] | None, make_id: Callable[[str], str]) -> list[Link]:
@@ -1418,27 +1347,18 @@ def _map_personal_info(
         if name in payload.model_fields_set:
             value: str | None = getattr(payload, name)
             personal[name] = (value.strip() or None) if value else None
-    location: dict[str, str] = {}
-    if local_pii is not None:
-        for name in ("email", "phone_number"):
-            if contact := getattr(local_pii, name):
-                personal[name] = contact
-        location = {
-            name: value
-            for name in ("street", "unit", "city", "region", "postal_code", "country")
-            if (value := getattr(local_pii, name)) is not None
-        }
+    local = local_pii or LocalPIIExtraction()
+    personal.update({name: value for name in ("email", "phone_number") if (value := getattr(local, name))})
+    location: dict[str, str] = {
+        name: value
+        for name in ("street", "unit", "city", "region", "postal_code", "country")
+        if (value := getattr(local, name)) is not None
+    }
     local_country = location.get("country")
     model_country = recognize_country_name(payload.location_country) if payload.location_country else None
-    if local_country is not None and model_country is not None:
-        if local_country.casefold() != model_country.casefold():
-            gaps.append(
-                intake_gap(
-                    "personal_info.location.country",
-                    "location_country_conflict",
-                    detail=f"local={local_country}; model={model_country}",
-                )
-            )
+    if local_country and model_country and local_country.casefold() != model_country.casefold():
+        detail = f"local={local_country}; model={model_country}"
+        gaps.append(intake_gap("personal_info.location.country", "location_country_conflict", detail=detail))
     effective_country = local_country or model_country
     if effective_country is not None:
         location["country"] = effective_country
@@ -1454,7 +1374,7 @@ class _SkillCollector:
         self.names = names
         self.make_id = make_id
         self.source_text = source_text
-        self.lines = partition_planned_lines(source_text) if source_text is not None else ((), ())
+        self.lines: Planned = partition_planned_lines(source_text) if source_text is not None else ((), ())
         self.skills: dict[str, dict[str, object]] = {}
         self.listed: frozenset[str] = frozenset()  # names from the skills list itself
 
@@ -1472,12 +1392,10 @@ class _SkillCollector:
     def add(
         self, skill_names: list[str] | None, relation: str, row_id: str, *, planned_entry: Mapping[str, object],
     ) -> None:
-        verified, unverified = self.lines
-        from_planned_entry = _is_planned_entry_dict(planned_entry)
+        from_planned = _is_planned_entry_dict(planned_entry)
         for name in skill_names or []:
             if self.source_text is not None and is_planned_skill(
-                name, None, verified_lines=verified, unverified_lines=unverified,
-                from_planned_entry=from_planned_entry,
+                name, None, self.lines, from_planned_entry=from_planned
             ):
                 continue
             if not (key := self.names.key(name)):
