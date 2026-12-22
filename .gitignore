@@ -32,3 +32,6 @@ __pycache__/
 *.key
 *.p12
 *.pfx
+
+# Personal Claude Code settings
+.claude/settings.local.json

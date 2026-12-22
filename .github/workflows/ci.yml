@@ -12,9 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # the guard diffs against the base commit
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - name: Guard tracked files and skip markers
+        run: python .claude/hooks/guard.py --check --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+      - name: Test the guard
+        run: python .claude/hooks/test_guard.py
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.13"
