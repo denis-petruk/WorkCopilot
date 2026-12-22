@@ -1,0 +1,247 @@
+"""The egress guard: the candidate's known identifiers are replaced before any model request leaves.
+
+Sources are expected to send clean text already; this is the second line of defence on every model port.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, fields, replace
+from datetime import UTC, datetime
+from typing import cast
+
+from pydantic import BaseModel
+
+from job_automation.shared.llm import (
+    LLMChatMessage,
+    LLMPort,
+    LLMRequest,
+    LLMResult,
+    LLMToolPort,
+    LLMToolRequest,
+    LLMToolResponse,
+)
+from job_automation.shared.llm_trace import run_trace_fields
+
+EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE = re.compile(
+    r"(?<![\w.])(?:"
+    r"(?:\+|00)[ .(-]*[0-9](?:[ .()\-]*[0-9]){6,14}|"
+    r"(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4})"
+    r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?!\w|\.\w)",
+    re.IGNORECASE,
+)
+_PLACEHOLDER = re.compile(
+    r"\[(?:NAME|EMAIL|PHONE|ADDRESS|POSTAL_CODE|LINK|HANDLE|REDACTED(?:_CONTACT|_HARD_PII)?|URL_\d+)\]"
+)
+_PROFILE_HOSTS = (
+    "linkedin.com", "github.com", "gitlab.com", "twitter.com", "x.com", "medium.com", "kaggle.com",
+    "huggingface.co", "stackoverflow.com", "behance.net", "dribbble.com",
+)  # fmt: skip
+_SUFFIXES = (
+    ("street", "st"), ("avenue", "ave"), ("road", "rd"), ("boulevard", "blvd"), ("drive", "dr"),
+    ("lane", "ln"), ("court", "ct"),
+)  # fmt: skip
+
+
+def has_placeholder(text: str) -> bool:
+    """True when text carries a redaction placeholder; such model output never goes into a document or form."""
+    return bool(_PLACEHOLDER.search(text))
+
+
+def strip_placeholders(text: str) -> str:
+    return _PLACEHOLDER.sub("", text)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Identifiers:
+    """What is known about the candidate. A multi-word name is a full name; a one-word name is a given or surname."""
+
+    names: tuple[str, ...] = ()
+    emails: tuple[str, ...] = ()
+    phones: tuple[str, ...] = ()
+    streets: tuple[str, ...] = ()
+    postal_codes: tuple[str, ...] = ()
+    links: tuple[str, ...] = ()
+
+    def __add__(self, other: Identifiers) -> Identifiers:
+        return Identifiers(*((*getattr(self, f.name), *getattr(other, f.name)) for f in fields(self)))
+
+
+_CURRENT: ContextVar[Identifiers | None] = ContextVar("egress_identifiers", default=None)
+
+
+@contextmanager
+def known_identifiers(identifiers: Identifiers) -> Iterator[None]:
+    """Add identifiers that only the current work knows (``load``, before any profile is stored)."""
+    token = _CURRENT.set((_CURRENT.get() or Identifiers()) + identifiers)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+def bare_link(url: str) -> str:
+    return re.sub(r"^(?:https?://)?(?:www\.)?", "", url.strip(), flags=re.IGNORECASE).rstrip("/")
+
+
+def _handle(url: str) -> str | None:
+    """The account name of a profile-site link (``linkedin.com/in/<handle>``, ``github.com/<handle>``)."""
+    host, _, path = bare_link(url).partition("/")
+    parts = [p for p in path.split("?")[0].split("/") if p]
+    if not host.casefold().endswith(_PROFILE_HOSTS) or not parts:
+        return None
+    found = parts[1] if len(parts) > 1 and parts[0].casefold() in ("in", "users", "u") else parts[0]
+    return found.lstrip("@") if len(found) >= 3 else None
+
+
+def _words(values: tuple[str, ...], flags: int = re.IGNORECASE) -> re.Pattern[str] | None:
+    """Longest first, each a whole word (an underscore also separates words)."""
+    parts = sorted({v for v in values if v}, key=len, reverse=True)
+    return re.compile(rf"(?<![^\W_])(?:{'|'.join(map(re.escape, parts))})(?![^\W_])", flags) if parts else None
+
+
+def _phone_pattern(phone: str) -> str | None:
+    """The same digits in any formatting, with or without the country code or trunk zero."""
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 7:
+        return None
+    forms = {digits, digits.removeprefix("00"), digits.removeprefix("0")}
+    if len(digits) > 10:
+        forms |= {digits[-10:], "0" + digits[-10:]}
+    joined = "|".join(r"[\s().\-–—/]*".join(f) for f in sorted(forms, key=len, reverse=True) if len(f) >= 7)
+    return rf"(?<!\d)(?:(?:\+|00)[ .(-]*|\()?(?:{joined})(?!\d)"
+
+
+def _street_pattern(street: str) -> str | None:
+    tokens = [t.strip(".,") for t in street.split() if t.strip(".,")]
+    if not tokens:
+        return None
+    parts = [re.escape(t) for t in tokens]
+    for long, short in _SUFFIXES:
+        if tokens[-1].casefold() in (long, short):
+            parts[-1] = rf"(?:{long}|{short}\b\.?)"
+    return r"(?<!\w)" + r"[\s,]+".join(parts) + r"(?!\w)"
+
+
+def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
+    """Replace known identifiers, and any email address or phone number, with typed placeholders."""
+    found: Counter[str] = Counter()
+
+    def apply(kind: str, pattern: re.Pattern[str] | str | None, value: str) -> str:
+        if pattern is None:
+            return value
+        out, count = re.subn(pattern, f"[{kind.upper()}]", value)
+        if count:
+            found[kind] += count
+        return out
+
+    def loose(pattern: str | None) -> re.Pattern[str] | None:
+        return re.compile(pattern, re.IGNORECASE) if pattern else None
+
+    text = apply("email", _words(identifiers.emails), text)
+    text = apply("email", EMAIL, text)
+    for link in sorted(identifiers.links, key=len, reverse=True):
+        if bare := bare_link(link):
+            tail = r"""(?![\w-]|\.\w)(?:[/?#][^\s<>"'|)\]}]*)?"""
+            pattern = rf"(?<![\w.@-])(?:https?://)?(?:www\.)?{re.escape(bare)}{tail}"
+            text = apply("link", loose(pattern), text)
+    for phone in identifiers.phones:
+        text = apply("phone", _phone_pattern(phone), text)
+    text = apply("phone", PHONE, text)
+    for street in identifiers.streets:
+        text = apply("address", loose(_street_pattern(street)), text)
+    for code in identifiers.postal_codes:
+        if compact := re.sub(r"[\s-]", "", code):
+            body = re.escape(code) if compact.isdigit() else r"[\s-]*".join(map(re.escape, compact))
+            text = apply("postal_code", loose(rf"(?<!\w){body}(?!\w)"), text)
+    names = tuple(" ".join(n.split()) for n in identifiers.names if len(n.strip()) > 1)
+    for full in sorted((n for n in names if " " in n), key=len, reverse=True):
+        text = apply("name", loose(r"(?<!\w)" + r"\s+".join(map(re.escape, full.split())) + r"(?!\w)"), text)
+    # Case-sensitive for single names: a given name like "Will" must not eat the word "will".
+    singles = tuple(v for n in names if " " not in n for v in (n, n.title(), n.upper()))
+    text = apply("name", _words(singles, 0), text)
+    handles = _words(tuple(h for link in identifiers.links if (h := _handle(link))))
+    if handles is not None:
+        text = apply("handle", re.compile("@?" + handles.pattern, handles.flags), text)
+    return text, found
+
+
+def _mask_value(value: object, identifiers: Identifiers, found: Counter[str]) -> object:
+    if isinstance(value, str):
+        clean, hits = mask(value, identifiers)
+        found.update(hits)
+        return clean
+    if isinstance(value, list):
+        return [_mask_value(item, identifiers, found) for item in value]
+    if isinstance(value, dict):
+        return {
+            _mask_value(k, identifiers, found): _mask_value(v, identifiers, found) for k, v in value.items()
+        }
+    return value
+
+
+class EgressGuard(LLMPort, LLMToolPort):
+    """Wrap a model port: every system, user, tool-call and tool-result text is masked just before it leaves.
+
+    ``identifiers`` is read on each call, and a failure to read it stops the call. ``record`` receives a count
+    and the kinds, never a value.
+    """
+
+    def __init__(
+        self,
+        inner: LLMPort | LLMToolPort,
+        identifiers: Callable[[], Identifiers] = Identifiers,
+        *,
+        record: Callable[[dict[str, object]], None] | None = None,
+    ) -> None:
+        self.inner, self._identifiers, self._record = inner, identifiers, record
+        self.masked = 0
+
+    def _known(self) -> Identifiers:
+        return self._identifiers() + (_CURRENT.get() or Identifiers())
+
+    def _report(self, found: Counter[str]) -> None:
+        count = sum(found.values())
+        self.masked += count
+        if count and self._record is not None:
+            self._record({
+                "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "event": "egress.masked",
+                "count": count, "kinds": ",".join(sorted(found)), **run_trace_fields(),
+            })  # fmt: skip
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        known, found = self._known(), Counter[str]()
+        messages = tuple(
+            m.model_copy(update={"content": _mask_value(m.content, known, found)}) for m in request.messages
+        )
+        prompt, hits = mask(request.prompt, known)
+        if not messages:  # otherwise the prompt repeats the messages: mask it, count them once
+            found.update(hits)
+        self._report(found)
+        clean = request.model_copy(update={"messages": messages, "prompt": prompt})
+        return await cast(LLMPort, self.inner).invoke(clean, schema)
+
+    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
+        if not isinstance(self.inner, LLMToolPort):
+            raise TypeError(f"{type(self.inner).__name__} does not implement LLMToolPort")
+        known, found = self._known(), Counter[str]()
+        messages: list[LLMChatMessage] = []
+        for message in request.messages:
+            calls = tuple(
+                c.model_copy(update={"arguments": _mask_value(c.arguments, known, found)}) for c in message.tool_calls
+            )
+            content = _mask_value(message.content, known, found)
+            messages.append(message.model_copy(update={"content": content, "tool_calls": calls}))
+        self._report(found)
+        return self.inner.invoke_tools(replace(request, messages=tuple(messages)))
+
+
+__all__ = [
+    "EMAIL", "PHONE", "EgressGuard", "Identifiers", "bare_link", "has_placeholder", "known_identifiers", "mask",
+    "strip_placeholders",
+]  # fmt: skip

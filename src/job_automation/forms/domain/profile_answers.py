@@ -1,7 +1,7 @@
 """Deterministic answers to profile-derived questions. Pure: no I/O, no model calls.
 
-Legal classes (sponsorship, work authorization) are fail-closed: no unambiguous option, no profile or no
-asked country means no value. A negative sponsorship answer is never a default.
+Legal classes (sponsorship, work authorization) are fail-closed: no unambiguous option, no profile, no asked
+country or no confirmed entry for it means no value. Neither answer is ever a default.
 """
 
 from __future__ import annotations
@@ -13,7 +13,12 @@ from typing import Literal
 import pycountry
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.forms.domain.fill import country_codes
+from job_automation.forms.domain.fill import (
+    asks_without_sponsorship,
+    country_codes,
+    is_user_only,
+    legal_value,
+)
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.validate import match_option
 
@@ -33,7 +38,13 @@ PRONOUNS_DECLINED = "decline"  # stored in ApplicationProfile.pronouns when the 
 
 _CLASS_TABLE: tuple[tuple[QuestionClass, re.Pattern[str]], ...] = (
     ("sponsorship", re.compile(r"sponsor|\bvisa\b")),
-    ("work_authorization", re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")),
+    (
+        "work_authorization",
+        re.compile(
+            r"authori[sz]ed|legally|eligible to work|right to work|work permit|"
+            r"(work|employment) authori[sz]ation|authori[sz]ation to work|employment eligibility"
+        ),
+    ),
     (
         "previous_employment",
         re.compile(
@@ -45,7 +56,10 @@ _CLASS_TABLE: tuple[tuple[QuestionClass, re.Pattern[str]], ...] = (
     ("learn_source", re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")),
     ("pronouns", re.compile(r"\bpronouns?\b")),
     ("country", re.compile(r"\bcountry\b")),
-    ("region", re.compile(r"\b(state|province|region)\b")),
+    (
+        "region",  # "please state your ..." is the verb, not the address field
+        re.compile(r"\b(province|region)\b|(?<!please )\bstate\b(?! (your|why|the|any|whether|if|how|what|when)\b)"),
+    ),
     ("location", re.compile(r"\b(location|city)\b")),
 )
 _DECLINE = re.compile(r"prefer not|decline|do not wish|don'?t wish|rather not|not to (say|answer|disclose)")
@@ -61,7 +75,7 @@ _JOB_BOARD_WORDS = ("job board", "website", "online")
 @dataclass(frozen=True, slots=True)
 class AuthFact:
     country: str  # ISO 3166-1 alpha-2
-    requires_sponsorship: bool
+    requires_sponsorship: bool | None
     authorized: bool
 
 
@@ -95,6 +109,8 @@ class PostingContext:
 
 
 def classify_question(label: str) -> QuestionClass | None:
+    if is_user_only(label):
+        return None
     text = " ".join(label.casefold().split())
     return next((name for name, pattern in _CLASS_TABLE if pattern.search(text)), None)
 
@@ -138,7 +154,7 @@ def profile_facts(candidate: Candidate) -> ProfileFacts:
     location = info.location
     profile = candidate.application_profile
     auths = tuple(
-        AuthFact(e.country_code, bool(e.requires_sponsorship), e.authorized) for e in profile.work_authorizations
+        AuthFact(e.country_code, e.requires_sponsorship, e.authorized) for e in profile.work_authorizations
     )
     return ProfileFacts(
         first_name=info.first_name,
@@ -173,10 +189,15 @@ def _legal(field: FormField, qclass: QuestionClass, facts: ProfileFacts, posting
     if country is None:
         return Resolution(field.id, None, qclass, "asked_country_unknown")
     entry = next((a for a in facts.authorizations if a.country == country), None)
-    if qclass == "sponsorship":
-        needs = entry is None or entry.requires_sponsorship
-        return _pick(field, qclass, "affirmative" if needs else "negative")
-    return _pick(field, qclass, "affirmative" if entry is not None and entry.authorized else "negative")
+    answer = None if entry is None else legal_value(field.label, entry.authorized, entry.requires_sponsorship)
+    if answer is None:  # never a default: the user answers
+        return Resolution(field.id, None, qclass, "authorization_unconfirmed")
+    if asks_without_sponsorship(field.label) and not all(
+        re.match(r"(yes|no)\b", o.casefold()) or option_polarity(o) == "decline" or not o.strip()
+        for o in field.options
+    ):  # "I will not require ..." reads as a negative here while meaning yes
+        return Resolution(field.id, None, qclass, f"{qclass}_option_ambiguous")
+    return _pick(field, qclass, "affirmative" if answer else "negative")
 
 
 def _choice(field: FormField, qclass: QuestionClass, value: str | None) -> Resolution | None:

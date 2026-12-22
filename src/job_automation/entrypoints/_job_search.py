@@ -21,7 +21,6 @@ import docx
 from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
-from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.entrypoints import _intake
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
@@ -385,7 +384,7 @@ def _with_interrupts(
         if settings.public_start and forms.service.candidate() is None:
             raise FormError("form:browser:no_candidate")
         folder = settings.app_data_root / "output" / ports.run_id / key
-        text = redact_hard_pii(box.pair.resume.text)[0] if box.pair is not None else ""
+        text = box.pair.resume.text if box.pair is not None else ""  # a local file only, never a model
         code: str | None = None
         try:
             async with _browser(settings, box.job, text, resume_pdf=folder / "resume.pdf") as (page, _path):

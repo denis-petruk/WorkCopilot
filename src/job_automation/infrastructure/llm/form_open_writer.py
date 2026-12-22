@@ -15,7 +15,7 @@ from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
 
-FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v1"
+FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v2"
 _SYSTEM_RULES = (
     "You draft concise, truthful answers to open-ended job-application questions using ONLY the redacted "
     "candidate résumé context and job details provided.\n"

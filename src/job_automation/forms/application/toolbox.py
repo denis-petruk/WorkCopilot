@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal, TypeVar
@@ -51,6 +52,21 @@ _CLICKABLE_AUTH = frozenset(
     {"submit_sign_in", "submit_register", "submit_continue", "submit_code", "switch_sign_in", "switch_register"}
 )
 _SUBMIT_AUTH = frozenset({"submit_sign_in", "submit_register", "submit_continue"})
+_APPLY_LABEL = re.compile(r"\b(submit|send)\b.{0,20}\bapplication\b|\bapply (now|for this)\b", re.IGNORECASE)
+_AUTH_LABEL = re.compile(r"e-?mail|password|code|user ?name", re.IGNORECASE)
+_WOULD_SEND = {"ok": False, "error": "final_application_page"}
+
+
+def _sends_application(snapshot: PageSnapshot, control_id: str | None) -> bool:
+    """True when a click could send the application: only the user's own Submit does that."""
+    if any(c.id == control_id and _APPLY_LABEL.search(c.label) for c in snapshot.auth_controls):
+        return True
+    return snapshot.final and (
+        effective_auth_step(snapshot) == "none"
+        or any(
+            f.kind == "file" or (f.required and f.visible and not _AUTH_LABEL.search(f.label)) for f in snapshot.fields
+        )
+    )
 
 
 def effective_auth_step(snapshot: PageSnapshot) -> AuthStepKind:
@@ -304,6 +320,8 @@ class FormToolbox(FormToolToolboxPort):
             self.last_auth_step = auth_step
         if auth_step in ("secondary_mfa", "sso_only"):
             return {"ok": False, "error": auth_step}
+        if submit_control_id is not None and _sends_application(snapshot, submit_control_id):
+            return dict(_WOULD_SEND)
 
         visible = [c for c in snapshot.auth_controls if c.visible]
         hidden_pw = self._record_hidden_passwords(snapshot.auth_controls)
@@ -361,6 +379,8 @@ class FormToolbox(FormToolToolboxPort):
             return {"ok": False, "error": "sso_not_supported"}
         if ctrl.kind not in _CLICKABLE_AUTH:
             return {"ok": False, "error": "control_not_clickable"}
+        if _sends_application(snapshot, control_id):
+            return dict(_WOULD_SEND)
         await self._call_page_safe(self._page.click_auth(control_id), "click")
         await self._call_page_safe(self._page.wait_settle(), "click")
         after = await self._call_page_safe(self._page.snapshot(), "snapshot")
@@ -405,17 +425,18 @@ class FormToolbox(FormToolToolboxPort):
             auth_step = effective_auth_step(snapshot)
             if auth_step == "secondary_mfa":
                 return {"ok": False, "error": "secondary_mfa"}
+            button = submit_control_id or next(
+                (c.id for c in snapshot.auth_controls if c.visible and c.kind == "submit_code"), None
+            )
+            if _sends_application(snapshot, button):  # entering a code also clicks Verify or Submit
+                return dict(_WOULD_SEND)
             vis_codes = [c for c in snapshot.auth_controls if c.visible and c.kind == "code"]
             hid_codes = [c for c in snapshot.auth_controls if not c.visible and c.kind == "code"]
             if hid_codes and not vis_codes:
                 raise PageError("hidden_input", "code_entry", hid_codes[0].id)
             if vis_codes:
                 await self._call_page_safe(self._page.fill_auth_control(vis_codes[0].id, code), "fill")
-                btn_id = submit_control_id or next(
-                    (c.id for c in snapshot.auth_controls if c.visible and c.kind == "submit_code"),
-                    None,
-                )
-                if btn_id is not None:
+                if (btn_id := button) is not None:
                     btn = next((c for c in snapshot.auth_controls if c.id == btn_id), None)
                     if btn is None or not btn.visible or btn.kind not in _CLICKABLE_AUTH:
                         return {"ok": False, "error": "invalid_auth_control"}
@@ -449,25 +470,17 @@ class FormToolbox(FormToolToolboxPort):
             if field.kind == "file":
                 refused[field_id] = "file_field_protected"
                 continue
-            reason = self._is_protected_or_owned(field)
+            # A checkbox or radio can be an attestation ("I certify ..."): the model never sets one.
+            reason = "protected_field" if field.kind in ("checkbox", "radio") else self._is_protected_or_owned(field)
             if reason is not None:
                 self.protected_refusals += 1
                 refused[field_id] = reason
                 continue
             value: str | None
-            if field.kind in ("select", "radio") or field.options:
+            if field.kind == "select" or field.options:
                 value = match_option(raw_value, field.options)
                 if value is None:
                     refused[field_id] = "invalid_option"
-                    continue
-            elif field.kind == "checkbox":
-                folded = raw_value.strip().casefold()
-                if folded in ("true", "yes"):
-                    value = "true"
-                elif folded in ("false", "no"):
-                    value = "false"
-                else:
-                    refused[field_id] = "invalid_checkbox_value"
                     continue
             else:
                 text = raw_value.strip()
@@ -568,8 +581,9 @@ class FormToolbox(FormToolToolboxPort):
         missing_protected = 0
         missing_ids: list[str] = []
         errored_ids: list[str] = []
+        answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
         for field in snapshot.fields:
-            if not field.required:
+            if not field.required or field.group in answered:
                 continue
             if field.error:
                 if hard_pii_category(field.label) is None:

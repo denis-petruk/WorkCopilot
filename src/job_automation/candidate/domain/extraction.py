@@ -1663,22 +1663,40 @@ def bind_extraction_notices(
 
 
 _NAME_PREFIX = re.compile(r"^(?:curriculum vitae|résumé|resume|cv)\s*[-–—:|]\s*", re.IGNORECASE)
+_NAME_END = re.compile(r"[|·•,;]|\s[-–—]\s")
+_NOT_A_NAME = frozenset({
+    "analyst", "consultant", "contact", "curriculum", "data", "designer", "developer", "education", "engineer",
+    "experience", "intern", "junior", "manager", "profile", "projects", "resume", "résumé", "scientist", "senior",
+    "skills", "software", "student", "summary", "vitae",
+})  # fmt: skip
+
+
+def _name_words(line: str) -> tuple[str, ...] | None:
+    """The words of a line that opens with a short capitalised name, else None."""
+    if resume_heading(line):
+        return None
+    words = _NAME_END.split(_NAME_PREFIX.sub("", line).strip())[0].split()
+    named = 2 <= len(words) <= 4 and words[0][0].isupper() and words[-1][0].isupper()
+    if not named or any(not plausible_person_name(w) or w.casefold() in _NOT_A_NAME for w in words):
+        return None
+    return tuple(words)
+
+
+def _content_lines(text: str) -> list[str]:
+    return [line for raw in text.splitlines() if (line := raw.strip().lstrip("#*_ ").strip("*_ "))]
+
+
+def name_line(text: str) -> tuple[str, ...] | None:
+    """The name on the first line that has content, the only place trusted enough to mask it everywhere."""
+    lines = [x for x in _content_lines(text) if x.casefold() not in _NOT_A_NAME]
+    return _name_words(lines[0]) if lines else None
 
 
 def name_from_source(text: str) -> tuple[str, str] | None:
     """Deterministic fallback when the model returns no name: a short capitalised line among the first lines
     ("# CV – First Last", "First Last"). Never guesses from the body."""
-    seen = 0
-    for raw in text.splitlines():
-        line = raw.strip().lstrip("#*_ ").strip("*_ ")
-        if not line:
-            continue
-        seen += 1
-        if seen > 8:
-            break
-        line = _NAME_PREFIX.sub("", line).strip()
-        words = line.split()
-        if 2 <= len(words) <= 4 and all(w[0].isupper() and plausible_person_name(w) for w in words):
+    for line in _content_lines(text)[:8]:
+        if words := _name_words(line):
             return words[0], words[-1]
     return None
 

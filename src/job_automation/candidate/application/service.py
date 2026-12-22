@@ -17,6 +17,7 @@ from job_automation.candidate.domain.extraction import (
     skill_id_map,
     validate_and_normalize_extraction,
 )
+from job_automation.candidate.domain.identity import restore_links, withhold_identity
 from job_automation.candidate.domain.intake import (
     ROLE_EVIDENCE_REVIEW,
     ConfirmReadyCommand,
@@ -40,6 +41,7 @@ from job_automation.candidate.ports import (
     DocumentDecoderPort,
     ResumeExtractionPort,
 )
+from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import (
     CandidateNotFoundError,
     CandidateNotReadyError,
@@ -164,7 +166,10 @@ class CandidateIntakeService:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
                 local = extract_and_scrub_local_pii(document.text)
-                extracted = await self._extractor.extract(local.llm_safe_text)
+                held = withhold_identity(document.text, local)  # no name, contact header or profile link
+                local = held.local
+                with known_identifiers(held.identifiers):
+                    extracted = restore_links(await self._extractor.extract(held.text), held)
                 names = self._skill_names()
                 normalized = validate_and_normalize_extraction(extracted, source_text=document.text, names=names)
                 incoming, position_ids, local_gaps = map_extracted_resume_indexed(

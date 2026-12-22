@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated, Any, Literal, TypedDict, cast
 
@@ -53,6 +54,10 @@ _SYSTEM_PROMPT = (
     "and `advance_form_page` when the page is complete, or `park_application` if a required field cannot be answered.\n"
     "- There is no submit tool; never look for or try to submit an application."
 )
+
+# Passing durability="exit" to a graph without a checkpointer is what keeps it working inside a run; the notice
+# that it "has no effect" would only print noise in the user's terminal.
+warnings.filterwarnings("ignore", message="`durability` has no effect", category=UserWarning)
 
 
 def _sanitize_value(value: Any) -> Any:
@@ -483,7 +488,9 @@ class LangGraphFormToolLoop(FormToolLoopPort):
         builder.add_edge(START, "model")
         builder.add_conditional_edges("model", route_after_model, ["tools", "model", END])
         builder.add_conditional_edges("tools", route_after_tools, ["model", END])
-        graph = builder.compile()
+        # No checkpointer: inside a run this loop would inherit the run's one, which is sync only
+        # (this loop is async) and would write page text and tool results into run-state.db.
+        graph = builder.compile(checkpointer=False)
 
         user_prompt = (
             "<untrusted_dom>\n"
@@ -496,7 +503,8 @@ class LangGraphFormToolLoop(FormToolLoopPort):
             "messages": [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=user_prompt)]
         }
         limit = max(25, (request.max_llm_calls + request.max_tool_steps + 2) * 3)
-        final_state = await graph.ainvoke(initial, config={"recursion_limit": limit})
+        # "exit": the parent run's durability would otherwise wait on a checkpoint write that never starts
+        final_state = await graph.ainvoke(initial, config={"recursion_limit": limit}, durability="exit")
         ev = _evaluate_messages(final_state["messages"], request)
         return FormToolLoopOutcome(
             status=ev.terminal_status or "completed",

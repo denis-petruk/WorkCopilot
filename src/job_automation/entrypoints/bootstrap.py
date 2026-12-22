@@ -22,6 +22,7 @@ import pycountry
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
+from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, ReviewPatchCommand
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.entrypoints.config import AppSettings
@@ -107,6 +108,7 @@ from job_automation.orchestration.run_graph import gated_tailor as gated_tailor 
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.orchestration.run_graph import owner_revise as owner_revise
 from job_automation.resolve.application.service import ResolveService
+from job_automation.shared.egress import EgressGuard, Identifiers
 from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm import LLMPort, LLMToolPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
@@ -189,13 +191,31 @@ def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
     return _ollama(settings, role)
 
 
+def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
+    """Read on every model call, so a profile saved a moment ago is already covered."""
+    def load() -> Identifiers:
+        path = settings.app_data_root / "application.db"
+        if not path.exists():
+            return Identifiers()
+        found = SQLiteCandidateRepository(SQLiteDatabase(path)).get_active_candidate()
+        return Identifiers() if found is None else candidate_identifiers(found[0])
+
+    return load
+
+
+def _guarded(settings: AppSettings, port: LLMPort) -> EgressGuard:
+    """Every model port goes through this: nothing that identifies the candidate leaves in a request."""
+    record = build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None
+    return EgressGuard(port, _known_identifiers(settings), record=record)
+
+
 def _shared_extraction_port(
     settings: AppSettings, *, llm_port: LLMPort | None, lock: AdvisoryLock
 ) -> LLMPort:
     """Share one inference slot across intake, skills and jobs for this data root."""
     if llm_port is not None:
-        return llm_port
-    return SerializedLLMPort(_llm_adapter(settings, "MODEL_EXTRACT"), lock)
+        return _guarded(settings, llm_port)
+    return SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_EXTRACT")), lock)
 
 
 def default_trace_publisher(settings: AppSettings) -> TracePublisher | None:
@@ -218,7 +238,7 @@ def build_extraction_pipeline(
 ) -> LLMResumeParser:
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     return LLMResumeParser(
-        llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT"),
+        _guarded(settings, llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT")),
         max_chars=settings.max_extract_chars,
         max_tokens=settings.ollama_num_predict,
         context_limit=settings.llm_num_ctx,
@@ -483,15 +503,15 @@ def build_forms_container(
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = llm_port or _counted(
-        SerializedLLMPort(_llm_adapter(settings, "MODEL_FORM"), inference_lock), counters
+    base_llm = _guarded(settings, llm_port) if llm_port else _counted(
+        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_FORM")), inference_lock), counters
     )
     llm = _traced_llm(
         settings, base_llm, workflow="forms", role="MODEL_FORM",
         model=settings.effective_model_name("MODEL_FORM") or "local-form",
     )
-    base_writer = llm_port or _counted(
-        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
+    base_writer = _guarded(settings, llm_port) if llm_port else _counted(
+        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
     )
     writer_llm = _traced_llm(
         settings, base_writer, workflow="forms", role="MODEL_WRITER",
@@ -580,8 +600,8 @@ def build_tailoring_container(
 ) -> TailoringContainer:
     """Writer model behind the shared inference slot; the candidate is read-only here."""
     _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = llm_port or _counted(
-        SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters
+    base_llm = _guarded(settings, llm_port) if llm_port else _counted(
+        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
     )
     llm = _traced_llm(
         settings, base_llm, workflow="tailoring", role="MODEL_WRITER",
@@ -815,7 +835,9 @@ def build_resolve_service(
     _, inference_lock = job_locks(settings.app_data_root)
     writer = _traced_llm(
         settings,
-        _counted(SerializedLLMPort(_llm_adapter(settings, "MODEL_WRITER"), inference_lock), counters),
+        _counted(
+            SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
+        ),
         workflow="resolve", role="MODEL_WRITER",
         model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
     )  # fmt: skip
@@ -930,7 +952,8 @@ def build_pipeline_ports(
     def metered_port(role: ModelRole) -> LLMPort | None:
         if attempts is None:
             return None
-        return counters.wrap(SerializedLLMPort(NvidiaLLMAdapter(settings, role, attempts=attempts), inference_lock))
+        adapter = _guarded(settings, NvidiaLLMAdapter(settings, role, attempts=attempts))
+        return counters.wrap(SerializedLLMPort(adapter, inference_lock))
 
     with counters.collecting():  # the writer port built here counts toward this run
         tailoring = build_tailoring_container(
