@@ -126,12 +126,10 @@ class TailoringService:
         )
         today = self.today()
         creds = evidence.credential_status(today)
-        loc = found.personal_info.location
-        place = ", ".join(p for p in ((loc.city, loc.region) if loc else ()) if p) or None
         request = TailorInput(
             job_id=job.job_id, title=job.posting.title, company=job.posting.company,
             description=job.description.text, terms=terms, evidence=evidence, brief=brief,
-            context=context_block(today, creds, location=place),
+            context=context_block(today, creds),
             grounding=self._grounding(job, found, evidence, reqs, creds, today),
         )  # fmt: skip
         payload = request.model_dump_json(exclude={"context"}) + repr(creds)

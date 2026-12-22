@@ -1,7 +1,8 @@
 """Which résumé lines may be sent, decided by code before any model call. The default is to withhold.
 
 A line is sent only when it is work content (a work heading or a line under one, a bullet, a dated line, a sentence,
-or a line naming a role or a school) and holds nothing that looks personal. The owner checks the result.
+or a line naming a role or a school) and holds nothing that looks personal. The owner checks the result, may hold
+back more, and may release a withheld line.
 """
 
 from __future__ import annotations
@@ -10,34 +11,60 @@ import re
 from dataclasses import dataclass
 
 from job_automation.candidate.domain.privacy import HEADING_KEYS, resume_heading
-from job_automation.shared.egress import EMAIL, PHONE, phone_spans
+from job_automation.shared.egress import EMAIL, PHONE, REFERENCE_NUMBER, phone_spans
 
-_CONTACT_SECTIONS = frozenset({
-    "contact", "contact information", "contact & profile", "links", "personal details", "personal information",
-    "kontakt", "kontaktdaten", "persönliche daten", "coordonnées", "контакты", "контактная информация",
-    "личные данные", "байланыс",
-})  # fmt: skip
-_OTHER_LANGUAGE_SECTIONS = frozenset({
-    "expérience", "expériences", "expérience professionnelle", "expériences professionnelles", "formation",
-    "compétences", "projets", "langues", "profil", "berufserfahrung", "ausbildung", "kenntnisse", "fähigkeiten",
-    "projekte", "sprachen", "опыт", "опыт работы", "образование", "навыки", "ключевые навыки", "о себе", "проекты",
-    "языки", "сертификаты", "жұмыс тәжірибесі", "тәжірибе", "білім", "білімі", "дағдылар", "тілдер",
-})  # fmt: skip
+
+def _names(*lists: str) -> frozenset[str]:
+    return frozenset(item for text in lists for item in text.split("|"))
+
+
+# What follows a contact heading is withheld until a work heading, or until a line that is clearly a job.
+_CONTACT_SECTIONS = _names(
+    "contact|contact information|contact & profile|links|kontakt|kontaktdaten|coordonnées|contacto|contato|"
+    "контакты|контактная информация|байланыс"
+)
+# What follows these is withheld until a work heading.
+_PRIVATE_SECTIONS = _names(
+    "references|referees|personal details|personal information|personal data|declaration|family",
+    "références|informations personnelles|état civil|referenzen|persönliche daten|persönliche angaben|erklärung",
+    "familie|referencias|datos personales|información personal|declaración|familia|referências|dados pessoais",
+    "informações pessoais|declaração|família|рекомендации|личные данные|личная информация|семья",
+)
+# What follows these is sent only when a line is work content on its own.
+_OPEN_SECTIONS = _names(
+    "interests|hobbies|hobbies and interests|interests and hobbies|hobbies & interests|additional information|other",
+    "miscellaneous|centres d'intérêt|loisirs|informations complémentaires|divers|interessen|hobbys|sonstiges",
+    "intereses|aficiones|información adicional|interesses|informações adicionais|интересы|хобби|увлечения",
+    "дополнительная информация",
+)
+_OTHER_LANGUAGE_SECTIONS = _names(
+    "expérience|expériences|expérience professionnelle|expériences professionnelles|formation|formations",
+    "compétences|compétences techniques|projets|langues|profil|certifications|berufserfahrung|berufliche erfahrung",
+    "ausbildung|bildung|kenntnisse|fachkenntnisse|fähigkeiten|projekte|sprachen|zertifikate|experiencia",
+    "experiencia laboral|experiencia profesional|educación|formación|habilidades|competencias|idiomas|proyectos",
+    "perfil|resumen|certificaciones|cursos|experiência|experiência profissional|formação|formação acadêmica",
+    "educação|competências|projetos|resumo|certificações|опыт|опыт работы|образование|навыки|ключевые навыки",
+    "о себе|проекты|языки|сертификаты|жұмыс тәжірибесі|тәжірибе|білім|білімі|дағдылар|тілдер",
+)
 _OPENERS = frozenset({"summary", "professional summary", "profile", "about me", "objective"})
+_SUBHEADING = re.compile(r"\b(?:technolog|stack|tools|responsib|achievement|project|skill|highlight|dutie)", re.I)
 _PLACE = (
     r"street|st\.|road|rd\.|avenue|ave|boulevard|blvd|lane|quay|drive|close|court|crescent|terrace|square|gardens|"
     r"mews|grove|walk|highway|rue|via|viale|calle|avenida|rua|nagar|marg|ulitsa|prospekt|house|flat|block|"
     r"улица|ул|проспект|пр-т|пр|мкр|микрорайон|переулок|шоссе|дом|квартира|көшесі|даңғылы"
 )
 _SUFFIXED = r"\w*(?:straße|strasse|gasse|weg|platz)"
+# Ordinary words too, so they are a street only when written with a capital.
+_SOFT_PLACE = r"way|parkway|place|parade|wharf|esplanade|embankment|promenade|chemin|paseo|alameda|travessa|praça"
 _WORD = r"[^\W\d_][\w'’.-]*"
 _STREET = re.compile(
-    rf"\b\d{{1,5}}[A-Za-z]?(?:[-/]\d+)?,?\s+(?:{_WORD}\s+){{0,4}}?(?:{_PLACE}|{_SUFFIXED})(?![\w-])"
-    rf"|(?<!\w)(?:{_PLACE}|{_SUFFIXED})(?![\w-])\.?,?\s+(?:{_WORD},?\s+){{0,3}}?(?:д\.?\s*|№\s*)?\d{{1,5}}\b",
+    rf"\b\d{{1,5}}[A-Za-z]?(?:[-/]\d+)?,?\s+(?:{_WORD}\s+){{0,4}}?(?:{_PLACE}|{_SOFT_PLACE}|{_SUFFIXED})(?![\w-])"
+    rf"|(?<!\w)(?:{_PLACE}|{_SOFT_PLACE}|{_SUFFIXED})(?![\w-])\.?,?\s+(?:{_WORD},?\s+){{0,3}}?(?:д\.?\s*|№\s*)?\d{{1,5}}\b",
     re.IGNORECASE,
 )
-_PLACE_WORD = re.compile(rf"(?<!\w)(?:{_PLACE}|{_SUFFIXED})(?![\w-])", re.IGNORECASE)
+_PLACE_WORD = re.compile(rf"(?<!\w)(?:{_PLACE}|{_SOFT_PLACE}|{_SUFFIXED})(?![\w-])", re.IGNORECASE)
 _NOT_IN_A_STREET = re.compile(r"\b(?:years?|months?|of|the|for|in|to|an?|and|with)\b", re.IGNORECASE)
+_LIVES = re.compile(r"\b(?:live|living|reside|residing|address|based at)\b", re.IGNORECASE)
 _UNIT = re.compile(
     r"(?<!\w)(?:apt|apartment|unit|suite|flat|кв|квартира|офис|пәтер)\.?\s*#?\s*\d+[A-Za-z]?\b|"
     r"\bP\.?\s?O\.?\s*Box\s+\d+",
@@ -52,12 +79,16 @@ _POSTAL_WEAK = re.compile(
     r"(?<![\d.,$€£#-])\d{5,6}(?![\d%+])(?!\s*[a-zа-я])|(?<![\w.-])(?!19|20)\d{4}(?=\s+[A-ZÀ-Þ][a-zà-ÿ]+\s*$)"
 )
 _STANDARD = re.compile(r"\b(?:ISO|IEC|RFC|DIN|ГОСТ)(?:[ /-]{1,2}IEC)?[ -]?\d+")
-_NUMBER_FIRST = re.compile(r"^\W*\d{1,5}[A-Za-z]?(?:[-/]\d+)?,?\s+(?!(?i:years?)\b)[A-ZÀ-ÞА-ЯЁ][^\d]{2,40}$")
 _SEGMENTS = re.compile(r"[|·•;]")
+_CELLS = re.compile(r"(?<=\S)(?:\s{4,}|\t)\s*(?=\S)")  # two columns that share a line
 _HANDLE = re.compile(r"(?<![\w.@/])@(?=[\w.]*[A-Za-z])([A-Za-z0-9_.]{3,})(?![\w/])")
-_APP = r"(?:telegram|whats\s?app|wechat|weixin|skype|signal|discord|viber|телеграм|ватсап|вотсап)"
-_MESSAGING = re.compile(
-    rf"\b{_APP}\b(?:\s+id)?\s*[:=]\s*@?([\w.+#-]{{3,}})|^\W*{_APP}\s+(?=\S*[\d_.@])@?([\w.+#-]{{3,}})\s*$",
+_APP = (
+    r"(?:telegram|whats\s?app|wechat|weixin|skype|signal|discord|viber|instagram|insta|ig|twitter|facebook|fb|"
+    r"snapchat|tiktok|mastodon|reddit|github|gitlab|linkedin|website|portfolio|телеграм|ватсап|вотсап)"
+)
+_ACCOUNT = re.compile(
+    rf"(?<![\w.]){_APP}\b(?:\s+(?:id|handle))?\s*(?:[:=]|\s[-–]\s)\s*@?([^\s,|·;]{{3,}})\s*(?=$|[|·;])|"
+    rf"^\W*{_APP}\s+(?=\S*[\d_.@])@?([^\s,|·;]{{3,}})\s*$",
     re.IGNORECASE,
 )
 _SOCIAL = re.compile(
@@ -66,12 +97,44 @@ _SOCIAL = re.compile(
     r"(?:github|gitlab)\.com/[\w.-]+/?(?![\w./-]))|\b(?:skype:|tg://)\S+",
     re.IGNORECASE,
 )
+_SPELLED_EMAIL = re.compile(
+    r"\b[\w.+-]+(?:\s+dot\s+[\w-]+)*\s*(?:[\[({<]\s*(?:at|arroba|собака)\s*[\])}>]\s*[\w-]+(?:\.[\w-]+)+|"
+    r"\s+at\s+[\w-]+(?:\s*[\[(]?\s*\bdot\b\s*[\])]?\s*[a-z]{2,})+)",
+    re.IGNORECASE,
+)
 _LABEL = re.compile(
-    r"^\W*(?:address|адрес|мекенжай|мекен-жай|adresse|anschrift|phone|tel|tél|telefon|телефон|mobile|handy|"
-    r"portable|e-?mail|nationality|nationalité|staatsangehörigkeit|гражданство|marital status|familienstand|"
-    r"семейное положение|linkedin|github|website)\b\.?\s*[:\-–]|"
-    r"\b(?:date of birth|dob|geburtsdatum|date de naissance|дата рождения|туған күні)\b|"
-    r"^\W*(?:born|né\(?e?\)? le|geboren)\b",
+    r"^\W*(?:address|адрес|мекенжай|мекен-жай|adresse|anschrift|dirección|endereço)\b\s*[:\-–]|"
+    r"^\W*(?:phone|tel|tél|telefon|teléfono|telefone|телефон|mobile|cell|handy|portable|móvil|celular)\b\.?"
+    r"\s*[:\-–]\s*[+(]?\d|^\W*(?:city|province|country|postal code|zip(?: code)?)\s*:",
+    re.IGNORECASE,
+)
+# Personal attributes, in English, French, German, Spanish, Portuguese and Russian.
+_ATTRIBUTE = re.compile(
+    r"\b(?:born|birth\w*|dob|age\s*:|years old|married|marital|divorced|widow\w*|spouse|wife|husband|children|kids|"
+    r"daughters?|family status|religio\w+|christian|muslim|hindu\w*|jewish|catholic|protestant|buddhis\w+|sikh|"
+    r"disabilit\w+|disabled|pregnan\w+|maternity|paternity|medical (?:condition|history)|health (?:condition|status)|"
+    r"blood (?:type|group)|(?:trade|labou?r) union|union member\w*|member of [^,]{0,30}union|citizen\w*|nationality|"
+    r"passport|visa (?:status|type|sponsorship)|work (?:visa|permit)|permanent residen\w+|salary\s*:|"
+    r"(?:expected|current|desired) salary|salary (?:expectations?|requirements?|[^,]{0,15}\d)|"
+    r"(?:expected|current) (?:ctc|compensation)|"
+    r"né\(?e?\)? (?:le|à|en)|naissance|marié\w*|célibataire|divorcé\w*|enfants?|handicap\w*|syndicat\w*|nationalité|"
+    r"salaire|rémunération|état de santé|situation familiale|"
+    r"geboren|geburts\w*|ledig|verheiratet|geschieden|kinder|konfession|behinder\w+|gewerkschaft\w*|"
+    r"staatsangehörigkeit|gehalts?\w*|gesundheitszustand|familienstand|"
+    r"nacimiento|nacid[oa]|casad[oa]|solter[oa]|divorciad[oa]|hijos?|religión|discapacidad|sindica\w+|nacionalidad|"
+    r"salario|sueldo|estado civil|estado de salud|"
+    r"nascimento|nascid[oa]|solteir[oa]|filhos?|religião|deficiência|nacionalidade|salário|estado de saúde|"
+    r"рожд[её]\w*|женат|замужем|холост\w*|разведен\w*|дети|детей|религи\w+|инвалид\w*|профсоюз\w*|гражданств\w*|"
+    r"зарплат\w*|оклад|здоровь\w*|семейное положение)\b",
+    re.IGNORECASE,
+)
+_REFEREE = re.compile(
+    r"\b(?i:referees?|references? available)\b|\b(?i:reference)\s*:|"
+    r"\b(?:Mr|Mrs|Ms|Mme|Dr|Prof|Herr|Frau|Sra|Dra)\.?\s+[A-ZÀ-Þ][\w'’-]+\s+[A-ZÀ-Þ][\w'’-]+"
+)
+_HOUSE = re.compile(
+    r"\b(?:cottage|house|manor|lodge|villa|farm|rectory|vicarage|mill|barn|cabin|residence|mansions?|court|haus|"
+    r"résidence|layout|nagar|colony|enclave|дача)\b(?=\s*(?:,|$)|\s+(?-i:[A-ZÀ-Þ]))",
     re.IGNORECASE,
 )
 _BULLET = re.compile(r"^\s*[•▪◦‣*\-–\x7f]\s+")
@@ -103,6 +166,7 @@ _PAGE = re.compile(
 class Lines:
     kept: tuple[str, ...]  # may go to a model, after scrubbing and masking
     withheld: tuple[str, ...]  # read by code only
+    released: tuple[str, ...]  # withheld by code, sent because the owner said so
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -122,12 +186,21 @@ def _prose(line: str) -> bool:
 
 
 def _street(line: str) -> bool:
-    careful = bool(_BULLET.match(line)) or _prose(line)  # work text: "4 block volumes" is no address
-    return any(
-        not _NOT_IN_A_STREET.search(found[0])
-        and (not careful or any(word[:1].isupper() for word in _PLACE_WORD.findall(found[0])))
-        for found in _STREET.finditer(line)
-    )
+    bullet = _BULLET.match(line)
+    start = bullet.end() if bullet else 0
+    work_text = bool(bullet) or _prose(line)
+    for found in _STREET.finditer(line):
+        words = _PLACE_WORD.findall(found[0])
+        if _NOT_IN_A_STREET.search(found[0]) or (
+            words and all(w.islower() and re.fullmatch(_SOFT_PLACE, w) for w in words)
+        ):
+            continue
+        inside = line[start : found.start()].strip(" \t#*_")  # text before it
+        followed = re.match(r"\s+[a-zа-я]", line[found.end() :])  # "12 Wall Street trading feeds"
+        if (work_text and inside and not _LIVES.search(line)) or (inside and followed):
+            continue
+        return True
+    return False
 
 
 def _weak_postal(line: str) -> str | None:
@@ -137,22 +210,55 @@ def _weak_postal(line: str) -> str | None:
             return None
     if _prose(line):
         return None
-    for part in _SEGMENTS.split(_STANDARD.sub("", line)):
+    for part in _SEGMENTS.split(REFERENCE_NUMBER.sub("", _STANDARD.sub("", line))):
         if len(part.split()) <= 8 and (found := _POSTAL_WEAK.search(part.rstrip())):
             return found[0]
     return None
 
 
-def _personal(line: str) -> bool:
+def _account_like(value: str) -> bool:
+    """A handle, not a word: "zq_dev", "john.doe", "astone"; not "Actions" or "Processing"."""
+    return not value[:1].isupper() or any(c.isdigit() or c in "._-#@" for c in value)
+
+
+def _accounts(line: str) -> list[str]:
+    """Social and messaging account names on the line, with or without "@"."""
+    found = [v for m in _ACCOUNT.finditer(line) for v in m.groups() if v and _account_like(v)]
+    for part in _SEGMENTS.split(line):
+        for match in _HANDLE.finditer(part):
+            alone = part.strip(" \t-*").rpartition(":")[2].strip() == match[0]
+            if alone or any(c.isdigit() or c == "_" for c in match[1]):
+                found.append(match[1])
+    return found
+
+
+def _personal(line: str, words: frozenset[str]) -> bool:
+    signs = (EMAIL, _UNIT, _POSTAL, _SOCIAL, _SPELLED_EMAIL, _LABEL)
     if (
-        EMAIL.search(line) or PHONE.search(line) or phone_spans(line) or _street(line) or _UNIT.search(line)
-        or _POSTAL.search(line) or _HANDLE.search(line) or _MESSAGING.search(line) or _SOCIAL.search(line)
-        or _LABEL.search(line) or _weak_postal(line)
+        any(sign.search(line) for sign in signs)
+        or PHONE.search(REFERENCE_NUMBER.sub("", line))
+        or phone_spans(line) or _street(line) or _accounts(line) or _weak_postal(line)
+        or any(part in m[1].casefold() for m in _HANDLE.finditer(line) for part in words)
     ):  # fmt: skip
         return True
-    if _BULLET.match(line) or _prose(line):
+    short = len(line.split()) <= 6
+    if _BULLET.match(line):
+        return short and bool(_ATTRIBUTE.search(line))
+    if _ATTRIBUTE.search(line):
+        return True
+    if _prose(line):
         return False
-    return any(_NUMBER_FIRST.match(part.strip()) for part in _SEGMENTS.split(line))
+    if _REFEREE.search(line):
+        return True
+    return short and not _DATES.search(line) and not _ROLE.search(line) and bool(_HOUSE.search(line))
+
+
+def _contact_sign(line: str) -> bool:
+    """An address or a way to reach someone: the short lines around it belong to the same block."""
+    return bool(
+        EMAIL.search(line) or phone_spans(line) or _street(line) or _UNIT.search(line) or _POSTAL.search(line)
+        or _SPELLED_EMAIL.search(line) or _weak_postal(line)
+    )
 
 
 def _evidence(line: str) -> bool:
@@ -162,53 +268,78 @@ def _evidence(line: str) -> bool:
     return len(line.split()) <= 12 and bool(_ROLE.search(line)) and not _PLACE_WORD.search(line)
 
 
-def _boundary(line: str) -> tuple[bool, bool]:
-    """(starts a work section, starts a contact section)."""
-    plain = " ".join(line.strip().strip(":#*_").lower().split())
-    if plain in _CONTACT_SECTIONS:
-        return False, True
-    if plain in _OTHER_LANGUAGE_SECTIONS:
-        return True, False
-    if not (heading := resume_heading(line)):
-        return False, False
-    label = " ".join(heading["label"].lower().split())
-    if label in _CONTACT_SECTIONS:
-        return False, True
-    section = HEADING_KEYS.get(label) not in (None, "languages")
-    return label in _OPENERS or section or not heading["inline"].strip(), False
+def _job_line(line: str) -> bool:
+    """Clearly a job, so a contact sidebar has ended."""
+    return bool(_DATES.search(line)) or _prose(line) or bool(_BULLET.match(line) and len(line.split()) >= 6)
 
 
-def classify(text: str, *, name: tuple[str, ...] = ()) -> Lines:
-    lines = text.splitlines()
-    marks = [_boundary(line) for line in lines]
-    words = {w.casefold() for n in name for w in n.split("-") if len(w) > 1}
+def _unknown_heading(line: str) -> bool:
+    """A title we do not know: all capitals, or a short line that ends with a colon."""
+    text = line.strip(" \t#*_")
+    if len(text.split()) > 5 or any(c.isdigit() or c in ",|()" for c in text):
+        return False
+    if _evidence(text) or _SUBHEADING.search(text):
+        return False
+    letters = [c for c in text if c.isalpha()]
+    shouted = len(text.split()) >= 2 and len(letters) >= 6 and all(c.isupper() for c in letters)
+    return shouted or text.endswith(":")
+
+
+def _section(line: str) -> str | None:
+    """The kind of section this line opens: "work", "contact", "private", "open" or None."""
+    heading = resume_heading(line)
+    label = " ".join((heading["label"] if heading else line.strip().strip(":#*_ ")).lower().split())
+    for kind, names in (("contact", _CONTACT_SECTIONS), ("private", _PRIVATE_SECTIONS), ("open", _OPEN_SECTIONS)):
+        if label in names:
+            return kind
+    if label in _OTHER_LANGUAGE_SECTIONS:
+        return "work"
+    if heading:
+        section = HEADING_KEYS.get(label) not in (None, "languages")
+        return "work" if label in _OPENERS or section or not heading["inline"].strip() else None
+    return "open" if _unknown_heading(line) else None
+
+
+def classify(text: str, *, name: tuple[str, ...] = (), released: frozenset[str] = frozenset()) -> Lines:
+    """``released`` are stripped lines the owner lets go although code withheld them."""
+    lines = [cell for line in text.splitlines() for cell in _CELLS.split(line)]
+    words = frozenset(w.casefold() for n in name for w in n.split("-") if len(w) > 1)
+    parts = frozenset(w for w in words if len(w) > 2)
     given, family = (name[0].casefold(), name[-1].casefold()) if len(name) > 1 else ("", "")
 
     private: list[bool] = []
-    work: list[bool] = []  # work content on its own evidence
+    seeds: list[int] = []
+    work: list[bool] = []  # work content on its own evidence, or a work heading
     sendable: list[bool] = []
-    in_section = contact = continues = False
-    for line, (starts_work, starts_contact) in zip(lines, marks, strict=True):
-        contact = starts_contact or (contact and not starts_work)
-        in_section = (in_section or starts_work) and not contact
+    section: str | None = None
+    continues = False
+    for line in lines:
+        opened = _section(line) if line.strip() else None
+        section = opened or section
         found = re.findall(r"[^\W\d_]+", line.casefold())
         folded = line.casefold()
         personal = bool(line.strip()) and (
-            contact or _personal(line)
+            _personal(line, parts)
             or bool(found and set(found) <= words)  # the name alone
             or bool(family) and given in folded and family in folded and not _BULLET.match(line) and not _prose(line)
         )
+        if section == "contact" and not opened and not personal and _job_line(line):
+            section = None
         wrapped = continues and line.lstrip()[:1].islower()
-        evidence = not personal and (_evidence(line) or wrapped)
+        hidden = section in ("contact", "private")
+        evidence = not personal and not hidden and (_evidence(line) or wrapped)
         page = bool(_PAGE.search(line)) and not evidence
-        private.append(personal or page)
-        work.append(evidence or starts_work)
-        sendable.append(starts_work or evidence or in_section)
+        name_alone = bool(found and set(found) <= words)
+        if page or name_alone or (personal and _contact_sign(line)):
+            seeds.append(len(private))
+        private.append(personal or page or (hidden and bool(line.strip())))
+        work.append(evidence or opened == "work")
+        sendable.append(evidence or section == "work")
         if line.strip():
             continues = evidence and not line.rstrip().endswith((".", "!", "?"))
 
-    # A short unclear line touching a personal line belongs to the same block ("Rosewood House").
-    for start in [i for i, is_private in enumerate(private) if is_private]:
+    # A short unclear line touching a personal line belongs to the same block ("Lesser Wapping").
+    for start in seeds:
         for step in (-1, 1):
             for i in range(start + step, start + 4 * step, step):
                 if not (0 <= i < len(lines)) or not lines[i].strip() or work[i] or len(lines[i].split()) > 6:
@@ -217,9 +348,16 @@ def classify(text: str, *, name: tuple[str, ...] = ()) -> Lines:
 
     kept: list[str] = []
     withheld: list[str] = []
+    freed: list[str] = []
     for line, is_private, may_go in zip(lines, private, sendable, strict=True):
-        (kept if not line.strip() or (may_go and not is_private) else withheld).append(line)
-    return Lines(tuple(kept), tuple(withheld))
+        if not line.strip() or (may_go and not is_private):
+            kept.append(line)
+        elif line.strip() in released:
+            kept.append(line)
+            freed.append(line)
+        else:
+            withheld.append(line)
+    return Lines(tuple(kept), tuple(withheld), tuple(freed))
 
 
 def private_values(lines: tuple[str, ...]) -> Private:
@@ -231,21 +369,16 @@ def private_values(lines: tuple[str, ...]) -> Private:
     links: list[str] = []
     handles: list[str] = []
     for line in lines:
-        phones += [line[start:end] for start, end in phone_spans(line)]
-        emails += EMAIL.findall(line)
+        phones += [line[a:b] for a, b in phone_spans(line) if not _POSTAL.fullmatch(line[a:b].strip())]
+        emails += EMAIL.findall(line) + [found[0] for found in _SPELLED_EMAIL.finditer(line)]
         links += [found[0].rstrip(".,)") for found in _SOCIAL.finditer(line)]
-        handles += _HANDLE.findall(line)
-        handles += [
-            group for found in _MESSAGING.finditer(line) for group in found.groups()
-            if group and any(c.isalpha() for c in group)
-        ]
+        handles += _accounts(line)
+        codes += _POSTAL.findall(line)
         for part in _SEGMENTS.split(line):
             part = _HANDLE.sub("", EMAIL.sub("", part)).strip(" \t#*_,")
             if _street(part):
                 streets.append(part)
-            if found_code := _POSTAL.search(part):
-                codes.append(found_code[0])
-            elif weak := _weak_postal(part):
+            if not _POSTAL.search(part) and (weak := _weak_postal(part)):
                 codes.append(weak)
     return Private(*(tuple(dict.fromkeys(v)) for v in (phones, emails, streets, codes, links, handles)))
 
