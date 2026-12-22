@@ -158,6 +158,10 @@ class BrowserRunSession:
     def page(self, job_key: str) -> PagePort | None:
         return self._pages.get(job_key)
 
+    def current(self) -> tuple[str, PagePort] | None:
+        """The posting whose window is open now (one at a time)."""
+        return next(iter(self._pages.items()), None)
+
     def open_page(self, job_key: str, url: str) -> PagePort:
         """Called from the graph's thread: the browser lives on the run's event loop, where steps use it."""
         if job_key in self._pages:

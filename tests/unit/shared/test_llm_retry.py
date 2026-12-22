@@ -6,10 +6,11 @@ import asyncio
 
 import httpx
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.shared import llm_retry
+from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMError,
     LLMMessage,
@@ -25,7 +26,7 @@ class _Out(BaseModel):
     ok: bool
 
 
-class _Settings:
+class _Settings:  # only what the adapter reads
     llm_timeout_s = 5.0
     ollama_num_predict = 64
     ollama_temperature = 0.0
@@ -34,16 +35,12 @@ class _Settings:
     nvidia_model = "example/model"
     groq_base_url = groq_model = ""
 
-    class _Key:
-        def get_secret_value(self) -> str:
-            return "synthetic-key"
-
-    nvidia_api_key = groq_api_key = _Key()
+    nvidia_api_key = groq_api_key = SecretStr("synthetic-key")
 
 
 def _request() -> LLMRequest:
     return LLMRequest(
-        request_id="r", schema_name="_Out", model_role="MODEL_EXTRACT", priority=LLMPriority.TAILORING,
+        request_id=RequestId("r"), schema_name="_Out", model_role="MODEL_EXTRACT", priority=LLMPriority.TAILORING,
         messages=(LLMMessage(role="user", content="synthetic"),), max_tokens=16, context_limit=1024, timeout_s=5,
     )
 
@@ -68,7 +65,7 @@ class _Flaky:
         self.calls += 1
         if self.calls <= self.failures:
             raise LLMUnavailable("synthetic 429", retry_after=self.retry_after)
-        return LLMResult(request_id="r", parsed=_Out(ok=True), model_name="m", usage=UsageSnapshot(calls=1))
+        return LLMResult(request_id=RequestId("r"), parsed=_Out(ok=True), model_name="m", usage=UsageSnapshot(calls=1))
 
 
 def _waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:

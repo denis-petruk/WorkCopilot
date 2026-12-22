@@ -1,0 +1,413 @@
+"""`auto`: search, prepare and fill until nothing is left.
+
+The run stops for the owner only: to approve each résumé and letter, to answer what only they know, to pass a
+CAPTCHA, and to click Submit themselves.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Any, Final
+
+from job_automation.entrypoints import _job_search
+from job_automation.entrypoints._prompts import HandoffResult, OwnerPrompts, RunEvent
+from job_automation.entrypoints._run_driver import BrowserRunSession
+from job_automation.entrypoints.bootstrap import MAX_RUN_POSTINGS, build_pipeline_ports, build_tailoring_container
+from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.run_diary import Did, build_run_diary
+from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
+from job_automation.forms.ports import PageError, PagePort
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.jobs.application.pipeline import NEXT_STEPS, PipelinePorts, RunReport, TailoredPosting
+from job_automation.jobs.domain.models import Job
+from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
+from job_automation.jobs.ports import FormStepPort, ReviewCancelled
+from job_automation.orchestration.run_edges import ParkedItem, QuestionItem
+from job_automation.resolve.application.service import PROFILE, ResolveService
+from job_automation.shared import llm_retry
+from job_automation.shared.errors import DomainError
+from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
+from job_automation.tailoring.application.files import document_files
+from job_automation.tailoring.application.service import Decision, TailoringService
+from job_automation.tailoring.domain.documents import DocumentPair
+
+PER_CYCLE: Final = 5  # postings prepared from one reading of the boards
+STALL_LIMIT: Final = 3  # cycles with nothing newly settled before the run gives up
+OUTAGE_WAITS: Final = (300.0, 900.0, 1800.0)  # pauses for a rate limit or outage that outlasted the retries
+_ERROR_PAUSE: Final = 60.0
+_PAGE_TIMEOUT_S: Final = 60.0
+_UNAVAILABLE: Final = ("run:model_unavailable", "run:greenhouse_search_incomplete:rate_limited")
+_YES_NO: Final = ("y", "yes", "n", "no")
+
+OnEvent = Callable[[RunEvent], None]
+
+
+@dataclass
+class _Owner:
+    """The owner's prompts for one `auto` session, with events and what was already asked or retried."""
+
+    prompts: OwnerPrompts
+    on_event: OnEvent
+    stop: threading.Event
+    cancelled: bool = False
+    asked: set[str] = field(default_factory=set)  # a question is asked once per session
+    attempted: set[str] = field(default_factory=set)  # parked postings already reopened this session
+    remaining: Callable[[], int] = lambda: PER_CYCLE  # applications left under today's cap
+    job: Job | None = None
+
+    def say(self, kind: Any, text: str) -> None:
+        job = self.job
+        about = {} if job is None else {
+            "job_key": job.job_id, "company": job.posting.company, "title": job.posting.title, "url": job.apply_page,
+        }  # fmt: skip
+        self.on_event(RunEvent(kind, text, **about))
+
+    @property
+    def halted(self) -> bool:
+        return self.cancelled or self.stop.is_set()
+
+    async def review(self, pair: DocumentPair) -> Decision:
+        if self.halted:
+            raise ReviewCancelled
+        self.say("documents", "Review the résumé and cover letter.")
+        try:
+            decision = await self.prompts.review(pair)
+        except (ReviewCancelled, EOFError):
+            self.cancelled = True
+            raise
+        if decision.action == "skip":
+            self.say("skipped", "Skipped at your request; this job will not be offered again.")
+        return decision
+
+    async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
+        return await self.prompts.handoff(job_key, submitted)
+
+    async def pause(self, reason: str) -> bool:
+        self.say("waiting", "A check such as a CAPTCHA needs you in the open browser window.")
+        return await self.prompts.pause(reason)
+
+    async def select(self, parked: list[ParkedItem]) -> dict[str, list[str]]:
+        """Reopen, without asking, the postings that wait only for an answer. Nothing is ever closed here."""
+        waiting = [
+            e["job_key"] for e in parked
+            if e["resumable"] and e["job_key"] not in self.attempted and any("MISSING:" in r for r in e["reasons"])
+        ]  # fmt: skip
+        finish = [] if self.halted else waiting[: max(0, self.remaining())]
+        self.attempted.update(finish)
+        return {"finish": finish, "close": []}
+
+    async def ask(self, question: QuestionItem) -> str:
+        """One question only the owner can answer; blank leaves it open. Legal facts need a plain yes or no."""
+        if question["id"] in self.asked or self.halted:
+            return ""
+        self.asked.add(question["id"])
+        self.say("waiting", f"A question only you can answer: {question['label']}")
+        try:
+            for _ in range(3):
+                answer = str(await self.prompts.ask(question)).strip()
+                if question["scope"] != PROFILE or not answer or answer.casefold() in _YES_NO:
+                    return answer
+                self.say("waiting", "Please answer yes or no, or leave it blank.")
+        except (ReviewCancelled, EOFError):
+            self.cancelled = True
+        return ""
+
+
+def _with_fallback(
+    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]],
+    service: TailoringService,
+    owner: _Owner,
+) -> Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]]:
+    """45e: when tailoring still fails its checks, the owner reviews the flagged master résumé instead."""
+
+    async def wrapped(job: Job) -> Mapping[str, str | bytes] | TailoredPosting:
+        owner.job = job
+        owner.say("posting", f"Writing documents for {job.posting.title} at {job.posting.company}.")
+        try:
+            result = await tailor(job)
+        except LLMSchemaError:
+            pair, calls = service.fallback(job, None), 1
+        else:
+            if not (isinstance(result, TailoredPosting) and result.gate == "parked" and result.pair is not None):
+                return result
+            pair, calls = service.fallback(job, result.pair), result.gate_calls
+        owner.say("documents", "Tailoring failed its checks: using your master résumé, marked in the review.")
+        files = dict(
+            document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
+        )
+        return TailoredPosting(files, pair.resume.flags, pair.letter.flags, "revised", (), calls, pair=pair)
+
+    return wrapped
+
+
+class _FormSteps:
+    """The form step API as `auto` uses it: it fills, it never submits, and an outage is not the posting's fault."""
+
+    def __init__(self, inner: FormStepPort, owner: _Owner) -> None:
+        self.inner, self.owner = inner, owner
+
+    async def fill(
+        self, page: PagePort, job: Job, pair: DocumentPair, cursor: FormCursor | None, *, resume_path: str,
+        letter_path: str | None = None, recheck: bool = False, resume_context: str | None = None,
+    ) -> FillStep:  # fmt: skip
+        self.owner.job = job
+        self.owner.say("form", f"Filling the form for {job.posting.title} at {job.posting.company}.")
+        outages = llm_retry.give_ups()
+        step = await self.inner.fill(
+            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
+            resume_context=resume_context,
+        )  # fmt: skip
+        if step.status == "parked" and llm_retry.give_ups() != outages:
+            raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error
+        return step
+
+    async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
+        raise RuntimeError("auto:submit_is_the_owners")
+
+
+def _handoff(session: BrowserRunSession, owner: _Owner) -> Callable[[], HandoffResult]:
+    """The filled form goes to the owner; only a confirmation that appears after their click counts."""
+
+    def hand_over() -> HandoffResult:
+        found, loop = session.current(), session.loop
+        if found is None or loop is None:
+            return "not_submitted"
+        key, page = found
+
+        def on_page(call: Callable[[], Awaitable[Any]]) -> Any:
+            async def run() -> Any:
+                return await call()
+
+            return asyncio.run_coroutine_threadsafe(run(), loop).result(_PAGE_TIMEOUT_S)
+
+        def submitted() -> bool:
+            try:
+                return bool(on_page(page.submitted))
+            except (PageError, TimeoutError):
+                return False
+
+        try:
+            on_page(page.arm_confirmation)  # before the owner can click
+        except (PageError, TimeoutError):
+            owner.say("waiting", "The page could not be read; tell the run whether you submitted.")
+        owner.say("waiting", "The form is filled. Check it and click Submit yourself.")
+
+        async def wait() -> HandoffResult:
+            return await owner.handoff(key, submitted)
+
+        try:
+            answer = asyncio.run(wait())
+        except (ReviewCancelled, EOFError):
+            answer = "stop"
+        if answer != "submitted" and submitted():  # the page says it went: never apply twice
+            owner.cancelled = owner.cancelled or answer == "stop"
+            answer = "submitted"
+        if answer == "submitted":
+            owner.say("submitted", "Recorded as submitted by you.")
+            return "submitted"
+        owner.say("skipped", "Not submitted; this job is kept aside and not offered again automatically.")
+        owner.cancelled = owner.cancelled or answer == "stop"
+        return answer
+
+    return hand_over
+
+
+def _confirm_work_authorization(pipeline: PipelinePorts, owner: _Owner) -> None:
+    """Ask the facts for the searched country before anything is scored: a model never answers them."""
+    resolver, code = pipeline.resolver, pipeline.query.country_code
+    if not isinstance(resolver, ResolveService) or pipeline.ready() is not None:
+        return
+    while (question := resolver.missing_authorization(code)) is not None:
+        answer = asyncio.run(owner.ask(question))
+        if not answer:
+            return
+        resolver.save_answer(question, answer)
+
+
+def _settled(store: SQLiteOutcomeStore) -> set[tuple[str, str, str | None]]:
+    """What is decided for good: a failed attempt is not progress."""
+    return {(key, seen.outcome, seen.reason) for key, seen in store.latest().items() if seen.outcome != "failed"}
+
+
+def _wait(seconds: float, owner: _Owner, sleep: Callable[[float], object]) -> None:
+    while seconds > 0 and not owner.halted:
+        sleep(min(1.0, seconds))
+        seconds -= 1.0
+
+
+def _summary(report: RunReport) -> str:
+    skipped = sum(p.status == "skipped" for p in report.postings)
+    parked = sum(p.status == "parked" for p in report.postings)
+    text = f"Prepared {report.counts.tailored}, submitted {report.counts.applied}, set aside {parked}"
+    text += f", skipped {skipped} that did not match."
+    if report.search.boards_failed:
+        text += f" {report.search.boards_failed} job boards could not be read this time."
+    return text
+
+
+def run_auto(
+    settings: AppSettings,
+    prompts: OwnerPrompts,
+    on_event: OnEvent,
+    stop: threading.Event,
+    *,
+    title: str = "",
+    location: str = "",
+    greenhouse_board: str | None = None,
+    watch_minutes: float | None = None,
+    sleep: Callable[[float], object] = time.sleep,
+) -> int:
+    """Run cycles until nothing is left, today's cap, `stop`, or no progress; 0 is a normal end."""
+    owner = _Owner(prompts, on_event, stop)
+
+    def finished(text: str, code: int = 0) -> int:
+        owner.job = None
+        owner.say("finished", text)
+        return code
+
+    try:
+        require_form_model(settings, forms_enabled=True)
+        form_sites = parse_form_sites(settings.run_form_sites)
+    except (PreflightError, FormSiteConfigError) as exc:
+        return finished(f"Check the configuration: {exc.code}", 2)
+    lease = AdvisoryLock(settings.app_data_root / "run.lock").try_acquire()
+    if lease is None:
+        return finished("Another run is already active; wait for it to finish.", 1)
+    try:
+        database = SQLiteDatabase(settings.app_data_root / "application.db")
+        database.apply_migrations()
+        store = SQLiteOutcomeStore(database, applied_identity=lambda _: False)
+
+        def remaining() -> int:
+            midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+            return settings.daily_application_cap - store.applied_since(midnight)
+
+        owner.remaining = remaining
+        diary_flags = ("--watch",) if watch_minutes else ()
+        cycle = stalled = outages = 0
+        while True:
+            owner.job = None
+            if owner.halted:
+                return finished("Stopped at your request.")
+            if remaining() <= 0:
+                return finished(f"Today's limit of {settings.daily_application_cap} applications is reached.")
+            cycle += 1
+            owner.say("searching", f"Round {cycle}: searching the job boards.")
+            before = _settled(store)
+            try:
+                pipeline = build_pipeline_ports(
+                    settings, title=title, location=location, greenhouse_board=greenhouse_board, form_sites=form_sites
+                )
+                per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, remaining())
+                tailoring = build_tailoring_container(settings, database).service
+                pipeline = replace(
+                    pipeline, run_lock=None, checkpointer=None, run_max_postings=per_cycle, owner_submits=True,
+                    tailor=_with_fallback(pipeline.tailor, tailoring, owner),
+                )  # fmt: skip
+                _confirm_work_authorization(pipeline, owner)
+                wired, session = _job_search.attach_form_stage(settings, pipeline, pronouns=None, prompts=owner)
+                assert wired.form_steps is not None
+                wired = replace(
+                    wired, on_form_ready=_handoff(session, owner), form_steps=_FormSteps(wired.form_steps, owner)
+                )
+                report = asyncio.run(
+                    _job_search._drive(
+                        wired, session, max_requests=settings.search_max_requests,
+                        backoff=settings.search_backoff_seconds, diary=build_run_diary(settings),
+                        did=Did("auto", diary_flags, "every matching posting is prepared and handed to the owner"),
+                    )
+                )  # fmt: skip
+            except (DomainError, ValueError, OSError) as exc:
+                return finished(f"The run cannot start: {type(exc).__name__}: {exc}", 1)
+            owner.job = None
+            owner.say("cycle", _summary(report))
+            if owner.halted or report.stopped == "paused":
+                return finished("Stopped at your request.")
+            if report.next_step == NEXT_STEPS["not_ready"]:
+                return finished(report.next_step, 1)
+            if report.error.startswith(_UNAVAILABLE):
+                if outages == len(OUTAGE_WAITS):
+                    return finished("The service is still not answering. Run `auto` again later.", 1)
+                wait, outages = OUTAGE_WAITS[outages], outages + 1
+                owner.say(
+                    "waiting",
+                    f"A service is rate limiting or down. Paused for {wait / 60:.0f} minutes; nothing was "
+                    "counted against any job.",
+                )
+                _wait(wait, owner, sleep)
+                continue
+            outages = 0
+            if report.nothing_left:
+                if not watch_minutes:
+                    return finished("Nothing left: every matching job is handled.")
+                owner.say("waiting", f"Nothing left. Searching again in {watch_minutes:g} minutes.")
+                _wait(watch_minutes * 60, owner, sleep)
+                stalled = 0
+                continue
+            stalled = 0 if _settled(store) - before else stalled + 1
+            if stalled == STALL_LIMIT:
+                return finished(f"No progress in {STALL_LIMIT} rounds; see the report of run {report.run_id}.", 1)
+            if report.stopped == "error":
+                owner.say("waiting", "An error stopped this round; trying again shortly.")
+                _wait(_ERROR_PAUSE, owner, sleep)
+    finally:
+        lease.release()
+
+
+class TerminalPrompts:
+    """The terminal's side of `OwnerPrompts`."""
+
+    def __init__(self, mail_user: str = "") -> None:
+        self.mail_user = mail_user
+
+    async def review(self, pair: DocumentPair) -> Decision:
+        print(f"\n=== RÉSUMÉ ===\n{pair.resume.text}")
+        print(f"\n=== COVER LETTER ===\n{pair.letter.text or '(none will be attached)'}\n")
+        for line in _job_search.review_warnings(pair):
+            print(line)
+        while True:
+            choice = _job_search._ask("[a]pprove, rewrite [r]ésumé, rewrite [l]etter, [s]kip job, [q]uit: ")
+            picked = choice.strip().lower()[:1]
+            if picked == "a":
+                return Decision("approve")
+            if picked == "s":
+                return Decision("skip")
+            if picked in ("r", "l"):
+                return Decision("revise", "resume" if picked == "r" else "letter")
+            if picked == "q":
+                raise ReviewCancelled
+
+    async def pause(self, reason: str) -> bool:
+        return await _job_search._terminal_pause(reason, user=self.mail_user)
+
+    async def select(self, parked: list[Any]) -> dict[str, list[str]]:
+        return await _job_search._terminal_resolve_select(parked)
+
+    async def ask(self, question: Any) -> str:
+        return _job_search._ask(f"{question['label']} (Enter to leave blank): ")
+
+    async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
+        print("\nReview the form in the browser window and click Submit there yourself.")
+        answer = _job_search._ask("Then press Enter here (s = stop the run): ").strip().lower()
+        if submitted():
+            return "submitted"
+        if answer == "s":
+            return "stop"
+        said = _job_search._ask("No confirmation page was seen. Did you submit it? [y/N]: ")
+        return "submitted" if said.strip().lower() in ("y", "yes") else "not_submitted"
+
+
+def print_event(event: RunEvent) -> None:
+    link = f" {event.url}" if event.kind == "posting" and event.url else ""
+    print(f"- {event.text}{link}", flush=True)
+
+
+__all__ = ["TerminalPrompts", "print_event", "run_auto"]

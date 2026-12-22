@@ -65,6 +65,12 @@ class AppSettings(BaseSettings):
         """Set only by the one-PDF command, never by environment or saved preferences."""
         return self._public_start
 
+    def without_public_start(self) -> AppSettings:
+        """The same validated settings for a run that asks the owner everything (`auto`)."""
+        settings = self.model_copy()
+        settings._public_start, settings._expected_candidate = False, None
+        return settings
+
     def effective_model_name(self, role: ModelRole) -> str:
         """Resolved model identifier for ``role`` under the active ``llm_provider``."""
         if self.llm_provider == "nvidia":
@@ -263,6 +269,10 @@ class AppSettings(BaseSettings):
     run_location: str = Field(default="", validation_alias=AliasChoices("JOB_AGENT_RUN_LOCATION", "RUN_LOCATION"))
     run_max_postings: int | None = Field(
         default=None, ge=1, validation_alias=AliasChoices("JOB_AGENT_RUN_MAX_POSTINGS", "RUN_MAX_POSTINGS")
+    )
+    daily_application_cap: int = Field(  # `auto` stops after this many submitted applications in one day
+        default=10, ge=1,
+        validation_alias=AliasChoices("JOB_AGENT_DAILY_APPLICATION_CAP", "DAILY_APPLICATION_CAP"),
     )
     run_form_sites: str | None = Field(  # S35 D3: comma list of site kinds; the --form-site flag overrides it
         default=None, validation_alias=AliasChoices("JOB_AGENT_RUN_FORM_SITES", "RUN_FORM_SITES")

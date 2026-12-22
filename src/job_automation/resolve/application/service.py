@@ -157,6 +157,17 @@ class ResolveService:
                 add(PROFILE, profile_label)
         return out
 
+    def missing_authorization(self, code: str) -> QuestionItem | None:
+        """The next work authorization fact the profile lacks for a country: only the owner can give it."""
+        if (country := pycountry.countries.get(alpha_2=code)) is None:
+            return None
+        entry = next((e for e in self._profile().work_authorizations if e.country_code == code), None)
+        if (label := _country_question(entry, country.name)) is None:
+            return None
+        return QuestionItem(
+            id=f"{PROFILE}|{normalize_label(label)}", scope=PROFILE, label=label, choices=["yes", "no"]
+        )
+
     def save_answer(self, question: QuestionItem, value: str) -> None:
         """Save one answer given at the terminal: an employer answer to the store, a country fact to the profile."""
         if question["scope"] != PROFILE:

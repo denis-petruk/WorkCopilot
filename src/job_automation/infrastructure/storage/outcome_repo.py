@@ -126,6 +126,16 @@ class SQLiteOutcomeStore:
                 (key, None, row.outcome, row.reason, run_id, now),
             )
 
+    def applied_since(self, since: datetime) -> int:
+        """Postings recorded as applied at or after ``since``: the daily cap, also across restarts."""
+        with self._database.transaction(write=False) as connection:
+            row = connection.execute(
+                "SELECT COUNT(DISTINCT posting_key) FROM posting_outcomes WHERE outcome = 'applied' "
+                "AND created_at >= ?",
+                (since.astimezone(UTC).isoformat(),),
+            ).fetchone()
+        return int(row[0])
+
     def parked(self) -> Sequence[ParkedRecord]:
         return [
             ParkedRecord(

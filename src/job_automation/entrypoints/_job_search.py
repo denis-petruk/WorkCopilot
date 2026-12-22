@@ -22,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
 from job_automation.entrypoints import _intake
+from job_automation.entrypoints._prompts import OwnerPrompts
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
     PairBox,
@@ -73,7 +74,7 @@ from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.application.service import Decision
-from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
+from job_automation.tailoring.domain.documents import DocumentPair
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
@@ -204,6 +205,10 @@ FLAG_HINTS: Final[Mapping[str, str]] = {
     "gap_admission": "the document admits a gap in your experience",
     "letter_resume_mismatch": "the cover letter names a tool or detail the résumé does not include",
     "commute_unconfirmed": "the cover letter claims a work arrangement (e.g. hybrid) the posting does not state",
+    "fallback_master_resume": (
+        "tailoring failed its checks: this is your master resume from your confirmed profile, written by code"
+    ),
+    "fallback_no_letter": "no cover letter passed the checks, so none will be attached",
 }
 
 
@@ -215,13 +220,6 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
             hint = FLAG_HINTS.get(code)
             lines.append(f"  ! {label}: {code} - {hint}" if hint else f"  ! {label}: {code}")
     return tuple(lines)
-
-
-async def _continue_clean_documents(pair: DocumentPair) -> Decision:
-    """Continue past the document step only. This decision cannot submit an application."""
-    if hard_flags((*pair.resume.flags, *pair.letter.flags)):
-        raise ReviewCancelled
-    return Decision("approve")
 
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
@@ -345,14 +343,15 @@ def attach_form_stage(
     pipeline: PipelinePorts,
     *,
     pronouns: Callable[[tuple[str, ...]], str | None] | None,
+    prompts: OwnerPrompts | None = None,
 ) -> tuple[PipelinePorts, BrowserRunSession]:
-    """Wire the browser form stage and interrupt handler onto a pipeline."""
-    pause = partial(_terminal_pause, user=settings.mail_user)
+    """Wire the browser form stage and interrupt handler onto a pipeline; ``prompts`` replaces the terminal's."""
+    pause = prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user)
     with _run_counters(pipeline):  # the form stage's model ports count toward this run only
         forms, documents = build_run_form_stage(
             settings, pause=pause, review=_terminal_final_review, pronouns=pronouns
         )
-    return _with_interrupts(settings, pipeline, forms=forms, documents=documents)
+    return _with_interrupts(settings, pipeline, forms=forms, documents=documents, prompts=prompts)
 
 
 def _unfinished_run(settings: AppSettings) -> str | None:
@@ -370,7 +369,8 @@ def _resume_target(settings: AppSettings, given: str | None) -> str | None:
 
 
 def _with_interrupts(
-    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer
+    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
+    prompts: OwnerPrompts | None = None,
 ) -> tuple[PipelinePorts, BrowserRunSession]:
     """The form-on run on the graph: terminal handler, run-scoped browser session, step API and user revise."""
     box = PairBox()
@@ -396,13 +396,13 @@ def _with_interrupts(
 
     session = BrowserRunSession(launch)
     handler = TerminalInterruptHandler(
-        pause=partial(_terminal_pause, user=settings.mail_user),
+        pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
         final_review=_terminal_final_review,
-        review=_continue_clean_documents if settings.public_start else _terminal_review,
+        review=prompts.review if prompts else _terminal_review,
         box=box,
         session=session,
-        select=_terminal_resolve_select,
-        ask=_terminal_resolve_ask,
+        select=prompts.select if prompts else _terminal_resolve_select,
+        ask=prompts.ask if prompts else _terminal_resolve_ask,
         save_answer=ports.resolver.save_answer if isinstance(ports.resolver, ResolveService) else None,
     )
     revise = owner_revise(

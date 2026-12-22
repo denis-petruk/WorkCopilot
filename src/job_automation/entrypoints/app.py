@@ -3,6 +3,7 @@
 Run ``python -m job_automation`` with no arguments to open the interactive terminal app,
 or use direct one-step commands:
   - ``python -m job_automation load /path/to/resume.pdf``
+  - ``python -m job_automation auto [--watch MINUTES]``
   - ``python -m job_automation run --title "Junior AI Developer" --location CA [--no-form]``
   - ``python -m job_automation traces [N]``
   - ``python -m job_automation reset [--yes]``
@@ -18,6 +19,7 @@ import re
 import shlex
 import shutil
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +29,7 @@ import pycountry
 
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
-from job_automation.entrypoints import _intake, _job_search
+from job_automation.entrypoints import _auto, _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
     RunCounters,
     build_intake_container,
@@ -207,17 +209,32 @@ def _start_pdf(settings: AppSettings, path: Path) -> int:
     if fact and (not fact.authorized or (fact.valid_until and fact.valid_until < today[:len(fact.valid_until)])):
         print("start:work_authorization_denied_or_expired", file=sys.stderr)
         return 1
+    if fact is not None and fact.requires_sponsorship is not None:  # the profile is confirmed: run to the end
+        print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
+        return _run_auto(
+            settings.without_public_start(), title=title, location=location,
+            greenhouse_board=settings.greenhouse_boards,
+        )
     run = [
         "run", f"--title={title}", f"--location={location}", "--form-site=greenhouse", "--no-submit",
     ]
     if settings.greenhouse_boards is not None:  # unset = the whole board catalog
         run.insert(3, f"--greenhouse-board={settings.greenhouse_boards}")
-    if fact is None or fact.requires_sponsorship is None:
-        run.append("--no-form")
-        print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
-    else:
-        print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
+    run.append("--no-form")
+    print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
+    print("To apply, run: python -m job_automation auto (it asks you those two questions first).")
     return _job_search.run(build_parser().parse_args(run), start_settings=settings)
+
+
+def _run_auto(settings: AppSettings, **options: Any) -> int:
+    """`run_auto` with the terminal's prompts; Ctrl-C stops it."""
+    try:
+        return _auto.run_auto(
+            settings, _auto.TerminalPrompts(settings.mail_user), _auto.print_event, threading.Event(), **options
+        )
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 130
 
 
 def _load_error_code(exc: Exception) -> str:
@@ -565,6 +582,16 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("resume_file")
     _add_provider_flag(start)
 
+    auto = actions.add_parser(
+        "auto", allow_abbrev=False,
+        help="Search, prepare and fill until nothing is left; stops for your approval, answers and Submit.",
+    )
+    auto.add_argument("--title", default="", help="One title phrase; omit to search the titles of your profile.")
+    auto.add_argument("--location", default="", help="CC or 'City, Region, CC'; omit to use your profile.")
+    auto.add_argument("--greenhouse-board", default=None, help="Debug: 1–5 board slugs instead of the catalog.")
+    auto.add_argument("--watch", type=float, default=None, metavar="MINUTES", help="Keep searching at this interval.")
+    _add_provider_flag(auto)
+
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
     traces.add_argument("limit", nargs="?", default="")
     reset = actions.add_parser("reset", allow_abbrev=False, help="Archive the database and start fresh.")
@@ -597,6 +624,14 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         except (OSError, RuntimeError, ValueError):
             print("start:invalid_input", file=sys.stderr)
             return 2
+    if action == "auto":
+        if ports is not None or (args.watch is not None and args.watch <= 0):
+            print("auto: invalid_arguments", file=sys.stderr)
+            return 2
+        return _run_auto(
+            _settings_with_provider(provider), title=args.title, location=args.location,
+            greenhouse_board=args.greenhouse_board, watch_minutes=args.watch,
+        )
     if action == "load":
         settings = _settings_with_provider(provider)
         if settings.llm_provider != "ollama":
