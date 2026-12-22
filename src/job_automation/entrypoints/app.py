@@ -675,7 +675,8 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         except (DomainError, LLMError) as exc:
             _report_load_error(exc)
             return 1
-        print("Loaded and ready:")
+        confirmed = candidate.intake_status == "ready"
+        print("Loaded and ready:" if confirmed else "Loaded. Check it with `profile`, then run `confirm`:")
         print(format_profile_summary(candidate))
         return 0
     if action == "traces":

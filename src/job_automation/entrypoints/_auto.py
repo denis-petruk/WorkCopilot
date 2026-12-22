@@ -17,7 +17,12 @@ from typing import Any, Final
 from job_automation.entrypoints import _job_search
 from job_automation.entrypoints._prompts import HandoffResult, OwnerPrompts, RunEvent
 from job_automation.entrypoints._run_driver import BrowserRunSession
-from job_automation.entrypoints.bootstrap import MAX_RUN_POSTINGS, build_pipeline_ports, build_tailoring_container
+from job_automation.entrypoints.bootstrap import (
+    MAX_RUN_POSTINGS,
+    build_intake_container,
+    build_pipeline_ports,
+    build_tailoring_container,
+)
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
@@ -294,6 +299,11 @@ def run_auto(
             return settings.daily_application_cap - store.applied_since(midnight)
 
         owner.remaining = remaining
+        found = build_intake_container(settings).service.get_active_state()
+        if found is None:
+            return finished("No résumé is loaded yet: run `load /path/to/resume.pdf` first.", 1)
+        if found[0].intake_status != "ready":
+            return finished("Your profile is not confirmed yet: check it with `profile`, then run `confirm`.", 1)
         diary_flags = ("--watch",) if watch_minutes else ()
         cycle = stalled = outages = 0
         while True:
