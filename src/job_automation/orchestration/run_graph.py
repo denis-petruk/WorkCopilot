@@ -92,7 +92,7 @@ from job_automation.orchestration.run_edges import (
 )
 from job_automation.resolve.domain.models import Parked
 from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
-from job_automation.shared.llm import LLMSchemaError, LLMTimeout
+from job_automation.shared.llm import LLMSchemaError, LLMTimeout, LLMUnavailable
 from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS, run_trace_fields
 from job_automation.tailoring.application.files import (
     LetterRenderer,
@@ -110,6 +110,7 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 _M = TypeVar("_M", bound=BaseModel)
+MODEL_UNAVAILABLE = "run:model_unavailable"  # rate limit or outage that outlasted the retries
 CAPTCHA_SECONDS = 900  # how long a CAPTCHA may stay unsolved before the posting parks (security.md)
 MAX_ROUNDS = 3  # question rounds per resolved posting (D21)
 MAX_RETRIES = 3  # failed attempts of one posting before it parks RETRY_LIMIT (D13)
@@ -389,6 +390,9 @@ class _Run:
             self.active = None
             return
         if item is None or store is None or self.ports.provisional:
+            return
+        if isinstance(exc, LLMUnavailable):  # an outage never uses up the posting's retries: nothing is recorded
+            self.active = None
             return
         code = str(getattr(exc, "code", "") or type(exc).__name__)
         known = store.latest().get(item.identity)
@@ -1738,6 +1742,8 @@ async def _execute(
     except (DomainError, ValueError, OSError, PageError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
         _report_failure(ports, run, exc)  # before fail(), which clears the active posting
         run.stopped, run.error = "error", error_text(exc)
+        if isinstance(exc, LLMUnavailable):
+            run.error, run.next_step = MODEL_UNAVAILABLE, NEXT_STEPS["model_unavailable"]
         run.fail(exc)  # D13: the tailored posting in progress is recorded failed; the report keeps every outcome
     except Exception as exc:  # an unexpected bug: recorded for the run diary, then re-raised unchanged
         _report_failure(ports, run, exc)

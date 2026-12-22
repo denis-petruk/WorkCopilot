@@ -7,6 +7,8 @@ import json
 import math
 import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -25,6 +27,7 @@ from job_automation.shared.llm import (
     LLMToolPort,
     LLMToolRequest,
     LLMToolResponse,
+    LLMUnavailable,
     LLMUnsupportedCapability,
     ModelRole,
     SchemaFailure,
@@ -169,10 +172,27 @@ def _classify_http_error(
     if any(token in lowered for token in ("context length", "maximum context", "too many tokens", "context_length")):
         return LLMContextOverflow(f"{provider} request exceeded context window")
     if status == 429:
-        return LLMError(f"{provider} rate limit exceeded (status 429)")
+        return LLMUnavailable(f"{provider} rate limit exceeded (status 429)", retry_after=_retry_after(response))
+    message = f"{provider} returned error status {status}"
     if detail and include_detail:
-        return LLMError(f"{provider} returned error status {status}: {detail}")
-    return LLMError(f"{provider} returned error status {status}")
+        message = f"{message}: {detail}"
+    if status >= 500:
+        return LLMUnavailable(message, retry_after=_retry_after(response))
+    return LLMError(message)
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """``Retry-After`` as seconds from now (number or HTTP date); None when absent or unreadable."""
+    raw = response.headers.get("Retry-After", "").strip()
+    if raw.isascii() and raw.isdigit():
+        return float(raw)
+    try:
+        when = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max((when - datetime.now(UTC)).total_seconds(), 0.0)
 
 
 def _to_chat_message(msg: LLMChatMessage) -> dict[str, Any]:
@@ -320,7 +340,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         except (TimeoutError, httpx.TimeoutException):
             mapped = LLMTimeout(f"{self._provider} request timed out")
         except (httpx.HTTPError, ConnectionError, OSError):
-            mapped = LLMError(f"{self._provider} endpoint could not be reached")
+            mapped = LLMUnavailable(f"{self._provider} endpoint could not be reached")
         if mapped is not None:
             raise mapped
         assert response is not None
@@ -414,7 +434,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         except (TimeoutError, httpx.TimeoutException):
             mapped = LLMTimeout(f"{self._provider} request timed out")
         except (httpx.HTTPError, ConnectionError, OSError):
-            mapped = LLMError(f"{self._provider} endpoint could not be reached")
+            mapped = LLMUnavailable(f"{self._provider} endpoint could not be reached")
         if mapped is not None:
             raise mapped
         assert response is not None

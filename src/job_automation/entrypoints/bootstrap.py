@@ -110,6 +110,7 @@ from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm import LLMPort, LLMToolPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.shared.llm_retry import RetryingLLMPort
 from job_automation.shared.llm_trace import PostingAttempts, TracePublisher
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
@@ -169,8 +170,9 @@ _COLLECTING: ContextVar[RunCounters | None] = ContextVar("run_counters_collectin
 
 
 def _counted(port: LLMPort, counters: RunCounters | None) -> LLMPort:
+    """The run's port: counted per dispatch, and retried after a rate limit outside the inference slot."""
     target = counters or _COLLECTING.get()
-    return port if target is None else target.wrap(port)
+    return RetryingLLMPort(port if target is None else target.wrap(port))
 
 
 def _ollama(settings: AppSettings, role: ModelRole) -> OllamaLLMAdapter:
@@ -245,6 +247,7 @@ def build_intake_container(
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
     if counters is not None:
         shared_llm = counters.wrap(shared_llm)
+    shared_llm = RetryingLLMPort(shared_llm)
     skill_repo = SQLiteSkillRepository(database)
     skill_service = SkillCatalogService(
         skill_repo,

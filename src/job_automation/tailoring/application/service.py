@@ -10,7 +10,7 @@ from typing import Final, Literal
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements, Route
-from job_automation.shared.llm import LLMError
+from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     RESUME_RENDERER_VERSION,
@@ -235,6 +235,8 @@ class TailoringService:
         target = pair.letter if kind == "letter" else pair.resume
         try:
             pair, revision = await self._revise(job, kind, _feedback(kind, target))
+        except LLMUnavailable:
+            raise  # an outage is not this posting's fault: nothing is parked
         except (TailoringError, LLMError):
             return self._result(pair, "parked", hard, 1, raw, dropped)
         if raw is not None:

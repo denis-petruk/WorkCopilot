@@ -140,7 +140,11 @@ class SQLiteOutcomeStore:
         ]
 
     def _from_rows(self, key: str, rows: list[sqlite3.Row]) -> SeenRecord:
-        retries = sum(_attempts(row["detail"]) for row in rows if row["outcome"] == "failed")
+        retries = sum(  # a board outage while fetching the description never uses up the posting's retries
+            _attempts(row["detail"])
+            for row in rows
+            if row["outcome"] == "failed" and row["reason"] != "jd_unavailable"
+        )
         applied_rows = [row for row in rows if row["outcome"] == "applied"]
         if applied_rows or self._applied_identity(key):
             if applied_rows:

@@ -437,6 +437,7 @@ NEXT_STEPS = {
     "nothing_left": "Nothing left: every matching posting is already handled. Run again when boards add more.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
+    "model_unavailable": "The model service is rate limiting or not answering; run again later. Nothing was recorded.",
     "not_ready": (
         "Finish intake first: python -m job_automation profile, "
         "or python -m job_automation ingest,"
