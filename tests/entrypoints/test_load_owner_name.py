@@ -107,3 +107,29 @@ def test_nothing_is_sent_until_the_owner_has_checked_the_lines(
 def test_the_load_command_takes_the_name_as_an_option() -> None:
     for command in (["load", "r.pdf"], ["start", "r.pdf"], ["ingest", "--resume-file", "r.pdf"]):
         assert app.build_parser().parse_args([*command, "--name", "Zephyrine Quillfeather"]).name
+
+
+def test_a_released_line_is_shown_again_masked_before_it_is_sent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = (
+        "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\n"
+        "Interests\nKeeps bees with zephyrine@example.test\n"
+    )
+    settings, source, _ = _setup(tmp_path, text)
+    sent: list[str] = []
+
+    class Spy(_Counting):
+        async def invoke(self, request: Any, schema: Any) -> Any:
+            sent.append(str(request.messages))
+            return await super().invoke(request, schema)
+
+    with pytest.raises(SendReviewRequiredError) as stop:
+        app.load_resume(settings, source, llm_port=Spy())
+    number = stop.value.withheld.index("Keeps bees with zephyrine@example.test") + 1
+    answers = iter([f"+{number}", ""])
+    app.load_resume(settings, source, llm_port=Spy(), ask=lambda prompt: next(answers))
+    out = capsys.readouterr().out
+    assert out.count("This is what will be sent") == 2 and "Keeps bees with [EMAIL]" in out
+    assert any("Keeps bees with [EMAIL]" in request for request in sent)
+    assert all("zephyrine" not in request.casefold() for request in sent)

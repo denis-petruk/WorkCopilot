@@ -120,7 +120,9 @@ def change_answer(data: dict[str, Any]) -> None:
         store.forget_answer(scope, label)
 
 
-def upload(data: bytes, owner_name: str, private_lines: list[str] | None = None) -> dict[str, list[str]] | None:
+def upload(
+    data: bytes, owner_name: str, private_lines: list[str] | None = None, released_lines: list[str] | None = None,
+) -> dict[str, list[str]] | None:
     """Load an uploaded PDF through the same path as `load`; the temporary copy is removed afterwards.
 
     Until ``private_lines`` is given nothing is sent: the lines to check are returned for the page.
@@ -136,9 +138,12 @@ def upload(data: bytes, owner_name: str, private_lines: list[str] | None = None)
         path = Path(folder) / "resume.pdf"
         path.write_bytes(data)
         try:
-            app.load_resume(settings, path, owner_name=owner_name, private_lines=private_lines)
+            app.load_resume(
+                settings, path, owner_name=owner_name,
+                private_lines=private_lines, released_lines=released_lines or (),
+            )
         except SendReviewRequiredError as review:
-            return {"sent": list(review.sent), "withheld": list(review.withheld)}
+            return {"sent": list(review.sent), "withheld": list(review.withheld), "links": list(review.links)}
         except CandidateNotReadyError:
             pass  # saved; the review step shows what needs a check
         except (DomainError, LLMError, OSError, ValueError) as exc:

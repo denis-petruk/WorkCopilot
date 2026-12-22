@@ -34,12 +34,13 @@ class OwnerNameRequiredError(CandidateNotReadyError):
 class SendReviewRequiredError(CandidateNotReadyError):
     """The owner checks what will be sent before the first model call. Nothing has been sent.
 
-    ``sent`` and ``withheld`` hold résumé text: show them to the owner only, never log them.
+    ``sent``, ``withheld`` and ``links`` hold résumé text: show them to the owner only, never log them.
+    ``links`` says which address each [URL_n] token stands for; later requests can carry the address.
     """
 
-    def __init__(self, sent: tuple[str, ...], withheld: tuple[str, ...]) -> None:
+    def __init__(self, sent: tuple[str, ...], withheld: tuple[str, ...], links: tuple[str, ...] = ()) -> None:
         super().__init__("candidate:send_review_required")
-        self.sent, self.withheld = sent, withheld
+        self.sent, self.withheld, self.links = sent, withheld, links
 
 
 class SkillCatalogInvariantError(DomainError):

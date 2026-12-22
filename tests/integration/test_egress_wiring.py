@@ -96,7 +96,9 @@ def test_the_normal_path_never_trips_the_guard(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(egress, "mask", counting)
     result = privacy.run(load())
-    assert all(metric.value == 0 for metric in result.metrics), result.failures
+    values = {metric.name: metric.value for metric in result.metrics}
+    assert values.pop("privacy.work_lines_kept") == 1, result.failures  # privacy not bought by dropping work
+    assert all(value == 0 for value in values.values()), result.failures
     assert masked and [found for found in masked if found] == []
 
 

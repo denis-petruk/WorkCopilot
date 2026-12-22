@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from job_automation.entrypoints.bootstrap import build_posting_history, place_of
+from job_automation.entrypoints.bootstrap import build_posting_history
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.outcome_repo import REOPENED, SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import Job
-from job_automation.jobs.domain.policies import PostingText, same_application
+from job_automation.jobs.domain.policies import PostingPrint, place_of, posting_print, same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, SeenRecord
 
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"
@@ -29,6 +29,7 @@ _WHY: Final = {
     "CAPTCHA_TIMEOUT": "A CAPTCHA was not completed.",
     "RETRY_LIMIT": "It failed several times.",
     "REVIEW_LIMIT": "It was rewritten as many times as is allowed.",
+    "REPEAT_APPLICATION": "It looks like a job you already applied to.",
 }
 
 
@@ -42,11 +43,33 @@ class SetAside:
     ask_submitted: bool  # it may have been submitted: "I submitted it" is offered as well
 
 
-def _open(settings: AppSettings) -> tuple[SQLiteOutcomeStore, Callable[[str], Mapping[str, str]]]:
+Known = tuple[PostingPrint, str]  # what the posting was, and its link
+
+
+def _open(settings: AppSettings) -> tuple[SQLiteOutcomeStore, Callable[[str], Known | None]]:
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
-    history = build_posting_history(database, settings.app_data_root / "output")
-    return SQLiteOutcomeStore(database, applied_identity=lambda _: False), history
+    store = SQLiteOutcomeStore(database, applied_identity=lambda _: False)
+    prints = store.prints()
+    folders = build_posting_history(database, settings.app_data_root / "output")
+
+    def known(key: str) -> Known | None:
+        if key in prints:
+            return prints[key]
+        facts = folders(key)  # recorded before the database kept this: read the run folder, if it is still there
+        if not facts:
+            return None
+        company, title, location, text = (facts.get(name, "") for name in ("company", "title", "location", "text"))
+        return posting_print(company, title, location, text), facts.get("url", "")
+
+    return store, known
+
+
+def _named(found: Known | None) -> Mapping[str, str]:
+    if found is None:
+        return {}
+    seen, url = found
+    return {"company": seen.company, "title": seen.title, "location": seen.location, "url": url}
 
 
 def _id(key: str) -> str:
@@ -71,7 +94,7 @@ def set_aside(settings: AppSettings) -> list[SetAside]:
     entries = []
     for key, seen in store.latest().items():
         if _listed(seen):
-            facts, reason = history(key), seen.reason or ""
+            facts, reason = _named(history(key)), seen.reason or ""
             entries.append(SetAside(
                 _id(key), facts.get("title") or "A job", facts.get("company", ""), facts.get("url", ""),
                 _why(reason), reason.startswith(_ASK_SUBMITTED),
@@ -106,7 +129,7 @@ def unconfirmed(settings: AppSettings) -> list[tuple[str, Mapping[str, str]]]:
     """Postings handed to the owner with no answer recorded."""
     store, history = _open(settings)
     return [
-        (key, history(key)) for key, seen in store.latest().items()
+        (key, _named(history(key))) for key, seen in store.latest().items()
         if seen.outcome == "parked" and (seen.reason or "").startswith(UNCONFIRMED)
     ]  # fmt: skip
 
@@ -116,14 +139,13 @@ def repeat_of(settings: AppSettings, job: Job) -> Mapping[str, str] | None:
     if job.description is None:
         return None
     store, history = _open(settings)
-    new = PostingText(job.posting.company, job.posting.title, place_of(job.posting), job.description.text)
+    new = posting_print(job.posting.company, job.posting.title, place_of(job.posting), job.description.text)
     for key, seen in store.latest().items():
         if seen.outcome != "applied" and not (seen.reason or "").startswith(UNCONFIRMED):
             continue
-        facts = history(key)
-        earlier = PostingText(*(facts.get(name, "") for name in ("company", "title", "location", "text")))
-        if facts and same_application(new, earlier):
-            return facts
+        earlier = history(key)
+        if earlier is not None and same_application(new, earlier[0]):
+            return _named(earlier)
     return None
 
 

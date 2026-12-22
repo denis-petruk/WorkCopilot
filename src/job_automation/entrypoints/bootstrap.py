@@ -83,7 +83,6 @@ from job_automation.jobs.application.pipeline import (
 from job_automation.jobs.domain.models import (
     DegreeLevel,
     JobFingerprint,
-    JobPostingFacts,
     JobSourceKey,
     ProviderPosting,
     SkipReason,
@@ -97,6 +96,7 @@ from job_automation.jobs.domain.policies import (
     former_fingerprints,
     identity_fingerprint,
     normalize_label,
+    place_of,
 )
 from job_automation.jobs.domain.search_plan import SearchPlan, build_search_plan
 from job_automation.jobs.ports import (
@@ -741,13 +741,6 @@ def _earlier_reader(database: SQLiteDatabase, output: Path) -> Callable[[str, st
         return path.read_bytes()
 
     return read
-
-
-def place_of(facts: JobPostingFacts) -> str:
-    """The posting's stated place in one line; remote countries when it names none."""
-    at = facts.location
-    parts = [p for p in (at.city, at.region, at.country_code) if p] if at is not None else []
-    return ", ".join(parts) or ", ".join(facts.remote_country_codes)
 
 
 def build_posting_history(database: SQLiteDatabase, output: Path) -> Callable[[str], Mapping[str, str]]:

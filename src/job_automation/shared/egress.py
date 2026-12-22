@@ -39,6 +39,12 @@ PHONE = re.compile(
 _DIGIT_RUN = re.compile(
     r"(?<![\w.,#$€£/\-])(?:\+ ?)?\(?\+?\d(?:[ \t\xa0.()/\-–—]{0,3}\d){5,18}(?![\w%]|[.,]\d)"
 )
+# A certificate, patent or licence number: an identifier of the work, not a way to reach anyone.
+REFERENCE_NUMBER = re.compile(
+    r"\b(?:patents?|certif\w*|credential|licen[cs]e|serial|registration|DOI|ISBN|ISSN)\b"
+    r"(?:[^|·;\n]{0,30}?(?:\bid\b|\bno\b\.?|\bnumber\b|#|№))?\s*[:#]?\s*(?:[A-Z]{1,4}[- ]?)?\d[\d\-,]{3,}\d",
+    re.IGNORECASE,
+)
 # Digits that are not a phone number: dates, year lists, IP addresses and numbered standards.
 _NOT_PHONE = re.compile(
     r"\b(?:(?:0?[1-9]|[12]\d|3[01])[./\-])?(?:0?[1-9]|1[0-2])[./\-](?:19|20)\d\d\b|"
@@ -73,7 +79,9 @@ _SUFFIXES = (
 
 def phone_spans(text: str) -> list[tuple[int, int]]:
     """Digit runs that can be a phone number in any national format; dates and counted quantities are not."""
-    plain = _NOT_PHONE.sub(lambda m: "x" * len(m[0]), text)
+    plain = text
+    for pattern in (REFERENCE_NUMBER, _NOT_PHONE):
+        plain = pattern.sub(lambda m: "x" * len(m[0]), plain)
     return [
         m.span() for m in _DIGIT_RUN.finditer(plain)
         if 7 <= sum(c.isdigit() for c in m[0]) <= 15
@@ -212,7 +220,15 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
             text = apply("link", loose(pattern), text)
     for phone in identifiers.phones:
         text = apply("phone", _phone_pattern(phone), text)
-    text = apply("phone", PHONE, text)
+    numbers = [m.span() for m in REFERENCE_NUMBER.finditer(text)]  # a certificate or patent number stays
+
+    def generic_phone(match: re.Match[str]) -> str:
+        if any(start < match.end() and match.start() < end for start, end in numbers):
+            return match[0]
+        found["phone"] += 1
+        return "[PHONE]"
+
+    text = PHONE.sub(generic_phone, text)
     for start, end in reversed([s for s in phone_spans(text) if _national(text[s[0] : s[1]])]):
         text = f"{text[:start]}[PHONE]{text[end:]}"
         found["phone"] += 1
@@ -343,6 +359,6 @@ class EgressGuard(LLMPort, LLMToolPort):
 
 
 __all__ = [
-    "EMAIL", "PHONE", "EgressGuard", "Identifiers", "bare_link", "fold_accents", "has_placeholder",
+    "EMAIL", "PHONE", "REFERENCE_NUMBER", "EgressGuard", "Identifiers", "bare_link", "fold_accents", "has_placeholder",
     "known_identifiers", "mask", "phone_spans", "strip_placeholders",
 ]  # fmt: skip

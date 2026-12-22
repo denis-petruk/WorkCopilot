@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, NamedTuple, TypeVar, cast
 
 import pycountry
 from pydantic import ValidationError
@@ -78,21 +78,31 @@ def with_owner_name(run: Callable[[str | None], _T], owner_name: str | None, ask
 
 
 SEND_REVIEW_HELP = "Nothing was sent to a model. Run this in a terminal to check what will be sent."
-SEND_REVIEW_PROMPT = "Numbers of lines to keep private too (such as 2 5), Enter to send, q to cancel: "
+SEND_REVIEW_PROMPT = "Numbers to keep private (2 5), +numbers to send a kept line (+1), Enter to send, q to cancel: "
+RELEASE_HELP = (
+    "A kept line you release is sent with names, phone numbers, emails, postcodes and ID numbers still masked."
+)
+
+
+class Marks(NamedTuple):
+    private: tuple[str, ...]  # lines shown as to be sent that the owner keeps back
+    released: tuple[str, ...]  # kept lines that the owner lets go
 
 
 def _shown(line: str) -> str:
     return "".join(char if char.isprintable() else " " for char in line)
 
 
-def review_send(sent: Sequence[str], withheld: Sequence[str], ask: Callable[[str], str]) -> tuple[str, ...] | None:
-    """Show what stays and what goes; return the lines the owner marks, or None to cancel."""
-    print("\nKept on this computer, not sent:")
-    for line in withheld:
-        print(f"      {_shown(line)}")
+def review_send(review: SendReviewRequiredError, ask: Callable[[str], str]) -> Marks | None:
+    """Show what stays and what goes; return the owner's choice, or None to cancel. Nothing is preselected."""
+    print(f"\nKept on this computer, not sent. {RELEASE_HELP}")
+    for number, line in enumerate(review.withheld, start=1):
+        print(f"  +{number:<3} {_shown(line)}")
     print("\nThis is what will be sent to the model:")
-    for number, line in enumerate(sent, start=1):
+    for number, line in enumerate(review.sent, start=1):
         print(f"{number:4}  {_shown(line)}")
+    for link in review.links:
+        print(f"      {_shown(link)} (added back on this computer; later requests can carry it)")
     while True:
         try:
             answer = ask(SEND_REVIEW_PROMPT).strip().lower()
@@ -100,24 +110,36 @@ def review_send(sent: Sequence[str], withheld: Sequence[str], ask: Callable[[str
             return None
         if answer == "q":
             return None
-        numbers = answer.replace(",", " ").split()
-        if all(n.isdecimal() and 0 < int(n) <= len(sent) for n in numbers):
-            return tuple(sent[int(n) - 1] for n in numbers)
-        print("Type line numbers from the list, Enter, or q.")
+        picked: dict[bool, list[str]] = {False: [], True: []}
+        for token in answer.replace(",", " ").split():
+            release = token.startswith("+")
+            lines, typed = review.withheld if release else review.sent, token.removeprefix("+")
+            if not (typed.isdecimal() and 0 < int(typed) <= len(lines)):
+                break
+            picked[release].append(lines[int(typed) - 1])
+        else:
+            return Marks(tuple(picked[False]), tuple(picked[True]))
+        print("Type numbers from the lists, Enter, or q.")
 
 
 def with_send_review(
-    run: Callable[[Sequence[str] | None], _T], ask: Callable[[str], str] | None,
-    private_lines: Sequence[str] | None = None,
+    run: Callable[[Sequence[str] | None, Sequence[str]], _T], ask: Callable[[str], str] | None,
+    private_lines: Sequence[str] | None = None, released_lines: Sequence[str] = (),
 ) -> _T:
-    """Run a load; before its first model call the owner checks the lines, once, in this terminal."""
-    try:
-        return run(private_lines)
-    except SendReviewRequiredError as review:
-        marked = review_send(review.sent, review.withheld, ask) if ask is not None else None
-        if marked is None:
-            raise
-        return run(marked)
+    """Run a load; before its first model call the owner checks the lines in this terminal.
+
+    A released line changes what would be sent, so the lines are shown again.
+    """
+    released = tuple(released_lines)
+    while True:
+        try:
+            return run(private_lines, released)
+        except SendReviewRequiredError as review:
+            marks = review_send(review, ask) if ask is not None else None
+            if marks is None:
+                raise
+            released += marks.released
+            private_lines = None if marks.released else marks.private  # released: show the lines again first
 
 
 def _revision(raw: str) -> int:
@@ -488,10 +510,10 @@ def run(args: argparse.Namespace) -> int:
             ask = input if sys.stdin.isatty() else None
             with_owner_name(
                 lambda name: with_send_review(
-                    lambda private: asyncio.run(
+                    lambda private, released: asyncio.run(
                         service.ingest_and_extract_resume(
                             raw_bytes=raw_bytes, filename=path.name, expected_revision=expected, owner_name=name,
-                            private_lines=private,
+                            private_lines=private, released_lines=released,
                         ),
                     ),
                     ask,

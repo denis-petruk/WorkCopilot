@@ -445,9 +445,10 @@ def _extract(
     ask = confirm if sys.stdin.isatty() else None
     _intake.with_owner_name(
         lambda name: _intake.with_send_review(
-            lambda private: asyncio.run(
+            lambda private, released: asyncio.run(
                 service.ingest_and_extract_resume(
-                    raw_bytes=raw, filename=args.resume_file.name, owner_name=name, private_lines=private,
+                    raw_bytes=raw, filename=args.resume_file.name, owner_name=name,
+                    private_lines=private, released_lines=released,
                 )
             ),
             ask,

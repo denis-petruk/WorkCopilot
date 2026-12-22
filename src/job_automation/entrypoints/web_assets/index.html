@@ -88,8 +88,13 @@
         <h3>This is what will be sent</h3>
         <p class="hint">Nothing has been sent yet. Tick any line that is personal; it stays on this computer.</p>
         <div id="sent-lines"></div>
-        <details open><summary>Kept on this computer, not sent</summary><ul id="withheld-lines"></ul></details>
-        <button>Send these lines</button>
+        <ul id="link-lines"></ul>
+        <details open><summary>Kept on this computer, not sent</summary>
+          <p class="hint">Tick a kept line to send it too; names, phone numbers, emails, postcodes and ID numbers in
+            it stay masked.</p>
+          <div id="withheld-lines"></div>
+        </details>
+        <button id="send-lines">Send these lines</button>
       </form>
       <form id="profile-form" hidden novalidate>
         <h3>Check what was found</h3>
