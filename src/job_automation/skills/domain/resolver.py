@@ -45,7 +45,6 @@ class SkillQualificationResult(BaseModel):
 def _matched_intervals(
     candidate: Candidate, skills: Sequence[CandidateSkill]
 ) -> list[tuple[PartialDate, PartialDate]]:
-    """The distinct date ranges of the positions that used any of the skills."""
     positions: dict[str, Position] = {
         position.position_id: position for employer in candidate.employment for position in employer.positions
     }

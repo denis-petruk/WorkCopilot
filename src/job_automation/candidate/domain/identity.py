@@ -98,7 +98,6 @@ def _folded(text: str) -> str:
 
 
 def _account_names(source_text: str, local: LocalPIIExtraction) -> str:
-    """The email name and the profile handles, folded."""
     names = [(local.email or "").partition("@")[0]]
     for start, end in url_spans(source_text):
         url = bare_link(trim_url_punctuation(source_text[start:end]))

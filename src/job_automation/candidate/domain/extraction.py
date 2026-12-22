@@ -172,7 +172,6 @@ def _text(value: object) -> str | None:
 
 
 def _plain_line(raw: str) -> str:
-    """A résumé line without its bullet, heading and bold markers."""
     return strip_control_glyphs(raw).strip().lstrip("-•*#").replace("**", "").strip()
 
 
@@ -360,7 +359,6 @@ def _resolve_education_end_status(
 def _reject_dates(
     entry: dict[str, object], kind: NoticeKind, index: int, notices: list[ExtractionNotice], stated: str,
 ) -> None:
-    """Drop dates that cannot be right and ask the owner to check them."""
     entry["start_date"] = None
     entry["end_date"] = None
     if kind == "education":
@@ -859,8 +857,6 @@ _LANGUAGE_LABELS = {"languages", "programming languages"}
 
 
 class _SkillSections:
-    """Reads a résumé line by line and collects what its skills sections list."""
-
     def __init__(self, names: SkillNames) -> None:
         self.found: dict[str, tuple[str, str]] = {}
         self._names = names
@@ -1517,7 +1513,6 @@ def _map_position(role: ExtractedExperience, position_id: str, gaps: list[Intake
 def _map_employment(
     roles: Sequence[ExtractedExperience], skills: _SkillCollector, gaps: list[IntakeGap]
 ) -> tuple[list[dict[str, object]], tuple[str, ...]]:
-    """Positions grouped by employer, and the position ids in the order the roles were given."""
     employments: dict[str, dict[str, object]] = {}
     position_ids: list[str] = []
     for role in roles:
@@ -1606,7 +1601,6 @@ def _map_credentials(entries: Sequence[ExtractedCredential], skills: _SkillColle
 
 
 def _without_placeholders(payload: ExtractedResume) -> ExtractedResume:
-    """The payload with redaction placeholders removed from every value."""
     raw: dict[str, object] = payload.model_dump(exclude_unset=True)
     scrubbed = sanitize_redacted_values(raw)
     if scrubbed == raw:

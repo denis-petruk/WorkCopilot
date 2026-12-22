@@ -66,7 +66,6 @@ def is_preserved_gap(gap: IntakeGap) -> bool:
 
 
 def _missing_local_facts(candidate: Candidate) -> list[str]:
-    """Facts the résumé did not give and the owner has not answered."""
     facts = candidate.personal_info
     confirmed = candidate.confirmed_fields
     missing = [
@@ -203,7 +202,6 @@ def _set_field(model: _Model, field: str, value: object, *, clear: bool) -> _Mod
 
 
 def _children(row: AmbiguousEntity) -> tuple[EntityKind, str, Sequence[AmbiguousEntity]] | None:
-    """The kind, field and rows nested in an entry."""
     if isinstance(row, Employment):
         return "position", "positions", row.positions
     if isinstance(row, Project):
@@ -230,7 +228,6 @@ def _is_unknown_date(value: object) -> bool:
 def _pruned_ambiguity(
     item: MergeAmbiguity, targets: list[str], removed_ids: set[str], excluded_project_ids: set[str],
 ) -> MergeAmbiguity:
-    """The open question without its references to deleted entries."""
     incoming = item.incoming_entity
     if item.resolution_status == "pending" and isinstance(incoming, CandidateSkill):
         refs = {
@@ -497,7 +494,6 @@ class _Editor:
         return self._apply(kind, row, parent_id, matches[0] if matches else None, incoming=incoming)
 
     def _with_reconciled_refs(self, skill: CandidateSkill) -> CandidateSkill:
-        """The skill's references moved to the ids its entries got."""
         updates = {
             field: _union(
                 [resolved for ref in getattr(skill, field) if (resolved := self.reconciled_ids.get(ref))]
@@ -895,7 +891,6 @@ def _resolve_ambiguity(editor: _Editor, choice: AmbiguityResolution, now: dateti
 
 
 def _link_skills(editor: _Editor, ambiguity: MergeAmbiguity, target_id: str) -> None:
-    """Point the skills the incoming entry named at the entry it became."""
     field = "position_ids" if ambiguity.entity_kind == "position" else "project_ids"
     named = {match_text(name) for name in ambiguity.linked_skill_names}
     for skill in editor.candidate.skills:

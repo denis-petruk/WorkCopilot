@@ -117,7 +117,6 @@ def _date_texts(date: re.Match[str]) -> tuple[str, str] | None:
 
 
 def _bullets(lines: list[str]) -> tuple[str, ...]:
-    """The bullets that directly follow an entry."""
     bullets: list[str] = []
     for raw in lines:
         bullet = raw.strip()

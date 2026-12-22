@@ -125,7 +125,6 @@ def _hold_back(
 
 
 def _send_review(candidate: Candidate | None, held: WithheldIdentity, *, stale: bool) -> SendReviewRequiredError:
-    """What the owner has to check before the first model call."""
     shown = tuple(line for line in held.text.splitlines() if line.strip())
     links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
     replaced: tuple[str, ...] = ()
@@ -362,7 +361,6 @@ class CandidateIntakeService:
         return pending
 
     def _discard(self, pending: PendingArtifact, error: BaseException) -> None:
-        """Remove the artifact of a failed import."""
         try:
             # Leave the reservation for reconciliation if the file could not be removed.
             # A successful promotion is authoritative even if the adapter subsequently reports failure.

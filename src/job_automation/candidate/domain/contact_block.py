@@ -304,8 +304,6 @@ def _section(line: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class _Name:
-    """The owner's name as it can show up on a line."""
-
     words: frozenset[str]
     parts: frozenset[str]  # long enough to look for inside a handle
     given: str
@@ -358,7 +356,6 @@ def _judge(
 
 
 def _read(lines: list[str], name: _Name) -> list[_Verdict]:
-    """Each line judged in order, knowing the section it is in."""
     verdicts: list[_Verdict] = []
     section: str | None = None
     continues = False

@@ -553,7 +553,6 @@ class _ContactScrubber:
         return inline, body[: len(body) - len(inline)] if body.endswith(inline) else f"{label}: "
 
     def _count_header_line(self, body: str) -> bool:
-        """True while the line may still belong to the contact header."""
         if self.in_header:
             self.header_nonempty_lines += 1
         return self.in_header and self.header_nonempty_lines <= 8 and (len(self.lines) > 1 or _is_split(body))
@@ -701,7 +700,6 @@ class _ContactScrubber:
         return working, False
 
     def _labelled_contact(self, probe: str) -> bool:
-        """A "Phone: ..." line: record the value."""
         match = _CONTACT_LINE.fullmatch(probe) if probe else None
         if match is None or _not_a_number(match):
             return False
@@ -714,7 +712,6 @@ class _ContactScrubber:
         self, fragment: str, heading: re.Match[str], prefix: str, *, keeps_marker: bool, allow_split: bool,
         contact_heading: bool, header_line: bool,
     ) -> tuple[str, bool]:
-        """Scrub the text after a heading on the same line, and keep the heading."""
         inline = heading["inline"]
         scrubbed, matched_address = self._fragment(
             inline,
@@ -779,7 +776,6 @@ class _ContactScrubber:
     def _segments(
         self, fragment: str, working: str, *, contact_heading: bool, header_line: bool,
     ) -> tuple[str, bool]:
-        """Scrub each ``|`` or ``·`` separated part of a line on its own."""
         had_hard_pii = PLACEHOLDER_HARD_PII in fragment
         rebuilt: list[str] = []
         changed = working != fragment

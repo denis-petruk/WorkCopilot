@@ -632,7 +632,6 @@ class _Support:
 
 
 def _with_live_refs(kept: dict[str, Any]) -> list[CandidateSkill]:
-    """The kept skills without their references to dropped entries."""
     valid = {entity_id(r) for f in ("projects", "education", "credentials") for r in kept[f]}
     valid |= {p.position_id for e in kept["employment"] for p in e.positions}
     return [

@@ -189,7 +189,6 @@ class SkillCatalog(ClosedModel):
         return self._components.get(skill_id, frozenset({skill_id}))
 
     def names_of(self, skill_ids: Iterable[str]) -> set[str]:
-        """Normalised canonical names and aliases of the given skills."""
         wanted = set(skill_ids)
         return {
             normalize_skill_name(name)
