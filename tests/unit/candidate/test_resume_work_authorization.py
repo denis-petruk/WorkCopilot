@@ -2,26 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
 
-from job_automation.candidate.application.service import CandidateIntakeService
-from job_automation.candidate.domain.intake import DecodedDocument, ExtractedResume, IntakeReviewState, PendingArtifact
+from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations, with_home_work_authorization
-from job_automation.candidate.ports import (
-    ArtifactStorePort,
-    CandidateRepository,
-    DocumentDecoderPort,
-    ResumeExtractionPort,
-)
 from job_automation.forms.domain.fill import expected
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import profile_facts
+from tests.support.intake_fakes import MemoryRepo, load_resume
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _NOW = datetime(2026, 12, 18, 12, tzinfo=UTC)
@@ -82,96 +73,16 @@ def test_move_replaces_stale_default_and_keeps_confirmed_entries() -> None:  # S
     assert _facts(updated) == [("US", True, True, "human_confirmed"), ("GB", True, False, "resume_default")]
 
 
-# Minimal ports for one ingest through CandidateIntakeService (no model, no disk).
-class _Decoder(DocumentDecoderPort):
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def decode(self, raw_bytes: bytes, *, filename: str, media_type: str | None = None) -> DecodedDocument:
-        return DecodedDocument(self._text, "txt", "text/plain", f"sha-{len(raw_bytes)}", filename)
-
-
-class _Artifacts(ArtifactStorePort):
-    @contextmanager
-    def import_lock(self) -> Iterator[bool]:
-        yield True
-
-    def write_reserved_artifact(self, artifact: PendingArtifact, raw_bytes: bytes) -> None:
-        return None
-
-    def delete_staged_or_orphan(self, artifact_id: str, rel_path: str) -> None:
-        return None
-
-    def cleanup_orphan_files(self, *, is_referenced: Callable[[str, str], bool], now: datetime) -> int:
-        return 0
-
-
-class _Extractor(ResumeExtractionPort):
-    async def extract(self, text: str) -> ExtractedResume:
-        return ExtractedResume.model_validate({"first_name": "Pat", "last_name": "Doe"})
-
-
-class _Repo(CandidateRepository):
-    def __init__(self) -> None:
-        self.candidate: Candidate | None = None
-        self.review: IntakeReviewState | None = None
-        self.shas: dict[str, str] = {}
-
-    def get_active_candidate(self) -> tuple[Candidate, IntakeReviewState | None] | None:
-        return None if self.candidate is None else (self.candidate, self.review)
-
-    def get_artifact_sha256(self, artifact_id: str) -> str | None:
-        return self.shas.get(artifact_id)
-
-    def reserve_pending_artifact(self, artifact: PendingArtifact) -> None:
-        self.shas[artifact.artifact_id] = artifact.sha256
-
-    def delete_pending_artifact(self, artifact_id: str) -> None:
-        self.shas.pop(artifact_id, None)
-
-    def upsert_upfront_candidate(
-        self, candidate: Candidate, review: IntakeReviewState, *, expected_revision: int | None
-    ) -> Candidate:
-        raise AssertionError("not used")
-
-    def commit_intake_result(
-        self,
-        *,
-        candidate: Candidate,
-        review: IntakeReviewState,
-        promote_artifact_id: str | None,
-        expected_revision: int | None,
-        now: datetime,
-    ) -> Candidate:
-        self.candidate = candidate.model_copy(update={"revision": (expected_revision or 0) + 1})
-        self.review = review
-        return self.candidate
-
-    def save_review_update(
-        self, *, candidate: Candidate, review: IntakeReviewState, expected_revision: int
-    ) -> Candidate:
-        raise AssertionError("not used")
-
-    def reconcile_orphan_artifacts(self, store: ArtifactStorePort, *, now: datetime) -> int:
-        return 0
-
-
-def _load(repo: _Repo, text: str, revision: int | None) -> Candidate:
-    service = CandidateIntakeService(
-        decoder=_Decoder(text), artifact_store=_Artifacts(), extractor=_Extractor(), repository=repo,
-        clock=lambda: _NOW,
-    )
-    job = service.ingest_and_extract_resume(
-        private_lines=(), raw_bytes=text.encode(), filename="cv.txt", expected_revision=revision
-    )
-    return asyncio.run(job)[0]
+def _load(repo: MemoryRepo, text: str, revision: int | None) -> Candidate:
+    named = ExtractedResume.model_validate({"first_name": "Pat", "last_name": "Doe"})
+    return load_resume(repo, text, named, now=_NOW, revision=revision)
 
 
 _RESUME = "Pat Doe\nToronto, ON, Canada · +1 416-555-0100 · pat@example.test\n\nEXPERIENCE\nAcme Corp\n"
 
 
 def test_load_records_home_default_and_later_load_keeps_override() -> None:  # S44B-01, S44B-02
-    repo = _Repo()
+    repo = MemoryRepo()
     saved = _load(repo, _RESUME, None)
     assert saved.personal_info.location is not None and saved.personal_info.location.country == "Canada"
     assert _facts(saved) == [("CA", True, False, "resume_default")]

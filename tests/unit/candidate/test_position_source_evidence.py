@@ -9,6 +9,24 @@ from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.role_evidence import anchored_role_evidence
 
 
+def _checked(source: str, **sections: object) -> ExtractedResume:
+    """What is left of the model's answer once it is checked against the source."""
+    payload = ExtractedResume.model_validate(sections)
+    return validate_and_normalize_extraction(payload, source_text=source).payload
+
+
+def _role(title: str, company: str, start: str | None = None, end: str | None = None) -> dict[str, object]:
+    dates = {"start_date": start, "end_date": end} if start else {}
+    return {"title": title, "company": company, **dates}
+
+
+def _project_rows(result: ExtractedResume) -> list[tuple[str, str | None, list[str] | None]]:
+    return [(p.name, p.description, p.highlights) for p in result.projects or []]
+
+
+_DATA_DEVELOPER = _role("Data Developer", "Harbor Mills")
+
+
 def test_heading_and_attached_bullets_repair_incomplete_output_without_inventing_terms() -> None:
     source = """Alex Example
 Experience
@@ -41,35 +59,30 @@ Developer, Coast Labs, 2019 to 2020
 - Built tools.
 Developer, Coast Labs, 2022 to 2023
 - Shipped updates."""
-    extracted = ExtractedResume.model_validate({"experience": [{"company": "Coast Labs", "title": "Developer"}]})
-    roles = validate_and_normalize_extraction(extracted, source_text=source).payload.experience
+    roles = _checked(source, experience=[_role("Developer", "Coast Labs")]).experience
     assert roles and roles[0].start_date is None and not roles[0].highlights
 
 
 def test_credential_date_requires_explicit_and_unambiguous_award_evidence() -> None:
-    extracted = ExtractedResume.model_validate({"credentials": [
-        {"name": "Data Fundamentals", "issuer": "Example Institute"},
-        {"name": "Lab Tools", "issuer": "Example Institute"},
-        {"name": "Intro Workshop", "issuer": "Example Institute"},
-    ]})
+    names = ("Data Fundamentals", "Lab Tools", "Intro Workshop")
+    stated = [{"name": name, "issuer": "Example Institute"} for name in names]
     source = """Professional Certifications
 Data Fundamentals - Example Institute, 2020
 Lab Tools - Example Institute, 2019
 Lab Tools - Example Institute, 2021
 Intro Workshop - Example Institute, expected 2027"""
-    credentials = validate_and_normalize_extraction(extracted, source_text=source).payload.credentials
+    credentials = _checked(source, credentials=stated).credentials
     assert credentials and [c.date for c in credentials] == ["2020", None, None]
 
 
 def test_redacted_employer_is_not_used_as_an_evidence_key() -> None:
-    payload = ExtractedResume.model_validate({
-        "experience": [{"company": "[REDACTED_CONTACT]", "title": "Developer"}],
-        "skills": [{"name": "Python"}],
-    })
-    result = validate_and_normalize_extraction(payload, source_text="Developer\nSkills\nPython")
-    assert not result.payload.experience
-    assert result.payload.skills and result.payload.skills[0].name == "Python"
-
+    result = _checked(
+        "Developer\nSkills\nPython",
+        experience=[_role("Developer", "[REDACTED_CONTACT]")],
+        skills=[{"name": "Python"}],
+    )
+    assert not result.experience
+    assert result.skills and result.skills[0].name == "Python"
 
 
 def test_role_dates_following_multiline_headings_do_not_leak_across_entries() -> None:
@@ -86,14 +99,12 @@ Education
 Example College
 2015 to 2019
 """
-    extracted = ExtractedResume.model_validate({"experience": [
-        {"company": "Coast Labs", "title": "Developer"},
-        {"company": "Coast Labs", "title": "Lead"},
-        {"company": "Valley Software", "title": "Maintainer"},
-    ]})
-    result = validate_and_normalize_extraction(extracted, source_text=source)
-    assert result.payload.experience
-    dates = {(r.company, r.title): (r.start_date, r.end_date) for r in result.payload.experience}
+    roles = [
+        _role("Developer", "Coast Labs"), _role("Lead", "Coast Labs"), _role("Maintainer", "Valley Software")
+    ]  # fmt: skip
+    result = _checked(source, experience=roles)
+    assert result.experience
+    dates = {(r.company, r.title): (r.start_date, r.end_date) for r in result.experience}
     assert dates[("Coast Labs", "Developer")] == ("2021", "2022")
     assert dates[("Coast Labs", "Lead")] == ("2023", "Present")
     assert dates[("Valley Software", "Maintainer")] == ("2020", "2021")
@@ -108,13 +119,13 @@ Technical Leadership & Community Involvement
 Maintainer — Valley Software
 Toronto, Canada | 2020 – 2021
 """
-    extracted = ExtractedResume.model_validate({"experience": [
-        {"company": "Coast Labs", "title": "Platform Developer, Backend Systems"},
-        {"company": "Valley Software", "title": "Maintainer"},
-        {"company": "Valley Software", "title": "Technical Leadership & Community Involvement"},
-        {"company": "Technical Leadership & Community Involvement", "title": "Maintainer"},
-    ]})
-    result = validate_and_normalize_extraction(extracted, source_text=source).payload
+    heading = "Technical Leadership & Community Involvement"
+    result = _checked(source, experience=[
+        _role("Platform Developer, Backend Systems", "Coast Labs"),
+        _role("Maintainer", "Valley Software"),
+        _role(heading, "Valley Software"),
+        _role("Maintainer", heading),
+    ])  # fmt: skip
     assert result.experience
     assert [(r.title, r.start_date, r.end_date) for r in result.experience] == [
         ("Platform Developer, Backend Systems", "2021", "2022")
@@ -140,22 +151,16 @@ separate data changes from parsing changes.
 Education
 Example College
 """
-    payload = ExtractedResume.model_validate({"experience": [
-        {"title": "Developer", "company": "Forest Labs", "start_date": "2018", "end_date": "2020"},
-        {"title": "Program Mentor", "company": "Lantern Club", "start_date": "2021", "end_date": "Present"},
-    ]})
+    result = _checked(source, experience=[
+        _role("Developer", "Forest Labs", "2018", "2020"),
+        _role("Program Mentor", "Lantern Club", "2021", "Present"),
+    ])  # fmt: skip
 
-    result = validate_and_normalize_extraction(payload, source_text=source).payload
-    roles, projects = result.experience, result.projects
-
-    assert roles is not None
-    assert [(r.title, r.company, r.start_date, r.end_date) for r in roles] == [
+    assert result.experience is not None
+    assert [(r.title, r.company, r.start_date, r.end_date) for r in result.experience] == [
         ("Developer", "Forest Labs", "2018", "2020"),
     ]
-    assert projects is not None
-    assert [(p.name, p.description, p.highlights) for p in projects] == [
-        ("Program Mentor", "Lantern Club · 2021 – Present", None),
-    ]
+    assert _project_rows(result) == [("Program Mentor", "Lantern Club · 2021 – Present", None)]
 
 
 def test_leadership_recovers_distinct_dated_stints_without_replacing_model_history() -> None:
@@ -169,19 +174,14 @@ Library Helper
 Planned Portfolio (Not Yet Verified)
 Program Mentor — Another Club | 2024 – Present
 """
-    payload = ExtractedResume.model_validate({"experience": [
-        {"title": "Library Helper", "company": "Local Library", "highlights": ["Catalogued books."]},
-    ]})
+    helper = {**_role("Library Helper", "Local Library"), "highlights": ["Catalogued books."]}
+    result = _checked(source, experience=[helper])
 
-    result = validate_and_normalize_extraction(payload, source_text=source).payload
-    roles, projects = result.experience, result.projects
-
-    assert roles is not None
-    assert [(r.title, r.company, r.start_date, r.end_date, r.highlights) for r in roles] == [
+    assert result.experience is not None
+    assert [(r.title, r.company, r.start_date, r.end_date, r.highlights) for r in result.experience] == [
         ("Library Helper", "Local Library", None, None, ["Catalogued books."]),
     ]
-    assert projects is not None
-    assert [(p.name, p.description, p.highlights) for p in projects] == [
+    assert _project_rows(result) == [
         ("Volunteer Coordinator", "Garden Club · 2016 – 2018", ["Organized volunteer signups."]),
         ("Volunteer Coordinator", "Garden Club · North Town · 2021 – 2023", ["Scheduled the garden crew."]),
     ]
@@ -201,16 +201,11 @@ North Lake College
 
 
 def test_omitted_leadership_entry_is_recovered_as_a_project_never_a_role() -> None:  # FLS-02
-    payload = ExtractedResume.model_validate({"experience": [
-        {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
-    ]})
-
-    result = validate_and_normalize_extraction(payload, source_text=_LEADERSHIP_SOURCE).payload
+    result = _checked(_LEADERSHIP_SOURCE, experience=[{**_DATA_DEVELOPER, "start_date": "2022", "end_date": "Present"}])
 
     assert result.experience is not None
     assert [(r.title, r.company) for r in result.experience] == [("Data Developer", "Harbor Mills")]
-    assert result.projects is not None
-    assert [(p.name, p.description, p.highlights) for p in result.projects] == [(
+    assert _project_rows(result) == [(
         "Workshop Mentor",
         "Lakeview Code Club · Lakeview, ON · 2023 – Present",
         ["Ran monthly sessions built around Trail Notes."],
@@ -218,20 +213,14 @@ def test_omitted_leadership_entry_is_recovered_as_a_project_never_a_role() -> No
 
 
 def test_leadership_entry_returned_with_a_subtitle_is_not_duplicated() -> None:  # FLS-02
-    payload = ExtractedResume.model_validate({
-        "experience": [
-            {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
-        ],
-        "projects": [
-            {"name": "Workshop Mentor — Lakeview Code Club", "highlights": ["Ran monthly sessions."]},
-        ],
-    })
-
-    result = validate_and_normalize_extraction(payload, source_text=_LEADERSHIP_SOURCE).payload
+    result = _checked(
+        _LEADERSHIP_SOURCE,
+        experience=[{**_DATA_DEVELOPER, "start_date": "2022", "end_date": "Present"}],
+        projects=[{"name": "Workshop Mentor — Lakeview Code Club", "highlights": ["Ran monthly sessions."]}],
+    )
 
     assert result.experience is not None and len(result.experience) == 1
-    assert result.projects is not None
-    assert [(p.name, p.description, p.highlights) for p in result.projects] == [
+    assert _project_rows(result) == [
         ("Workshop Mentor", "Lakeview Code Club", ["Ran monthly sessions."]),
     ]
 
@@ -251,17 +240,16 @@ Machine Learning Foundations — Example Institute (2023)
 Study Skills Certificate — Example Institute (2022)
 Current study: Stream processing
 """
-    payload = ExtractedResume.model_validate({
-        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
-        "projects": [{"name": "Tide Board"}, {"name": "Harbor Search — retrieval over harbor logs"}],
-        "credentials": [
+    result = _checked(
+        source,
+        experience=[_DATA_DEVELOPER],
+        projects=[{"name": "Tide Board"}, {"name": "Harbor Search — retrieval over harbor logs"}],
+        credentials=[
             {"name": "Machine Learning Foundations", "issuer": "Example Institute", "date": "2023"},
             {"name": "Study Skills Certificate"},
             {"name": "Stream processing"},
         ],
-    })
-
-    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    )
 
     assert [p.name for p in result.projects or []] == ["Tide Board"]
     assert [c.name for c in result.credentials or []] == ["Machine Learning Foundations", "Study Skills Certificate"]
@@ -292,11 +280,7 @@ North Lake College
 
 
 def test_one_part_leadership_heading_is_recovered_once_as_a_project_never_a_role() -> None:  # fix A
-    payload = ExtractedResume.model_validate({"experience": [
-        {"title": "Data Developer", "company": "Harbor Mills", "start_date": "2022", "end_date": "Present"},
-    ]})
-
-    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+    result = _checked(_UNMARKED_SOURCE, experience=[{**_DATA_DEVELOPER, "start_date": "2022", "end_date": "Present"}])
 
     assert [(r.title, r.company) for r in result.experience or []] == [("Data Developer", "Harbor Mills")]
     assert [(p.name, p.description) for p in result.projects or [] if p.name == "Circle Facilitator"] == [
@@ -306,23 +290,15 @@ def test_one_part_leadership_heading_is_recovered_once_as_a_project_never_a_role
 
 
 def test_one_part_leadership_heading_returned_by_the_model_is_not_duplicated() -> None:  # fix A
-    payload = ExtractedResume.model_validate({
-        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
-        "projects": [{"name": "Circle Facilitator", "highlights": ["Hosted study circles."]}],
-    })
-
-    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+    facilitator = {"name": "Circle Facilitator", "highlights": ["Hosted study circles."]}
+    result = _checked(_UNMARKED_SOURCE, experience=[_DATA_DEVELOPER], projects=[facilitator])
 
     assert [p.name for p in result.projects or []].count("Circle Facilitator") == 1
 
 
 def test_wrapped_project_line_mentioning_unverified_does_not_drop_the_next_project() -> None:  # fix B
-    payload = ExtractedResume.model_validate({
-        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
-        "projects": [{"name": "Tide Board"}, {"name": "Dock Ledger"}, {"name": "Harbor Oracle"}],
-    })
-
-    result = validate_and_normalize_extraction(payload, source_text=_UNMARKED_SOURCE).payload
+    projects = [{"name": "Tide Board"}, {"name": "Dock Ledger"}, {"name": "Harbor Oracle"}]
+    result = _checked(_UNMARKED_SOURCE, experience=[_DATA_DEVELOPER], projects=projects)
     verified, planned = partition_planned_lines(_UNMARKED_SOURCE, explicit_only=True)
 
     assert [p.name for p in result.projects or [] if p.name != "Circle Facilitator"] == ["Tide Board", "Dock Ledger"]
@@ -341,13 +317,12 @@ Projects
 Tide Board
 • Charted harbor tides.
 """
-    payload = ExtractedResume.model_validate({
-        "experience": [{"title": "Data Developer", "company": "Harbor Mills"}],
-        "projects": [{"name": "Tide Board"}, {"name": "Harbor Oracle"}, {"name": "Dock Ledger"}],
-        "credentials": [{"name": "Tide Index"}],
-    })
-
-    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    result = _checked(
+        source,
+        experience=[_DATA_DEVELOPER],
+        projects=[{"name": "Tide Board"}, {"name": "Harbor Oracle"}, {"name": "Dock Ledger"}],
+        credentials=[{"name": "Tide Index"}],
+    )
     _, planned = partition_planned_lines(source, explicit_only=True)
 
     assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)
@@ -368,9 +343,7 @@ Lakeview, ON | 2023 – Present
 Education
 North Lake College
 """
-    payload = ExtractedResume.model_validate({"experience": [{"title": "Data Developer", "company": "Harbor Mills"}]})
-
-    result = validate_and_normalize_extraction(payload, source_text=source).payload
+    result = _checked(source, experience=[_DATA_DEVELOPER])
 
     assert [p.name for p in result.projects or []] == ["Survey Lead", "Workshop Mentor"]
 

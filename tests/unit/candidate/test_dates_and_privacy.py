@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
@@ -16,9 +17,9 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
     parse_partial_date,
 )
+from job_automation.candidate.domain.privacy import PLACEHOLDER_CONTACT as C
+from job_automation.candidate.domain.privacy import PLACEHOLDER_HARD_PII as H
 from job_automation.candidate.domain.privacy import (
-    PLACEHOLDER_CONTACT,
-    PLACEHOLDER_HARD_PII,
     extract_and_scrub_local_pii,
     recognize_country_name,
     redact_hard_pii,
@@ -53,8 +54,11 @@ def test_partial_date_rejects_inconsistent_precision_and_invalid_calendar_date()
         PartialDate(kind="year", year=2024, month=2)
     with pytest.raises(CandidateInvariantError, match="partial_date:invalid_calendar_date"):
         PartialDate(kind="full_date", year=2024, month=2, day=31)
-    with pytest.raises(ValidationError):
-        PartialDate(kind="year", year=1800)
+    with pytest.raises(CandidateInvariantError, match="invalid_calendar_date"):
+        parse_partial_date("2023-02-29")
+    for year in (1800, 1899):
+        with pytest.raises(ValidationError):
+            PartialDate(kind="year", year=year)
 
 
 def test_format_and_parse_iso_partial_date_round_trip() -> None:
@@ -66,6 +70,17 @@ def test_format_and_parse_iso_partial_date_round_trip() -> None:
     assert parse_iso_partial_date(None).kind == "unknown"
     with pytest.raises(CandidateInvariantError, match="partial_date:invalid_iso_date"):
         parse_iso_partial_date("not-a-date")
+
+
+def test_partial_dates_compare_only_known_fields() -> None:
+    assert parse_partial_date("2024").precedes_or_equals(parse_partial_date("January 2024"))
+    assert parse_partial_date("February 2024").normalized_key() == "2024-02"
+    assert parse_partial_date("2024-02-29").normalized_key() == "2024-02-29"
+    assert parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02"))
+    assert not parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02-28"))
+    assert parse_partial_date(None).precedes_or_equals(parse_partial_date("2024"))
+    with pytest.raises(CandidateInvariantError, match="ongoing_start"):
+        parse_partial_date("Current").precedes_or_equals(parse_partial_date("2024"))
 
 
 @pytest.mark.parametrize(
@@ -85,35 +100,25 @@ def test_parse_education_end_date(raw: str | None, expected: tuple[str | None, s
     assert parse_education_end_date(raw) == expected
 
 
-def test_experience_bounds_union_overlaps_without_double_counting() -> None:
-    bounds = calculate_experience_bounds(
-        [
-            (parse_partial_date("2024-02"), parse_partial_date("2024-05")),
-            (parse_partial_date("2024-04"), parse_partial_date("2024-06")),
-        ],
-        reference_date=date(2026, 12, 6),
-    )
-    assert (bounds.min_months, bounds.max_months, bounds.has_unknown) == (4, 4, False)
-
-
-def test_experience_bounds_keep_conservative_lower_bound_when_unknown() -> None:
-    bounds = calculate_experience_bounds(
-        [
-            (parse_partial_date("2025-06"), PartialDate(kind="ongoing")),
-            (PartialDate(), PartialDate()),
-        ],
-        reference_date=date(2026, 12, 6),
-    )
-    assert bounds.min_months == 18
-    assert bounds.max_months is None
-    assert bounds.has_unknown is True
-
-
-def test_experience_bounds_mark_coarse_years() -> None:
-    bounds = calculate_experience_bounds(
-        [(parse_partial_date("2024"), parse_partial_date("2025"))], reference_date=date(2026, 12, 6)
-    )
-    assert bounds.has_coarse_year_only is True
+# expected: (min months, max months, has unknown, has coarse year only)
+@pytest.mark.parametrize(
+    ("reference", "intervals", "expected"),
+    [
+        (date(2026, 12, 6), [("2024-02", "2024-05"), ("2024-04", "2024-06")], (4, 4, False, False)),  # overlap
+        (date(2026, 12, 6), [("2025-06", "present"), (None, None)], (18, None, True, False)),
+        (date(2026, 12, 6), [("2024", "2025")], (1, 23, False, True)),
+        (date(2025, 1, 15), [("2022", "2024")], (13, 35, False, True)),
+        (date(2025, 1, 15), [("2023-07", "2024-03"), ("2024-01", "Present")], (18, 18, False, False)),
+        (date(2025, 1, 15), [(None, "2024")], (None, None, True, True)),
+        (date(2025, 1, 15), [], (0, 0, False, False)),
+    ],
+)
+def test_experience_bounds_union_overlaps_and_keep_uncertainty(
+    reference: date, intervals: list[tuple[str | None, str | None]], expected: tuple[object, ...]
+) -> None:
+    parsed = [(parse_partial_date(start), parse_partial_date(end)) for start, end in intervals]
+    bounds = calculate_experience_bounds(parsed, reference_date=reference)
+    assert (bounds.min_months, bounds.max_months, bounds.has_unknown, bounds.has_coarse_year_only) == expected
 
 
 def test_experience_bounds_reject_reversed_interval() -> None:
@@ -123,140 +128,314 @@ def test_experience_bounds_reject_reversed_interval() -> None:
         )
 
 
-def _contact_block() -> str:
-    return (
-        "Maya Lin\n"
-        "42 Harbor Street\n"
-        "Toronto, ON\n"
-        "maya.lin@example.invalid\n"
-        "+1 (416) 555-0199\n"
-        "Experience\n"
-        "- Built local tooling in Python.\n"
+_HARD = ("hard_pii_redacted",)
+_UNSURE = ("uncertain_sensitive_content_redacted",)
+_BOTH = (*_HARD, *_UNSURE)
+_ENGINEER = "Experience\nEngineer"
+_HEADING = "Professional Experience: Engineer from 2019-05 to 2024-01"
+_NOTES = "Background notes " * 5
+_Case = tuple[str, str, dict[str, object], object]
+
+
+def _case(raw: str, safe: str | None = None, *, sanitized: object = ..., **read: object) -> _Case:
+    """A résumé text, what is left of it (None: all of it), what code reads, and optionally its sanitized form."""
+    return raw, raw if safe is None else safe, read, sanitized
+
+
+def _page(line: str, left: str | None = None, **read: object) -> _Case:
+    """One line between a name and a skills section."""
+    left = line if left is None else left
+    return _case(f"Maya Lin\n{line}\nSkills\nPython\n", f"Maya Lin\n{left}\nSkills\nPython\n", **read)
+
+
+_UNCHANGED = [
+    _case(line, sanitized=line)
+    for line in (
+        "Experience: Synthetic engineer 2020-01 to 2023-12.",
+        _HEADING,
+        "Summary: Built distributed APIs",
+        "- Experience: Built distributed APIs",
+        "Jane Example | Summary: Built APIs",
     )
+] + [
+    _case("Experience: Faketown, ON"),
+    _case("Contact: Jane Example\n  Built distributed APIs"),
+    _case("**Built distributed APIs**"),
+]
+
+_TORONTO = {"city": "Toronto", "region": "ON"}
+_FAKETOWN = {"city": "Faketown", "region": "ON"}
+_CANADIAN = {**_FAKETOWN, "postal_code": "A1A 1A1", "country": "Canada"}
+_PHONE = "+1 (416) 555-0100"
+_STREET = "123 Sample Street"
+_EMAIL = "a@example.invalid"
+
+_HEADINGS = [
+    _case(f"Contact: {_EMAIL} | {_PHONE}", C, sanitized=None, email=_EMAIL, phone_number=_PHONE),
+    _case(f"Contact: {_STREET}", C, sanitized=None, street=_STREET),
+    _case(f"Contact: {_EMAIL} | {_STREET}", C, sanitized=None, email=_EMAIL, street=_STREET),
+    _case("Contact: Faketown, ON A1A 1A1, Canada", C, sanitized=None, **_CANADIAN),
+    _case(
+        f"Contact: {_EMAIL} | {_STREET} | Faketown, ON A1A 1A1, Canada", C,
+        sanitized=None, email=_EMAIL, street=_STREET, **_CANADIAN,
+    ),
+    _case(f"Contact: Email: {_EMAIL}", C, sanitized=None, email=_EMAIL),
+    _case(f"Contact: {_EMAIL}", C, sanitized=None, email=_EMAIL),
+    _case(f"Summary: Email {_EMAIL}", f"Summary: Email {C}", sanitized="Summary: Email", email=_EMAIL),
+    _case(
+        f"Summary: Built APIs. Email {_EMAIL}", f"Summary: Built APIs. Email {C}",
+        sanitized="Summary: Built APIs. Email", email=_EMAIL,
+    ),
+    _case(
+        f"Contact: Jane Example | {_STREET} | {_EMAIL}", f"Contact: Jane Example | {C} | {C}",
+        sanitized="Contact: Jane Example |  |", email=_EMAIL, street=_STREET,
+    ),
+    _case(
+        f"Contact: {_STREET}\nUnit 5\nFaketown, ON\nExperience: Built APIs",
+        f"{C}\n{C}\n{C}\nExperience: Built APIs", street=_STREET, unit="5", **_FAKETOWN,
+    ),
+    _case(
+        f"Contact: Address:\n{_STREET}\nUnit 5\nFaketown, ON\nExperience: Built APIs",
+        f"{C}\n{C}\n{C}\nExperience: Built APIs", street=_STREET, unit="5", **_FAKETOWN,
+    ),
+    _case(f"- Contact: {_STREET}", C, sanitized=None, street=_STREET),
+    _case("• Contact: Faketown, ON A1A 1A1, Canada", C, sanitized=None, **_CANADIAN),
+    _case(f"Contact: - {_STREET}", C, sanitized=None, street=_STREET),
+    _case(f"Jane Example | Contact: {_STREET}", f"Jane Example | {C}", sanitized="Jane Example |", street=_STREET),
+    _case(f"Jane Example | Summary: Email {_EMAIL}", f"Jane Example | Summary: Email {C}",
+          sanitized="Jane Example | Summary: Email", email=_EMAIL),  # fmt: skip
+    _case("Contact: Faketown, ON", C, sanitized=None, **_FAKETOWN),
+    _case("- Contact: Faketown, ON", C, sanitized=None, **_FAKETOWN),
+    _case("Jane Example | Contact: Faketown, ON", f"Jane Example | {C}", sanitized="Jane Example |", **_FAKETOWN),
+    _case(
+        "Contact: Jane Example | Faketown, ON", f"Contact: Jane Example | {C}",
+        sanitized="Contact: Jane Example |", **_FAKETOWN,
+    ),
+    _case("Contact: A1A 1A1", C, sanitized=None, postal_code="A1A 1A1"),
+    _case(f"- Contact: **{_STREET}**", C, sanitized=None, street=_STREET),
+    _case(f"**{_STREET}**", C, sanitized=None, street=_STREET),
+    _case(
+        f"__{_STREET}__\n*Unit 5*\n**Faketown, ON**\n_A1A 1A1_", f"{C}\n{C}\n{C}\n{C}",
+        sanitized=None, street=_STREET, unit="5", postal_code="A1A 1A1", **_FAKETOWN,
+    ),
+]
+
+_ADDRESSES = [
+    *(
+        _case(
+            f"Summary\nDeveloper.\n\nContact\n{line}\n", f"Summary\nDeveloper.\n\nContact\n{C}\n",
+            street=street, postal_code="M5V 0Z9", **_TORONTO, **unit,
+        )
+        for line, street, unit in (
+            ("88 Placeholder Crescent, Unit 1407, Toronto, ON M5V 0Z9", "88 Placeholder Crescent", {"unit": "1407"}),
+            ("88 Placeholder Crescent, Toronto, ON M5V 0Z9", "88 Placeholder Crescent", {}),
+            ("88 Placeholder Street, Unit 1407, Toronto, ON M5V 0Z9", "88 Placeholder Street", {"unit": "1407"}),
+            ("88 Placeholder Terrace Apt 9, Toronto, ON M5V 0Z9", "88 Placeholder Terrace", {"unit": "9"}),
+            ("88 Placeholder Place, Toronto, ON M5V 0Z9", "88 Placeholder Place", {}),
+        )
+    ),
+    _case(
+        "Maya Lin\n42 Harbor Street\nToronto, ON\nmaya.lin@example.invalid\n+1 (416) 555-0199\n"
+        "Experience\n- Built local tooling in Python.\n",
+        f"Maya Lin\n{C}\n{C}\n{C}\n{C}\nExperience\n- Built local tooling in Python.\n",
+        email="maya.lin@example.invalid", phone_number="+1 (416) 555-0199", street="42 Harbor Street", **_TORONTO,
+    ),
+    _case(
+        "Maya Lin\n42 Harbor Street\nUnit 3B\nToronto, ON M5V 1A1\nCanada\nSkills\nPython\n",
+        f"Maya Lin\n{C}\n{C}\n{C}\n{C}\nSkills\nPython\n",
+        street="42 Harbor Street", unit="3B", postal_code="M5V 1A1", country="Canada", **_TORONTO,
+    ),
+    _case(  # a two-letter state code is not a country
+        "Maya Lin\n42 Harbor Street\nToronto, ON M5V 1A1\nIL\nIN\n", f"Maya Lin\n{C}\n{C}\nIL\nIN\n",
+        street="42 Harbor Street", postal_code="M5V 1A1", **_TORONTO,
+    ),
+    *(
+        _case(
+            f"Test Example\n{address}\nUnit 5\nFixture City ON A1A 1A1 Canada\n+44 20 7946 0958\n{_HEADING}",
+            "Test Example\n" + f"{C}\n" * 4 + _HEADING,
+            phone_number="+44 20 7946 0958", street=_STREET, unit="5", city="Fixture City", region="ON",
+            postal_code="A1A 1A1", country="Canada",
+        )
+        for address in (f"Address: {_STREET}", f"Address:\n{_STREET}", _STREET)
+    ),
+    _case(f"{_EMAIL} | {_STREET}", C, sanitized=None, email=_EMAIL, street=_STREET),
+    _case(f"{_EMAIL} | Address: {_STREET}", C, sanitized=None, email=_EMAIL, street=_STREET),
+    _case(f"{_PHONE} | Faketown, ON A1A 1A1, Canada", C, sanitized=None, phone_number=_PHONE, **_CANADIAN),
+    _case(
+        f"{_STREET}\nFaketown, ON | {_PHONE}", f"{C}\n{C}",
+        sanitized=None, phone_number=_PHONE, street=_STREET, **_FAKETOWN,
+    ),
+    _case(
+        f"{_STREET}\nA1A 1A1 | {_EMAIL}", f"{C}\n{C}",
+        sanitized=None, email=_EMAIL, street=_STREET, postal_code="A1A 1A1",
+    ),
+    # a label whose value is on the next line
+    _case(f"{_EMAIL} | Address:\nFaketown, ON", C, sanitized=None, email=_EMAIL, street="Faketown, ON"),
+    _case(f"{_PHONE} | City:\nFaketown", C, sanitized=None, phone_number=_PHONE, city="Faketown"),
+    _case(f"Contact: {_EMAIL} | Location:\nFaketown, ON", C, sanitized=None, email=_EMAIL, **_FAKETOWN),
+    _case(f"Jane Example | {_EMAIL} | City:\nFaketown", f"Jane Example | {C} | {C}", email=_EMAIL, city="Faketown"),
+    _case(
+        f"{_EMAIL} | Address: | {_PHONE}\nFaketown, ON", C,
+        sanitized=None, email=_EMAIL, phone_number=_PHONE, street="Faketown, ON",
+    ),
+    _case(
+        f"Jane Example | Address: | {_EMAIL}\nFaketown, ON", f"Jane Example | {C}",
+        sanitized="Jane Example |", email=_EMAIL, street="Faketown, ON",
+    ),
+    _case(
+        f"Contact: {_EMAIL} | Location: | {_PHONE}\nFaketown, ON", C,
+        sanitized=None, email=_EMAIL, phone_number=_PHONE, **_FAKETOWN,
+    ),
+    _page("Phone: (416) 555-0199", C, phone_number="(416) 555-0199"),
+    _case(
+        "Contact: user@example.org\nPortfolio: example.org?view=@demo\nSkills\nPython\n",
+        f"{C}\nPortfolio: example.org?view=@demo\nSkills\nPython\n", email="user@example.org",
+    ),
+]
+
+_HARD_PII = [
+    _case(  # an ID number beside an address or a contact line does not stop the rest being removed
+        f"{_STREET}\n987-65-4321\nFaketown, ON\nA1A 1A1\n\nFaketown, ON\n", f"{C}\n{H}\n{C}\n{C}\n\nFaketown, ON\n",
+        street=_STREET, postal_code="A1A 1A1", sensitivity_flags=_HARD, **_FAKETOWN,
+    ),
+    _case(
+        f"{_STREET}\nDOB: 1990-01-01\n  Suite B\n{_ENGINEER}", f"{C}\n{H}\n{_ENGINEER}",
+        street=_STREET, sensitivity_flags=_BOTH,
+    ),
+    _case(f"Address:\n{_STREET} | 987-65-4321", f"{H} {C}", street=_STREET, sensitivity_flags=_HARD),
+    _case("Location:\nFaketown, ON | 987-65-4321", f"{H} {C}", sensitivity_flags=_HARD, **_FAKETOWN),
+    _case("987-65-4321 | City:\nFaketown", f"{H} {C}", city="Faketown", sensitivity_flags=_HARD),
+    _case("Address:\n987-65-4321\nFaketown, ON", f"{H} {C}", street="Faketown, ON", sensitivity_flags=_HARD),
+    _case(
+        f"Test Example\nEmail: {_EMAIL} | 987-65-4321\n{_ENGINEER}", f"Test Example\n{H} {C}\n{_ENGINEER}",
+        email=_EMAIL, sensitivity_flags=_HARD,
+    ),
+    _case(
+        f"Test Example\n{_STREET} 123456789\n{_ENGINEER}", f"Test Example\n{H} {C}\n{_ENGINEER}",
+        street=_STREET, sensitivity_flags=_UNSURE,
+    ),
+    # private labels, wrapped over lines or written in the middle of one
+    *(
+        _case(f"Test Example\n{private}\n{_HEADING}", f"Test Example\n{H}\n{_HEADING}", sensitivity_flags=flags)
+        for private, flags in (
+            ("D. O. B.: 1990-\n01-02", _BOTH),
+            ("Year of Birth: 1985", _HARD),
+            ("Date of\nBirth: 1992-07-14", _HARD),
+            ("Passport number: SYNTHETIC-\nPRIVATE-ID", _BOTH),
+            ("Candidate facts | Passport: OTHER-\nPASSPORT-CONTINUATION", _HARD),
+            ("Candidate facts | Date of\nBirth: 1992-07-14", _HARD),
+        )
+    ),
+    *(
+        _case(f"Candidate facts | {private}\n{rest}", f"{H}\n{rest}", sensitivity_flags=_BOTH)
+        for private, rest in (
+            ("Date of Birth:\nJuly 14, 1992", _ENGINEER),
+            ("Date of Birth\nJuly 14, 1992", _ENGINEER),
+            ("Date of\nBirth\nJuly 14, 1992", _ENGINEER),
+            ("Security\nClearance\nTop Secret", "Skills\nPython"),
+            ("Date\nof\nBirth\nJuly 14, 1992", _ENGINEER),
+        )
+    ),
+    _case(f"{_NOTES}| Date of\nBirth\nJuly 14, 1992\n{_ENGINEER}", f"{H}\n{_ENGINEER}", sensitivity_flags=_BOTH),
+    _case("Candidate facts | Passport:\nSYNTHETIC-PASSPORT-ID\nSkills\nPython", f"{H}\nSkills\nPython",
+          sensitivity_flags=_HARD),  # fmt: skip
+    *(
+        _case(f"{private}\n{rest}", f"{H}\n{rest}", sanitized=rest, sensitivity_flags=_HARD)
+        for private, rest in (
+            ("Candidate facts | Date of\nBirth 1992-07-14", _ENGINEER),
+            ("Candidate facts | Date of\nBirth - July 14, 1992", _ENGINEER),
+            ("Candidate facts | Security\nClearance Top Secret", "Skills\nPython"),
+            (f"{_NOTES}| Date of\nBirth 1992-07-14", _ENGINEER),
+            ("Candidate facts | Date of\nBirth 1992-07-14", "Built distributed APIs"),
+        )
+    ),
+]
+
+_URLS = [
+    *(
+        _page(f"Portfolio: https://forge.example.invalid/{n}", f"Portfolio: {H}", sensitivity_flags=_BOTH)
+        for n in ("123456789", "4165550199", "123456789012")
+    ),
+    *(
+        _page(url, H, sensitivity_flags=_BOTH)
+        for url in (
+            "https://www.linkedin.com/in/123456789",
+            "https://example.org/profile?id=123456789",
+            "https://example.org/profile#id=123456789",
+            "https://example.org/in/jane-123.456.789",
+            "https://example.org/users/123456789.json",
+            "https://example.org/resumes/123456789.pdf",
+        )
+    ),
+    *(
+        _case(f"Synthetic Candidate\n{url}\nSkills\nPython\n", f"Synthetic Candidate\n{H}\nSkills\nPython\n",
+              sensitivity_flags=_BOTH)  # fmt: skip
+        for url in (
+            "https://account123456789.example.com/profile",
+            "account123456789.example.com/profile",
+            "https://profile.example.invalid%2Fslug123456789",
+            "profile.example.invalid%2Fslug123456789",
+            "https://profile.example.invalid%252Fslug123456789/path",
+            "https://example.org/path/key%3D123456789",
+            "https://example.org/path/key%3D123456789%26name",
+            "https://example.org/path/key%253D123456789%2526name",
+        )
+    ),
+    # names with digits in a profile slug are kept
+    _page("https://www.linkedin.com/in/jane-doe-123456789"),
+    _page("linkedin.com/in/jane-doe-9876543210"),
+    _case(
+        "Maya Example\nlinkedin.com/in/example-name-123\ngithub.com/example-416\nexample-portfolio.vercel.app\n"
+        "Reference 123456789\nPhone: 416-555-0199\nSkills\nPython\n",
+        "Maya Example\nlinkedin.com/in/example-name-123\ngithub.com/example-416\nexample-portfolio.vercel.app\n"
+        f"Reference {H}\n{C}\nSkills\nPython\n",
+        phone_number="416-555-0199", sensitivity_flags=_UNSURE,
+    ),
+    _case(
+        "Reference.No/123456789\nexample.org?ref=4165550199\nlinkedin.com/in/example-name-123\n"
+        "example.org?view=portfolio\nhttps://reference.invalid/987654321.\n",
+        f"{H}\n{H}\nlinkedin.com/in/example-name-123\nexample.org?view=portfolio\n{H}.\n", sensitivity_flags=_BOTH,
+    ),
+    *(
+        _case("\n".join((*private, kept)), f"{H}\n" * len(private) + kept, sensitivity_flags=_BOTH)
+        for private, kept in (
+            (("https://example.org/123456789", "https://example.org/profile?call=4165550199",
+              "https://example.org/ref-123%2D45%2D6789"), "linkedin.com/in/example-name-987"),
+            (("example.org/call-+12345678", "example.org/ref-123%E2%80%9045%E2%80%906789",
+              "example.org?%64%6F%62=1990-01-01"), "linkedin.com/in/example-name-123"),
+            (("example.org?date+of+birth=1990-01-01", "example.org/contact/fixture%40example.invalid",
+              "example.org/call-+12345678"), "example.org?view=software+engineer"),
+            (("example.org?ref=123+45+6789", "example.org?call=416+555+0199", "example.org/call-+12345678"),
+             "example.org?view=software+engineer"),
+        )  # fmt: skip
+    ),
+    *(
+        _case(
+            f"https://example.org/{label}\n1990-01-02\nSkills\nPython\nexample.org/profile",
+            f"{H}\nSkills\nPython\nexample.org/profile", sensitivity_flags=_BOTH,
+        )
+        for label in (
+            "date-of-birth", "date%20of%20birth", "date+of+birth",
+            "?date%20of%20birth=", "?date+of+birth=", "?date%20of%20birth%3D",
+        )
+    ),
+]
 
 
-def test_local_contact_extraction_uses_six_field_location() -> None:
-    local = extract_and_scrub_local_pii(_contact_block())
-    assert local.email == "maya.lin@example.invalid"
-    assert local.phone_number is not None and "555-0199" in local.phone_number
-    assert local.street == "42 Harbor Street"
-    assert local.unit is None
-    assert local.city == "Toronto"
-    assert local.region == "ON"
-    assert local.country is None
-    assert local.postal_code is None
-    assert "maya.lin@example.invalid" not in local.llm_safe_text
-    assert "416" not in local.llm_safe_text.replace(PLACEHOLDER_CONTACT, "")
-    assert local.sensitivity_flags == ()
+@pytest.mark.parametrize(
+    ("raw", "safe", "read", "sanitized"), [*_UNCHANGED, *_HEADINGS, *_ADDRESSES, *_HARD_PII, *_URLS]
+)
+def test_identifiers_are_removed_and_read_locally(
+    raw: str, safe: str, read: dict[str, object], sanitized: object
+) -> None:
+    found = extract_and_scrub_local_pii(raw)
+    assert found.llm_safe_text == safe
+    assert {name: value for name, value in asdict(found).items() if value and name != "llm_safe_text"} == read
+    if sanitized is not ...:
+        assert sanitize_redacted_values(raw) == sanitized
 
 
-def test_six_field_location_reads_a_full_address_block() -> None:
-    local = extract_and_scrub_local_pii(
-        "Maya Lin\n42 Harbor Street\nUnit 3B\nToronto, ON M5V 1A1\nCanada\nSkills\nPython\n"
-    )
-    assert local.street == "42 Harbor Street"
-    assert local.unit == "3B"
-    assert local.city == "Toronto"
-    assert local.region == "ON"
-    assert local.postal_code == "M5V 1A1"
-    assert local.country == "Canada"
-
-
-@pytest.mark.parametrize("suffix", ["123456789", "4165550199", "123456789012"])
-def test_numeric_only_url_path_segment_is_redacted(suffix: str) -> None:
-    url = f"https://forge.example.invalid/{suffix}"
-    local = extract_and_scrub_local_pii(f"Maya Lin\nPortfolio: {url}\nSkills\nPython\n")
-    assert suffix not in local.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in local.llm_safe_text
-
-
-def test_non_url_nine_digit_identifier_stays_redacted() -> None:
-    text, flags = redact_hard_pii("Maya Lin\nReference 123456789\nSkills\nPython\n")
-    assert PLACEHOLDER_HARD_PII in text
-    assert "123456789" not in text
-    assert "uncertain_sensitive_content_redacted" in flags
-
-
-def test_phone_outside_url_stays_redacted_and_recorded() -> None:
-    local = extract_and_scrub_local_pii("Maya Lin\nPhone: (416) 555-0199\nSkills\nPython\n")
-    assert local.phone_number == "(416) 555-0199"
-    assert PLACEHOLDER_CONTACT in local.llm_safe_text
-
-
-def test_hard_pii_patterns_and_labels_are_redacted() -> None:
-    for text in (
-        "Maya Lin\nSSN: 123-45-6789\nSkills\nPython\n",
-        "Maya Lin\nSIN: 123 456 789\nSkills\nPython\n",
-        "Maya Lin\nDate of birth: 1996-05-14\nSkills\nPython\n",
-        "Maya Lin\nPassport number: X1234567\nSkills\nPython\n",
-        "Maya Lin\nCriminal record: none\nSkills\nPython\n",
-    ):
-        scrubbed, flags = redact_hard_pii(text)
-        assert "hard_pii_redacted" in flags
-        assert PLACEHOLDER_HARD_PII in scrubbed
-        assert "Maya Lin" in scrubbed
-
-
-def test_sanitize_redacted_values_cleans_nested_wire_data() -> None:
-    cleaned = sanitize_redacted_values(
-        {
-            "highlights": ["Call 416-555-0199 for details", "Plain fact"],
-            "email": "maya.lin@example.invalid",
-            "empty": None,
-        }
-    )
-    assert isinstance(cleaned, dict)
-    assert cleaned["empty"] is None
-    highlights = cleaned["highlights"]
-    assert isinstance(highlights, list)
-    assert "Plain fact" in highlights
-    assert all("416" not in str(item) for item in highlights)
-
-
-def test_two_letter_state_code_is_not_recorded_as_a_country() -> None:
-    local = extract_and_scrub_local_pii("Maya Lin\n42 Harbor Street\nToronto, ON M5V 1A1\nIL\nIN\n")
-    assert local.country is None
-    assert (local.city, local.region, local.postal_code) == ("Toronto", "ON", "M5V 1A1")
-
-
-def test_partial_dates_preserve_precision_and_compare_only_known_fields() -> None:
-    assert parse_partial_date("2024").precedes_or_equals(parse_partial_date("January 2024"))
-    assert parse_partial_date("February 2024").normalized_key() == "2024-02"
-    assert parse_partial_date("2024-02-29").normalized_key() == "2024-02-29"
-    assert parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02"))
-    assert not parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02-28"))
-    assert parse_partial_date(None).precedes_or_equals(parse_partial_date("2024"))
-    with pytest.raises(CandidateInvariantError, match="ongoing_start"):
-        parse_partial_date("Current").precedes_or_equals(parse_partial_date("2024"))
-    with pytest.raises(CandidateInvariantError, match="invalid_calendar_date"):
-        parse_partial_date("2023-02-29")
-    with pytest.raises(ValidationError):
-        PartialDate(kind="year", year=1899)
-
-
-def test_typed_experience_bounds_preserve_uncertainty_and_union_overlap() -> None:
-    reference = date(2025, 1, 15)
-    coarse = calculate_experience_bounds(
-        [(parse_partial_date("2022"), parse_partial_date("2024"))], reference_date=reference,
-    )
-    assert (coarse.min_months, coarse.max_months) == (13, 35)
-    assert coarse.has_coarse_year_only
-    exact = calculate_experience_bounds(
-        [
-            (parse_partial_date("2023-07"), parse_partial_date("2024-03")),
-            (parse_partial_date("2024-01"), parse_partial_date("Present")),
-        ],
-        reference_date=reference,
-    )
-    assert (exact.min_months, exact.max_months) == (18, 18) and not exact.has_unknown
-    unknown = calculate_experience_bounds([(PartialDate(), parse_partial_date("2024"))], reference_date=reference)
-    assert (unknown.min_months, unknown.max_months) == (None, None)
-    assert unknown.has_unknown
-    empty = calculate_experience_bounds([], reference_date=reference)
-    assert (empty.min_months, empty.max_months) == (0, 0)
-
-
-def test_contacts_are_collected_locally_and_sensitive_blocks_are_scrubbed() -> None:
+def test_contacts_are_collected_locally_and_never_shown_in_repr() -> None:
     private = (
         "example@example.test",
         "+1 (416) 555-0100",
@@ -267,38 +446,86 @@ def test_contacts_are_collected_locally_and_sensitive_blocks_are_scrubbed() -> N
         "123456789",
         "SYNTHETIC-PRIVATE-MARKER-000",
     )
-    text = (
+    work = "Experience: Synthetic engineer 2020-01 to 2023-12."
+    collected = extract_and_scrub_local_pii(
         f"Test Example\nEmail: {private[0]}\nPhone: {private[1]}\n{private[2]}\n{private[3]}\n"
         f"Job identifier {private[5]}\nPossible ID {private[6]}\nDOB\n{private[4]}\n"
-        f"Security Clearance\n{private[7]}\nExperience: Synthetic engineer 2020-01 to 2023-12.\n"
+        f"Security Clearance\n{private[7]}\n{work}\n"
     )
-    collected = extract_and_scrub_local_pii(text)
-    assert collected.email == private[0]
-    assert collected.phone_number == private[1]
+    assert collected.llm_safe_text == (
+        f"Test Example\n{C}\n{C}\n{C}\n{C}\nJob identifier {H}\nPossible ID {H}\n{H}\n{work}\n"
+    )
+    assert collected.email == private[0] and collected.phone_number == private[1]
     assert (collected.street, collected.unit) == ("123 Sample Street", "5")
     assert (collected.city, collected.region, collected.postal_code, collected.country) == (
         "Faketown", "ON", "A1A 1A1", "Canada",
-    )
-    assert all(value not in collected.llm_safe_text for value in private)
+    )  # fmt: skip
     assert all(value not in repr(collected) for value in private)
-    assert "Experience: Synthetic engineer 2020-01 to 2023-12." in collected.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in collected.llm_safe_text
-    assert PLACEHOLDER_CONTACT in collected.llm_safe_text
-    assert collected.sensitivity_flags == ("hard_pii_redacted", "uncertain_sensitive_content_redacted")
-    assert redact_hard_pii("Synthetic credentials and skills") == ("Synthetic credentials and skills", ())
+    assert collected.sensitivity_flags == _BOTH
+
+    mixed = extract_and_scrub_local_pii(f"Test Example\nEmail: {_EMAIL} | 987-65-4321\n{_ENGINEER}")
+    assert H not in repr(mixed).replace(mixed.llm_safe_text, "")
 
 
-def test_output_scrubbing_preserves_nulls_and_erases_placeholder_only_fields() -> None:
-    assert sanitize_redacted_values({
-        "nested": {"absent": None, "redacted": PLACEHOLDER_HARD_PII},
-        "listed": [None, f"{PLACEHOLDER_CONTACT} useful", "example@example.test"],
-        "empty": [],
-    }) == {
-        "nested": {"absent": None},
-        "listed": [None, "useful"],
-        "empty": [],
-    }
+@pytest.mark.parametrize(
+    ("text", "expected", "flags"),
+    [
+        *(
+            (f"Maya Lin\n{line}\nSkills\nPython\n", f"Maya Lin\n{H}\nSkills\nPython\n", _HARD)
+            for line in (
+                "SSN: 123-45-6789",
+                "SIN: 123 456 789",
+                "Date of birth: 1996-05-14",
+                "Passport number: X1234567",
+                "Criminal record: none",
+            )
+        ),
+        (
+            "Maya Lin\nReference 123456789\nSkills\nPython\n", f"Maya Lin\nReference {H}\nSkills\nPython\n", _UNSURE,
+        ),
+        (
+            "DOB:\n1990\nPassport\nABCDEFG\nEducation: Synthetic Institute, 2020-09 to 2024-05",
+            f"{H}\nEducation: Synthetic Institute, 2020-09 to 2024-05",
+            _BOTH,
+        ),
+        ("Synthetic credentials and skills", "Synthetic credentials and skills", ()),
+    ],
+)
+def test_hard_pii_patterns_and_labels_are_redacted(text: str, expected: str, flags: tuple[str, ...]) -> None:
+    assert redact_hard_pii(text) == (expected, flags)
 
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            {
+                "highlights": ["Call 416-555-0199 for details", "Plain fact"],
+                "email": "maya.lin@example.invalid",
+                "empty": None,
+            },
+            {"highlights": ["Call  for details", "Plain fact"], "empty": None},
+        ),
+        (
+            {
+                "nested": {"absent": None, "redacted": H},
+                "listed": [None, f"{C} useful", "example@example.test"],
+                "empty": [],
+            },
+            {"nested": {"absent": None}, "listed": [None, "useful"], "empty": []},
+        ),
+        (f"{H} {_EMAIL}", None),
+        (f"Worked with {H} {_EMAIL}", "Worked with"),
+    ],
+)
+def test_output_scrubbing_cleans_nested_wire_data(value: object, expected: object) -> None:
+    assert sanitize_redacted_values(value) == expected
+
+
+def test_recognize_country_name_recognizes_full_names_and_rejects_noise() -> None:
+    assert recognize_country_name("Canada") == "Canada"
+    assert recognize_country_name("NotACountry") is None
+    assert recognize_country_name("ON") is None
 
 
 def test_settings_reject_checkout_paths_without_echoing_input(tmp_path: Path) -> None:
@@ -319,594 +546,3 @@ def test_settings_reject_direct_and_ancestor_symlinks(tmp_path: Path) -> None:
         with pytest.raises(ConfigurationError, match="app_data_root") as error:
             AppSettings(app_data_root=path)
         assert str(alias) not in str(error.value)
-
-
-def test_incomplete_sensitive_heading_values_are_never_sent_onward() -> None:
-    text = "DOB:\n1990\nPassport\nABCDEFG\nEducation: Synthetic Institute, 2020-09 to 2024-05"
-    scrubbed, flags = redact_hard_pii(text)
-    assert "1990" not in scrubbed
-    assert "ABCDEFG" not in scrubbed
-    assert "Education: Synthetic Institute, 2020-09 to 2024-05" in scrubbed
-    assert "uncertain_sensitive_content_redacted" in flags
-
-
-def test_wrapped_sensitive_and_contact_values_stay_local() -> None:
-    texts = (
-        "D. O. B.: 1990-\n01-02",
-        "Year of Birth: 1985",
-        "Date of\nBirth: 1992-07-14",
-        "Passport number: SYNTHETIC-\nPRIVATE-ID",
-        "Candidate facts | Passport: OTHER-\nPASSPORT-CONTINUATION",
-        "Candidate facts | Date of\nBirth: 1992-07-14",
-    )
-    heading = "Professional Experience: Engineer from 2019-05 to 2024-01"
-    for private in texts:
-        scrubbed = extract_and_scrub_local_pii(f"Test Example\n{private}\n{heading}")
-        assert scrubbed.llm_safe_text == f"Test Example\n{PLACEHOLDER_HARD_PII}\n{heading}"
-        assert "hard_pii_redacted" in scrubbed.sensitivity_flags
-
-    phone = "+44 20 7946 0958"
-    for address in ("Address: 123 Sample Street", "Address:\n123 Sample Street", "123 Sample Street"):
-        contact = f"{address}\nUnit 5\nFixture City ON A1A 1A1 Canada\n{phone}\n"
-        scrubbed = extract_and_scrub_local_pii(f"Test Example\n{contact}{heading}")
-        assert (scrubbed.street, scrubbed.unit) == ("123 Sample Street", "5")
-        assert (scrubbed.city, scrubbed.region, scrubbed.postal_code, scrubbed.country) == (
-            "Fixture City", "ON", "A1A 1A1", "Canada",
-        )
-        assert scrubbed.phone_number == phone
-        assert scrubbed.llm_safe_text == "Test Example\n" + (PLACEHOLDER_CONTACT + "\n") * 4 + heading
-
-
-def test_inline_hard_pii_lines_still_scrub_contact_and_address_pii() -> None:
-    email_text = "Test Example\nEmail: a@example.invalid | 987-65-4321\nExperience\nEngineer"
-    email_result = extract_and_scrub_local_pii(email_text)
-    assert "a@example.invalid" not in email_result.llm_safe_text
-    assert "987-65-4321" not in email_result.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in email_result.llm_safe_text
-    assert PLACEHOLDER_CONTACT in email_result.llm_safe_text
-    assert email_result.email == "a@example.invalid"
-    assert PLACEHOLDER_HARD_PII not in repr(email_result).replace(email_result.llm_safe_text, "")
-    assert "Experience\nEngineer" in email_result.llm_safe_text
-
-    street_text = "Test Example\n123 Sample Street 123456789\nExperience\nEngineer"
-    street_result = extract_and_scrub_local_pii(street_text)
-    assert "123 Sample Street" not in street_result.llm_safe_text
-    assert "123456789" not in street_result.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in street_result.llm_safe_text
-    assert PLACEHOLDER_CONTACT in street_result.llm_safe_text
-    assert street_result.street == "123 Sample Street"
-    assert "Experience\nEngineer" in street_result.llm_safe_text
-
-    assert sanitize_redacted_values(f"{PLACEHOLDER_HARD_PII} a@example.invalid") is None
-    cleaned = sanitize_redacted_values(f"Worked with {PLACEHOLDER_HARD_PII} a@example.invalid")
-    assert isinstance(cleaned, str) and "a@example.invalid" not in cleaned
-
-
-def test_midline_colon_sensitive_labels_redact_wrapped_next_line_values() -> None:
-    dob_text = "Candidate facts | Date of Birth:\nJuly 14, 1992\nExperience\nEngineer"
-    dob_scrubbed = extract_and_scrub_local_pii(dob_text)
-    assert "July 14, 1992" not in dob_scrubbed.llm_safe_text
-    assert "Experience\nEngineer" in dob_scrubbed.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in dob_scrubbed.llm_safe_text
-    assert "hard_pii_redacted" in dob_scrubbed.sensitivity_flags
-
-    passport_text = "Candidate facts | Passport:\nSYNTHETIC-PASSPORT-ID\nSkills\nPython"
-    passport_scrubbed = extract_and_scrub_local_pii(passport_text)
-    assert "SYNTHETIC-PASSPORT-ID" not in passport_scrubbed.llm_safe_text
-    assert "Skills\nPython" in passport_scrubbed.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in passport_scrubbed.llm_safe_text
-    assert "hard_pii_redacted" in passport_scrubbed.sensitivity_flags
-
-
-def test_inline_resume_headings_scrub_pii_while_preserving_legitimate_text() -> None:
-    legitimate = (
-        "Experience: Synthetic engineer 2020-01 to 2023-12.",
-        "Professional Experience: Engineer from 2019-05 to 2024-01",
-        "Summary: Built distributed APIs",
-    )
-    for line in legitimate:
-        extracted = extract_and_scrub_local_pii(line)
-        assert extracted.llm_safe_text == line
-        assert sanitize_redacted_values(line) == line
-
-    inline_cases = (
-        ("Contact: a@example.invalid | +1 (416) 555-0100", {"a@example.invalid", "+1 (416) 555-0100"}, None),
-        ("Contact: 123 Sample Street", {"123 Sample Street"}, None),
-        ("Contact: a@example.invalid | 123 Sample Street", {"a@example.invalid", "123 Sample Street"}, None),
-        ("Contact: Faketown, ON A1A 1A1, Canada", {"Faketown, ON A1A 1A1, Canada"}, None),
-        (
-            "Contact: a@example.invalid | 123 Sample Street | Faketown, ON A1A 1A1, Canada",
-            {"a@example.invalid", "123 Sample Street", "Faketown, ON A1A 1A1, Canada"},
-            None,
-        ),
-        ("Contact: Email: a@example.invalid", {"a@example.invalid"}, None),
-        ("Contact: a@example.invalid", {"a@example.invalid"}, None),
-        ("Summary: Email a@example.invalid", {"a@example.invalid"}, "Summary: Email"),
-        ("Summary: Built APIs. Email a@example.invalid", {"a@example.invalid"}, "Summary: Built APIs. Email"),
-    )
-    for raw, secrets, expected_sanitized in inline_cases:
-        extracted = extract_and_scrub_local_pii(raw)
-        for secret in secrets:
-            assert secret not in extracted.llm_safe_text
-        assert sanitize_redacted_values(raw) == expected_sanitized
-
-    mixed = extract_and_scrub_local_pii("Contact: Jane Example | 123 Sample Street | a@example.invalid")
-    assert "123 Sample Street" not in mixed.llm_safe_text
-    assert "a@example.invalid" not in mixed.llm_safe_text
-    assert "Jane Example" in mixed.llm_safe_text
-    assert mixed.street == "123 Sample Street"
-    assert mixed.email == "a@example.invalid"
-    sanitized_mixed = sanitize_redacted_values("Contact: Jane Example | 123 Sample Street | a@example.invalid")
-    assert isinstance(sanitized_mixed, str)
-    assert "Jane Example" in sanitized_mixed
-    assert "123 Sample Street" not in sanitized_mixed
-    assert "a@example.invalid" not in sanitized_mixed
-
-    wrapped_heading = extract_and_scrub_local_pii(
-        "Contact: 123 Sample Street\nUnit 5\nFaketown, ON\nExperience: Built APIs"
-    )
-    assert wrapped_heading.street == "123 Sample Street"
-    assert wrapped_heading.unit == "5"
-    assert (wrapped_heading.city, wrapped_heading.region) == ("Faketown", "ON")
-    assert "Unit 5" not in wrapped_heading.llm_safe_text
-    assert "Faketown, ON" not in wrapped_heading.llm_safe_text
-    assert "Experience: Built APIs" in wrapped_heading.llm_safe_text
-
-    labeled_wrapped = extract_and_scrub_local_pii(
-        "Contact: Address:\n123 Sample Street\nUnit 5\nFaketown, ON\nExperience: Built APIs"
-    )
-    assert labeled_wrapped.street == "123 Sample Street"
-    assert labeled_wrapped.unit == "5"
-    assert (labeled_wrapped.city, labeled_wrapped.region) == ("Faketown", "ON")
-    assert "123 Sample Street" not in labeled_wrapped.llm_safe_text
-    assert "Faketown, ON" not in labeled_wrapped.llm_safe_text
-    assert "Experience: Built APIs" in labeled_wrapped.llm_safe_text
-
-
-def test_hard_pii_placeholders_and_midline_labels_do_not_bypass_address_or_contact_scrubbing() -> None:
-    block_with_hard = extract_and_scrub_local_pii(
-        "123 Sample Street\n987-65-4321\nFaketown, ON\nA1A 1A1\n\nFaketown, ON\n"
-    )
-    assert "123 Sample Street" not in block_with_hard.llm_safe_text
-    assert "987-65-4321" not in block_with_hard.llm_safe_text
-    assert "A1A 1A1" not in block_with_hard.llm_safe_text
-    assert block_with_hard.llm_safe_text.count("Faketown, ON") == 1
-    assert block_with_hard.llm_safe_text.endswith("\n\nFaketown, ON\n")
-
-    indented_block = extract_and_scrub_local_pii("123 Sample Street\nDOB: 1990-01-01\n  Suite B\nExperience\nEngineer")
-    assert "1990-01-01" not in indented_block.llm_safe_text
-    assert "Suite B" not in indented_block.llm_safe_text
-    assert "Experience\nEngineer" in indented_block.llm_safe_text
-
-    two_line_cases = (
-        (
-            "Address:\n123 Sample Street | 987-65-4321",
-            {"123 Sample Street", "987-65-4321"},
-            "street",
-            "123 Sample Street",
-        ),
-        ("Location:\nFaketown, ON | 987-65-4321", {"Faketown, ON", "987-65-4321"}, "city", "Faketown"),
-        ("987-65-4321 | City:\nFaketown", {"987-65-4321", "Faketown"}, "city", "Faketown"),
-        ("Address:\n987-65-4321\nFaketown, ON", {"987-65-4321", "Faketown, ON"}, "street", "Faketown, ON"),
-    )
-    for raw, secrets, field, expected in two_line_cases:
-        extracted = extract_and_scrub_local_pii(raw)
-        for secret in secrets:
-            assert secret not in extracted.llm_safe_text
-        assert PLACEHOLDER_HARD_PII in extracted.llm_safe_text
-        assert PLACEHOLDER_CONTACT in extracted.llm_safe_text
-        assert getattr(extracted, field) == expected
-
-    combined_cases = (
-        ("a@example.invalid | 123 Sample Street", {"a@example.invalid", "123 Sample Street"}),
-        ("a@example.invalid | Address: 123 Sample Street", {"a@example.invalid", "123 Sample Street"}),
-        ("+1 (416) 555-0100 | Faketown, ON A1A 1A1, Canada", {"416", "Faketown", "A1A 1A1"}),
-        ("123 Sample Street\nFaketown, ON | +1 (416) 555-0100", {"123 Sample Street", "Faketown, ON", "416"}),
-        ("123 Sample Street\nA1A 1A1 | a@example.invalid", {"123 Sample Street", "A1A 1A1", "a@example.invalid"}),
-    )
-    for raw, secrets in combined_cases:
-        extracted = extract_and_scrub_local_pii(raw)
-        for secret in secrets:
-            assert secret not in extracted.llm_safe_text
-        assert sanitize_redacted_values(raw) is None
-
-    midline_eol = extract_and_scrub_local_pii("Candidate facts | Date of Birth\nJuly 14, 1992\nExperience\nEngineer")
-    assert "July 14, 1992" not in midline_eol.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in midline_eol.llm_safe_text
-    assert "Experience\nEngineer" in midline_eol.llm_safe_text
-
-
-def test_wrapped_midline_hard_pii_lookahead_redacts_following_value_lines() -> None:
-    dob = extract_and_scrub_local_pii("Candidate facts | Date of\nBirth\nJuly 14, 1992\nExperience\nEngineer")
-    assert "Birth" not in dob.llm_safe_text
-    assert "July 14, 1992" not in dob.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in dob.llm_safe_text
-    assert "Experience\nEngineer" in dob.llm_safe_text
-    assert "hard_pii_redacted" in dob.sensitivity_flags
-
-    clearance = extract_and_scrub_local_pii("Candidate facts | Security\nClearance\nTop Secret\nSkills\nPython")
-    assert "Clearance" not in clearance.llm_safe_text
-    assert "Top Secret" not in clearance.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in clearance.llm_safe_text
-    assert "Skills\nPython" in clearance.llm_safe_text
-    assert "hard_pii_redacted" in clearance.sensitivity_flags
-
-    three_line = extract_and_scrub_local_pii("Candidate facts | Date\nof\nBirth\nJuly 14, 1992\nExperience\nEngineer")
-    assert "Birth" not in three_line.llm_safe_text
-    assert "July 14, 1992" not in three_line.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in three_line.llm_safe_text
-    assert "Experience\nEngineer" in three_line.llm_safe_text
-
-
-def test_bulleted_separated_and_embedded_contact_headings_scrub_pii() -> None:
-    bullet_street = extract_and_scrub_local_pii("- Contact: 123 Sample Street")
-    assert "123 Sample Street" not in bullet_street.llm_safe_text
-    assert bullet_street.street == "123 Sample Street"
-    assert sanitize_redacted_values("- Contact: 123 Sample Street") is None
-
-    bullet_locality = extract_and_scrub_local_pii("• Contact: Faketown, ON A1A 1A1, Canada")
-    assert "Faketown" not in bullet_locality.llm_safe_text
-    assert "A1A 1A1" not in bullet_locality.llm_safe_text
-    assert (bullet_locality.city, bullet_locality.region, bullet_locality.postal_code, bullet_locality.country) == (
-        "Faketown", "ON", "A1A 1A1", "Canada",
-    )
-    assert sanitize_redacted_values("• Contact: Faketown, ON A1A 1A1, Canada") is None
-
-    dash_street = extract_and_scrub_local_pii("Contact: - 123 Sample Street")
-    assert "123 Sample Street" not in dash_street.llm_safe_text
-    assert dash_street.street == "123 Sample Street"
-    assert sanitize_redacted_values("Contact: - 123 Sample Street") is None
-
-    embedded = extract_and_scrub_local_pii("Jane Example | Contact: 123 Sample Street")
-    assert "123 Sample Street" not in embedded.llm_safe_text
-    assert "Jane Example" in embedded.llm_safe_text
-    assert embedded.street == "123 Sample Street"
-    sanitized_embedded = sanitize_redacted_values("Jane Example | Contact: 123 Sample Street")
-    assert isinstance(sanitized_embedded, str)
-    assert "Jane Example" in sanitized_embedded
-    assert "123 Sample Street" not in sanitized_embedded
-
-    for safe_line in ("- Experience: Built distributed APIs", "Jane Example | Summary: Built APIs"):
-        assert extract_and_scrub_local_pii(safe_line).llm_safe_text == safe_line
-        assert sanitize_redacted_values(safe_line) == safe_line
-
-    assert sanitize_redacted_values("Jane Example | Summary: Email a@example.invalid") == (
-        "Jane Example | Summary: Email"
-    )
-
-
-def test_two_line_contact_continuations_with_inline_email_or_phone_scrub_next_line() -> None:
-    addr = extract_and_scrub_local_pii("a@example.invalid | Address:\nFaketown, ON")
-    assert "a@example.invalid" not in addr.llm_safe_text
-    assert "Faketown, ON" not in addr.llm_safe_text
-    assert addr.email == "a@example.invalid"
-    assert addr.street == "Faketown, ON"
-    assert sanitize_redacted_values("a@example.invalid | Address:\nFaketown, ON") is None
-
-    city = extract_and_scrub_local_pii("+1 (416) 555-0100 | City:\nFaketown")
-    assert "416" not in city.llm_safe_text
-    assert "Faketown" not in city.llm_safe_text
-    assert city.phone_number == "+1 (416) 555-0100"
-    assert city.city == "Faketown"
-    assert sanitize_redacted_values("+1 (416) 555-0100 | City:\nFaketown") is None
-
-    heading_loc = extract_and_scrub_local_pii("Contact: a@example.invalid | Location:\nFaketown, ON")
-    assert "a@example.invalid" not in heading_loc.llm_safe_text
-    assert "Faketown, ON" not in heading_loc.llm_safe_text
-    assert heading_loc.email == "a@example.invalid"
-    assert (heading_loc.city, heading_loc.region) == ("Faketown", "ON")
-    assert sanitize_redacted_values("Contact: a@example.invalid | Location:\nFaketown, ON") is None
-
-    with_prefix = extract_and_scrub_local_pii("Jane Example | a@example.invalid | City:\nFaketown")
-    assert "a@example.invalid" not in with_prefix.llm_safe_text
-    assert "Faketown" not in with_prefix.llm_safe_text
-    assert "Jane Example" in with_prefix.llm_safe_text
-    assert PLACEHOLDER_CONTACT in with_prefix.llm_safe_text
-    assert with_prefix.email == "a@example.invalid"
-    assert with_prefix.city == "Faketown"
-
-
-def test_wrapped_midline_hard_pii_inline_value_and_long_prefix_redact_cleanly() -> None:
-    inline_cases = (
-        (
-            "Candidate facts | Date of\nBirth 1992-07-14\nExperience\nEngineer",
-            {"Birth", "1992-07-14"},
-            "Experience\nEngineer",
-        ),
-        (
-            "Candidate facts | Date of\nBirth - July 14, 1992\nExperience\nEngineer",
-            {"Birth", "July 14, 1992"},
-            "Experience\nEngineer",
-        ),
-        (
-            "Candidate facts | Security\nClearance Top Secret\nSkills\nPython",
-            {"Clearance", "Top Secret"},
-            "Skills\nPython",
-        ),
-        (
-            f"{'Background notes ' * 5}| Date of\nBirth 1992-07-14\nExperience\nEngineer",
-            {"Birth", "1992-07-14"},
-            "Experience\nEngineer",
-        ),
-        (
-            "Candidate facts | Date of\nBirth 1992-07-14\nBuilt distributed APIs",
-            {"Birth", "1992-07-14"},
-            "Built distributed APIs",
-        ),
-    )
-    for raw, secrets, expected_kept in inline_cases:
-        extracted = extract_and_scrub_local_pii(raw)
-        for secret in secrets:
-            assert secret not in extracted.llm_safe_text
-        assert PLACEHOLDER_HARD_PII in extracted.llm_safe_text
-        assert expected_kept in extracted.llm_safe_text
-        assert "hard_pii_redacted" in extracted.sensitivity_flags
-        assert sanitize_redacted_values(raw) == expected_kept
-
-    long_wrapped_multiline = f"{'Background notes ' * 5}| Date of\nBirth\nJuly 14, 1992\nExperience\nEngineer"
-    multiline_extracted = extract_and_scrub_local_pii(long_wrapped_multiline)
-    assert "Birth" not in multiline_extracted.llm_safe_text
-    assert "July 14, 1992" not in multiline_extracted.llm_safe_text
-    assert PLACEHOLDER_HARD_PII in multiline_extracted.llm_safe_text
-    assert "Experience\nEngineer" in multiline_extracted.llm_safe_text
-
-
-def test_two_line_contact_continuations_with_trailing_inline_contact_scrub_next_line() -> None:
-    addr = extract_and_scrub_local_pii("a@example.invalid | Address: | +1 (416) 555-0100\nFaketown, ON")
-    assert "a@example.invalid" not in addr.llm_safe_text
-    assert "416" not in addr.llm_safe_text
-    assert "Faketown, ON" not in addr.llm_safe_text
-    assert PLACEHOLDER_CONTACT in addr.llm_safe_text
-    assert addr.email == "a@example.invalid"
-    assert addr.phone_number == "+1 (416) 555-0100"
-    assert addr.street == "Faketown, ON"
-    assert sanitize_redacted_values("a@example.invalid | Address: | +1 (416) 555-0100\nFaketown, ON") is None
-
-    prefixed = extract_and_scrub_local_pii("Jane Example | Address: | a@example.invalid\nFaketown, ON")
-    assert "a@example.invalid" not in prefixed.llm_safe_text
-    assert "Faketown, ON" not in prefixed.llm_safe_text
-    assert "Jane Example" in prefixed.llm_safe_text
-    assert PLACEHOLDER_CONTACT in prefixed.llm_safe_text
-    assert prefixed.email == "a@example.invalid"
-    assert prefixed.street == "Faketown, ON"
-    sanitized_prefixed = sanitize_redacted_values("Jane Example | Address: | a@example.invalid\nFaketown, ON")
-    assert isinstance(sanitized_prefixed, str)
-    assert "Jane Example" in sanitized_prefixed
-    assert "a@example.invalid" not in sanitized_prefixed
-    assert "Faketown, ON" not in sanitized_prefixed
-
-    loc = extract_and_scrub_local_pii("Contact: a@example.invalid | Location: | +1 (416) 555-0100\nFaketown, ON")
-    assert "a@example.invalid" not in loc.llm_safe_text
-    assert "416" not in loc.llm_safe_text
-    assert "Faketown, ON" not in loc.llm_safe_text
-    assert PLACEHOLDER_CONTACT in loc.llm_safe_text
-    assert loc.email == "a@example.invalid"
-    assert loc.phone_number == "+1 (416) 555-0100"
-    assert (loc.city, loc.region) == ("Faketown", "ON")
-    assert sanitize_redacted_values("Contact: a@example.invalid | Location: | +1 (416) 555-0100\nFaketown, ON") is None
-
-
-def test_contact_heading_scopes_scrub_city_region_and_postal_without_leaking_prose() -> None:
-    for raw in ("Contact: Faketown, ON", "- Contact: Faketown, ON"):
-        extracted = extract_and_scrub_local_pii(raw)
-        assert "Faketown, ON" not in extracted.llm_safe_text
-        assert (extracted.city, extracted.region) == ("Faketown", "ON")
-        assert sanitize_redacted_values(raw) is None
-
-    for raw in ("Jane Example | Contact: Faketown, ON", "Contact: Jane Example | Faketown, ON"):
-        extracted = extract_and_scrub_local_pii(raw)
-        assert "Faketown, ON" not in extracted.llm_safe_text
-        assert "Jane Example" in extracted.llm_safe_text
-        assert (extracted.city, extracted.region) == ("Faketown", "ON")
-        sanitized = sanitize_redacted_values(raw)
-        assert isinstance(sanitized, str)
-        assert "Jane Example" in sanitized
-        assert "Faketown, ON" not in sanitized
-
-    postal = extract_and_scrub_local_pii("Contact: A1A 1A1")
-    assert "A1A 1A1" not in postal.llm_safe_text
-    assert postal.postal_code == "A1A 1A1"
-    assert sanitize_redacted_values("Contact: A1A 1A1") is None
-
-    assert extract_and_scrub_local_pii("Experience: Faketown, ON").llm_safe_text == "Experience: Faketown, ON"
-    prose = extract_and_scrub_local_pii("Contact: Jane Example\n  Built distributed APIs")
-    assert prose.llm_safe_text == "Contact: Jane Example\n  Built distributed APIs"
-
-
-def test_markdown_emphasis_contact_and_address_values_are_scrubbed() -> None:
-    for raw in ("- Contact: **123 Sample Street**", "**123 Sample Street**"):
-        extracted = extract_and_scrub_local_pii(raw)
-        assert "123 Sample Street" not in extracted.llm_safe_text
-        assert extracted.street == "123 Sample Street"
-        assert sanitize_redacted_values(raw) is None
-
-    block = "__123 Sample Street__\n*Unit 5*\n**Faketown, ON**\n_A1A 1A1_"
-    block_extracted = extract_and_scrub_local_pii(block)
-    for secret in ("123 Sample Street", "Unit 5", "Faketown, ON", "A1A 1A1"):
-        assert secret not in block_extracted.llm_safe_text
-    assert (block_extracted.street, block_extracted.unit) == ("123 Sample Street", "5")
-    assert (block_extracted.city, block_extracted.region, block_extracted.postal_code) == (
-        "Faketown", "ON", "A1A 1A1",
-    )
-    assert sanitize_redacted_values(block) is None
-    assert extract_and_scrub_local_pii("**Built distributed APIs**").llm_safe_text == "**Built distributed APIs**"
-
-
-def test_schemeless_urls_preserved_while_standalone_identifiers_redacted() -> None:
-    urls = ["linkedin.com/in/example-name-123", "github.com/example-416", "example-portfolio.vercel.app"]
-    text = "Maya Example\n" + "\n".join(urls) + "\nReference 123456789\nPhone: 416-555-0199\nSkills\nPython\n"
-    safe = extract_and_scrub_local_pii(text).llm_safe_text
-    assert all(url in safe for url in urls)
-    assert "Reference 123456789" not in safe
-    assert "Phone: 416-555-0199" not in safe
-    assert PLACEHOLDER_HARD_PII in safe and PLACEHOLDER_CONTACT in safe
-
-
-def test_url_numeric_components_are_scrubbed_but_profile_slugs_survive() -> None:
-    text = ("Reference.No/123456789\nexample.org?ref=4165550199\n"
-            "linkedin.com/in/example-name-123\nexample.org?view=portfolio\n"
-            "https://reference.invalid/987654321.\n")
-    safe = extract_and_scrub_local_pii(text).llm_safe_text
-    assert "123456789" not in safe
-    assert "4165550199" not in safe
-    assert "987654321" not in safe
-    assert "linkedin.com/in/example-name-123" in safe
-    assert "example.org?view=portfolio" in safe
-
-
-def test_url_embedded_and_encoded_numeric_identifiers_are_scrubbed() -> None:
-    source = ("https://example.org/123456789\nhttps://example.org/profile?call=4165550199\n"
-              "https://example.org/ref-123%2D45%2D6789\nlinkedin.com/in/example-name-987")
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "123456789" not in safe
-    assert "4165550199" not in safe
-    assert "123%2D45%2D6789" not in safe
-    assert "linkedin.com/in/example-name-987" in safe
-
-
-def test_url_decoded_hard_pii_and_international_phone_are_scrubbed() -> None:
-    source = ("example.org/call-+12345678\nexample.org/ref-123%E2%80%9045%E2%80%906789\n"
-              "example.org?%64%6F%62=1990-01-01\nlinkedin.com/in/example-name-123")
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "call-+12345678" not in safe
-    assert "123%E2%80%9045%E2%80%906789" not in safe
-    assert "%64%6F%62=1990-01-01" not in safe
-    assert "linkedin.com/in/example-name-123" in safe
-
-
-def test_form_encoded_labels_and_encoded_emails_are_scrubbed_from_urls() -> None:
-    source = ("example.org?date+of+birth=1990-01-01\n"
-              "example.org/contact/fixture%40example.invalid\n"
-              "example.org/call-+12345678\nexample.org?view=software+engineer")
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "date+of+birth" not in safe
-    assert "fixture%40example.invalid" not in safe
-    assert "+12345678" not in safe
-    assert "example.org?view=software+engineer" in safe
-
-
-def test_form_encoded_url_numbers_are_scrubbed() -> None:
-    source = ("example.org?ref=123+45+6789\nexample.org?call=416+555+0199\n"
-              "example.org/call-+12345678\nexample.org?view=software+engineer")
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "123+45+6789" not in safe
-    assert "416+555+0199" not in safe
-    assert "+12345678" not in safe
-    assert "example.org?view=software+engineer" in safe
-
-
-@pytest.mark.parametrize("label", ["date-of-birth", "date%20of%20birth", "date+of+birth"])
-def test_sensitive_url_label_does_not_expose_wrapped_value(label: str) -> None:
-    source = f"https://example.org/{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert "date-of-birth" not in safe
-    assert "1990-01-02" not in safe
-    assert PLACEHOLDER_HARD_PII in safe
-    assert "Skills\nPython" in safe
-    assert "example.org/profile" in safe
-
-
-@pytest.mark.parametrize("label", ["date%20of%20birth=", "date+of+birth=", "date%20of%20birth%3D"])
-def test_url_query_assignment_label_does_not_expose_wrapped_value(label: str) -> None:
-    source = f"https://example.org/?{label}\n1990-01-02\nSkills\nPython\nexample.org/profile"
-    safe = extract_and_scrub_local_pii(source).llm_safe_text
-    assert label not in safe
-    assert "1990-01-02" not in safe
-    assert PLACEHOLDER_HARD_PII in safe
-    assert "Skills\nPython" in safe
-    assert "example.org/profile" in safe
-
-
-def test_local_pii_retains_benign_at_query_url_while_redacting_email() -> None:
-    source = "Contact: user@example.org\nPortfolio: example.org?view=@demo\nSkills\nPython\n"
-    local = extract_and_scrub_local_pii(source)
-    assert local.email == "user@example.org"
-    assert "user@example.org" not in local.llm_safe_text
-    assert PLACEHOLDER_CONTACT in local.llm_safe_text
-    assert "example.org?view=@demo" in local.llm_safe_text
-
-
-def test_linkedin_alphabetic_slug_with_long_digits_survives_without_flags() -> None:
-    profile_url = "https://www.linkedin.com/in/jane-doe-123456789"
-    local = extract_and_scrub_local_pii(f"Maya Lin\n{profile_url}\nSkills\nPython\n")
-    assert profile_url in local.llm_safe_text
-    assert local.sensitivity_flags == ()
-
-    bare = extract_and_scrub_local_pii("Maya Lin\nlinkedin.com/in/jane-doe-9876543210\nSkills\nPython\n")
-    assert "linkedin.com/in/jane-doe-9876543210" in bare.llm_safe_text
-    assert bare.sensitivity_flags == ()
-
-
-def test_numeric_only_linkedin_and_query_fragment_identifiers_stay_redacted() -> None:
-    for url in (
-        "https://www.linkedin.com/in/123456789",
-        "https://example.org/profile?id=123456789",
-        "https://example.org/profile#id=123456789",
-    ):
-        local = extract_and_scrub_local_pii(f"Maya Lin\n{url}\nSkills\nPython\n")
-        assert "123456789" not in local.llm_safe_text
-        assert PLACEHOLDER_HARD_PII in local.llm_safe_text
-        assert "hard_pii_redacted" in local.sensitivity_flags
-        assert "uncertain_sensitive_content_redacted" in local.sensitivity_flags
-
-
-def test_recognize_country_name_recognizes_full_names_and_rejects_noise() -> None:
-    assert recognize_country_name("Canada") == "Canada"
-    assert recognize_country_name("NotACountry") is None
-    assert recognize_country_name("ON") is None
-
-
-def test_formatted_numeric_id_and_numeric_filename_extension_stay_redacted() -> None:
-    for url in (
-        "https://example.org/in/jane-123.456.789",
-        "https://example.org/users/123456789.json",
-        "https://example.org/resumes/123456789.pdf",
-    ):
-        local = extract_and_scrub_local_pii(f"Maya Lin\n{url}\nSkills\nPython\n")
-        assert PLACEHOLDER_HARD_PII in local.llm_safe_text
-        assert "hard_pii_redacted" in local.sensitivity_flags
-
-
-def test_url_numeric_authorities_are_redacted() -> None:
-    for url in ("https://account123456789.example.com/profile", "account123456789.example.com/profile"):
-        result = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
-        assert url not in result.llm_safe_text
-        assert "123456789" not in result.llm_safe_text
-
-
-def test_encoded_slash_in_url_authority_does_not_exempt_numeric_identifier() -> None:
-    for url in (
-        "https://profile.example.invalid%2Fslug123456789",
-        "profile.example.invalid%2Fslug123456789",
-        "https://profile.example.invalid%252Fslug123456789/path",
-    ):
-        result = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
-        assert "123456789" not in result.llm_safe_text
-        assert PLACEHOLDER_HARD_PII in result.llm_safe_text
-
-
-def test_encoded_path_parameter_identifiers_are_redacted() -> None:
-    for url in (
-        "https://example.org/path/key%3D123456789",
-        "https://example.org/path/key%3D123456789%26name",
-        "https://example.org/path/key%253D123456789%2526name",
-    ):
-        local = extract_and_scrub_local_pii(f"Synthetic Candidate\n{url}\nSkills\nPython\n")
-        assert "123456789" not in local.llm_safe_text
-        assert PLACEHOLDER_HARD_PII in local.llm_safe_text
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "88 Placeholder Crescent, Unit 1407, Toronto, ON M5V 0Z9",
-        "88 Placeholder Crescent, Toronto, ON M5V 0Z9",
-        "88 Placeholder Street, Unit 1407, Toronto, ON M5V 0Z9",
-        "88 Placeholder Terrace Apt 9, Toronto, ON M5V 0Z9",
-        "88 Placeholder Place, Toronto, ON M5V 0Z9",
-    ],
-)
-def test_a_canadian_address_is_redacted_and_read_into_city_and_region(line: str) -> None:
-    found = extract_and_scrub_local_pii(f"Summary\nDeveloper.\n\nContact\n{line}\n")
-    assert "Placeholder" not in found.llm_safe_text and "M5V" not in found.llm_safe_text
-    assert (found.city, found.region, found.postal_code) == ("Toronto", "ON", "M5V 0Z9")
