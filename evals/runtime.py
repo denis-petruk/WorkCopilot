@@ -168,7 +168,7 @@ def settings_for(root: Path, *, live: bool) -> AppSettings:
     else:  # never a real key or endpoint offline, whatever the shell exports
         values |= {
             "nvidia_api_key": SecretStr("offline-eval"), "nvidia_base_url": "https://offline.invalid/v1",
-            "nvidia_model": "offline-scripted",
+            "nvidia_model": "offline-scripted", "nvidia_writer_model": "",
         }  # fmt: skip
     return AppSettings(**values)
 

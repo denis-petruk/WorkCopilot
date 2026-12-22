@@ -491,3 +491,40 @@ def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Pat
         asyncio.run(adapter.invoke(_request(), _SampleOut))
     assert caught.value.__context__ is None and caught.value.__cause__ is None
     assert "PRIVATE-FIXTURE" not in str(caught.value) and caught.value.raw_text is None
+
+
+@pytest.mark.parametrize(
+    ("role", "status", "asked"),
+    [
+        ("MODEL_EXTRACT", 200, ["base/model"]),
+        ("MODEL_WRITER", 200, ["strong/writer"]),
+        ("MODEL_WRITER", 404, ["strong/writer", "base/model"]),
+        ("MODEL_WRITER", 503, ["strong/writer", "base/model"]),
+    ],
+)
+def test_each_role_has_its_model_and_falls_back_when_it_is_unavailable(
+    tmp_path: Path, role: Any, status: int, asked: list[str]
+) -> None:
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["model"])
+        if seen[-1] == "strong/writer" and status != 200:
+            return httpx.Response(status, json={"detail": "unavailable"})
+        content = json.dumps({"company": "Acme", "title": "Dev"})
+        choice = {"message": {"content": content}, "finish_reason": "stop"}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    settings = _settings(tmp_path, nvidia_model="base/model", nvidia_writer_model="strong/writer")
+    adapter = NvidiaLLMAdapter(settings, role, async_transport=httpx.MockTransport(answer))
+
+    result = asyncio.run(adapter.invoke(_request().model_copy(update={"model_role": role}), _SampleOut))
+
+    assert seen == asked and result.model_name == asked[-1]
+    assert settings.effective_model_name(role) == asked[0]
+
+
+def test_the_writer_default_is_its_own_model_and_empty_means_the_base_model(tmp_path: Path) -> None:
+    assert _settings(tmp_path).effective_model_name("MODEL_WRITER") == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    plain = _settings(tmp_path, nvidia_model="base/model", nvidia_writer_model="")
+    assert plain.effective_model_name("MODEL_WRITER") == "base/model"

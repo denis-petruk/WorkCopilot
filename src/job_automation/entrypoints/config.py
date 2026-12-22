@@ -74,7 +74,8 @@ class AppSettings(BaseSettings):
     def effective_model_name(self, role: ModelRole) -> str:
         """Resolved model identifier for ``role`` under the active ``llm_provider``."""
         if self.llm_provider == "nvidia":
-            return self.nvidia_model.strip()
+            chosen = {"MODEL_WRITER": self.nvidia_writer_model, "MODEL_EXTRACT": self.nvidia_extract_model}
+            return chosen.get(role, "").strip() or self.nvidia_model.strip()
         if self.llm_provider == "groq":
             return self.groq_model.strip()
         if role == "MODEL_EXTRACT":
@@ -157,6 +158,15 @@ class AppSettings(BaseSettings):
     nvidia_model: str = Field(
         default="nvidia/nemotron-3.5-lightning-30b-a3b",
         validation_alias=AliasChoices("JOB_AGENT_NVIDIA_MODEL", "NVIDIA_MODEL"),
+    )
+    # Per role; empty means ``nvidia_model``, which also answers when the role's model is unavailable.
+    nvidia_writer_model: str = Field(
+        default="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_WRITER_MODEL", "NVIDIA_WRITER_MODEL"),
+    )
+    nvidia_extract_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("JOB_AGENT_NVIDIA_EXTRACT_MODEL", "NVIDIA_EXTRACT_MODEL"),
     )
     groq_api_key: SecretStr = Field(
         default=SecretStr(""),

@@ -64,7 +64,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not settings.nvidia_api_key.get_secret_value().strip():
             print("evals: --live needs JOB_AGENT_NVIDIA_API_KEY (shell or .env).", file=sys.stderr)
             return 2
-        model = settings.nvidia_model
+        extract, writer = (settings.effective_model_name(r) for r in ("MODEL_EXTRACT", "MODEL_WRITER"))
+        model = f"{extract}, writer {writer}"
     names = (args.stage,) if args.stage else STAGES
     results = report.merge(
         [run_stages(names, live=args.live, limit=args.limit, which=args.which) for _ in range(args.repeat)]

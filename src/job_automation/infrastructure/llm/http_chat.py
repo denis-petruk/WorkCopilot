@@ -73,6 +73,10 @@ class CloudLLMSettings(Protocol):
     @property
     def nvidia_model(self) -> str: ...
     @property
+    def nvidia_writer_model(self) -> str: ...
+    @property
+    def nvidia_extract_model(self) -> str: ...
+    @property
     def groq_api_key(self) -> SecretStr: ...
     @property
     def groq_base_url(self) -> str: ...
@@ -244,9 +248,17 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             raise LLMUnsupportedCapability(f"{self._provider} API key is not configured")
         return key
 
-    def model_name(self) -> str:
+    def _base_model(self) -> str:
         raw = self._settings.nvidia_model if self._provider == "nvidia" else self._settings.groq_model
-        name = raw.strip()
+        return raw.strip()
+
+    def model_name(self) -> str:
+        chosen = ""
+        if self._provider == "nvidia" and self._role == "MODEL_WRITER":
+            chosen = self._settings.nvidia_writer_model.strip()
+        elif self._provider == "nvidia" and self._role == "MODEL_EXTRACT":
+            chosen = self._settings.nvidia_extract_model.strip()
+        name = chosen or self._base_model()
         if not name:
             raise LLMUnsupportedCapability(f"{self._provider} model is not configured")
         return name
@@ -331,6 +343,11 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         response: httpx.Response | None = None
         try:
             response = await self._post_async(payload, request.timeout_s)
+            base = self._base_model()
+            if name != base and base and (response.status_code in (403, 404) or response.status_code >= 500):
+                name = base  # the role's own model is unavailable: the base model answers instead
+                payload = payload | {"model": name}
+                response = await self._post_async(payload, request.timeout_s)
             if (not nvidia_writer and response.status_code == 400
                     and "response_format" in _safe_error_detail(response).casefold()):
                 fallback = self._build_structured_payload(name, request, schema, use_strict_schema=False)

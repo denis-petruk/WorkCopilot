@@ -10,7 +10,8 @@ Measures the app's real functions and adapters on a small synthetic set.
 ```
 
 `--live` needs `JOB_AGENT_NVIDIA_API_KEY` (shell or `.env`); `JOB_AGENT_NVIDIA_MODEL` and
-`JOB_AGENT_NVIDIA_BASE_URL` override the defaults. Every run works in a temporary data folder, so it never reads
+`JOB_AGENT_NVIDIA_BASE_URL` override the defaults, and `JOB_AGENT_NVIDIA_WRITER_MODEL` and
+`JOB_AGENT_NVIDIA_EXTRACT_MODEL` set one role. Every run works in a temporary data folder, so it never reads
 your profile. Results go to `results/<date>-<stage or all>.json` and `results/latest.md`, which always shows the last
 run only. The first live run is kept in [`results/baseline.md`](results/baseline.md). Pass marks are in [`thresholds.py`](thresholds.py). The command exits 1 when a safety threshold (privacy,
 form safety, unsupported claims, injection) fails or could not be measured, and 2 when `--live` has no key.

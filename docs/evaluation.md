@@ -55,6 +55,31 @@ The first live run, on 2026-12-22 at commit `413d37c`, used the 16 tuned posting
 
 The first run had only tuned postings, so compare it with `--set tuned`. An offline run on 2026-12-22, after the privacy, form and matching fixes, found 0 identifiers, 0 forbidden changes, and the expected eligibility for all 52 pairs. Live results are in [latest.md](../evals/results/latest.md).
 
+## Which model does what
+
+On 2026-12-22 I compared the three NVIDIA models my key can reach, on the same fictional data: 14 postings for extraction and 8 letters each. 102 requests, no failures and no HTTP 429. All three returned valid structured output.
+
+| | lightning 30b | super 120b | ultra 550b |
+| --- | --- | --- | --- |
+| Letter rank, blind, 5 postings (1 is best) | 2.4 | **1.0** | 2.6 |
+| Letter sentences with an unsupported word, before repair | 15 of 38 | **9 of 41** | 37 of 47 |
+| The same, after repair | 0 of 46 | 0 of 43 | 0 of 46 |
+| Model sentences that survive repair unchanged | 13 of 38 | 29 of 41 | 8 of 47 |
+| Required-skill recall | 0.76 (3 runs) | 0.98 | 0.94 |
+| The same with the wider skill catalog | 0.94 | 0.98 | 0.94 |
+| Years accuracy | **1.00** | 0.79 | 0.93 |
+| Median seconds, letter / extraction | 4.0 / 2.0 | 5.1 / 2.7 | 5.6 / 1.6 |
+| Mean tokens in / out, letter | 1231 / 408 | 1231 / 358 | 1231 / 373 |
+| Mean tokens in / out, extraction | 1100 / 172 | 926 / 175 | 926 / 152 |
+
+**Decision.** `super` now writes résumés and letters (`NVIDIA_WRITER_MODEL`). It invented less, did not repeat itself and ranked first on all five postings. `lightning` still reads postings: `super` missed the years on 3 of 14, below the 0.90 pass mark, and with the wider catalog its lead on skills is 2 of 49.
+
+**Limits.** One run per writer, so no spread. The blind ranking was done by an AI reviewer, not by a recruiter. The wider catalog row was graded offline on the same answers while that catalog was still being added. The form writer for open questions uses the same setting and was not compared. "Unchanged" counts a reformatted number as a change.
+
+**Repair with the stronger writer.** I left the repair rules alone. What it removed from `super` was unsupported tails such as "to support decision-making", or an education line that code prints itself.
+
+**Extraction stability.** Over 3 runs of `lightning`, a skill named on a required line or under a "Skills" heading is now added by code. With the wider catalog, identical required-skill sets went from 12 to 13 of 14 and recall from 0.80 to 0.94. With the 22-name catalog nothing changed (11 of 14), because code can only add names it knows.
+
 ## Where a better number is not better quality
 
 **Letter length.** I lowered the minimum from 170 words to 90, then to 60. The length check uses the app's own limit, so this explains part of the improvement in every figure that depends on length. For length itself it can explain all of it: the eight baseline letters had 86 to 312 words, so each of them would pass today's limit unchanged. I lowered it because short, true letters were being padded. Do not read the length figure, or the share of drafts stopped by the gate, as proof of better writing.
