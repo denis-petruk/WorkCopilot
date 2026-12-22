@@ -430,6 +430,7 @@ SkipReason = Literal[
     "hard_years",
     "hard_degree",
     "skills_below_60",
+    "no_required_skills",
     "outranked",
     "site_filtered",
 ]

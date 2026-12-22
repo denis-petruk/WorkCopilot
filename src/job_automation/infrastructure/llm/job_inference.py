@@ -29,6 +29,7 @@ from job_automation.jobs.domain.policies import (
     evidence_lines,
     inherit_country,
     stated_countries,
+    states_no_required_skills,
     supports_name,
     without_instructions,
 )
@@ -51,7 +52,7 @@ from job_automation.shared.llm import (
 )
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v10"
+JOB_MODEL_VERSION: Final = "job-model-extract-v11"
 
 
 class NonSkillExtraction(BaseModel):
@@ -786,7 +787,8 @@ class LLMJobModelExtractor:
         code: Literal["schema", "empty"] = "schema"
         raw: str | None = None
         parsed: BaseModel | None
-        for attempt in range(2):  # the one retry runs only after an invalid answer, same prompt, new sampling
+        unread: JobModel | None = None  # usable, but with no required skills: worth one more sample
+        for attempt in range(2):  # one retry, same prompt, new sampling
             if attempt:
                 retry_id = RequestId(stable_id("job-model-retry", str(request.request_id)))
                 retry = {"request_id": retry_id, "temperature": _RETRY_TEMPERATURE, "seed": 1}
@@ -814,9 +816,14 @@ class LLMJobModelExtractor:
                 code = "schema"
                 continue
             model, _, usable = post_processed(parsed)
-            if usable:
+            if usable and (model.required_skills or states_no_required_skills(model.requirements)):
                 return model
-            code = "empty"
+            if usable:
+                unread = model
+            else:
+                code = "empty"
+        if unread is not None:  # matching sets it aside with a plain reason
+            return unread
         raise ExtractionInvalid(code, raw)
 
 

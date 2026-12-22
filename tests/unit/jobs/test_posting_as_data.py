@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+from pydantic import BaseModel
 
 from job_automation.infrastructure.llm.job_inference import (
     JobModelExtraction,
+    LLMJobModelExtractor,
     _post_processed,
     chunk_jd,
     verify_sponsorship,
 )
-from job_automation.jobs.domain.models import SkillReq
-from job_automation.jobs.domain.policies import stated_countries
+from job_automation.jobs.domain.models import JobModel, SkillReq
+from job_automation.jobs.domain.policies import match_job, stated_countries
+from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
+
+
+class _Answers:
+    def __init__(self, answers: list[dict[str, object]]) -> None:
+        self.answers, self.calls = answers, 0
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        self.calls += 1
+        usage = UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1)
+        parsed = schema.model_validate(self.answers.pop(0))
+        return LLMResult(request_id=request.request_id, parsed=parsed, model_name="fake", usage=usage)
 
 POSTING = """Analyst
 Saltmarsh Goods | Toronto, ON
@@ -94,3 +110,30 @@ def test_essential_and_desirable_are_requirement_headings() -> None:
     chunks = chunk_jd("What you'll do\n- Edit the site\n\nEssential\n- Copywriting\n\nDesirable\n- SEO\n", ())
     assert "Copywriting" in chunks.requirements and "SEO" in chunks.requirements
     assert "Copywriting" not in chunks.responsibilities
+
+
+@pytest.mark.parametrize(
+    ("requirements", "reason"),
+    [((), "no_required_skills"), (("No specific skills are required.",), None)],
+)
+def test_a_posting_with_no_readable_skills_is_set_aside(requirements: tuple[str, ...], reason: str | None) -> None:
+    match = match_job(JobModel(requirements=requirements), (lambda _: True, ()))
+    assert match.reason == reason
+    if reason:
+        assert match.route == "skip" and "could not be read" in match.detail
+
+
+@pytest.mark.parametrize(
+    ("answers", "skills", "calls"),
+    [
+        ([{"min_years": 2}, {"required_skills": [{"name": "Excel"}]}], ["Excel"], 2),
+        ([{"min_years": 2}, {"min_years": 2}], [], 2),
+        ([{"required_skills": [{"name": "Excel"}]}], ["Excel"], 1),
+    ],
+)
+def test_extraction_without_required_skills_is_tried_once_more(
+    answers: list[dict[str, object]], skills: list[str], calls: int
+) -> None:
+    port = _Answers(answers)
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunk_jd("Requirements\n- Spreadsheets\n", ())))
+    assert [s.name for s in model.required_skills] == skills and port.calls == calls

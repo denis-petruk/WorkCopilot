@@ -91,7 +91,7 @@ class SeenRecord:
 REEVALUABLE: Final[frozenset[str]] = frozenset(
     {
         "extraction_invalid", "hard_country", "hard_visa", "hard_clearance",
-        "hard_years", "hard_degree", "skills_below_60",
+        "hard_years", "hard_degree", "skills_below_60", "no_required_skills",
     }
 )
 

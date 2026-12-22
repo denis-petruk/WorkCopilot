@@ -23,6 +23,8 @@ def _Auth(country_code: str, authorized: bool = True, requires_sponsorship: bool
 
 
 YEARS = {"python": 5, "sql": 2}
+# The posting says itself that no skill is needed, so only the other gates decide.
+NONE_NEEDED = "No specific skills are required."
 
 
 def supported(item: Qualification) -> bool:
@@ -61,9 +63,10 @@ def test_sixty_percent_boundary_proceeds() -> None:  # S11-08
     assert (result.route, result.reason, result.coverage) == ("proceed", None, 0.6)
 
 
-def test_no_required_skills_and_general_years_proceed_unchecked() -> None:  # S11-08
-    result = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")), CandidateBackground(84, ()))
-    assert (result.route, result.coverage, result.years.status) == ("proceed", 0.0, "met")
+def test_no_readable_required_skills_is_set_aside_after_the_other_gates() -> None:
+    background = CandidateBackground(84, ())
+    unread = match_job(JobModel(min_years=7, countries=("CA",)), evidence(_Auth("CA")), background)
+    assert (unread.route, unread.reason, unread.years.status) == ("skip", "no_required_skills", "met")
     bare = match_job(JobModel(required_skills=skills("Python")), evidence())
     assert bare.route == "proceed"
 
@@ -94,7 +97,7 @@ def test_any_of_group_missing_when_no_term_held() -> None:  # S28-01
 
 
 def _years(min_years: float, months: int | None, *names: str, req: tuple[SkillReq, ...] = ()) -> MatchResult:
-    model = JobModel(min_years=min_years, required_skills=req)
+    model = JobModel(min_years=min_years, required_skills=req, requirements=() if req else (NONE_NEEDED,))
     return match_job(model, _held(*names), CandidateBackground(months, ()))
 
 
@@ -143,7 +146,7 @@ def test_undated_positions_fail_closed() -> None:  # S28-02
 
 
 def test_years_unknown_without_background() -> None:  # S28-02
-    result = match_job(JobModel(min_years=7), _held())
+    result = match_job(JobModel(min_years=7, requirements=(NONE_NEEDED,)), _held())
     assert (result.route, result.years.status) == ("proceed", "unknown")
 
 
@@ -152,7 +155,7 @@ def _alt(kind: str, *any_of: str) -> NonSkillRequirement:
 
 
 def test_degree_expected_diploma_met_expected() -> None:  # S28-03
-    model = JobModel(degree="Diploma or degree in Computer Science")
+    model = JobModel(degree="Diploma or degree in Computer Science", requirements=(NONE_NEEDED,))
     result = match_job(model, _held(), CandidateBackground(0, (("diploma", True),)))
     assert (result.route, result.degree.status) == ("proceed", "met_expected")
     assert result.degree.required == "Diploma or degree in Computer Science"
@@ -161,7 +164,8 @@ def test_degree_expected_diploma_met_expected() -> None:  # S28-03
 
 
 def test_degree_alternative_met_by_years() -> None:  # S28-03
-    model = JobModel(non_skill_requirements=(_alt("degree", "Bachelor's degree", "2 years of experience"),))
+    alternative = _alt("degree", "Bachelor's degree", "2 years of experience")
+    model = JobModel(requirements=(NONE_NEEDED,), non_skill_requirements=(alternative,))
     result = match_job(model, _held(), CandidateBackground(30, ()))
     assert (result.route, result.degree.status) == ("proceed", "met_by_alternative")
 
@@ -174,7 +178,8 @@ def test_inferred_degree_missing_is_informational() -> None:  # S28-03
 
 
 def test_degree_unverifiable_alternative_unknown() -> None:  # S28-03
-    model = JobModel(non_skill_requirements=(_alt("degree", "Bachelor's degree", "a portfolio"),))
+    alternative = _alt("degree", "Bachelor's degree", "a portfolio")
+    model = JobModel(requirements=(NONE_NEEDED,), non_skill_requirements=(alternative,))
     result = match_job(model, _held(), CandidateBackground(0, ()))
     assert (result.route, result.degree.status) == ("proceed", "unknown")
 
@@ -195,7 +200,7 @@ def test_degree_alternative_needs_same_line() -> None:  # S28-03 / D9 (RF-3)
 
 def test_years_alternative_honoured_by_degree() -> None:  # S28-03
     alt = _alt("degree", "Bachelor's degree", "2 years of experience")
-    model = JobModel(min_years=2, non_skill_requirements=(alt,))
+    model = JobModel(min_years=2, requirements=(NONE_NEEDED,), non_skill_requirements=(alt,))
     result = match_job(model, _held(), CandidateBackground(6, (("bachelor", False),)))
     assert (result.route, result.years.status, result.degree.status) == ("proceed", "met_by_alternative", "met")
     other = JobModel(min_years=3, non_skill_requirements=(alt,))
@@ -236,7 +241,7 @@ def test_match_job_requires_sponsorship_not_offered_skips() -> None:
 
 @pytest.mark.parametrize("needs", [None, False])
 def test_match_job_sponsorship_none_unchanged(needs: bool | None) -> None:
-    model = JobModel(countries=("CA",), sponsorship="not_offered")
+    model = JobModel(countries=("CA",), sponsorship="not_offered", requirements=(NONE_NEEDED,))
     result = match_job(model, evidence(_Auth("CA", requires_sponsorship=needs)))
     assert (result.route, result.reason) == ("proceed", None)
 
@@ -274,7 +279,7 @@ def test_degree_alternative_must_be_in_the_same_source_clause() -> None:
     cohort = CandidateBackground(36, ())
     model = JobModel(
         degree="Bachelor's degree",
-        requirements=("Bachelor's degree or three years of experience required.",),
+        requirements=("Bachelor's degree or three years of experience required.", NONE_NEEDED),
     )
     alternative = match_job(model, _held(), cohort)
     assert (alternative.route, alternative.degree.status) == ("proceed", "met_by_alternative")
@@ -290,7 +295,7 @@ def test_degree_alternative_must_be_in_the_same_source_clause() -> None:
 def test_unknown_zero_required_groups_do_not_outrank_verified_match() -> None:
     unknown = match_job(JobModel(preferred_skills=("Python",)), _held("Python"))
     checked = match_job(JobModel(required_skills=skills("Python", "SQL", "Go")), _held("Python", "SQL"))
-    assert (unknown.route, unknown.coverage, checked.route) == ("proceed", 0.0, "proceed")
+    assert (unknown.reason, unknown.coverage, checked.route) == ("no_required_skills", 0.0, "proceed")
     assert all(rank_key(checked, scheme) > rank_key(unknown, scheme) for scheme in RANK_SCHEMES.values())
     empty_but_known = match_job(JobModel(requirements=("No specific technical skills are required.",)), _held())
     assert (empty_but_known.route, empty_but_known.coverage) == ("proceed", 1.0)
@@ -301,7 +306,7 @@ def test_credential_alternatives_do_not_relax_a_combined_degree_requirement() ->
     combined = JobModel(requirements=("A bachelor's and master's degree are required.",))
     assert match_job(combined, _held(), background).reason == "hard_degree"
 
-    choice = JobModel(non_skill_requirements=(
+    choice = JobModel(requirements=(NONE_NEEDED,), non_skill_requirements=(
         NonSkillRequirement(kind="degree", line="A bachelor's or master's degree is required."),
     ))
     result = match_job(choice, _held(), background)
@@ -313,6 +318,8 @@ def test_resume_default_home_country_passes_home_postings_only() -> None:  # S44
         country_code="CA", authorized=True, requires_sponsorship=False, source="resume_default",
         confirmed_at=datetime(2026, 12, 18, tzinfo=UTC),
     )
-    assert match_job(JobModel(countries=("CA",), sponsorship="not_offered"), evidence(home)).route == "proceed"
+    assert match_job(
+        JobModel(countries=("CA",), sponsorship="not_offered", requirements=(NONE_NEEDED,)), evidence(home)
+    ).route == "proceed"
     result = match_job(JobModel(countries=("US",)), evidence(home))
     assert (result.route, result.reason) == ("skip", "hard_country")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -41,7 +41,7 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v5"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v6"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -564,6 +564,11 @@ def work_eligibility(
 PROVISIONAL_DRAFT = "provisional_draft:unconfirmed_work_authorization_or_sponsorship"
 
 
+def states_no_required_skills(lines: Iterable[str]) -> bool:
+    """The posting says itself that no skill is required."""
+    return any(_NO_REQUIRED_SKILLS.search(line) for line in lines)
+
+
 def match_job(
     model: JobModel,
     evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
@@ -591,7 +596,7 @@ def match_job(
             met_required += bool(full)
             if not full:
                 (short if bare else absent).append(mark.label)
-    stated_no_skills = any(_NO_REQUIRED_SKILLS.search(line) for line in model.requirements)
+    stated_no_skills = states_no_required_skills(model.requirements)
     coverage = met_required / required_total if required_total else float(stated_no_skills)
     duties = model.duties
     duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
@@ -658,6 +663,8 @@ def match_job(
         return result("skip", "hard_degree", 0.0, f"mandatory degree: {degree.status}")
     if required_total and coverage < 0.6:
         return result("skip", "skills_below_60", coverage)
+    if not required_total and not stated_no_skills:  # nothing to compare: not a match
+        return result("skip", "no_required_skills", 0.0, _UNREAD_SKILLS)
     if draft_country is not None:
         reason: SkipReason = "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
         return result("skip", reason, coverage, PROVISIONAL_DRAFT)
@@ -671,6 +678,7 @@ _DEGREE_CREDENTIAL = re.compile(
 _REQUIRED_CUE = re.compile(r"\b(?:required|requirements?|mandatory|must|minimum|prerequisite)\b", re.I)
 _NOT_REQUIRED = re.compile(r"\b(?:no|optional|not\s+(?:strictly\s+)?required|does\s+not\s+require)\b", re.I)
 _ALTERNATIVE_DEGREE = re.compile(r"\bor\b|\bequivalent\b", re.I)
+_UNREAD_SKILLS: Final = "the required skills could not be read from this posting, so it was set aside"
 _NO_REQUIRED_SKILLS = re.compile(
     r"^\s*[-*•]?\s*no\s+(?:specific\s+)?(?:technical\s+)?skills?\s+(?:are\s+)?required\s*[.!]?\s*$",
     re.I,
