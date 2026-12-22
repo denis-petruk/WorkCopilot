@@ -29,7 +29,7 @@ from typing import Any, NoReturn
 
 import pycountry
 
-from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
+from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints import _auto, _intake, _job_search
@@ -37,12 +37,14 @@ from job_automation.entrypoints.bootstrap import (
     RunCounters,
     build_intake_container,
     build_pipeline_ports,
+    search_country,
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_load, expected_outcome
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
+from job_automation.jobs.application.pipeline import RunReport
 from job_automation.jobs.domain.search_plan import build_search_plan
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import PROFILE_TITLE
@@ -107,42 +109,47 @@ def _active_candidate(settings: AppSettings) -> Candidate | None:
     return None if found is None else found[0]
 
 
+def _location_text(location: Location | None) -> str:
+    parts = (location.city, location.region, location.country) if location else ()
+    return ", ".join(part for part in parts if part) or "(not set)"
+
+
+def _authorization_text(fact: WorkAuthorization) -> str:
+    sponsorship = {None: "", True: "/spon", False: "/no-spon"}[fact.requires_sponsorship]
+    note = " (suggested from your résumé, not confirmed)" if fact.source == "resume_default" else ""
+    return f"{fact.country_code}:{'yes' if fact.authorized else 'no'}{sponsorship}{note}"
+
+
+def _missing_contact(candidate: Candidate) -> list[str]:
+    info, where = candidate.personal_info, candidate.personal_info.location
+    wanted = (
+        ("first name", info.first_name), ("last name", info.last_name),
+        ("street address", where and where.street), ("postal code", where and where.postal_code),
+        ("profile link", candidate.links), ("phone", info.phone_number), ("email", info.email),
+    )  # fmt: skip
+    return [label for label, value in wanted if not value]
+
+
 def format_profile_summary(candidate: Candidate | None) -> str:
     """Concise human-readable profile view."""
     if candidate is None:
         return "No profile loaded yet."
     info = candidate.personal_info
     name = " ".join(part for part in (info.first_name, info.middle_name, info.last_name) if part) or "(no name)"
-    loc_parts = []
-    if info.location:
-        loc_parts = [p for p in (info.location.city, info.location.region, info.location.country) if p]
-    location = ", ".join(loc_parts) if loc_parts else "(not set)"
-    auths = ", ".join(
-        f"{a.country_code}:{'yes' if a.authorized else 'no'}"
-        + ("" if a.requires_sponsorship is None else ("/spon" if a.requires_sponsorship else "/no-spon"))
-        + (" (suggested from your résumé, not confirmed)" if a.source == "resume_default" else "")
-        for a in candidate.application_profile.work_authorizations
-    ) or "(not set)"
+    facts = candidate.application_profile.work_authorizations
+    auths = ", ".join(map(_authorization_text, facts)) or "(not set)"
     roles = sum(len(emp.positions) for emp in candidate.employment)
     top_skills = ", ".join(s.name for s in candidate.skills[:10])
     extra_skills = f" (+{len(candidate.skills) - 10} more)" if len(candidate.skills) > 10 else ""
     lines = [
         f"  Name:       {name}",
         f"  Contact:    {info.email or '(no email)'} | {info.phone_number or '(no phone)'}",
-        f"  Location:   {location}",
+        f"  Location:   {_location_text(info.location)}",
         f"  Work auth:  {auths}",
         f"  Experience: {roles} role(s), {len(candidate.projects)} project(s), {len(candidate.education)} education",
         f"  Skills ({len(candidate.skills)}): {top_skills}{extra_skills}",
     ]
-    where = info.location
-    missing = [
-        label for label, value in (
-            ("first name", info.first_name), ("last name", info.last_name),
-            ("street address", where and where.street), ("postal code", where and where.postal_code),
-            ("profile link", candidate.links), ("phone", info.phone_number), ("email", info.email),
-        ) if not value
-    ]  # fmt: skip
-    if missing:
+    if missing := _missing_contact(candidate):
         lines.append(f"  Missing:    {', '.join(missing)} (add with the `review` command)")
     return "\n".join(lines)
 
@@ -165,35 +172,25 @@ def load_resume(
     """
     raw = _intake.read_file(resume_path, settings.max_resume_bytes, private=False)
     diary, counters = build_run_diary(settings), RunCounters()
+
+    def record(error: Exception | None) -> None:
+        if diary is not None:
+            diary.record_load(did_for_load(settings.llm_provider), error, model_calls=counters())
+
     try:
-        container = build_intake_container(settings, llm_port=llm_port, counters=counters)
-        current = container.service.get_active_state()
-        expected = current[0].revision if current is not None else None
-        candidate, review = _intake.with_owner_name(
-            lambda name: _intake.with_send_review(
-                lambda private, released: asyncio.run(
-                    container.service.ingest_and_extract_resume(
-                        raw_bytes=raw, filename=resume_path.name, expected_revision=expected, owner_name=name,
-                        private_lines=private, released_lines=released,
-                    )
-                ),
-                ask,
-                private_lines,
-                released_lines,
-            ),
-            owner_name,
-            ask,
-        )
+        service = build_intake_container(settings, llm_port=llm_port, counters=counters).service
+        candidate, review = _intake.ingest_resume(
+            service, raw, resume_path.name, _intake.latest_revision(service),
+            owner_name=owner_name, ask=ask, private_lines=private_lines, released_lines=released_lines,
+        )  # fmt: skip
         if review.role_evidence_requires_review:
             raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
     except SendReviewRequiredError:
         raise  # nothing was sent yet: the caller shows the lines and loads again
     except Exception as exc:
-        if diary is not None:
-            diary.record_load(did_for_load(settings.llm_provider), exc, model_calls=counters())
+        record(exc)
         raise
-    if diary is not None:
-        diary.record_load(did_for_load(settings.llm_provider), None, model_calls=counters())
+    record(None)
     return candidate
 
 
@@ -207,14 +204,7 @@ def _start_title(candidate: Candidate) -> str:
     return PROFILE_TITLE if plan.families or plan.own_titles else "*"
 
 
-def _start_location(candidate: Candidate) -> str:
-    location = candidate.personal_info.location
-    if location and location.country:
-        try:
-            return str(pycountry.countries.lookup(location.country.strip()).alpha_2)
-        except LookupError:
-            pass
-    return "CA"  # Search scope only. Never a claim of work authorization.
+_start_location = search_country
 
 
 def _start_pdf(settings: AppSettings, path: Path, owner_name: str | None = None) -> int:
@@ -303,6 +293,11 @@ def archive_database(settings: AppSettings) -> Path | None:
     return backup
 
 
+def _archive_and_report(settings: AppSettings) -> None:
+    backup = archive_database(settings)
+    print(f"Archived database to: {backup}" if backup else "No database file found — already clean.")
+
+
 def print_traces(settings: AppSettings, *, limit: int = 20) -> int:
     rows = read_recent_traces(settings.app_data_root, limit=limit)
     if not rows:
@@ -334,6 +329,43 @@ def _ask(prompt: str, reader: Callable[[str], str] = input) -> str:
         return ""
 
 
+def _yes(prompt: str, reader: Callable[[str], str] = input) -> bool:
+    return _intake.is_yes(_ask(prompt, reader))
+
+
+def _ask_country(current: str | None, reader: Callable[[str], str]) -> str | None:
+    typed = _ask(f"Country [{current or ''}]: ", reader)
+    if typed:
+        try:
+            return str(pycountry.countries.lookup(typed).name)
+        except LookupError:
+            print(f"Unknown country '{typed}', keeping {current or '(none)'}.")
+    return current
+
+
+def _ask_authorization(
+    current: Sequence[WorkAuthorization], reader: Callable[[str], str]
+) -> list[WorkAuthorization]:
+    """The authorizations with the one the owner adds or changes, if any."""
+    auths = list(current)
+    typed = _ask("Add/update work authorization country code (e.g. CA, US, Enter to skip): ", reader)
+    if not typed:
+        return auths
+    try:
+        code = str(pycountry.countries.lookup(typed).alpha_2)
+        authorized = _ask(f"Authorized to work in {code}? [Y/n]: ", reader).lower() not in ("n", "no")
+        fact = WorkAuthorization(
+            country_code=code,
+            authorized=authorized,
+            requires_sponsorship=_yes(f"Need sponsorship in {code}? [y/N]: ", reader),
+            confirmed_at=datetime.now(UTC),
+        )
+    except LookupError:
+        print(f"Unknown country '{typed}', skipped work authorization.")
+        return auths
+    return list(({a.country_code: a for a in auths} | {code: fact}).values())
+
+
 def _edit_profile_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
     container = build_intake_container(settings)
     state = container.service.get_active_state()
@@ -341,89 +373,64 @@ def _edit_profile_interactive(settings: AppSettings, reader: Callable[[str], str
     info = candidate.personal_info if candidate is not None else PersonalInfo()
     loc = info.location or Location()
     print("\n--- Quick Edit Profile (Enter keeps current value) ---")
-    first = _ask(f"First name [{info.first_name or ''}]: ", reader) or info.first_name
-    last = _ask(f"Last name [{info.last_name or ''}]: ", reader) or info.last_name
-    email = _ask(f"Email [{info.email or ''}]: ", reader) or info.email
-    phone = _ask(f"Phone [{info.phone_number or ''}]: ", reader) or info.phone_number
+    personal: dict[str, object] = {
+        field: _ask(f"{label} [{current or ''}]: ", reader) or current
+        for field, label, current in (
+            ("first_name", "First name", info.first_name),
+            ("last_name", "Last name", info.last_name),
+            ("email", "Email", info.email),
+            ("phone_number", "Phone", info.phone_number),
+        )
+    }
     city = _ask(f"City [{loc.city or ''}]: ", reader) or loc.city
-    country_raw = _ask(f"Country [{loc.country or ''}]: ", reader)
-    country = loc.country
-    if country_raw:
-        try:
-            country = str(pycountry.countries.lookup(country_raw).name)
-        except LookupError:
-            print(f"Unknown country '{country_raw}', keeping {loc.country or '(none)'}.")
-    auths = list(candidate.application_profile.work_authorizations) if candidate else []
-    auth_raw = _ask("Add/update work authorization country code (e.g. CA, US, Enter to skip): ", reader)
-    if auth_raw:
-        try:
-            code = str(pycountry.countries.lookup(auth_raw).alpha_2)
-            ok = _ask(f"Authorized to work in {code}? [Y/n]: ", reader).lower() not in ("n", "no")
-            spon_raw = _ask(f"Need sponsorship in {code}? [y/N]: ", reader).lower()
-            spon = spon_raw in ("y", "yes")
-            by_code = {a.country_code: a for a in auths}
-            by_code[code] = WorkAuthorization(
-                country_code=code,
-                authorized=ok,
-                requires_sponsorship=spon,
-                confirmed_at=datetime.now(UTC),
-            )
-            auths = list(by_code.values())
-        except LookupError:
-            print(f"Unknown country '{auth_raw}', skipped work authorization.")
-
-    personal_data: dict[str, Any] = {
-        "first_name": first,
-        "last_name": last,
-        "email": email,
-        "phone_number": phone,
-    }
+    country = _ask_country(loc.country, reader)
+    current_auths = candidate.application_profile.work_authorizations if candidate else ()
+    auths = _ask_authorization(current_auths, reader)
     if city or country:
-        personal_data["location"] = loc.model_copy(update={"city": city, "country": country})
-    cmd_data: dict[str, Any] = {
-        "expected_revision": candidate.revision if candidate is not None else None,
-        "personal_info": PersonalInfo.model_validate(personal_data),
-    }
-    if auths:
-        base = candidate.application_profile.model_dump() if candidate is not None else {}
-        cmd_data["application_profile"] = {**base, "work_authorizations": auths}
-    saved = container.service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(cmd_data))
+        personal["location"] = loc.model_copy(update={"city": city, "country": country})
+    saved = _intake.save_facts(container.service, candidate, personal, auths or None)
     print("\nSaved! Profile is ready to use:")
     print(format_profile_summary(saved))
 
 
-def _unfinished_run(settings: AppSettings) -> str | None:
-    """The latest run with a stored checkpoint (S18); fail-closed if the run-state file is unavailable."""
-    return _job_search._unfinished_run(settings)
+def _ask_search(settings: AppSettings, resuming: bool, reader: Callable[[str], str]) -> tuple[str, str]:
+    """The title and location to run; the last ones when resuming."""
+    saved = _load_state(settings)
+    title = str(saved.get("last_title") or settings.run_title or "")
+    location = str(saved.get("last_location") or settings.run_location or "CA")
+    if not resuming:
+        title = _ask(f"Job title [{title or 'from your profile'}]: ", reader) or title
+        location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{location}]: ", reader) or location
+    return title, location
+
+
+def _print_report(settings: AppSettings, report: RunReport) -> None:
+    print(f"\nRun {report.run_id} finished: stopped={report.stopped}, last_step={report.last_step}")
+    if report.error:
+        print(f"Error: {report.error}")
+    print(f"Postings inspected: {len(report.postings)}")
+    if report.documents:
+        print(f"Documents written:  {', '.join(report.documents)}")
+    print(f"Output folder:      {settings.app_data_root / 'output' / report.run_id}")
+    if report.next_step:
+        print(f"Next:               {report.next_step}")
 
 
 def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
     if _active_candidate(settings) is None:
         print("\nLoad a résumé first (option 1).")
         return
-    saved = _load_state(settings)
-    default_title = str(saved.get("last_title") or settings.run_title or "")
-    default_loc = str(saved.get("last_location") or settings.run_location or "CA")
     print("\n--- Run Job Pipeline ---")
-    unfinished = _unfinished_run(settings)
-    resuming = unfinished is not None and _ask(
-        f"Unfinished run {unfinished} found. Resume it? [y/N]: ", reader
-    ).lower() in ("y", "yes")
-    if resuming:
-        title, location = default_title, default_loc
-    else:
-        title = _ask(f"Job title [{default_title or 'from your profile'}]: ", reader) or default_title
-        location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{default_loc}]: ", reader) or default_loc
-    mode = _ask("Open browser form after tailoring? [y/N]: ", reader).lower()
-    use_form = mode in ("y", "yes")
+    unfinished = _job_search._unfinished_run(settings)  # fail-closed if the run-state file is unavailable (S18)
+    if unfinished is not None and not _yes(f"Unfinished run {unfinished} found. Resume it? [y/N]: ", reader):
+        unfinished = None
+    resuming = unfinished is not None
+    title, location = _ask_search(settings, resuming, reader)
+    use_form = _yes("Open browser form after tailoring? [y/N]: ", reader)
     try:
         require_form_model(settings, forms_enabled=use_form)  # D5: fail before search and tailoring
-    except PreflightError as exc:
-        print(exc.code)
-        return
-    try:  # S35 D3: the menu path honours RUN_FORM_SITES too, validated before any search
-        form_sites = parse_form_sites(settings.run_form_sites)
-    except FormSiteConfigError as exc:
+        form_sites = parse_form_sites(settings.run_form_sites)  # S35 D3: the menu honours RUN_FORM_SITES too
+    except (PreflightError, FormSiteConfigError) as exc:
         print(exc.code)
         return
     _save_state(settings, {"last_title": title, "last_location": location})
@@ -431,8 +438,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     verb = "Resuming" if resuming else "Running"
     print(f"\n{verb}: '{title or 'your profile titles'}' in '{location}' (form={'on' if use_form else 'off'})...")
     pipeline = build_pipeline_ports(
-        settings, title=title, location=location, run_id=unfinished if resuming else None,
-        form_sites=form_sites,
+        settings, title=title, location=location, run_id=unfinished, form_sites=form_sites
     )
     session = None
     if use_form:
@@ -446,7 +452,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
             max_requests=settings.search_max_requests,
             backoff=settings.search_backoff_seconds,
             resume=resuming,
-            run_id=unfinished if resuming else None,
+            run_id=unfinished,
             diary=build_run_diary(settings),
             did=Did(
                 "run",
@@ -455,17 +461,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
             ),
         )
     )
-    out_dir = settings.app_data_root / "output" / report.run_id
-    print(f"\nRun {report.run_id} finished: stopped={report.stopped}, last_step={report.last_step}")
-    if report.error:
-        print(f"Error: {report.error}")
-    print(f"Postings inspected: {len(report.postings)}")
-    if report.documents:
-        print(f"Documents written:  {', '.join(report.documents)}")
-    print(f"Output folder:      {out_dir}")
-    if report.next_step:
-        print(f"Next:               {report.next_step}")
-
+    _print_report(settings, report)
 
 
 def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
@@ -479,15 +475,70 @@ def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = 
     print("  Submission:      manual only")
     print(f"  LLM tracing:     {'on' if settings.trace_enabled else 'off'} ({settings.app_data_root / 'traces'})")
     print("\n  [r] Archive & reset DB   [Enter] Back")
-    choice = _ask("Choice: ", reader).lower()
-    if choice == "r":
-        confirm = _ask("Archive current DB and start fresh? [y/N]: ", reader).lower()
-        if confirm in ("y", "yes"):
-            backup = archive_database(settings)
-            if backup is not None:
-                print(f"Archived database to: {backup}")
-            else:
-                print("No database file found — already clean.")
+    if _ask("Choice: ", reader).lower() == "r" and _yes("Archive current DB and start fresh? [y/N]: ", reader):
+        _archive_and_report(settings)
+
+
+def _print_menu(cfg: AppSettings, candidate: Candidate | None) -> None:
+    name = "(none)"
+    if candidate is not None:
+        info = candidate.personal_info
+        name = " ".join(p for p in (info.first_name, info.last_name) if p) or candidate.candidate_id
+        name = f"{name} ({len(candidate.skills)} skills)"
+    print("\n==========================================")
+    print("  Job Automation")
+    print("==========================================")
+    print(f"  Profile:  {name}")
+    print(f"  Provider: {cfg.llm_provider} ({cfg.effective_model_name('MODEL_EXTRACT') or '(unset)'}) "
+          f"| Trace: {'on' if cfg.trace_enabled else 'off'}")
+    print("------------------------------------------")
+    print("  Drop a résumé PDF here to start. Live form filling may share data before you click Submit.")
+    print("  1. Load / replace résumé")
+    print("  2. View / edit profile")
+    print("  3. Run job search & tailoring")
+    print("  4. View recent LLM traces")
+    print("  5. Settings & reset DB")
+    print("  q. Quit")
+
+
+def _load_from_menu(cfg: AppSettings, reader: Callable[[str], str]) -> None:
+    raw_path = _ask("Path to résumé (PDF/DOCX/TXT/MD, drag & drop supported): ", reader)
+    if not raw_path:
+        return
+    path = _clean_path(raw_path)
+    if not path.is_file():
+        print(f"File not found: {path}")
+        return
+    print(f"Extracting {path.name}...")
+    loaded = load_resume(cfg, path, ask=_ask)
+    print("\nLoaded and ready to use:")
+    print(format_profile_summary(loaded))
+    if _yes("\nEdit contact or work authorization now? [y/N]: ", reader):
+        _edit_profile_interactive(cfg, reader)
+
+
+def _menu_action(
+    cfg: AppSettings, typed: str, candidate: Candidate | None, reader: Callable[[str], str]
+) -> None:
+    choice = typed.lower()
+    if choice == "1":
+        _load_from_menu(cfg, reader)
+    elif choice == "2":
+        print("\n--- Current Profile ---")
+        print(format_profile_summary(candidate))
+        if _yes("\nEdit profile? [y/N]: ", reader):
+            _edit_profile_interactive(cfg, reader)
+    elif choice == "3":
+        _run_pipeline_interactive(cfg, reader)
+    elif choice == "4":
+        print()
+        print_traces(cfg, limit=25)
+    elif choice == "5":
+        _settings_interactive(cfg, reader)
+    elif _clean_path(typed).suffix.lower() == ".pdf":
+        _start_pdf(cfg, _clean_path(typed))
+    else:
+        print("Choose 1-5 or q.")
 
 
 def run_terminal_app(
@@ -499,64 +550,16 @@ def run_terminal_app(
     cfg = settings or AppSettings()
     while True:
         candidate = _active_candidate(cfg)
-        name = "(none)"
-        if candidate is not None:
-            info = candidate.personal_info
-            name = " ".join(p for p in (info.first_name, info.last_name) if p) or candidate.candidate_id
-            name = f"{name} ({len(candidate.skills)} skills)"
-        print("\n==========================================")
-        print("  Job Automation")
-        print("==========================================")
-        print(f"  Profile:  {name}")
-        print(f"  Provider: {cfg.llm_provider} ({cfg.effective_model_name('MODEL_EXTRACT') or '(unset)'}) "
-              f"| Trace: {'on' if cfg.trace_enabled else 'off'}")
-        print("------------------------------------------")
-        print("  Drop a résumé PDF here to start. Live form filling may share data before you click Submit.")
-        print("  1. Load / replace résumé")
-        print("  2. View / edit profile")
-        print("  3. Run job search & tailoring")
-        print("  4. View recent LLM traces")
-        print("  5. Settings & reset DB")
-        print("  q. Quit")
+        _print_menu(cfg, candidate)
         try:
-            raw_choice = reader("\nDrop a PDF or select [1-5, q]: ").strip()
-            choice = raw_choice.lower()
+            typed = reader("\nDrop a PDF or select [1-5, q]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
-        if choice in ("q", "quit", "exit"):
+        if typed.lower() in ("q", "quit", "exit"):
             return 0
         try:
-            if choice == "1":
-                raw_path = _ask("Path to résumé (PDF/DOCX/TXT/MD, drag & drop supported): ", reader)
-                if not raw_path:
-                    continue
-                path = _clean_path(raw_path)
-                if not path.is_file():
-                    print(f"File not found: {path}")
-                    continue
-                print(f"Extracting {path.name}...")
-                loaded = load_resume(cfg, path, ask=_ask)
-                print("\nLoaded and ready to use:")
-                print(format_profile_summary(loaded))
-                if _ask("\nEdit contact or work authorization now? [y/N]: ", reader).lower() in ("y", "yes"):
-                    _edit_profile_interactive(cfg, reader)
-            elif choice == "2":
-                print("\n--- Current Profile ---")
-                print(format_profile_summary(candidate))
-                if _ask("\nEdit profile? [y/N]: ", reader).lower() in ("y", "yes"):
-                    _edit_profile_interactive(cfg, reader)
-            elif choice == "3":
-                _run_pipeline_interactive(cfg, reader)
-            elif choice == "4":
-                print()
-                print_traces(cfg, limit=25)
-            elif choice == "5":
-                _settings_interactive(cfg, reader)
-            elif _clean_path(raw_choice).suffix.lower() == ".pdf":
-                _start_pdf(cfg, _clean_path(raw_choice))
-            else:
-                print("Choose 1-5 or q.")
+            _menu_action(cfg, typed, candidate, reader)
         except (DomainError, OSError, ValueError) as exc:
             print(f"Error: {type(exc).__name__}: {exc}", file=sys.stderr)
 
@@ -647,7 +650,97 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | None = None) -> int:
+def _web_command(args: argparse.Namespace) -> int:
+    from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
+
+    return web.serve(args.port, open_browser=not args.no_browser)
+
+
+def _app_command(args: argparse.Namespace) -> int:
+    return run_terminal_app(_settings_with_provider(args.provider))
+
+
+def _start_command(args: argparse.Namespace) -> int:
+    try:
+        return _start_pdf(_settings_with_provider(args.provider), _clean_path(args.resume_file), args.name)
+    except (OSError, RuntimeError, ValueError):
+        print("start:invalid_input", file=sys.stderr)
+        return 2
+
+
+def _auto_command(args: argparse.Namespace) -> int:
+    if args.watch is not None and args.watch <= 0:
+        print("auto: invalid_arguments", file=sys.stderr)
+        return 2
+    return _run_auto(
+        _settings_with_provider(args.provider), title=args.title, location=args.location,
+        greenhouse_board=args.greenhouse_board, watch_minutes=args.watch,
+    )  # fmt: skip
+
+
+def _load_command(args: argparse.Namespace) -> int:
+    settings = _settings_with_provider(args.provider)
+    if settings.llm_provider != "ollama":
+        try:  # a missing cloud key or model is a config error, not an unavailable model
+            settings.for_public_start()
+        except ValueError as exc:
+            print(_load_error_code(exc), file=sys.stderr)
+            return 2
+    path = _clean_path(args.resume_file)
+    if not path.is_file():
+        print(f"File not found: {path}", file=sys.stderr)
+        return 1
+    try:
+        candidate = load_resume(settings, path, owner_name=args.name, ask=_terminal_ask())
+    except (DomainError, LLMError) as exc:
+        _report_load_error(exc)
+        return 1
+    confirmed = candidate.intake_status == "ready"
+    print("Loaded and ready:" if confirmed else "Loaded. Check it with `profile`, then run `confirm`:")
+    print(format_profile_summary(candidate))
+    return 0
+
+
+def _traces_command(args: argparse.Namespace) -> int:
+    return print_traces(AppSettings(), limit=int(args.limit) if args.limit.isdigit() else 25)
+
+
+def _reset_command(args: argparse.Namespace) -> int:
+    settings = AppSettings()
+    database = settings.app_data_root / "application.db"
+    if not args.yes and not _yes(f"Archive {database} and start fresh? [y/N]: "):
+        print("Cancelled.")
+        return 0
+    _archive_and_report(settings)
+    return 0
+
+
+def _job_command(args: argparse.Namespace) -> int:
+    """``run`` and the other job commands."""
+    if args.action != "run":
+        return _job_search.run(args)
+    provider: str | None = args.provider
+    settings = _settings_with_provider(provider)
+    try:  # run and `run --resume`: fail before search/graph/model (D5)
+        require_form_model(settings, forms_enabled=not args.no_form)
+    except PreflightError as exc:
+        print(exc.code, file=sys.stderr)
+        return 2
+    return _job_search.run(args, start_settings=settings if provider is not None else None)
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "web": _web_command,
+    "app": _app_command,
+    "start": _start_command,
+    "auto": _auto_command,
+    "load": _load_command,
+    "traces": _traces_command,
+    "reset": _reset_command,
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     """The single entry point: no arguments opens the terminal app; subcommands run directly."""
     # Plain input() holds the C stdin lock, so a review left waiting after Ctrl-C would block the exit.
     with contextlib.suppress(ImportError):  # readline reads without that lock; Windows has no readline
@@ -656,73 +749,6 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     if not raw:
         return run_terminal_app()
     args = build_parser().parse_args(raw)
-    action: str = args.action
-    provider: str | None = getattr(args, "provider", None)
-    if action == "web":
-        from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
-
-        return web.serve(args.port, open_browser=not args.no_browser)
-    if action == "app":
-        return run_terminal_app(_settings_with_provider(provider))
-
-    if action == "start":
-        if ports is not None:
-            print("start:offline_unsupported", file=sys.stderr)
-            return 2
-        try:
-            return _start_pdf(_settings_with_provider(provider), _clean_path(args.resume_file), args.name)
-        except (OSError, RuntimeError, ValueError):
-            print("start:invalid_input", file=sys.stderr)
-            return 2
-    if action == "auto":
-        if ports is not None or (args.watch is not None and args.watch <= 0):
-            print("auto: invalid_arguments", file=sys.stderr)
-            return 2
-        return _run_auto(
-            _settings_with_provider(provider), title=args.title, location=args.location,
-            greenhouse_board=args.greenhouse_board, watch_minutes=args.watch,
-        )
-    if action == "load":
-        settings = _settings_with_provider(provider)
-        if settings.llm_provider != "ollama":
-            try:  # a missing cloud key or model is a config error, not an unavailable model
-                settings.for_public_start()
-            except ValueError as exc:
-                print(_load_error_code(exc), file=sys.stderr)
-                return 2
-        path = _clean_path(args.resume_file)
-        if not path.is_file():
-            print(f"File not found: {path}", file=sys.stderr)
-            return 1
-        try:
-            candidate = load_resume(settings, path, owner_name=args.name, ask=_terminal_ask())
-        except (DomainError, LLMError) as exc:
-            _report_load_error(exc)
-            return 1
-        confirmed = candidate.intake_status == "ready"
-        print("Loaded and ready:" if confirmed else "Loaded. Check it with `profile`, then run `confirm`:")
-        print(format_profile_summary(candidate))
-        return 0
-    if action == "traces":
-        return print_traces(AppSettings(), limit=int(args.limit) if args.limit.isdigit() else 25)
-    if action == "reset":
-        settings = AppSettings()
-        if not args.yes:
-            ans = _ask(f"Archive {settings.app_data_root / 'application.db'} and start fresh? [y/N]: ")
-            if ans.lower() not in ("y", "yes"):
-                print("Cancelled.")
-                return 0
-        backup = archive_database(settings)
-        print(f"Archived database to: {backup}" if backup else "No database file found — already clean.")
-        return 0
-    if action in _INTAKE_ACTIONS:
+    if args.action in _INTAKE_ACTIONS:
         return _intake.run(args)
-    if action == "run" and ports is None:  # run and `run --resume`: fail before search/graph/model (D5)
-        settings = _settings_with_provider(provider)
-        try:
-            require_form_model(settings, forms_enabled=not args.no_form)
-        except PreflightError as exc:
-            print(exc.code, file=sys.stderr)
-            return 2
-        return _job_search.run(args, ports=ports, start_settings=settings if provider is not None else None)
-    return _job_search.run(args, ports=ports)
+    return _COMMANDS.get(args.action, _job_command)(args)

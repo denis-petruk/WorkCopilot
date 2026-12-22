@@ -13,7 +13,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import OwnerNameRequiredError, SendReviewRequiredError
-from tests.entrypoints.test_terminal_app import _FakeExtractPort
+from tests.support.offline import ExtractPort
 
 _TITLE_FIRST = """Cloud Architect
 Zephyrine Quillfeather
@@ -25,11 +25,12 @@ Developer, Example Corp (2021 - 2024)
 """
 
 
-class _Counting(_FakeExtractPort):
-    calls = 0
+class _Counting(ExtractPort):
+    def __init__(self) -> None:
+        self.sent: list[str] = []
 
     async def invoke(self, request: Any, schema: Any) -> Any:
-        self.calls += 1
+        self.sent.append(str(request.messages))
         assert "quillfeather" not in str(request.messages).casefold()
         return await super().invoke(request, schema)
 
@@ -44,14 +45,14 @@ def test_nothing_is_sent_until_the_owner_gives_the_name(tmp_path: Path) -> None:
     settings, source, port = _setup(tmp_path, _TITLE_FIRST)
     with pytest.raises(OwnerNameRequiredError):
         app.load_resume(settings, source, llm_port=port, private_lines=())
-    assert port.calls == 0
+    assert not port.sent
     asked: list[str] = []
     def answer(prompt: str) -> str:
         asked.append(prompt)
         return "Zephyrine Quillfeather" if "full name" in prompt else ""
 
     saved = app.load_resume(settings, source, llm_port=port, ask=answer, private_lines=())
-    assert asked and port.calls > 0
+    assert asked and port.sent
     info = saved.personal_info
     assert (info.first_name, info.last_name) == ("Zephyrine", "Quillfeather")
     # The stored profile is what every later call is masked with.
@@ -78,58 +79,27 @@ def test_a_missing_address_and_link_are_listed_for_correction(tmp_path: Path) ->
 def test_nothing_is_sent_until_the_owner_has_checked_the_lines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    text = "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\nAcme Widgets\n"
+    text = (
+        "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\n- Built Acme Widgets\n"
+        "Interests\nKeeps bees with zephyrine@example.test\n"
+    )
     settings, source, port = _setup(tmp_path, text)
     with pytest.raises(SendReviewRequiredError) as stop:
         app.load_resume(settings, source, llm_port=port)
-    assert port.calls == 0 and "Acme Widgets" in stop.value.sent
+    assert not port.sent and "- Built Acme Widgets" in stop.value.sent
     assert "zephyrine@example.test" in stop.value.withheld
     assert "zephyrine" not in " ".join(stop.value.sent).casefold()
     with pytest.raises(SendReviewRequiredError):
         app.load_resume(settings, source, llm_port=port, ask=lambda prompt: "q")
-    assert port.calls == 0
+    assert not port.sent
 
-    number = str(stop.value.sent.index("Acme Widgets") + 1)
-    answers = iter(["99", number])  # a wrong number is asked again
-    sent: list[str] = []
-
-    class Spy(_Counting):
-        async def invoke(self, request: Any, schema: Any) -> Any:
-            sent.append(str(request.messages))
-            return await super().invoke(request, schema)
-
-    app.load_resume(settings, source, llm_port=Spy(), ask=lambda prompt: next(answers))
-    shown = capsys.readouterr().out
-    assert "This is what will be sent" in shown and "zephyrine@example.test" in shown
-    assert sent and all("Acme Widgets" not in request for request in sent)
-
-
-def test_the_load_command_takes_the_name_as_an_option() -> None:
-    for command in (["load", "r.pdf"], ["start", "r.pdf"], ["ingest", "--resume-file", "r.pdf"]):
-        assert app.build_parser().parse_args([*command, "--name", "Zephyrine Quillfeather"]).name
-
-
-def test_a_released_line_is_shown_again_masked_before_it_is_sent(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str],
-) -> None:
-    text = (
-        "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\n"
-        "Interests\nKeeps bees with zephyrine@example.test\n"
-    )
-    settings, source, _ = _setup(tmp_path, text)
-    sent: list[str] = []
-
-    class Spy(_Counting):
-        async def invoke(self, request: Any, schema: Any) -> Any:
-            sent.append(str(request.messages))
-            return await super().invoke(request, schema)
-
-    with pytest.raises(SendReviewRequiredError) as stop:
-        app.load_resume(settings, source, llm_port=Spy())
-    number = stop.value.withheld.index("Keeps bees with zephyrine@example.test") + 1
-    answers = iter([f"+{number}", ""])
-    app.load_resume(settings, source, llm_port=Spy(), ask=lambda prompt: next(answers))
+    # A wrong number is asked again; a line is held back; a released one is shown again, masked, before sending.
+    number = stop.value.sent.index("- Built Acme Widgets") + 1
+    released = stop.value.withheld.index("Keeps bees with zephyrine@example.test") + 1
+    capsys.readouterr()
+    answers = iter(["99", f"+{released}", str(number)])
+    app.load_resume(settings, source, llm_port=port, ask=lambda prompt: next(answers))
     out = capsys.readouterr().out
     assert out.count("This is what will be sent") == 2 and "Keeps bees with [EMAIL]" in out
-    assert any("Keeps bees with [EMAIL]" in request for request in sent)
-    assert all("zephyrine" not in request.casefold() for request in sent)
+    assert any("Keeps bees with [EMAIL]" in request for request in port.sent)
+    assert all("Acme Widgets" not in request and "zephyrine" not in request.casefold() for request in port.sent)

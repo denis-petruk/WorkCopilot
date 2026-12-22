@@ -128,20 +128,26 @@ def test_resolving_a_not_submitted_job_asks_first(word: str, kept: list[str], re
     assert decision["finish"] == kept and len(marked) == recorded
 
 
-@pytest.mark.parametrize("word", ["no", "yes"])
-def test_the_same_job_under_a_new_id_needs_an_explicit_choice(
-    word: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("change", "word"),
+    [("new_id", "no"), ("new_id", "yes"), ("suffix_and_remote", "no"), ("output_deleted", "no")],
+)
+def test_a_reposted_job_needs_an_explicit_choice(
+    change: str, word: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1)
     assert rig.run() == 0
     rig.rows[0].update(id=9, absolute_url="https://job-boards.greenhouse.io/example/jobs/9")  # reposted
+    if change == "suffix_and_remote":
+        rig.rows[0].update(company_name="Example Corp, Inc.", title="Software Engineer 1 (Remote)")
+    elif change == "output_deleted":  # recognised from the database alone
+        shutil.rmtree(rig.settings.app_data_root / "output")
     _answer(rig, word)
 
     assert rig.run() == 0
 
     assert len(rig.owner.questions) == 1 and "already applied" in rig.owner.questions[0]
-    assert len(rig.owner.reviews) == (2 if word == "yes" else 1)
-    assert rig.owner.handoffs == (2 if word == "yes" else 1)
+    assert len(rig.owner.reviews) == rig.owner.handoffs == (2 if word == "yes" else 1)
 
 
 @pytest.mark.parametrize("word", ["no", "yes"])
@@ -162,25 +168,6 @@ def test_a_twin_reopened_after_a_question_is_checked_again_before_its_form(
     assert len(rig.owner.reviews) == 2  # neither was a repeat yet when its documents were reviewed
     assert sum("already applied" in label for label in rig.owner.questions) == 1
     assert rig.owner.handoffs == (2 if word == "yes" else 1)
-
-
-@pytest.mark.parametrize("change", ["suffix_and_remote", "output_deleted"])
-def test_a_decorated_repost_is_recognised_from_the_database(
-    change: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rig = _rig(monkeypatch, tmp_path, jobs=1)
-    assert rig.run() == 0
-    rig.rows[0].update(id=9, absolute_url="https://job-boards.greenhouse.io/example/jobs/9")
-    if change == "suffix_and_remote":
-        rig.rows[0].update(company_name="Example Corp, Inc.", title="Software Engineer 1 (Remote)")
-    else:
-        shutil.rmtree(rig.settings.app_data_root / "output")
-    _answer(rig, "no")
-
-    assert rig.run() == 0
-
-    assert len(rig.owner.questions) == 1 and "already applied" in rig.owner.questions[0]
-    assert rig.owner.handoffs == 1
 
 
 def test_set_aside_jobs_are_listed_in_plain_words_and_can_be_reopened(

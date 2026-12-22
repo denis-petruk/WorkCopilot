@@ -151,6 +151,63 @@ def with_send_review(
             private_lines = None if marks.released else marks.private  # released: show the lines again first
 
 
+def is_yes(answer: str) -> bool:
+    return answer.lower() in ("y", "yes")
+
+
+def latest_revision(service: CandidateIntakeService) -> int | None:
+    state = service.get_active_state()
+    return state[0].revision if state is not None else None
+
+
+def ingest_resume(
+    service: CandidateIntakeService,
+    raw: bytes,
+    filename: str,
+    expected_revision: int | None,
+    *,
+    owner_name: str | None,
+    ask: Callable[[str], str] | None,
+    private_lines: Sequence[str] | None = None,
+    released_lines: Sequence[str] = (),
+) -> tuple[Candidate, IntakeReviewState]:
+    """Read a résumé into the profile, asking the owner for the name and the lines to send where needed."""
+    return with_owner_name(
+        lambda name: with_send_review(
+            lambda private, released: asyncio.run(
+                service.ingest_and_extract_resume(
+                    raw_bytes=raw, filename=filename, expected_revision=expected_revision, owner_name=name,
+                    private_lines=private, released_lines=released,
+                )
+            ),
+            ask,
+            private_lines,
+            released_lines,
+        ),
+        owner_name,
+        ask,
+    )
+
+
+def save_facts(
+    service: CandidateIntakeService,
+    candidate: Candidate | None,
+    personal: dict[str, object],
+    auths: list[WorkAuthorization] | None,
+    expected_revision: int | None = None,
+) -> Candidate:
+    """Save facts the owner typed; ``auths`` None leaves the application profile as it is."""
+    if expected_revision is None and candidate is not None:
+        expected_revision = candidate.revision
+    command: dict[str, object] = {
+        "expected_revision": expected_revision, "personal_info": PersonalInfo.model_validate(personal),
+    }
+    if auths is not None:
+        base = candidate.application_profile.model_dump() if candidate is not None else {}
+        command["application_profile"] = {**base, "work_authorizations": auths}
+    return service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(command))
+
+
 def _revision(raw: str) -> int:
     value = int(raw)
     if value < 0:
@@ -378,6 +435,21 @@ def _ask_work_auths(current: list[WorkAuthorization]) -> list[WorkAuthorization]
     return list(auths.values())
 
 
+def _current_values(info: PersonalInfo, location: Location) -> dict[str, str | date | None]:
+    return {
+        **{key: getattr(info, attr) for key, attr in _PERSONAL_ATTR.items()},
+        "city": location.city, "country": location.country, "region": location.region,
+    }
+
+
+def _typed_facts(location: Location, values: dict[str, str | date | None]) -> dict[str, object]:
+    """The answers as ``PersonalInfo`` fields; an unasked place field keeps its value."""
+    personal: dict[str, object] = {attr: values[key] for key, attr in _PERSONAL_ATTR.items() if key in values}
+    if place := {key: values[key] for key in ("city", "country", "region") if key in values}:
+        personal["location"] = location.model_copy(update=place)
+    return personal
+
+
 def _run_form(
     service: CandidateIntakeService, keys: Sequence[str], ask_auths: bool, expected_revision: int | None = None,
 ) -> int:
@@ -385,13 +457,8 @@ def _run_form(
     candidate = state[0] if state is not None else None
     info = candidate.personal_info if candidate is not None else PersonalInfo()
     location = info.location or Location()
-    existing: dict[str, str | date | None] = {
-        "first_name": info.first_name, "last_name": info.last_name, "email": info.email,
-        "phone": info.phone_number, "city": location.city, "country": location.country,
-        "region": location.region, "date_of_birth": info.date_of_birth,
-    }
-    profile = candidate.application_profile if candidate is not None else None
-    auths = list(profile.work_authorizations) if profile is not None else []
+    existing = _current_values(info, location)
+    auths = list(candidate.application_profile.work_authorizations) if candidate is not None else []
     values: dict[str, str | date | None] = {}
     try:
         for key, label in _FIELDS:
@@ -403,29 +470,15 @@ def _run_form(
             if key in values:
                 print(f"{label.split(' (')[0]}: {'' if values[key] is None else values[key]}")
         _show_auths("Work authorization", auths)
-        confirmed = _prompt("Save? [y/N]: ").lower() in ("y", "yes")
+        confirmed = is_yes(_prompt("Save? [y/N]: "))
     except _Cancelled:
         confirmed = False
     if not confirmed:
         print("intake: not_saved", file=sys.stderr)
         return 0
-    personal: dict[str, object] = {attr: values[key] for key, attr in _PERSONAL_ATTR.items() if key in values}
-    if "city" in values or "country" in values or "region" in values:
-        personal["location"] = location.model_copy(update={
-            "city": values.get("city", location.city),
-            "country": values.get("country", location.country),
-            "region": values.get("region", location.region),
-        })
-    command: dict[str, object] = {
-        "expected_revision": (
-            expected_revision if expected_revision is not None else candidate.revision if candidate else None
-        ),
-        "personal_info": PersonalInfo.model_validate(personal),
-    }
-    if ask_auths:
-        base = profile.model_dump() if profile is not None else {}
-        command["application_profile"] = {**base, "work_authorizations": auths}
-    service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(command))
+    save_facts(
+        service, candidate, _typed_facts(location, values), auths if ask_auths else None, expected_revision
+    )
     _show_state(service.get_active_state())
     return 0
 
@@ -471,76 +524,97 @@ def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
     }
 
 
+def _active(service: CandidateIntakeService) -> Candidate:
+    state = service.get_active_state()
+    if state is None:
+        raise CandidateNotFoundError("candidate:not_found")
+    return state[0]
+
+
+# Each command returns its exit code, or None to print the saved state afterwards.
+def _catalog_list(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    print(json.dumps(_catalog_json(container.skill_service.catalog())))
+    return 0
+
+
+def _resolve_skill(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    candidate = _active(container.service)
+    reference_date: date = args.reference_date or date.today()
+    results = container.skill_service.resolve(candidate, args.skill_names, reference_date=reference_date)
+    print(json.dumps({
+        "candidate_id": candidate.candidate_id,
+        "reference_date": reference_date.isoformat(),
+        "results": [result.model_dump(mode="json") for result in results],
+    }))  # fmt: skip
+    return 0
+
+
+def _enrich_skills(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    asyncio.run(container.skill_service.enrich(args.skill_names))
+    return _catalog_list(args, container, settings)
+
+
+def _upfront(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    if args.input_file is None and not args.json_stdin:
+        return _run_form(container.service, tuple(key for key, _ in _FIELDS), True, args.expected_revision)
+    command = _read_command(args, UpfrontPersonalFactsCommand, settings.max_resume_bytes)
+    container.service.submit_upfront_facts(command)
+    return None
+
+
+def _review(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    container.service.apply_review_edits(_read_command(args, ReviewPatchCommand, settings.max_resume_bytes))
+    return None
+
+
+def _ingest(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    path: Path = args.resume_file
+    raw = read_file(path, settings.max_resume_bytes, private=False)
+    expected = args.expected_revision
+    if expected is None:
+        expected = latest_revision(container.service)
+    ingest_resume(
+        container.service, raw, path.name, expected,
+        owner_name=args.name, ask=input if sys.stdin.isatty() else None,
+    )  # fmt: skip
+    return None
+
+
+def _confirm(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    candidate = _active(container.service)
+    revision = args.expected_revision if args.expected_revision is not None else candidate.revision
+    container.service.confirm_candidate_ready(
+        ConfirmReadyCommand(candidate_id=candidate.candidate_id, expected_revision=revision),
+    )
+    return None
+
+
+def _gaps(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
+    return _run_interactive_gaps(container, args.expected_revision)
+
+
+_ACTIONS: dict[str, Callable[[argparse.Namespace, IntakeContainer, AppSettings], int | None]] = {
+    "catalog-list": _catalog_list,
+    "resolve-skill": _resolve_skill,
+    "enrich-skills": _enrich_skills,
+    "upfront": _upfront,
+    "review": _review,
+    "ingest": _ingest,
+    "confirm": _confirm,
+    "gaps": _gaps,
+}
+
+
 def run(args: argparse.Namespace) -> int:
     if args.action == "profile":
         args = argparse.Namespace(action="upfront", input_file=None, json_stdin=False, expected_revision=None)
     try:
         settings = AppSettings()
         container: IntakeContainer = build_intake_container(settings)
-        service = container.service
-        if args.action == "catalog-list":
-            print(json.dumps(_catalog_json(container.skill_service.catalog())))
-            return 0
-        if args.action == "resolve-skill":
-            state = service.get_active_state()
-            if state is None:
-                raise CandidateNotFoundError("candidate:not_found")
-            reference_date: date = args.reference_date or date.today()
-            results = container.skill_service.resolve(
-                state[0], args.skill_names, reference_date=reference_date,
-            )
-            print(
-                json.dumps(
-                    {
-                        "candidate_id": state[0].candidate_id,
-                        "reference_date": reference_date.isoformat(),
-                        "results": [result.model_dump(mode="json") for result in results],
-                    }
-                )
-            )
-            return 0
-        if args.action == "enrich-skills":
-            asyncio.run(container.skill_service.enrich(args.skill_names))
-            print(json.dumps(_catalog_json(container.skill_service.catalog())))
-            return 0
-        if args.action == "upfront" and args.input_file is None and not args.json_stdin:
-            return _run_form(service, tuple(key for key, _ in _FIELDS), True, args.expected_revision)
-        if args.action == "upfront":
-            service.submit_upfront_facts(_read_command(args, UpfrontPersonalFactsCommand, settings.max_resume_bytes))
-        elif args.action == "review":
-            service.apply_review_edits(_read_command(args, ReviewPatchCommand, settings.max_resume_bytes))
-        elif args.action == "ingest":
-            path: Path = args.resume_file
-            raw_bytes = read_file(path, settings.max_resume_bytes, private=False)
-            expected = args.expected_revision
-            if expected is None:
-                current = service.get_active_state()
-                expected = current[0].revision if current is not None else None
-            ask = input if sys.stdin.isatty() else None
-            with_owner_name(
-                lambda name: with_send_review(
-                    lambda private, released: asyncio.run(
-                        service.ingest_and_extract_resume(
-                            raw_bytes=raw_bytes, filename=path.name, expected_revision=expected, owner_name=name,
-                            private_lines=private, released_lines=released,
-                        ),
-                    ),
-                    ask,
-                ),
-                args.name,
-                ask,
-            )
-        elif args.action == "confirm":
-            state = service.get_active_state()
-            if state is None:
-                raise CandidateNotFoundError("candidate:not_found")
-            revision = args.expected_revision if args.expected_revision is not None else state[0].revision
-            service.confirm_candidate_ready(
-                ConfirmReadyCommand(candidate_id=state[0].candidate_id, expected_revision=revision),
-            )
-        elif args.action == "gaps":
-            return _run_interactive_gaps(container, args.expected_revision)
-        _show_state(service.get_active_state())
+        command = _ACTIONS.get(args.action)  # `status` only prints
+        if command is not None and (status := command(args, container, settings)) is not None:
+            return status
+        _show_state(container.service.get_active_state())
     except DomainError as error:
         code = type(error).__name__
         if isinstance(error, OwnerNameRequiredError):

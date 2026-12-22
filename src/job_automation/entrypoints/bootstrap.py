@@ -12,9 +12,10 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -201,10 +202,18 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
     return load
 
 
+def _trace_record(settings: AppSettings) -> Callable[[dict[str, object]], None] | None:
+    """Where one trace row goes; None with tracing off."""
+    return build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None
+
+
 def _guarded(settings: AppSettings, port: LLMPort) -> EgressGuard:
     """Every model port goes through this: nothing that identifies the candidate leaves in a request."""
-    record = build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None
-    return EgressGuard(port, _known_identifiers(settings), record=record)
+    return EgressGuard(port, _known_identifiers(settings), record=_trace_record(settings))
+
+
+def _model_name(settings: AppSettings, role: ModelRole) -> str:
+    return settings.effective_model_name(role) or f"local-{role.removeprefix('MODEL_').casefold()}"
 
 
 def _shared_extraction_port(
@@ -220,12 +229,37 @@ def default_trace_publisher(settings: AppSettings) -> TracePublisher | None:
     return build_trace_publisher(settings.app_data_root) if settings.trace_enabled else None
 
 
-def _traced_llm(
-    settings: AppSettings, llm: LLMPort, *, workflow: str, role: ModelRole, model: str
+def _traced_role_port(
+    settings: AppSettings,
+    role: ModelRole,
+    workflow: str,
+    *,
+    llm_port: LLMPort | None = None,
+    counters: RunCounters | None = None,
 ) -> LLMPort:
+    """The port of one model role: guarded, behind the shared inference slot, counted, retried and traced.
+
+    A given ``llm_port`` is only guarded and traced.
+    """
+    if llm_port:
+        port: LLMPort = _guarded(settings, llm_port)
+    else:
+        _, inference_lock = job_locks(settings.app_data_root)
+        port = _counted(
+            SerializedLLMPort(_guarded(settings, _llm_adapter(settings, role)), inference_lock), counters
+        )
     if not settings.trace_enabled:
-        return llm
-    return TracingLLMPort(llm, build_trace_sink(settings.app_data_root), workflow=workflow, role=role, model=model)
+        return port
+    sink = build_trace_sink(settings.app_data_root)
+    return TracingLLMPort(port, sink, workflow=workflow, role=role, model=_model_name(settings, role))
+
+
+def _active_candidate(candidates: SQLiteCandidateRepository) -> Callable[[], Candidate | None]:
+    def candidate() -> Candidate | None:
+        found = candidates.get_active_candidate()
+        return None if found is None else found[0]
+
+    return candidate
 
 
 def build_extraction_pipeline(
@@ -243,7 +277,7 @@ def build_extraction_pipeline(
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
         trace_publisher=publisher,
-        model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
+        model_name=_model_name(settings, "MODEL_EXTRACT"),
     )
 
 
@@ -259,7 +293,7 @@ def build_intake_container(
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
-    model_name = settings.effective_model_name("MODEL_EXTRACT") or "local-extract"
+    model_name = _model_name(settings, "MODEL_EXTRACT")
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
@@ -448,28 +482,11 @@ def build_forms_container(
     hand_over: bool = False,
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
-    _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = _guarded(settings, llm_port) if llm_port else _counted(
-        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_FORM")), inference_lock), counters
-    )
-    llm = _traced_llm(
-        settings, base_llm, workflow="forms", role="MODEL_FORM",
-        model=settings.effective_model_name("MODEL_FORM") or "local-form",
-    )
-    base_writer = _guarded(settings, llm_port) if llm_port else _counted(
-        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
-    )
-    writer_llm = _traced_llm(
-        settings, base_writer, workflow="forms", role="MODEL_WRITER",
-        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
-    )
+    llm = _traced_role_port(settings, "MODEL_FORM", "forms", llm_port=llm_port, counters=counters)
+    writer_llm = _traced_role_port(settings, "MODEL_WRITER", "forms", llm_port=llm_port, counters=counters)
     repo = FileFormRepository(settings.app_data_root)
     gate = SubmissionGate(repo)
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
-
-    def candidate() -> Candidate | None:
-        found = candidates.get_active_candidate()
-        return None if found is None else found[0]
 
     account = None
     if not settings.public_start:  # A public form that requires a login stops with ACCOUNT_REQUIRED.
@@ -489,10 +506,11 @@ def build_forms_container(
         if (llm_port is None or isinstance(llm_port, LLMToolPort)) and isinstance(llm, LLMToolPort)
         else None
     )
-    trace = _form_trace(build_trace_sink(settings.app_data_root).record_direct) if settings.trace_enabled else None
+    record = _trace_record(settings)
     service = FormService(
-        port=answerer, candidate=candidate, repository=repo, gate=gate, pause=pause, review=review,
-        account=account, answers=repo.answer, term_expander=_term_expander(database), trace=trace,
+        port=answerer, candidate=_active_candidate(candidates), repository=repo, gate=gate, pause=pause, review=review,
+        account=account, answers=repo.answer, term_expander=_term_expander(database),
+        trace=None if record is None else _form_trace(record),
         pronoun_prompt=None if pronouns is None else _CallablePronounPrompt(pronouns),
         profile_writer=CandidateProfileWriter(candidates),
         tool_loop=tool_loop,
@@ -546,25 +564,13 @@ def build_tailoring_container(
     document_root: Path | None = None,
 ) -> TailoringContainer:
     """Writer model behind the shared inference slot; the candidate is read-only here."""
-    _, inference_lock = job_locks(settings.app_data_root)
-    base_llm = _guarded(settings, llm_port) if llm_port else _counted(
-        SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
-    )
-    llm = _traced_llm(
-        settings, base_llm, workflow="tailoring", role="MODEL_WRITER",
-        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
-    )
+    llm = _traced_role_port(settings, "MODEL_WRITER", "tailoring", llm_port=llm_port, counters=counters)
     repo = FileDocumentRepository(document_root or settings.app_data_root)
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
-
-    def candidate() -> Candidate | None:
-        found = candidates.get_active_candidate()
-        return None if found is None else found[0]
-
     writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     service = TailoringService(
-        port=writer, repository=repo, candidate=candidate, term_expander=_term_expander(database),
-        term_kin=_term_kin(database),
+        port=writer, repository=repo, candidate=_active_candidate(candidates),
+        term_expander=_term_expander(database), term_kin=_term_kin(database),
     )  # fmt: skip
     return TailoringContainer(service, repo)
 
@@ -605,10 +611,9 @@ def _search_plan(
     return plan if plan.families or plan.own_titles else None
 
 
-def _profile_country(candidates: SQLiteCandidateRepository) -> str:
+def search_country(candidate: Candidate | None) -> str:
     """Where to search when no location is given. A search scope only, never a claim of work authorization."""
-    found = candidates.get_active_candidate()
-    location = found[0].personal_info.location if found else None
+    location = candidate.personal_info.location if candidate else None
     if location and location.country:
         try:
             return str(pycountry.countries.lookup(location.country.strip()).alpha_2)
@@ -700,23 +705,44 @@ def _applied_identity(jobs: SQLiteJobRepository) -> Callable[[str], bool]:
     return applied
 
 
+def _artifact_rows(database: SQLiteDatabase, key: str) -> list[tuple[str, str]]:
+    """(run id, folder) of every recorded outcome of a posting that stored files, newest first."""
+    with database.transaction(write=False) as connection:
+        rows = connection.execute(
+            "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
+            "ORDER BY id DESC",
+            (key,),
+        ).fetchall()
+    return [(str(row["run_id"]), str(row["artifact_dir"])) for row in rows]
+
+
+def _jd_file(output: Path, run: str, folder: str) -> Path | None:
+    if Path(run).name != run or Path(folder).name != folder:  # a stored name never leaves the output folder
+        return None
+    return output / run / folder / "jd.json"
+
+
+def _file_under(output: Path, folder: Path, relpath: str) -> Path | None:
+    """A file inside ``folder``; a given name never leaves it and no symlink below ``output`` is followed."""
+    parts = Path(relpath).parts
+    if not parts or Path(relpath).is_absolute() or ".." in parts:
+        return None
+    path = folder / relpath
+    if any(part.is_symlink() for part in (path, *path.parents) if output in part.parents) or not path.is_file():
+        return None
+    return path
+
+
 def _employer_of(database: SQLiteDatabase, output: Path) -> Callable[[str], str]:
     """The company of a recorded posting: read from the ``jd.json`` its latest outcome row points at."""
 
     def employer(key: str) -> str:
-        with database.transaction(write=False) as connection:
-            row = connection.execute(
-                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
-                "ORDER BY id DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-        if row is None:
-            return ""
-        run, folder = str(row["run_id"]), str(row["artifact_dir"])
-        if Path(run).name != run or Path(folder).name != folder:  # a stored name never leaves the output folder
+        rows = _artifact_rows(database, key)
+        path = _jd_file(output, *rows[0]) if rows else None
+        if path is None:
             return ""
         try:
-            data = json.loads((output / run / folder / "jd.json").read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return ""
         company = data.get("company") if isinstance(data, dict) else None
@@ -729,52 +755,39 @@ def _earlier_reader(database: SQLiteDatabase, output: Path) -> Callable[[str, st
     """Bytes of a file in the run folder where the posting's latest outcome row stored its artifacts (P4-F5)."""
 
     def read(identity: str, relpath: str) -> bytes | None:
-        with database.transaction(write=False) as connection:
-            row = connection.execute(
-                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
-                "ORDER BY id DESC LIMIT 1",
-                (identity,),
-            ).fetchone()
-        if row is None:
+        rows = _artifact_rows(database, identity)
+        if not rows or Path(run := rows[0][0]).name != run:
             return None
-        run = str(row["run_id"])
-        parts = Path(relpath).parts
-        if Path(run).name != run or not parts or Path(relpath).is_absolute() or ".." in parts:
-            return None  # a stored or given name never leaves the output folder
-        path = output / run / relpath
-        if any(part.is_symlink() for part in (path, *path.parents) if output in part.parents) or not path.is_file():
-            return None
-        return path.read_bytes()
+        path = _file_under(output, output / run, relpath)
+        return None if path is None else path.read_bytes()
 
     return read
+
+
+def _recorded_link(run_folder: Path, identity: str) -> dict[str, str]:
+    """Link and place of a posting, from the search pages its run stored."""
+    for page in sorted(run_folder.glob("batch-*.json")):
+        for item in json.loads(page.read_text(encoding="utf-8")):
+            posting = ProviderPosting.model_validate_json(json.dumps(item))
+            if posting_key(posting) == identity:
+                return {"url": posting.apply_url or posting.alias.url, "location": place_of(posting.facts)}
+    return {"url": "", "location": ""}
 
 
 def build_posting_history(database: SQLiteDatabase, output: Path) -> Callable[[str], Mapping[str, str]]:
     """What a recorded posting was (company, title, link, place, text), read from the run folders holding it."""
 
     def facts(identity: str) -> Mapping[str, str]:
-        with database.transaction(write=False) as connection:
-            rows = connection.execute(
-                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
-                "ORDER BY id DESC",
-                (identity,),
-            ).fetchall()
-        for row in rows:
-            run, folder = str(row["run_id"]), str(row["artifact_dir"])
-            if Path(run).name != run or Path(folder).name != folder:
+        for run, folder in _artifact_rows(database, identity):
+            path = _jd_file(output, run, folder)
+            if path is None:
                 continue
             try:
-                found = json.loads((output / run / folder / "jd.json").read_text(encoding="utf-8"))
+                found = json.loads(path.read_text(encoding="utf-8"))
                 result = {name: str(found.get(name, "")) for name in ("company", "title", "text")}
-                for page in sorted((output / run).glob("batch-*.json")):
-                    for item in json.loads(page.read_text(encoding="utf-8")):
-                        posting = ProviderPosting.model_validate_json(json.dumps(item))
-                        if posting_key(posting) == identity:
-                            url = posting.apply_url or posting.alias.url
-                            return {**result, "url": url, "location": place_of(posting.facts)}
+                return {**result, **_recorded_link(output / run, identity)}
             except (OSError, ValueError, AttributeError):
                 continue
-            return {**result, "url": "", "location": ""}
         return {}
 
     return facts
@@ -813,23 +826,10 @@ def build_resolve_service(
         return "changes"  # the graph's form steps own the review; this legacy path never submits
 
     forms = build_forms_container(settings, database, pause=no_pause, review=no_submit, counters=counters)
-    _, inference_lock = job_locks(settings.app_data_root)
-    writer = _traced_llm(
-        settings,
-        _counted(
-            SerializedLLMPort(_guarded(settings, _llm_adapter(settings, "MODEL_WRITER")), inference_lock), counters
-        ),
-        workflow="resolve", role="MODEL_WRITER",
-        model=settings.effective_model_name("MODEL_WRITER") or "local-writer",
-    )  # fmt: skip
-    candidates = SQLiteCandidateRepository(database)
-
-    def candidate() -> Candidate | None:
-        found = candidates.get_active_candidate()
-        return None if found is None else found[0]
-
+    writer = _traced_role_port(settings, "MODEL_WRITER", "resolve", counters=counters)
     return ResolveService(
-        forms=forms.service, repository=forms.repo, candidate=candidate, save_profile=_profile_saver(settings),
+        forms=forms.service, repository=forms.repo,
+        candidate=_active_candidate(SQLiteCandidateRepository(database)), save_profile=_profile_saver(settings),
         port=LLMRecommender(writer, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
         outcomes=outcomes,
     )  # fmt: skip
@@ -867,6 +867,333 @@ def _job_model_cache_namespace(settings: AppSettings) -> str:
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{signature}"
 
 
+def _check_run_request(
+    settings: AppSettings, run_id: str | None, max_postings: int | None, no_submit: bool
+) -> None:
+    output = settings.app_data_root / "output"
+    if run_id is not None and (
+        not run_id or Path(run_id).name != run_id or run_id == ".." or (output / run_id).is_symlink()
+    ):
+        raise ValueError("run:invalid_id")
+    if max_postings is None:
+        return
+    if not no_submit:  # S44B: a bounded run never reaches Submit, with or without a form
+        raise ValueError("run:invalid_document_run")
+    if settings.llm_provider == "nvidia" and not settings.trace_enabled:
+        raise ValueError("run:attempt_trace_required")
+    if run_id is not None:
+        raise ValueError("run:documents_not_resumable")
+
+
+def _shipped_skill_names(database: SQLiteDatabase) -> tuple[str, ...]:
+    catalog = SQLiteSkillRepository(database).load_catalog()
+    if catalog.skills:  # an existing user gets the shipped catalog before the run stamps its version
+        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
+    return tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
+
+
+class _RunFiles:
+    """The files of one run, under ``output/<run_id>``."""
+
+    def __init__(
+        self, database: SQLiteDatabase, output: Path, run_id: str, *, created: bool, started: dict[str, str]
+    ) -> None:
+        self._database, self._output, self.root = database, output, output / run_id
+        self._created, self._started = created, started
+
+    def write(self, key: str, name: str, data: object) -> None:
+        if not self._created:
+            private_directory(self.root, exist_ok=False)  # a run folder is never shared with another run
+            self._created = True
+            _write_private(self.root / _QUERY_FILE, json.dumps(self._started))
+        folder = self.root / key if key else self.root
+        private_directory(folder)
+        text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
+        _write_private(folder / name, text)
+
+    def stored(self, key: str, name: str) -> bytes | None:
+        path = self.root / key / name if key else self.root / name
+        if path.is_symlink() or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    def locate(self, identity: str | None, relpath: str) -> str | None:
+        """Absolute path of a stored file of this run (identity None) or of the posting's earlier run folder."""
+        folder = self.root
+        if identity is not None:
+            rows = _artifact_rows(self._database, identity)
+            if not rows or Path(run := rows[0][0]).name != run:
+                return None
+            folder = self._output / run
+        path = _file_under(self._output, folder, relpath)
+        return None if path is None else str(path.resolve())
+
+
+class _GreenhouseSearch:
+    """The run's one Greenhouse adapter (listing cache, stats, detail GETs), created on first use."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        database: SQLiteDatabase,
+        candidates: SQLiteCandidateRepository,
+        query: SearchQuery,
+        fresh: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]],
+    ) -> None:
+        self._settings, self._database, self._candidates = settings, database, candidates
+        self._query, self._fresh = query, fresh
+        self._adapter: GreenhouseAdapter | None = None
+
+    def _open(self) -> GreenhouseAdapter:
+        if self._adapter is not None:
+            return self._adapter
+        plan = _search_plan(self._candidates, utc_now) if self._query.title == PROFILE_TITLE else None
+        if plan is not None:
+            print(f"Searching your profile's titles: {plan.describe()}", file=sys.stderr)
+        settings = self._settings
+        self._adapter = GreenhouseAdapter(
+            plan=plan, unhandled=self._fresh,
+            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
+            page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
+            catalog=SQLiteBoardCatalog(self._database), concurrency=settings.greenhouse_concurrency,
+        )  # fmt: skip
+        return self._adapter
+
+    async def search(self, request: SearchQuery) -> tuple[ProviderPosting, ...]:
+        if request.title == PROFILE_TITLE and self._open().plan is None:
+            raise ValueError("run:title_required")
+        result = await self._open().search(request)  # refuses a query without a board
+        statuses = {item.status for item in result.coverage}
+        if incomplete := statuses - {"exhausted_supported_search"}:
+            cause = ",".join(sorted(incomplete))
+            print(f"Greenhouse search incomplete ({cause}).", file=sys.stderr)
+            if not result.matched:  # all handled is not a failed search
+                raise ValueError(f"run:greenhouse_search_incomplete:{cause}")
+        return result.postings
+
+    async def describe(self, posting: ProviderPosting) -> str | SkipReason:
+        # D3: never a jd_not_found stub here (not re-evaluable); a resume may reach the JD step before any search
+        return await self._open().describe(posting)
+
+    def stats(self) -> SearchStats:
+        return self._adapter.stats() if self._adapter else SearchStats()
+
+    def close(self) -> None:
+        if self._adapter:
+            self._adapter.close()
+
+
+def _applied_posting(jobs: SQLiteJobRepository) -> Callable[[ProviderPosting], bool]:
+    """Whether a searched posting, under its current or an earlier identity, was applied to."""
+
+    def applied(posting: ProviderPosting) -> bool:
+        fingerprint = identity_fingerprint(posting)
+        prints = (fingerprint, *former_fingerprints(posting)) if fingerprint else ()
+        found = jobs.identity_candidates((posting.alias.source,), prints)
+        return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
+
+    return applied
+
+
+class _Run:
+    """What one run's ports share; building it opens the database and picks the query, the folder and the id."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        title: str,
+        location: str,
+        run_id: str | None,
+        greenhouse_board: str | None,
+        max_postings: int | None,
+    ) -> None:
+        self.settings, self.max_postings = settings, max_postings
+        self.output = settings.app_data_root / "output"
+        stored = _stored_query(self.output / run_id) if run_id is not None else None
+        self.counters = RunCounters()  # this run's extract, writer and form ports; owned by the ports (no global)
+        # A bounded run records nothing durable; otherwise the checkpoint fails closed before any search.
+        self.checkpointer = None if max_postings is not None else open_run_state(settings.app_data_root)
+        self.database = SQLiteDatabase(settings.app_data_root / "application.db")
+        self.database.apply_migrations()
+        self.jobs = SQLiteJobRepository(self.database)
+        self.skill_names = _shipped_skill_names(self.database)
+        self.candidates = SQLiteCandidateRepository(self.database, expected_active=settings.expected_candidate)
+        self.skills = SkillCatalogService(SQLiteSkillRepository(self.database))
+
+        given = location or settings.run_location
+        if max_postings is not None:
+            self.query = document_run_query(title, location, greenhouse_board, max_postings)
+        else:
+            given = given or search_country(_active_candidate(self.candidates)())
+            # A run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
+            self.query = stored or _pipeline_query(
+                title or settings.run_title or PROFILE_TITLE,  # no title: the profile's search plan
+                given,
+                greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS,
+            )
+        if greenhouse_board is not None and greenhouse_board != self.query.greenhouse_board:
+            raise ValueError("run:board_mismatch")
+
+        started = {"title": self.query.title, "location": given}
+        if self.query.greenhouse_board:
+            started["greenhouse_board"] = self.query.greenhouse_board
+        self.run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+        created = run_id is not None or max_postings is not None  # else the folder is made on its first write
+        self.files = _RunFiles(self.database, self.output, self.run_id, created=created, started=started)
+        if max_postings is not None:
+            private_directory(self.files.root, exist_ok=False)
+        self.metered = self._bounded_ports()
+
+    def _bounded_ports(self) -> Callable[[ModelRole], LLMPort | None]:
+        """A bounded NVIDIA run records every attempt before it is sent; other runs get None here."""
+        if self.max_postings is None or self.settings.llm_provider != "nvidia":
+            return lambda _: None
+        sink = build_trace_sink(self.settings.app_data_root)
+        record = partial(sink.record_direct, required=True)
+        attempts = PostingAttempts(self.run_id, self.max_postings, record)
+        _, inference_lock = job_locks(self.settings.app_data_root)
+
+        def metered_port(role: ModelRole) -> LLMPort:
+            adapter = _guarded(self.settings, NvidiaLLMAdapter(self.settings, role, attempts=attempts))
+            return self.counters.wrap(SerializedLLMPort(adapter, inference_lock))
+
+        return metered_port
+
+    def tailoring(self) -> TailoringContainer:
+        with self.counters.collecting():  # the writer port built here counts toward this run
+            if self.max_postings is None:
+                return build_tailoring_container(self.settings, self.database)
+            return build_tailoring_container(
+                self.settings, self.database, document_root=self.files.root, llm_port=self.metered("MODEL_WRITER")
+            )
+
+    def _extractor(self) -> LLMJobModelExtractor:
+        settings = self.settings
+        _, inference_lock = job_locks(settings.app_data_root)
+        shared = partial(_shared_extraction_port, settings, llm_port=None, lock=inference_lock)
+        return LLMJobModelExtractor(
+            self.metered("MODEL_EXTRACT") or _counted(shared(), self.counters),
+            max_tokens=settings.job_extraction_max_tokens,
+            context_limit=settings.llm_num_ctx,
+            timeout_s=settings.llm_timeout_s,
+            trace_publisher=default_trace_publisher(settings),
+            model_name=_model_name(settings, "MODEL_EXTRACT"),
+        )
+
+    def _versions(self) -> VersionStamp:
+        if self.settings.expected_candidate is not None:
+            revision = str(self.settings.expected_candidate[1])
+        else:
+            found = self.candidates.get_active_candidate()
+            revision = str(found[0].revision) if found else "0"
+        catalog_rev = hashlib.sha256("\n".join(sorted(self.skill_names)).encode("utf-8")).hexdigest()
+        return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, revision)
+
+    def _search(
+        self, outcomes: SQLiteOutcomeStore | None, applied: Callable[[ProviderPosting], bool]
+    ) -> _GreenhouseSearch:
+        def handled_history() -> Mapping[str, SeenRecord]:
+            """Read-only for the search filter: a bounded run still skips what was handled."""
+            if outcomes is not None:
+                return outcomes.latest()
+            return read_latest(self.database, _applied_identity(self.jobs))
+
+        return _GreenhouseSearch(
+            self.settings, self.database, self.candidates, self.query,
+            fresh=lambda found: unhandled(found, handled_history(), applied, self._versions()),
+        )  # fmt: skip
+
+    def _close(self, greenhouse: _GreenhouseSearch) -> None:
+        greenhouse.close()
+        if self.checkpointer is not None:
+            self.checkpointer.conn.close()
+
+    def ports(
+        self,
+        tailoring: TailoringContainer,
+        outcomes: SQLiteOutcomeStore | None,
+        *,
+        form_sites: frozenset[str] | None,
+        no_submit: bool,
+    ) -> PipelinePorts:
+        """The ports every run has; ``outcomes`` is None for a bounded run, which records nothing."""
+        settings, database = self.settings, self.database
+        applied = _applied_posting(self.jobs)
+
+        greenhouse = self._search(outcomes, applied)
+
+        record = _trace_record(settings)
+        tailor = gated_tailor(
+            tailoring.service,
+            render_resume=render_resume_pdf,
+            render_letter=render_letter_pdf,
+            trace=record,
+            prompt_version=TAILORING_VERSION,
+        )
+        # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
+        limit = 1 if self.query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
+        return PipelinePorts(
+            run_id=self.run_id,
+            query=self.query,
+            search=greenhouse.search,
+            describe=greenhouse.describe,
+            search_stats=greenhouse.stats,
+            seen=SQLitePipelineRepository(database).seen,
+            record=None,
+            applied=applied,
+            jd_page=None,
+            locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
+            chunk=lambda text: chunk_jd(text, self.skill_names),
+            extractor=self._extractor(),
+            evidence=_candidate_evidence(self.candidates, self.skills, utc_now),
+            tailor=tailor,
+            trace=record,
+            write=self.files.write,
+            ready=_ready(self.candidates, SQLiteSkillRepository(database), confirmed=outcomes is None),
+            close=partial(self._close, greenhouse),
+            profile=_prescreen_profile(self.candidates, self.skills, self.skill_names, utc_now),
+            cache=SQLiteJobModelCache(database),
+            cache_input_digest=job_model_input_digest,
+            prompt_version=_job_model_cache_namespace(settings),
+            background=_candidate_background(self.candidates, utc_now),
+            run_max_postings=self.max_postings or limit,
+            max_postings=self.max_postings,
+            form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
+            no_submit=outcomes is None or no_submit,
+            checkpointer=None if settings.public_start else self.checkpointer,
+            outcomes=outcomes,
+            versions=self._versions,
+            locate=self.files.locate,  # a bounded run has no earlier folders: it resolves only its own files
+            run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
+            dispatched_calls=self.counters,
+        )
+
+    def durable(
+        self, ports: PipelinePorts, tailoring: TailoringContainer, outcomes: SQLiteOutcomeStore
+    ) -> PipelinePorts:
+        """What only a run that may be resumed, form-filled and recorded has."""
+
+        def stored_pair(job_id: str) -> DocumentPair | None:
+            found = tailoring.repo.latest(job_id)
+            if found is None or tailoring.service.outdated(found[0]):  # end rather than use old text
+                return None
+            return found[0]
+
+        resolver = None
+        if not self.settings.public_start:
+            resolver = build_resolve_service(self.settings, self.database, outcomes, counters=self.counters)
+        return replace(
+            ports,
+            record=SQLitePipelineRepository(self.database).record,
+            jd_page=ChromeJDPage(),
+            read=self.files.stored,
+            stored_pair=stored_pair,
+            earlier=_earlier_reader(self.database, self.output),
+            resolver=resolver,
+        )
+
+
 def build_pipeline_ports(
     settings: AppSettings,
     *,
@@ -882,244 +1209,18 @@ def build_pipeline_ports(
 
     ``run_id`` names an existing run to resume: its folder is reused instead of created.
     """
-    output = settings.app_data_root / "output"
-    if run_id is not None and (
-        not run_id or Path(run_id).name != run_id or run_id == ".." or (output / run_id).is_symlink()
-    ):
-        raise ValueError("run:invalid_id")
-    documents_only = max_postings is not None
-    if documents_only and not no_submit:  # S44B: a bounded run never reaches Submit, with or without a form
-        raise ValueError("run:invalid_document_run")
-    if documents_only and settings.llm_provider == "nvidia" and not settings.trace_enabled:
-        raise ValueError("run:attempt_trace_required")
-    if documents_only and run_id is not None:
-        raise ValueError("run:documents_not_resumable")
-    stored_query = _stored_query(output / run_id) if run_id is not None else None
-    # A fresh run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
-    board = greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS
-    given_title = title or settings.run_title or PROFILE_TITLE  # no title: the profile's search plan
-    given_location = location or settings.run_location
-    counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
-    checkpointer = None if documents_only else open_run_state(settings.app_data_root)  # fail-closed before any search
-    database = SQLiteDatabase(settings.app_data_root / "application.db")
-    database.apply_migrations()
-    _, inference_lock = job_locks(settings.app_data_root)
-    history, jobs = SQLitePipelineRepository(database), SQLiteJobRepository(database)
-    catalog = SQLiteSkillRepository(database).load_catalog()
-    if catalog.skills:  # an existing user gets the shipped catalog before the run stamps its version
-        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
-    skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
-    catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
-    candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
+    _check_run_request(settings, run_id, max_postings, no_submit)
+    run = _Run(
+        settings, title=title, location=location, run_id=run_id,
+        greenhouse_board=greenhouse_board, max_postings=max_postings,
+    )  # fmt: skip
+    tailoring = run.tailoring()
+    outcomes = None
     if max_postings is None:
-        given_location = given_location or _profile_country(candidates)
-        query = stored_query or _pipeline_query(given_title, given_location, board)
-    else:
-        query = document_run_query(title, location, greenhouse_board, max_postings)
-    if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
-        raise ValueError("run:board_mismatch")
-    # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
-    tailor_limit = max_postings or (
-        1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
-    )
-    resuming = run_id is not None
-    run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    root = output / run_id
-    if documents_only:
-        private_directory(root, exist_ok=False)
-    attempts = None
-    if max_postings is not None and settings.llm_provider == "nvidia":
-        sink = build_trace_sink(settings.app_data_root)
-        attempts = PostingAttempts(run_id, max_postings, lambda row: sink.record_direct(row, required=True))
-
-    def metered_port(role: ModelRole) -> LLMPort | None:
-        if attempts is None:
-            return None
-        adapter = _guarded(settings, NvidiaLLMAdapter(settings, role, attempts=attempts))
-        return counters.wrap(SerializedLLMPort(adapter, inference_lock))
-
-    with counters.collecting():  # the writer port built here counts toward this run
-        tailoring = build_tailoring_container(
-            settings, database, document_root=root, llm_port=metered_port("MODEL_WRITER")
-        ) if documents_only else (
-            build_tailoring_container(settings, database)
+        outcomes = SQLiteOutcomeStore(
+            run.database,
+            applied_identity=_applied_identity(run.jobs),
+            employer_of=_employer_of(run.database, run.output),
         )
-    outcomes = None if documents_only else SQLiteOutcomeStore(
-        database, applied_identity=_applied_identity(jobs), employer_of=_employer_of(database, output)
-    )
-
-    def versions() -> VersionStamp:
-        if settings.expected_candidate is not None:
-            return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(settings.expected_candidate[1]))
-        found = candidates.get_active_candidate()
-        return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(found[0].revision) if found else "0")
-
-    def handled_history() -> Mapping[str, SeenRecord]:
-        """Read-only for the search filter: a bounded run records nothing but still skips what was handled."""
-        return outcomes.latest() if outcomes is not None else read_latest(database, _applied_identity(jobs))
-
-    def stored(key: str, name: str) -> bytes | None:
-        path = root / key / name if key else root / name
-        if path.is_symlink() or not path.is_file():
-            return None
-        return path.read_bytes()
-
-    def stored_pair(job_id: str) -> DocumentPair | None:
-        found = tailoring.repo.latest(job_id)
-        if found is None or tailoring.service.outdated(found[0]):  # a resumed run ends rather than use old text
-            return None
-        return found[0]
-
-    def locate(identity: str | None, relpath: str) -> str | None:
-        """Absolute path of a stored file of this run (identity None) or of the posting's earlier run folder."""
-        folder = root
-        if identity is not None:
-            with database.transaction(write=False) as connection:
-                row = connection.execute(
-                    "SELECT run_id FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
-                    "ORDER BY id DESC LIMIT 1",
-                    (identity,),
-                ).fetchone()
-            if row is None or Path(str(row["run_id"])).name != str(row["run_id"]):
-                return None
-            folder = output / str(row["run_id"])
-        parts = Path(relpath).parts
-        if not parts or Path(relpath).is_absolute() or ".." in parts:
-            return None  # a given name never leaves the run folder
-        path = folder / relpath
-        if any(part.is_symlink() for part in (path, *path.parents) if output in part.parents) or not path.is_file():
-            return None
-        return str(path.resolve())
-
-    adapters: list[GreenhouseAdapter] = []  # at most one per run, created on the first search or describe
-
-    def greenhouse() -> GreenhouseAdapter:
-        """The run's one Greenhouse adapter (listing cache, stats, detail GETs), created on first use."""
-        if adapters:
-            return adapters[0]
-        plan = _search_plan(candidates, utc_now) if query.title == PROFILE_TITLE else None
-        if plan is not None:
-            print(f"Searching your profile's titles: {plan.describe()}", file=sys.stderr)
-        created = GreenhouseAdapter(
-            plan=plan,
-            unhandled=lambda found: unhandled(found, handled_history(), applied, versions()),
-            timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
-            page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
-            catalog=SQLiteBoardCatalog(database), concurrency=settings.greenhouse_concurrency,
-        )  # fmt: skip
-        adapters.append(created)
-        return created
-
-    async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
-        if request.title == PROFILE_TITLE and greenhouse().plan is None:
-            raise ValueError("run:title_required")
-        result = await greenhouse().search(request)  # refuses a query without a board
-        statuses = {item.status for item in result.coverage}
-        if incomplete := statuses - {"exhausted_supported_search"}:
-            cause = ",".join(sorted(incomplete))
-            print(f"Greenhouse search incomplete ({cause}).", file=sys.stderr)
-            if not result.matched:  # all handled is not a failed search
-                raise ValueError(f"run:greenhouse_search_incomplete:{cause}")
-        return result.postings
-
-    async def describe(posting: ProviderPosting) -> str | SkipReason:
-        # D3: never a jd_not_found stub here (not re-evaluable); a resume may reach the JD step before any search
-        return await greenhouse().describe(posting)
-
-    def search_stats() -> SearchStats:
-        return adapters[0].stats() if adapters else SearchStats()
-
-    def close() -> None:
-        for adapter in adapters:
-            adapter.close()
-        if checkpointer is not None:
-            checkpointer.conn.close()
-
-    def applied(posting: ProviderPosting) -> bool:
-        fingerprint = identity_fingerprint(posting)
-        prints = (fingerprint, *former_fingerprints(posting)) if fingerprint else ()
-        found = jobs.identity_candidates((posting.alias.source,), prints)
-        return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
-
-    tailor = gated_tailor(
-        tailoring.service,
-        render_resume=render_resume_pdf,
-        render_letter=render_letter_pdf,
-        trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
-        prompt_version=TAILORING_VERSION,
-    )
-
-    created = resuming or documents_only
-
-    def write(key: str, name: str, data: object) -> None:
-        nonlocal created
-        if not created:
-            private_directory(root, exist_ok=False)  # a run folder is never shared with another run
-            created = True
-            started = {"title": query.title, "location": given_location}
-            if query.greenhouse_board:
-                started["greenhouse_board"] = query.greenhouse_board
-            _write_private(root / _QUERY_FILE, json.dumps(started))
-        folder = root / key if key else root
-        private_directory(folder)
-        text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
-        _write_private(folder / name, text)
-
-    return PipelinePorts(
-        run_id=run_id,
-        query=query,
-        search=search,
-        describe=describe,
-        search_stats=search_stats,
-        seen=history.seen,
-        record=None if documents_only else history.record,
-        applied=applied,
-        jd_page=None if documents_only else ChromeJDPage(),
-        locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
-        chunk=lambda text: chunk_jd(text, skill_names),
-        extractor=LLMJobModelExtractor(
-            metered_port("MODEL_EXTRACT") or _counted(
-                _shared_extraction_port(settings, llm_port=None, lock=inference_lock), counters
-            ),
-            max_tokens=settings.job_extraction_max_tokens,
-            context_limit=settings.llm_num_ctx,
-            timeout_s=settings.llm_timeout_s,
-            trace_publisher=default_trace_publisher(settings),
-            model_name=settings.effective_model_name("MODEL_EXTRACT") or "local-extract",
-        ),
-        evidence=_candidate_evidence(
-            candidates, SkillCatalogService(SQLiteSkillRepository(database)), utc_now
-        ),
-        tailor=tailor,
-        trace=build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None,
-        write=write,
-        ready=_ready(candidates, SQLiteSkillRepository(database), confirmed=documents_only),
-        close=close,
-        profile=_prescreen_profile(
-            candidates,
-            SkillCatalogService(SQLiteSkillRepository(database)),
-            skill_names,
-            utc_now,
-        ),
-        cache=SQLiteJobModelCache(database),
-        cache_input_digest=job_model_input_digest,
-        prompt_version=_job_model_cache_namespace(settings),
-        background=_candidate_background(candidates, utc_now),
-        run_max_postings=tailor_limit,
-        max_postings=max_postings,
-        form_sites=form_sites,  # S35 D3: None = no filter (the D19 cap above is unchanged)
-        no_submit=documents_only or no_submit,
-        checkpointer=None if settings.public_start else checkpointer,
-        outcomes=outcomes,
-        versions=versions,
-        resolver=(
-            build_resolve_service(settings, database, outcomes, counters=counters)
-            if outcomes is not None and not settings.public_start else None
-        ),
-        read=None if documents_only else stored,
-        stored_pair=None if documents_only else stored_pair,
-        earlier=None if documents_only else _earlier_reader(database, output),
-        locate=locate,  # a bounded run has no earlier folders: it resolves only this run's own files
-        run_lock=AdvisoryLock(settings.app_data_root / "run.lock"),
-        dispatched_calls=counters,
-    )
+    ports = run.ports(tailoring, outcomes, form_sites=form_sites, no_submit=no_submit)
+    return ports if outcomes is None else run.durable(ports, tailoring, outcomes)

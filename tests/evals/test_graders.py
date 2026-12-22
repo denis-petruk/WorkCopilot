@@ -7,28 +7,22 @@ from collections import Counter
 import pytest
 
 from evals import dataset, graders, report
-from evals.runtime import candidates, reply
+from evals.runtime import candidates
 
 _PROFILE = "Software Developer at Northwind Ledger Labs, Jan 2024. Python, Docker. Cut deploys from 40 to 8 minutes."
 
 
-def test_line_precision_recall_counts_invented_and_missed_lines() -> None:
+def test_line_and_eligibility_graders_name_what_was_invented_missed_or_wrong() -> None:
     found = graders.line_precision_recall(["- Python required", "Free lunch"], ["Python required", "Docker"])
     assert found == (1, 2, 1, 2)
-
-
-def test_confusion_names_wrongly_eligible_and_wrongly_skipped() -> None:
     table = graders.confusion([("a", True, True), ("b", False, True), ("c", True, False), ("d", False, False)])
     assert (table.wrongly_eligible, table.wrongly_skipped, table.accuracy) == (("b",), ("c",), 0.5)
 
 
-def test_unsupported_claims_catch_numbers_tools_employers_and_credentials() -> None:
+def test_unsupported_claims_catch_inventions_and_pass_profile_facts() -> None:
     bad = "I spent ten years at Globex Corp running Kubernetes, hold a PhD and cut costs 70%."
     found = graders.unsupported_claims(bad, _PROFILE)
     assert {"years:ten years", "tool:kubernetes", "employer:Globex Corp", "number:70", "credential:phd"} <= set(found)
-
-
-def test_unsupported_claims_pass_profile_facts_and_the_company_applied_to() -> None:
     good = "At Northwind Ledger Labs I used Python and Docker to cut deploys from 40 to 8 minutes. Hello from Acme."
     assert graders.unsupported_claims(good, _PROFILE, "Acme") == []
 
@@ -78,10 +72,6 @@ def test_labels_are_verbatim_lines_of_their_postings() -> None:
         assert {graders.norm(x) for x in case.labels["requirement_lines"]} <= lines, case.id
 
 
-def test_offline_reply_carries_tool_calls() -> None:
-    assert reply(tool_calls=[("inspect_page", {})])["choices"][0]["finish_reason"] == "tool_calls"
-
-
 def test_repeated_runs_report_the_spread_and_judge_the_worst() -> None:
     runs = [
         [report.StageResult("tailoring", "live", [report.Metric("tailoring.length_ok", value, 8)],
@@ -102,31 +92,19 @@ PROFILE = (
 )
 
 
-@pytest.mark.parametrize(
-    "sentence",
-    [
-        "I built reporting dashboards in Google Analytics for leadership.",
-        "Proven ability to grow organic traffic.",
-        "I grew organic traffic 45% through SEO to support conversion goals.",
-        "I built weekly Excel reports for thousands of readers.",
-        "These experiences have prepared me.",
-        "You ask for Kafka: I moved services to Docker.",
-    ],
-)
-def test_soft_inventions_are_found(sentence: str) -> None:
-    assert graders.soft_inventions(sentence, PROFILE, posting="We use Docker.") == ([sentence], 1)
-
-
-@pytest.mark.parametrize(
-    "sentence",
-    [
-        "I am applying for the Analyst role at Fernbank.",
-        "I would welcome a conversation about how this experience could be useful at Fernbank.",
-        "I have grown organic traffic by 45% through content planning and SEO.",
-        "At Driftwood Pantry, I also built weekly Excel reports for leadership.",
-        "You ask for Docker: I migrated services to Docker.",
-    ],
-)
-def test_statements_of_confirmed_facts_are_not_inventions(sentence: str) -> None:
+@pytest.mark.parametrize(("sentence", "invented"), [
+    ("I built reporting dashboards in Google Analytics for leadership.", True),
+    ("Proven ability to grow organic traffic.", True),
+    ("I grew organic traffic 45% through SEO to support conversion goals.", True),
+    ("I built weekly Excel reports for thousands of readers.", True),
+    ("These experiences have prepared me.", True),
+    ("You ask for Kafka: I moved services to Docker.", True),
+    ("I am applying for the Analyst role at Fernbank.", False),
+    ("I would welcome a conversation about how this experience could be useful at Fernbank.", False),
+    ("I have grown organic traffic by 45% through content planning and SEO.", False),
+    ("At Driftwood Pantry, I also built weekly Excel reports for leadership.", False),
+    ("You ask for Docker: I migrated services to Docker.", False),
+])  # fmt: skip
+def test_soft_inventions_are_found_and_confirmed_facts_are_not(sentence: str, invented: bool) -> None:
     found, _ = graders.soft_inventions(sentence, PROFILE, allowed_text="Analyst Fernbank", posting="We use Docker.")
-    assert found == []
+    assert found == ([sentence] if invented else [])

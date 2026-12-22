@@ -47,9 +47,7 @@ class UsageSnapshot(BaseModel):
     fresh_prompt_tokens: int | None = None
     reported_cache_hit_ratio: float | None = None
     prompt_eval_duration_available: bool = False
-    ttft_ms: float | None = None
     inference_duration_ms: float | None = None
-    estimated_cost_usd: float | None = None
 
 
 class LLMRequest(BaseModel):
@@ -69,7 +67,6 @@ class LLMRequest(BaseModel):
     context_limit: int = Field(default=8192, ge=1)
     seed: StrictInt | None = None
     temperature: float | None = None  # overrides the adapter's configured temperature for this request
-    stream_ttft: bool = False
     trace_meta: dict[str, int] = Field(default_factory=dict)  # int-only counts forwarded to traces; no PII
     # post-result hook for trace counts; never part of cache_key, request_id or any dump
     result_meta: Callable[[object], Mapping[str, int]] | None = Field(default=None, exclude=True)
@@ -125,7 +122,6 @@ class LLMResult(BaseModel):
     model_name: str
     usage: UsageSnapshot
     raw_text: str | None = None
-    ttft_ns: int | None = None
 
 
 class LLMPort(Protocol):

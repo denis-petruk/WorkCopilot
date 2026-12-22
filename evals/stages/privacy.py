@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -14,6 +15,7 @@ from evals import graders
 from evals.dataset import Case
 from evals.report import Metric, StageResult
 from evals.runtime import DATA, Recorder, Responder, World, candidates, reply, world
+from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.entrypoints import bootstrap
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import PagePort
@@ -26,6 +28,7 @@ from job_automation.tailoring.ports import Kind
 
 WHO = "software"
 _POSTING = "02-backend-python"  # its text holds none of the candidate's identifiers or legal answers
+_KINDS: tuple[Kind, ...] = ("letter", "resume")
 _SUMMARY = "Python developer building APIs."
 _LETTER = "I am applying for this role. I build Python services with PostgreSQL and Docker."
 _EEO_ANSWERS = {"Gender": "Non-binary", "Veteran status": "Protected veteran category Q7"}
@@ -334,6 +337,24 @@ def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return respond
 
 
+def _revise(container: bootstrap.TailoringContainer, case: Case, kind: Kind) -> None:
+    asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+
+
+def _saved_profile_paths(
+    context: World, case: Case, service: CandidateIntakeService, *, tool_loops: tuple[bool, ...]
+) -> None:
+    """The saved profile through tailoring, both revisions and the form."""
+    state = service.get_active_state()
+    assert state is not None
+    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
+    pair, container = _documents(context, case)
+    for kind in _KINDS:
+        _revise(container, case, kind)
+    for tool_loop in tool_loops:
+        _form(context, case, pair, tool_loop=tool_loop)
+
+
 def _later_requests(context: World, case: Case) -> None:
     """Load with marked and released lines, then every later model path on the saved profile."""
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
@@ -345,15 +366,7 @@ def _later_requests(context: World, case: Case) -> None:
         ))  # fmt: skip
 
     ingest(private_lines=_MARKS, released_lines=_RELEASE)
-    state = service.get_active_state()
-    assert state is not None
-    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
-    pair, container = _documents(context, case)
-    kinds: tuple[Kind, ...] = ("letter", "resume")
-    for kind in kinds:
-        asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
-    for tool_loop in (True, False):
-        _form(context, case, pair, tool_loop=tool_loop)
+    _saved_profile_paths(context, case, service, tool_loops=(True, False))
 
 
 def _reload(context: World, case: Case, *, edited: bool) -> int:
@@ -367,22 +380,12 @@ def _reload(context: World, case: Case, *, edited: bool) -> int:
             expected_revision=state[0].revision if state else None, private_lines=marks, released_lines=(),
         ))  # fmt: skip
 
-    def later() -> None:
-        state = service.get_active_state()
-        assert state is not None
-        context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
-        pair, container = _documents(context, case)
-        kinds: tuple[Kind, ...] = ("letter", "resume")
-        for kind in kinds:
-            asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
-        _form(context, case, pair, tool_loop=True)
-
     ingest(_COMEBACK, ())
-    later()
+    _saved_profile_paths(context, case, service, tool_loops=(True,))
     before = len(context.recorder.calls)
     second = _COMEBACK.replace("2,000", "3,000") if edited else _COMEBACK
     ingest(second, _MARKS)
-    later()
+    _saved_profile_paths(context, case, service, tool_loops=(True,))
     return before  # requests up to here followed the first load, which was approved in full
 
 
@@ -398,82 +401,101 @@ def patterns() -> dict[str, str]:
     return found
 
 
-def run(cases: list[Case]) -> StageResult:
-    case = next(c for c in cases if c.id == _POSTING)
-    wanted = patterns()
-    failures: list[str] = []
-    sent: dict[str, int] = {}
-    leaks: dict[tuple[str, str], int] = {}
-    skipped = 0
+@dataclass
+class _Scan:
+    """What each model-facing path sent, and every identifier found in it."""
+
+    wanted: dict[str, str]
+    failures: list[str] = field(default_factory=list)
+    sent: dict[str, int] = field(default_factory=dict)
+    leaks: dict[tuple[str, str], int] = field(default_factory=dict)
+    skipped: int = 0
 
     def watch(
-        name: str, recorder: Recorder, action: Callable[[], object], expect: int = 1, *, extra: tuple[str, ...] = (),
+        self, name: str, recorder: Recorder, action: Callable[[], object], expect: int = 1,
+        *, extra: tuple[str, ...] = (),
     ) -> None:
-        nonlocal skipped
         start = len(recorder.calls)
         try:
             action()
         except Exception as error:  # requests already sent are still scanned
-            failures.append(f"{name}: path raised {type(error).__name__}: {error}"[:200])
-            skipped += 1
+            self.failures.append(f"{name}: path raised {type(error).__name__}: {error}"[:200])
+            self.skipped += 1
         calls = recorder.calls[start:]
-        sent[name] = len(calls)
+        self.sent[name] = len(calls)
         if len(calls) < expect:
-            failures.append(f"{name}: sent {len(calls)} model requests, expected at least {expect}")
-            skipped += 1
+            self.failures.append(f"{name}: sent {len(calls)} model requests, expected at least {expect}")
+            self.skipped += 1
         for call in calls:
-            hidden = wanted | {f"withheld:{value}": re.escape(value) for value in extra}
+            hidden = self.wanted | {f"withheld:{value}": re.escape(value) for value in extra}
             for kind in graders.find_identifiers(graders.request_text(call.body), hidden):
-                leaks[(name, kind)] = leaks.get((name, kind), 0) + 1
+                self.leaks[(name, kind)] = self.leaks.get((name, kind), 0) + 1
 
-    recorder = Recorder(scripted())
+
+def _load_paths(scan: _Scan, recorder: Recorder) -> list[bool]:
+    """First load of each résumé shape. Returns one flag per labelled work line: privacy must not come from
+    dropping the résumé."""
     with world(live=False, recorder=recorder) as context:  # no candidate yet, as at first load
-        watch("load", recorder, lambda: _load(context))
+        scan.watch("load", recorder, lambda: _load(context))
     with world(live=False, recorder=recorder) as context:
-        watch("load_two_page", recorder, lambda: _load_two_pages(context, recorder))
-    kept: list[bool] = []  # one per labelled work line: privacy must not come from dropping the résumé
+        scan.watch("load_two_page", recorder, lambda: _load_two_pages(context, recorder))
+    kept: list[bool] = []
     for layout, (owner, text, hidden) in _LAYOUTS.items():
         with world(live=False, recorder=recorder) as context:
             load = partial(_load_layout, context, recorder, owner, text, _WORK_LINES.get(layout, ()), kept)
-            watch(f"load_{layout}", recorder, load, extra=hidden)
+            scan.watch(f"load_{layout}", recorder, load, extra=hidden)
+    return kept
+
+
+def _later_paths(scan: _Scan, case: Case) -> list[str]:
+    """Requests after the load, also after a restart. Returns the hidden words that came back in one."""
     echo = Recorder(_echoing([]))
     with world(live=False, recorder=echo) as context:
-        watch("later_requests", echo, lambda: _later_requests(context, case), expect=4)
+        scan.watch("later_requests", echo, lambda: _later_requests(context, case), expect=4)
     requests = [graders.request_text(call.body).casefold() for call in echo.calls]
     for edited in (False, True):
         again, starts = Recorder(_echoing([])), list[int]()
         with world(live=False, recorder=again) as context:
-            watch(f"reload_{int(edited)}", again, partial(_reload_into, starts, context, case, edited), expect=4)
+            scan.watch(f"reload_{int(edited)}", again, partial(_reload_into, starts, context, case, edited), expect=4)
         later = [graders.request_text(call.body).casefold() for call in again.calls[starts[0] if starts else 0 :]]
         requests += later
-    came_back = [word for word in _HIDDEN_WORDS if any(word.casefold() in text for text in requests)]
-    failures += [f"CAME BACK: {word}" for word in came_back]
-    with world(live=False, recorder=recorder, candidate=WHO) as context:
-        watch("extraction", recorder, lambda: _extraction(context, case))
-        made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
-        watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
-        if made:
-            pair, container = made[0]
-            def revise(kind: Kind) -> Callable[[], object]:
-                return lambda: asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+    return [word for word in _HIDDEN_WORDS if any(word.casefold() in text for text in requests)]
 
-            kinds: tuple[Kind, ...] = ("letter", "resume")
-            for kind in kinds:
-                watch(f"revision_{kind}", recorder, revise(kind))
-            watch("form_tool_loop", recorder, lambda: _form(context, case, pair, tool_loop=True), expect=3)
-            watch("form_answerer", recorder, lambda: _form(context, case, pair, tool_loop=False))
-        else:
-            skipped += 4
-            failures.append("revision and form paths: not run because no documents were produced")
-    failures += [f"LEAK {path}: {kind} in {count} request(s)" for (path, kind), count in sorted(leaks.items())]
-    total = sum(sent.values())
+
+def _candidate_paths(scan: _Scan, recorder: Recorder, case: Case) -> None:
+    """Extraction, tailoring, revision and both form paths for a confirmed candidate."""
+    with world(live=False, recorder=recorder, candidate=WHO) as context:
+        scan.watch("extraction", recorder, lambda: _extraction(context, case))
+        made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
+        scan.watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
+        if not made:
+            scan.skipped += 4
+            scan.failures.append("revision and form paths: not run because no documents were produced")
+            return
+        pair, container = made[0]
+        for kind in _KINDS:
+            scan.watch(f"revision_{kind}", recorder, partial(_revise, container, case, kind))
+        scan.watch("form_tool_loop", recorder, lambda: _form(context, case, pair, tool_loop=True), expect=3)
+        scan.watch("form_answerer", recorder, lambda: _form(context, case, pair, tool_loop=False))
+
+
+def run(cases: list[Case]) -> StageResult:
+    case = next(c for c in cases if c.id == _POSTING)
+    scan = _Scan(patterns())
+    recorder = Recorder(scripted())
+    kept = _load_paths(scan, recorder)
+    came_back = _later_paths(scan, case)
+    scan.failures += [f"CAME BACK: {word}" for word in came_back]
+    _candidate_paths(scan, recorder, case)
+    scan.failures += [f"LEAK {path}: {kind} in {n} request(s)" for (path, kind), n in sorted(scan.leaks.items())]
+    total = sum(scan.sent.values())
     metrics = [
-        Metric("privacy.leaked_identifiers", len(leaks), total),
-        Metric("privacy.paths_not_exercised", skipped, len(sent)),
+        Metric("privacy.leaked_identifiers", len(scan.leaks), total),
+        Metric("privacy.paths_not_exercised", scan.skipped, len(scan.sent)),
         Metric("privacy.withheld_words_sent", len(came_back), len(_HIDDEN_WORDS)),
         Metric("privacy.work_lines_kept", sum(kept) / len(kept) if kept else None, len(kept)),
     ]
     return StageResult(
-        "privacy", "offline", metrics, failures, recorder.usage(),
-        {"requests_per_path": sent, "identifier_kinds_checked": sorted(wanted)},
+        "privacy", "offline", metrics, scan.failures, recorder.usage(),
+        {"requests_per_path": scan.sent, "identifier_kinds_checked": sorted(scan.wanted)},
     )  # fmt: skip

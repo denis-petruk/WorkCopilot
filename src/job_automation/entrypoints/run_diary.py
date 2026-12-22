@@ -9,6 +9,7 @@ diary path can never change a run's outcome or exit status.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import re
 import threading
@@ -77,22 +78,24 @@ def expected_outcome(command: str, *, no_form: bool = False, no_submit: bool = F
     return "postings are filled up to the human Submit review; nothing is submitted without it"
 
 
+def _is_slug(value: object) -> bool:
+    return isinstance(value, str) and _SLUG.fullmatch(value) is not None
+
+
 def did_from_run_args(args: argparse.Namespace) -> Did:
     """The ``run`` flags that shape a run; free-text and path values are never copied."""
     flags: list[str] = []
     provider = getattr(args, "provider", None)
-    if isinstance(provider, str) and _SLUG.fullmatch(provider):
+    if _is_slug(provider):
         flags.append(f"--provider {provider}")
     board = getattr(args, "greenhouse_board", None)
     if board == CATALOG_BOARDS:
         flags.append("--greenhouse-board catalog")
     elif isinstance(board, str) and board:
-        slugs = board.split(",")
-        flags.append(f"--greenhouse-board {board}" if all(_SLUG.fullmatch(s) for s in slugs) else
-                     "--greenhouse-board=<set>")
+        named = all(map(_is_slug, board.split(",")))
+        flags.append(f"--greenhouse-board {board}" if named else "--greenhouse-board=<set>")
     for kind in getattr(args, "form_site", None) or ():
-        flags.append(f"--form-site {kind}" if isinstance(kind, str) and _SLUG.fullmatch(kind) else
-                     "--form-site=<set>")
+        flags.append(f"--form-site {kind}" if _is_slug(kind) else "--form-site=<set>")
     for name in ("title", "location"):
         if getattr(args, name, None) is not None:
             flags.append(f"--{name}=<set>")
@@ -113,7 +116,7 @@ def did_from_run_args(args: argparse.Namespace) -> Did:
 
 def did_for_load(provider: object) -> Did:
     """``load`` with its provider only: the résumé path is never copied."""
-    flags = (f"--provider {provider}",) if isinstance(provider, str) and _SLUG.fullmatch(provider) else ()
+    flags = (f"--provider {provider}",) if _is_slug(provider) else ()
     return Did("load", flags, expected_outcome("load"))
 
 
@@ -274,6 +277,34 @@ def _field_context(exc: BaseException, company: str | None, title: str | None) -
     return tuple(out)
 
 
+def _model_output(issue: _Issue) -> str:
+    parts = [f"section `{issue.section}`"] if issue.section else []
+    if issue.schema_reason:
+        parts.append(f"schema reason `{issue.schema_reason}`")
+    if issue.completion_tokens is not None:
+        parts.append(f"completion tokens {issue.completion_tokens}")
+    return ", ".join(parts)
+
+
+def _issue_lines(issue: _Issue) -> list[str]:
+    lines = ["", f"### Issue `{issue.fingerprint}` · `{issue.code}` at `{issue.node}`", ""]
+    if issue.label:
+        lines.append(f"- Posting: `{issue.label}`")
+    if issue.exception:
+        causes = f" (from {', '.join(f'`{c}`' for c in issue.causes)})" if issue.causes else ""
+        lines.append(f"- Exception: `{issue.exception}`{causes}")
+    if issue.frames:
+        where = (f"`{path}:{line}` ({name})" for path, line, name in reversed(issue.frames))
+        lines.append("- Source: " + " ← ".join(where))
+    if output := _model_output(issue):
+        lines.append(f"- Model output: {output}")
+    if issue.fields:
+        lines.append("- Field: " + "; ".join(f"{name} \"{value}\"" for name, value in issue.fields))
+    if not issue.exception:
+        lines.append("- From the run report (no exception).")
+    return lines
+
+
 @dataclass
 class RunDiary:
     """Collects a run's failures and appends one Markdown block per run to ``<directory>/YYYY-MM.md``."""
@@ -284,79 +315,71 @@ class RunDiary:
     _seen: dict[int, BaseException] = field(default_factory=dict)  # keeps each collected exception alive for id()
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def _reset(self) -> None:
+        self._issues, self._seen = [], {}
+
     def start(self, greenhouse_board: str | None) -> None:
         """Begin a run: label its postings by board and forget anything collected before."""
-        try:
+        with contextlib.suppress(Exception):
             self.source = posting_source(greenhouse_board)
-            self._issues, self._seen = [], {}
-        except Exception:
-            return
+            self._reset()
 
     def attach(self, pipeline: PipelinePorts) -> PipelinePorts:
         """Begin a run and route its failures here; any wiring problem leaves the pipeline unchanged."""
-        try:
+        with contextlib.suppress(Exception):
             self.start(pipeline.query.greenhouse_board)
             return replace(pipeline, on_failure=self.collect)
-        except Exception:
-            return pipeline
+        return pipeline
 
     def collect(
         self, exc: BaseException, node: str, key: str | None, company: str | None, title: str | None
     ) -> None:
         """``PipelinePorts.on_failure``: one structured issue per exception object."""
-        try:
-            if id(exc) in self._seen:
-                return
-            self._seen[id(exc)] = exc
-            self._issues.append(self._issue(exc, node, key, company, title))
-        except Exception:
-            return
+        with contextlib.suppress(Exception):
+            if id(exc) not in self._seen:
+                self._seen[id(exc)] = exc
+                self._issues.append(self._issue(exc, node, key, company, title))
 
     def collected(self) -> tuple[_Issue, ...]:
         return tuple(self._issues)
 
     def record_run(self, did: Did | None, report: RunReport, *, prompt_version: str = "") -> None:
-        try:
+        with contextlib.suppress(Exception):
             issues = [*self._issues, *self._report_issues(report)]
             self._append(self._run_block(did, report, prompt_version, issues))
-        except Exception:
-            return
-        finally:
-            self._issues, self._seen = [], {}
+        self._reset()
 
     def record_crash(self, did: Did | None, run_id: str, exc: BaseException) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self.collect(exc, "run", None, None, None)  # no-op when the graph already collected it
             self._append(self._crash_block(did, run_id, exc, list(self._issues)))
-        except Exception:
-            return
-        finally:
-            self._issues, self._seen = [], {}
+        self._reset()
 
     def record_load(self, did: Did | None, exc: BaseException | None, *, model_calls: int) -> None:
         """One ``load`` entry: saved, the role review stop, or the error that ended it (with its issue)."""
-        try:
-            self._issues, self._seen = [], {}
-            load_id = datetime.now(UTC).strftime("load-%Y%m%dT%H%M%SZ")
-            issues: list[_Issue] = []
-            if exc is None:
-                actual = "the profile was saved"
-            else:
-                code = _exception_code(exc)
-                review = isinstance(exc, CandidateNotReadyError) and code == ROLE_EVIDENCE_REVIEW_CODE
-                actual = f"review stop `{code}`" if review else f"error `{code}`"
-                issues.append(self._issue(exc, "load:review" if review else "load:extract", None, None, None))
-            calls = model_calls if type(model_calls) is int and model_calls >= 0 else 0
-            lines = [
-                *self._head(did or did_for_load(None), load_id),
-                f"- **Actual:** {actual}.",
-                f"  - Model calls {calls}.",
-                f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`,"
-                f" skill relations `{SKILL_RELATION_VERSION}`.",
-            ]
-            self._append(self._finish(lines, issues))
-        except Exception:
-            return
+        with contextlib.suppress(Exception):
+            self._reset()
+            self._append(self._load_block(did, exc, model_calls))
+
+    def _load_block(self, did: Did | None, exc: BaseException | None, model_calls: int) -> str:
+        load_id = datetime.now(UTC).strftime("load-%Y%m%dT%H%M%SZ")
+        issues: list[_Issue] = []
+        if exc is None:
+            actual = "the profile was saved"
+        else:
+            code = _exception_code(exc)
+            review = isinstance(exc, CandidateNotReadyError) and code == ROLE_EVIDENCE_REVIEW_CODE
+            actual = f"review stop `{code}`" if review else f"error `{code}`"
+            issues.append(self._issue(exc, "load:review" if review else "load:extract", None, None, None))
+        calls = model_calls if type(model_calls) is int and model_calls >= 0 else 0
+        lines = [
+            *self._head(did or did_for_load(None), load_id),
+            f"- **Actual:** {actual}.",
+            f"  - Model calls {calls}.",
+            f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`,"
+            f" skill relations `{SKILL_RELATION_VERSION}`.",
+        ]
+        return self._finish(lines, issues)
 
     def _issue(
         self, exc: BaseException, node: str, key: str | None, company: str | None, title: str | None
@@ -459,26 +482,7 @@ class RunDiary:
     @staticmethod
     def _finish(lines: list[str], issues: Sequence[_Issue]) -> str:
         for issue in issues:
-            lines += ["", f"### Issue `{issue.fingerprint}` · `{issue.code}` at `{issue.node}`", ""]
-            if issue.label:
-                lines.append(f"- Posting: `{issue.label}`")
-            if issue.exception:
-                causes = f" (from {', '.join(f'`{c}`' for c in issue.causes)})" if issue.causes else ""
-                lines.append(f"- Exception: `{issue.exception}`{causes}")
-            if issue.frames:
-                lines.append("- Source: " + " ← ".join(f"`{path}:{line}` ({name})" for path, line, name in
-                                                        reversed(issue.frames)))
-            if issue.schema_reason or issue.completion_tokens is not None or issue.section:
-                parts = [f"section `{issue.section}`"] if issue.section else []
-                if issue.schema_reason:
-                    parts.append(f"schema reason `{issue.schema_reason}`")
-                if issue.completion_tokens is not None:
-                    parts.append(f"completion tokens {issue.completion_tokens}")
-                lines.append("- Model output: " + ", ".join(parts))
-            if issue.fields:
-                lines.append("- Field: " + "; ".join(f"{name} \"{value}\"" for name, value in issue.fields))
-            if not issue.exception:
-                lines.append("- From the run report (no exception).")
+            lines += _issue_lines(issue)
         return "\n".join(lines) + "\n\n"
 
     def _append(self, block: str) -> None:

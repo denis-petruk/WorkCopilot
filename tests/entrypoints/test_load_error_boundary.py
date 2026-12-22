@@ -26,28 +26,17 @@ def _raise(error: Exception) -> Callable[..., NoReturn]:
     return load
 
 
-def test_load_domain_error_prints_code_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("error", [DomainError("resume:invalid_structure"),
+                                   LLMError("resume:output_limit_reached")])  # fmt: skip
+def test_a_typed_load_error_prints_its_code_only(
+    error: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
     monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
-    monkeypatch.setattr(app, "load_resume", _raise(DomainError("resume:invalid_structure")))
+    monkeypatch.setattr(app, "load_resume", _raise(error))
     assert app.main(["load", str(_resume(tmp_path))]) == 1
     capture = capsys.readouterr()
-    assert capture.err == "resume:invalid_structure\n"
-    assert "Traceback" not in capture.out + capture.err
-
-
-def test_load_llm_error_prints_code_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
-    monkeypatch.setattr(app, "load_resume", _raise(LLMError("resume:output_limit_reached")))
-    assert app.main(["load", str(_resume(tmp_path))]) == 1
-    capture = capsys.readouterr()
-    assert capture.err == "resume:output_limit_reached\n"
-    assert "Traceback" not in capture.out + capture.err
+    assert capture.err == f"{error}\n" and "Traceback" not in capture.out + capture.err
 
 
 def test_load_success_exits_zero(

@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from typing import cast
 
@@ -240,106 +240,141 @@ def _street_pattern(street: str) -> str | None:
     return r"(?<!\w)" + r"[\s,]+".join(parts) + r"(?!\w)"
 
 
-def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
-    """Replace known identifiers, and any email address or phone number, with typed placeholders."""
-    found: Counter[str] = Counter()
+@dataclass(slots=True)
+class _Masking:
+    """One text on its way through the masking passes, with a count of what each kind replaced."""
 
-    def apply(kind: str, pattern: re.Pattern[str] | str | None, value: str) -> str:
+    text: str
+    found: Counter[str] = field(default_factory=Counter)
+
+    def sub(self, kind: str, pattern: re.Pattern[str] | str | None, flags: int = 0) -> None:
         if pattern is None:
-            return value
-        out, count = re.subn(pattern, f"[{kind.upper()}]", value)
+            return
+        self.text, count = re.subn(pattern, f"[{kind.upper()}]", self.text, flags=flags)
         if count:
-            found[kind] += count
-        return out
+            self.found[kind] += count
 
-    def loose(pattern: str | None) -> re.Pattern[str] | None:
-        return re.compile(pattern, re.IGNORECASE) if pattern else None
+    def cut(self, kind: str, spans: list[tuple[int, int]]) -> None:
+        for start, end in reversed(spans):
+            self.text = f"{self.text[:start]}[{kind.upper()}]{self.text[end:]}"
+        if spans:
+            self.found[kind] += len(spans)
 
-    text = apply("email", _words(identifiers.emails), text)
-    text = apply("email", EMAIL, text)
+    def named(self, kind: str, pattern: re.Pattern[str] | None, *, inside: re.Pattern[str] | None = None) -> None:
+        """Match with accents folded; replace in the original. ``inside`` limits the search to those matches."""
+        if pattern is None:
+            return
+        folded = fold_accents(self.text)
+        areas = [m.span() for m in inside.finditer(folded)] if inside else [(0, len(folded))]
+        self.cut(kind, [m.span() for start, end in areas for m in pattern.finditer(folded, start, end)])
+
+
+def _mask_contacts(masking: _Masking, identifiers: Identifiers) -> None:
+    """Email addresses, links, phone numbers and government numbers."""
+    masking.sub("email", _words(identifiers.emails))
+    masking.sub("email", EMAIL)
     for link in sorted(identifiers.links, key=len, reverse=True):
         if bare := bare_link(link):
             tail = r"""(?![\w-]|\.\w)(?:[/?#][^\s<>"'|)\]}]*)?"""
-            pattern = rf"(?<![\w.@-])(?:https?://)?(?:www\.)?{re.escape(bare)}{tail}"
-            text = apply("link", loose(pattern), text)
+            masking.sub("link", rf"(?<![\w.@-])(?:https?://)?(?:www\.)?{re.escape(bare)}{tail}", re.IGNORECASE)
     for phone in identifiers.phones:
-        text = apply("phone", _phone_pattern(phone), text)
-    text = apply("id", GOVERNMENT_ID, text)
-    numbers = reference_spans(text)  # a certificate or patent number stays
+        masking.sub("phone", _phone_pattern(phone))
+    masking.sub("id", GOVERNMENT_ID)
+    _mask_unknown_phones(masking)
+
+
+def _mask_unknown_phones(masking: _Masking) -> None:
+    """Any phone number, known or not."""
+    numbers = reference_spans(masking.text)  # a certificate or patent number stays
 
     def generic_phone(match: re.Match[str]) -> str:
         if any(start < match.end() and match.start() < end for start, end in numbers):
             return match[0]
-        found["phone"] += 1
+        masking.found["phone"] += 1
         return "[PHONE]"
 
-    text = PHONE.sub(generic_phone, text)
-    for start, end in reversed([s for s in phone_spans(text) if _national(text[s[0] : s[1]])]):
-        text = f"{text[:start]}[PHONE]{text[end:]}"
-        found["phone"] += 1
+    masking.text = PHONE.sub(generic_phone, masking.text)
+    text = masking.text
+    masking.cut("phone", [s for s in phone_spans(text) if _national(text[s[0] : s[1]])])
+
+
+def _mask_address(masking: _Masking, identifiers: Identifiers) -> None:
     for street in identifiers.streets:
-        text = apply("address", loose(_street_pattern(street)), text)
+        masking.sub("address", _street_pattern(street), re.IGNORECASE)
     for code in identifiers.postal_codes:
         if compact := re.sub(r"[\s-]", "", code):
             body = re.escape(code) if compact.isdigit() else r"[\s-]*".join(map(re.escape, compact))
-            text = apply("postal_code", loose(rf"(?<!\w){body}(?!\w)"), text)
-    def named(kind: str, pattern: re.Pattern[str] | None, value: str, *, inside: re.Pattern[str] | None = None) -> str:
-        """Match with accents folded; replace in the original. ``inside`` limits the search to those matches."""
-        if pattern is None:
-            return value
-        folded = fold_accents(value)
-        areas = [m.span() for m in inside.finditer(folded)] if inside else [(0, len(folded))]
-        spans = [m.span() for start, end in areas for m in pattern.finditer(folded, start, end)]
-        for start, end in reversed(spans):
-            value = f"{value[:start]}[{kind.upper()}]{value[end:]}"
-        if spans:
-            found[kind] += len(spans)
-        return value
+            masking.sub("postal_code", rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
 
-    text = unicodedata.normalize("NFC", text)
-    names = tuple(fold_accents(" ".join(n.split())) for n in identifiers.names if len(n.strip()) > 1)
+
+def _mask_full_names(masking: _Masking, names: tuple[str, ...]) -> None:
     for full in sorted((n for n in names if " " in n), key=len, reverse=True):
         pattern = r"\s*".join(map(re.escape, full.split()))  # also run together, as PDF text can be
         if len(full) < 8:  # too short to look for inside other words
             pattern = r"(?<!\w)" + r"\s+".join(map(re.escape, full.split())) + r"(?!\w)"
-        text = named("name", loose(pattern), text)
-    words = {w for n in names for w in n.split()}
-    parts = {p for w in words for p in (w, *w.split("-")) if len(p) > 2}
+        masking.named("name", re.compile(pattern, re.IGNORECASE))
+
+
+def _mask_name_parts(masking: _Masking, names: tuple[str, ...], parts: set[str]) -> None:
+    """Given names and surnames on their own: in links, as whole words, and broken apart."""
+    by_length = sorted(parts, key=len, reverse=True)
     if parts:  # short parts need a boundary inside a link; longer ones also match a joined handle
         inner = "|".join(
-            re.escape(p) if len(p) >= 5 else rf"(?<![^\W\d_]){re.escape(p)}(?![^\W\d_])"
-            for p in sorted(parts, key=len, reverse=True)
+            re.escape(p) if len(p) >= 5 else rf"(?<![^\W\d_]){re.escape(p)}(?![^\W\d_])" for p in by_length
         )
-        text = named("name", loose(inner), text, inside=_LINKISH)
+        masking.named("name", re.compile(inner, re.IGNORECASE), inside=_LINKISH)
     # Case-sensitive for single names: a given name like "Will" must not eat the word "will".
     singles = {n for n in names if " " not in n}
     singles |= {p for n in singles for p in n.split("-") if len(p) > 2}
-    text = named("name", _joined_names(tuple(v for n in singles for v in (n, n.title(), n.upper()))), text)
-    split = [  # hyphenated at a line end, or letter-spaced
-        r"[ \-\u00ad]{0,2}".join(map(re.escape, p)) for p in sorted(parts, key=len, reverse=True) if len(p) >= 4
-    ]
+    masking.named("name", _joined_names(tuple(v for n in singles for v in (n, n.title(), n.upper()))))
+    # Hyphenated at a line end, or letter-spaced.
+    split = [r"[ \-\u00ad]{0,2}".join(map(re.escape, p)) for p in by_length if len(p) >= 4]
     if split:
         broken = re.compile(rf"(?<![^\W\d_])(?:{'|'.join(split)})(?![^\W\d_])", re.IGNORECASE)
-        for hit in reversed(list(broken.finditer(fold_accents(text)))):
-            if re.search(r"[ \-\u00ad]", hit[0]):  # an unbroken word is judged above
-                text = f"{text[: hit.start()]}[NAME]{text[hit.end() :]}"
-                found["name"] += 1
-    accounts: list[str] = []
-    for email in identifiers.emails:
+        hits = broken.finditer(fold_accents(masking.text))
+        # An unbroken word is judged above.
+        masking.cut("name", [hit.span() for hit in hits if re.search(r"[ \-\u00ad]", hit[0])])
+
+
+def _email_accounts(emails: tuple[str, ...], name_parts: set[str]) -> list[str]:
+    """The part before the @, when it is distinctive enough to stand for the person."""
+    ordinary = {*_GENERIC_ACCOUNTS, *map(str.casefold, name_parts)}
+    accounts = []
+    for email in emails:
         account = fold_accents(email.partition("@")[0])
         plain = account.isalpha() and len(account) < 5
-        ordinary = {*_GENERIC_ACCOUNTS, *map(str.casefold, parts)}
         if len(account) >= 4 and not plain and account.casefold() not in ordinary:
             accounts.append(account)
+    return accounts
+
+
+def _mask_handles(masking: _Masking, identifiers: Identifiers, name_parts: set[str]) -> None:
     handles = [h for link in identifiers.links if (h := _handle(link))]
     handles += [h for h in identifiers.handles if len(h) >= 3]
-    known = sorted({*handles, *accounts}, key=len, reverse=True)
+    known = sorted({*handles, *_email_accounts(identifiers.emails, name_parts)}, key=len, reverse=True)
     if known:  # long ones are matched even when run together with the next word
         inner = "|".join(
             re.escape(k) if len(k) >= 5 else rf"(?<![^\W_]){re.escape(k)}(?![^\W_])" for k in known
         )
-        text = named("handle", re.compile(f"@?(?:{inner})", re.IGNORECASE), text)
-    return text, found
+        masking.named("handle", re.compile(f"@?(?:{inner})", re.IGNORECASE))
+
+
+def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
+    """Replace known identifiers, and any email address or phone number, with typed placeholders.
+
+    The passes run in this order: each one sees what the earlier ones left.
+    """
+    masking = _Masking(text)
+    _mask_contacts(masking, identifiers)
+    _mask_address(masking, identifiers)
+    masking.text = unicodedata.normalize("NFC", masking.text)
+    names = tuple(fold_accents(" ".join(n.split())) for n in identifiers.names if len(n.strip()) > 1)
+    words = {w for n in names for w in n.split()}
+    parts = {p for w in words for p in (w, *w.split("-")) if len(p) > 2}
+    _mask_full_names(masking, names)
+    _mask_name_parts(masking, names, parts)
+    _mask_handles(masking, identifiers, parts)
+    return masking.text, masking.found
 
 
 def _mask_value(value: object, identifiers: Identifiers, found: Counter[str]) -> object:

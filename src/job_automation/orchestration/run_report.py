@@ -10,6 +10,7 @@ from job_automation.jobs.application.pipeline import (
     PostingOutcome,
     RunCounts,
     RunReport,
+    Step,
     dedupe_postings,
 )
 from job_automation.jobs.ports import SearchStats
@@ -21,25 +22,46 @@ def search_stats_of(ports: PipelinePorts) -> SearchStats:
     return ports.search_stats() if ports.search_stats is not None else SearchStats()
 
 
+def _next_key(run: RunContext) -> str:
+    """Which of the standing next steps applies when the run set none of its own."""
+    if run.stopped == "after_form":
+        return "after_form:no_submit" if "NO_SUBMIT" in run.form.reasons else f"after_form:{run.form.status}"
+    return "nothing_left" if run.nothing_left and run.stopped == "no_postings" else run.stopped
+
+
+def _cohort(run: RunContext, postings: Sequence[PostingOutcome]) -> tuple[PostingOutcome, ...]:
+    """A bounded run reports its cohort in public discovery order (the trace ordinal, not rank or completion)."""
+    by_key = {p.key: p for p in postings}
+    reason = "not_processed_after_error" if run.stopped == "error" else "not_processed"
+    for key in (bounded_key(posting) for posting in run.page):
+        if key not in by_key:
+            step: Step = "match" if key in run.screened_keys else "search"
+            by_key[key] = PostingOutcome(key=key, last_step=step, status="skipped", reason=reason)
+    return tuple(by_key[bounded_key(posting)] for posting in run.page)
+
+
+def _counts(run: RunContext, postings: Sequence[PostingOutcome]) -> RunCounts:
+    bounded = run.ports.max_postings is not None
+    tailored = sum(p.status in ("document_ready", "parked", "cancelled") and p.key in run.handled for p in postings)
+    cancelled = sum(p.status == "cancelled" for p in postings)
+    return RunCounts(
+        screened=run.screened,
+        site_filtered=run.site_filtered,
+        eligible=run.eligible,
+        tailored=tailored if bounded else len(run.handled),
+        parked=sum(p.status == "parked" for p in postings),
+        cancelled=cancelled if bounded else run.tally.get("cancelled", 0),
+        applied=run.tally.get("applied", 0),
+        duplicates=run.duplicates,
+    )
+
+
 def build_report(run: RunContext, requests: int) -> RunReport:
     """The report of a run, also one that failed: built from its progress, never from graph state."""
-    next_key = f"after_form:{run.form.status}" if run.stopped == "after_form" else run.stopped
-    if run.nothing_left and run.stopped == "no_postings":
-        next_key = "nothing_left"
-    if run.stopped == "after_form" and "NO_SUBMIT" in run.form.reasons:
-        next_key = "after_form:no_submit"
     postings = dedupe_postings((*run.outcomes, *run.outranked()))
     if run.ports.max_postings is not None:
-        # Public discovery order is the trace ordinal, not rank or completion order.
-        by_key = {p.key: p for p in postings}
-        cohort = [bounded_key(posting) for posting in run.page]
-        for key in cohort:
-            if key not in by_key:
-                by_key[key] = PostingOutcome(
-                    key=key, last_step="match" if key in run.screened_keys else "search", status="skipped",
-                    reason="not_processed_after_error" if run.stopped == "error" else "not_processed",
-                )
-        postings = tuple(by_key[key] for key in cohort)
+        postings = _cohort(run, postings)
+    next_step = run.next_step or NEXT_STEPS[_next_key(run)].format(run=run.ports.run_id, key=run.key)
     return RunReport(
         run_id=run.ports.run_id,
         last_step=run.step,
@@ -59,26 +81,8 @@ def build_report(run: RunContext, requests: int) -> RunReport:
         model_calls=run.ports.dispatched_calls() - run.base_calls if run.ports.dispatched_calls else run.calls,
         loop_stop=run.loop_stop,
         search=search_stats_of(run.ports),
-        counts=RunCounts(
-            screened=run.screened,
-            site_filtered=run.site_filtered,
-            eligible=run.eligible,
-            tailored=(
-                sum(p.status in ("document_ready", "parked", "cancelled") and p.key in run.handled
-                    for p in postings)
-                if run.ports.max_postings is not None else len(run.handled)
-            ),
-            parked=sum(p.status == "parked" for p in postings),
-            cancelled=(
-                sum(p.status == "cancelled" for p in postings)
-                if run.ports.max_postings is not None else run.tally.get("cancelled", 0)
-            ),
-            applied=run.tally.get("applied", 0),
-            duplicates=run.duplicates,
-        ),
-        next_step=_with_step_parks(run.ports, 
-            run.next_step or NEXT_STEPS[next_key].format(run=run.ports.run_id, key=run.key), postings
-        ),
+        counts=_counts(run, postings),
+        next_step=_with_step_parks(run.ports, next_step, postings),
     )
 
 

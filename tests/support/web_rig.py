@@ -167,12 +167,8 @@ class Page:
 
 
 @contextmanager
-def serving(monkeypatch: pytest.MonkeyPatch, run: AutoRun) -> Iterator[Page]:
-    for name in (_web_owner.KEY_ENV, "NVIDIA_API_KEY"):
-        monkeypatch.setenv(name, "")  # restored afterwards, whatever the server sets
-    MemoryKeys.saved = {}
-    monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)
-    server = web.Server(auto_run=lambda: run)
+def running(server: web.Server) -> Iterator[Page]:
+    """Serve ``server`` in the background; stop its run and close it afterwards."""
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -183,3 +179,13 @@ def serving(monkeypatch: pytest.MonkeyPatch, run: AutoRun) -> Iterator[Page]:
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+@contextmanager
+def serving(monkeypatch: pytest.MonkeyPatch, run: AutoRun) -> Iterator[Page]:
+    for name in (_web_owner.KEY_ENV, "NVIDIA_API_KEY"):
+        monkeypatch.setenv(name, "")  # restored afterwards, whatever the server sets
+    MemoryKeys.saved = {}
+    monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)
+    with running(web.Server(auto_run=lambda: run)) as page:
+        yield page

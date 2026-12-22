@@ -32,6 +32,7 @@ from job_automation.orchestration.run_artifacts import (
 )
 from job_automation.orchestration.run_context import (
     RunContext,
+    folder_key,
 )
 
 _EARLIER_BATCHES = 50  # batch-<n>.json files looked at in an earlier run folder (n is the request count)
@@ -44,7 +45,7 @@ def earlier_kept(
 
     Every recorded document is verified by its sha256; a missing or changed file is refused (fail-closed).
     """
-    reader, key = ports.earlier, hashlib.sha256(identity.encode()).hexdigest()[:12]
+    reader, key = ports.earlier, folder_key(identity)
     assert reader is not None
 
     def need(relpath: str) -> bytes:
@@ -98,7 +99,7 @@ def check_pair(pair: DocumentPair | None, docs: Sequence[DocRef]) -> None:
 
 def rehydrate(run: RunContext, state: Mapping[str, Any]) -> None:
     """Restart: an empty scratch is reloaded from stored files by sha256 ref; the form page is reopened."""
-    ports, session = run.ports, run.session
+    ports = run.ports
     run.begin()
     if ports.on_posting is not None:
         ports.on_posting(None, None)  # a restart holds no posting until one is loaded below
@@ -109,35 +110,55 @@ def rehydrate(run: RunContext, state: Mapping[str, Any]) -> None:
     if ports.read is None or ref is None:
         return
     run.page = tuple(model_of(ProviderPosting, item) for item in load_json(ports, "", ref))
-    current, keys = state["current"], state["batch"]
-    scored: list[Scored] = []
-    for key in dict.fromkeys([*state["ranked"], *([current] if current else [])]):
-        scratch = session.scratch(key)
-        if scratch is None and key in keys:
-            files = state["postings"].get(key, {}).get("artifacts", {})
-            if not {"jd.json", "job.json", "match.json"} <= files.keys():
-                continue
-            jd = load_json(ports, key, files["jd.json"])["text"]
-            model = model_of(JobModel, load_json(ports, key, files["job.json"]))
-            match = model_of(MatchResult, load_json(ports, key, files["match.json"]))
-            index = keys.index(key)
-            scratch = PostingScratch(index, run.page[index], state["postings"][key]["identity"], jd, model, match)
-            session.keep(key, scratch)
-        if scratch is not None:
-            scored.append(
-                Scored(scratch.index, scratch.posting, scratch.identity, key, scratch.jd, scratch.model, scratch.match)
-            )
+    current = state["current"]
+    scored = _restore_scored(run, state)
     if current is not None:
         run.ranked = scored
     item = next((s for s in scored if s.key == current), None)
     refs = state["docs"].get(current) if current else None
     queue = state["resolve_queue"]
     if item is None and current is not None and state["resolve_mode"] == "ask_current" and queue:
-        if hashlib.sha256(queue[0].encode()).hexdigest()[:12] == current:  # an earlier run's posting
+        if folder_key(queue[0]) == current:  # an earlier run's posting
             _rehydrate_earlier(run, state, queue[0])
             return
     if item is None or not refs:
         return  # nothing was tailored yet: the pending node does it
+    _restore_documents(run, state, item, refs)
+
+
+def _restore_scored(run: RunContext, state: Mapping[str, Any]) -> list[Scored]:
+    """The postings the run had scored: kept by this process, else rebuilt from their stored artifacts."""
+    session, keys, current = run.session, state["batch"], state["current"]
+    scored: list[Scored] = []
+    for key in dict.fromkeys([*state["ranked"], *([current] if current else [])]):
+        scratch = session.scratch(key)
+        if scratch is None and key in keys:
+            scratch = _stored_scratch(run, state["postings"].get(key, {}), key, keys.index(key))
+            if scratch is None:
+                continue
+            session.keep(key, scratch)
+        if scratch is not None:
+            scored.append(
+                Scored(scratch.index, scratch.posting, scratch.identity, key, scratch.jd, scratch.model, scratch.match)
+            )
+    return scored
+
+
+def _stored_scratch(run: RunContext, posting: Mapping[str, Any], key: str, index: int) -> PostingScratch | None:
+    ports = run.ports
+    files = posting.get("artifacts", {})
+    if not {"jd.json", "job.json", "match.json"} <= files.keys():
+        return None
+    jd = load_json(ports, key, files["jd.json"])["text"]
+    model = model_of(JobModel, load_json(ports, key, files["job.json"]))
+    match = model_of(MatchResult, load_json(ports, key, files["match.json"]))
+    return PostingScratch(index, run.page[index], posting["identity"], jd, model, match)
+
+
+def _restore_documents(run: RunContext, state: Mapping[str, Any], item: Scored, refs: Sequence[DocRef]) -> None:
+    """The tailored posting in progress: its recorded documents, checked by sha256, and the open form's cursor."""
+    ports = run.ports
+    assert ports.read is not None
     run.active, run.key = item, item.key
     run.job = tailoring_job(item.posting, item.jd, item.model)
     run.pair = ports.stored_pair(run.job.job_id) if ports.stored_pair is not None else None
@@ -155,7 +176,7 @@ def rehydrate(run: RunContext, state: Mapping[str, Any]) -> None:
     run.parked = state["gate"] == "parked"
     run.step, run.stopped = "tailored", "after_tailoring"
     cursor = state["cursor"]
-    if cursor is not None and session.page(item.key) is not None:  # same process: the page is still open
+    if cursor is not None and run.session.page(item.key) is not None:  # same process: the page is still open
         run.cursor = FormCursor(
             run.job.job_id,
             cursor["page_index"],
@@ -184,7 +205,7 @@ def _restore_outcomes(run: RunContext, state: Mapping[str, Any]) -> None:
 def _rehydrate_earlier(run: RunContext, state: Mapping[str, Any], identity: str) -> None:
     """Restart while an earlier run's parked posting is resolved: rebuild it from its folder (sha256-checked)."""
     ports = run.ports
-    store, key = ports.outcomes, hashlib.sha256(identity.encode()).hexdigest()[:12]
+    store, key = ports.outcomes, folder_key(identity)
     try:
         record = next((r for r in store.parked() if r.job_key == identity), None) if store is not None else None
         if record is None or not record.resumable or ports.earlier is None:
@@ -197,9 +218,7 @@ def _rehydrate_earlier(run: RunContext, state: Mapping[str, Any], identity: str)
     item, job, pair, files, revisions = kept
     run.kept[identity] = kept
     run.earlier[item.key] = identity
-    run.active, run.key, run.job, run.pair = item, item.key, job, pair
-    if ports.on_posting is not None:
-        ports.on_posting(job, pair)
+    run.activate(item, job, pair)
     run.files, run.revisions = dict(files), dict(revisions)
     run.documents.extend(doc["relpath"] for doc in record.documents)
     run.parked = state["gate"] == "parked"

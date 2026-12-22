@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,24 +9,7 @@ import pytest
 
 from job_automation.entrypoints import _web_owner, web
 from tests.integration.test_auto_run import _rig
-from tests.support.web_rig import MemoryKeys, Page
-
-
-@contextmanager
-def _serving_the_real_run(monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
-    MemoryKeys.saved = {}
-    monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)
-    server = web.Server()  # the default run: `run_auto` itself
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield Page(server)
-    finally:
-        server.run.stop()
-        server.run.join(10)
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
+from tests.support.web_rig import MemoryKeys, Page, running
 
 
 def _answer(page: Page, kind: str, value: dict[str, Any]) -> dict[str, Any]:
@@ -45,7 +25,9 @@ def test_the_page_runs_the_real_search_skips_a_job_and_records_the_owners_word(
     for name in ("JOB_AGENT_RUN_TITLE", "JOB_AGENT_RUN_LOCATION"):
         monkeypatch.delenv(name, raising=False)
 
-    with _serving_the_real_run(monkeypatch) as page:
+    MemoryKeys.saved = {}
+    monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)
+    with running(web.Server()) as page:  # the default run: `run_auto` itself
         status, _, body = page.request("POST", "/api/start", {"title": "Software Engineer", "location": "CA"})
         assert status == 200, body
         first = _answer(page, "review", {"action": "skip"})

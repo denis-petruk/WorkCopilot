@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from job_automation.entrypoints import _job_search
-from job_automation.forms.domain.fill import question_text
-from job_automation.tailoring.domain.documents import HARD_FLAGS
+from job_automation.entrypoints._auto import TerminalPrompts
+from job_automation.tailoring.domain.documents import HARD_FLAGS, Document, DocumentPair
 from tests.support.sample_data import make_pair
 
 _SOURCE = Path(_job_search.__file__).parents[1] / "tailoring"
@@ -44,18 +44,34 @@ def test_parked_reasons_are_said_in_words(code: str, said: str) -> None:
     assert _job_search.plain_reason(code) == said
 
 
-def test_a_question_is_shown_without_the_choice_list_or_the_required_mark() -> None:
-    assert question_text("Can you start in May? * — choose one: Yes / No") == "Can you start in May?"
+SAME = "came out the same"
 
 
-def test_the_terminal_run_review_does_not_ask_for_text_nobody_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    prompts: list[str] = []
+def _rewritten(letter: str, revision: int) -> DocumentPair:
+    return DocumentPair(
+        job_id="job-1", resume=Document(kind="resume", revision=1, text="resume", flags=()),
+        letter=Document(kind="letter", revision=revision, text=letter, flags=()),
+    )  # fmt: skip
 
-    def ask(prompt: str) -> str:
-        prompts.append(prompt)
-        return "r"
 
-    monkeypatch.setattr(_job_search, "_ask", ask)
+@pytest.mark.parametrize(("second", "said"), [("Dear team.", True), ("Hello team.", False)])
+def test_an_unchanged_rewrite_is_said(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], second: str, said: bool
+) -> None:
+    answers = iter(("l", "a"))
+    monkeypatch.setattr(_job_search, "_ask", lambda prompt: next(answers))
+    prompts = TerminalPrompts()
+    asyncio.run(prompts.review(_rewritten("Dear team.", 1)))
+    capsys.readouterr()
+    asyncio.run(prompts.review(_rewritten(second, 2)))
+    assert (SAME in capsys.readouterr().out) is said
+
+
+@pytest.mark.parametrize(("typed", "action", "kind"), [(["x", "r"], "revise", "resume"), (["a"], "approve", None)])
+def test_the_terminal_run_review_waits_for_a_known_choice(
+    monkeypatch: pytest.MonkeyPatch, typed: list[str], action: str, kind: str | None
+) -> None:
+    answers = iter(typed)
+    monkeypatch.setattr(_job_search, "_ask", lambda prompt: next(answers))
     decision = asyncio.run(_job_search._terminal_review(make_pair("job")))
-
-    assert (decision.action, decision.kind, len(prompts)) == ("revise", "resume", 1)
+    assert decision.action == action and (decision.kind == kind or kind is None) and next(answers, None) is None

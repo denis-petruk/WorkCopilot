@@ -19,7 +19,7 @@ import contextlib
 import os
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -294,13 +294,44 @@ def _prune(checkpointer: BaseCheckpointSaver[Any]) -> None:
         checkpointer.delete_thread(thread)
 
 
-def _refused(ports: PipelinePorts, stopped: Stopped, code: str, text: str) -> RunReport:
-    """A report for a run that never started (locked, nothing to resume, incompatible checkpoint)."""
+def _ended(
+    ports: PipelinePorts, run_id: str, stopped: Stopped, *, error: str = "", next_step: str
+) -> RunReport:
+    """A report for a run that ended before the graph ran; the run's resources are released."""
     ports.close()
     return RunReport(
-        run_id=ports.run_id, last_step="search", stopped=stopped, error=code, next_step=f"{code}: {text}",
+        run_id=run_id, last_step="search", stopped=stopped, error=error, next_step=next_step,
         search=search_stats_of(ports),
-    )
+    )  # fmt: skip
+
+
+def _refused(ports: PipelinePorts, stopped: Stopped, code: str, text: str) -> RunReport:
+    """A report for a run that never started (locked, nothing to resume, incompatible checkpoint)."""
+    return _ended(ports, ports.run_id, stopped, error=code, next_step=f"{code}: {text}")
+
+
+@contextlib.contextmanager
+def _run_lock(ports: PipelinePorts) -> Iterator[bool]:
+    """Hold the one-run-at-a-time lock for the block; False when another run or resume has it."""
+    lease = ports.run_lock.try_acquire() if ports.run_lock is not None else None
+    try:
+        yield ports.run_lock is None or lease is not None
+    finally:
+        if lease is not None:
+            lease.release()
+
+
+def _locked(ports: PipelinePorts) -> RunReport:
+    return _refused(ports, "error", "run:locked", "another run or resume is active; wait for it to finish.")
+
+
+def _run_config(ports: PipelinePorts, max_requests: int, thread: str) -> Any:
+    return {"configurable": {"thread_id": thread}, "recursion_limit": _step_limit(ports, max_requests)}
+
+
+def _drop_thread(saver: Any, thread: str) -> None:
+    with contextlib.suppress(sqlite3.Error, OSError):
+        saver.delete_thread(thread)
 
 
 async def _execute(
@@ -337,8 +368,7 @@ async def _execute(
         raise
     finally:
         if clean and ports.checkpointer is not None:  # a clean finish leaves nothing to resume
-            with contextlib.suppress(sqlite3.Error, OSError):
-                ports.checkpointer.delete_thread(ports.run_id)  # type: ignore[attr-defined]
+            _drop_thread(ports.checkpointer, ports.run_id)
         ports.close()
         if ports.session is None:
             run.session.close()
@@ -368,84 +398,77 @@ async def run_graph_pipeline(ports: PipelinePorts, *, max_requests: int, backoff
     """One bounded batch through the compiled graph; the report is built from the run's own progress."""
     if ports.cache is not None and not ports.prompt_version:
         raise ValueError("a job model cache needs a prompt_version")
-    lease = ports.run_lock.try_acquire() if ports.run_lock is not None else None
-    if ports.run_lock is not None and lease is None:  # one run or resume at a time
-        return _refused(ports, "error", "run:locked", "another run or resume is active; wait for it to finish.")
-    try:
+    with _run_lock(ports) as free:  # one run or resume at a time
+        if not free:
+            return _locked(ports)
         if ports.checkpointer is not None:
             _prune(ports.checkpointer)  # type: ignore[arg-type]
         graph, run = _compile(ports, max_requests, backoff, ports.checkpointer)  # type: ignore[arg-type]
-        config: Any = {
-            "configurable": {"thread_id": ports.run_id},
-            "recursion_limit": _step_limit(ports, max_requests),
-        }
+        config = _run_config(ports, max_requests, ports.run_id)
         return await _execute(ports, graph, run, config, resuming=False)
-    finally:
-        if lease is not None:
-            lease.release()
+
+
+def _only_stale_selection(ports: PipelinePorts, snapshot: Any) -> bool:
+    """The run waits at resolve_select but no parked posting is left (the queued one is recorded
+    failed/artifact_mismatch)."""
+    return (
+        ports.outcomes is not None
+        and "resolve" in snapshot.next
+        and snapshot.values.get("resolve_mode") == "select"
+        and snapshot.values.get("current") is None
+        and not ports.outcomes.parked()
+    )
+
+
+def _restore(run: RunContext, snapshot: Any, saver: Any, target: str) -> RunReport | None:
+    """Reload what the process held; None on success, else the report of the failed resume."""
+    ports = run.ports
+    try:
+        rehydrate(run, snapshot.values)
+    except (DomainError, ValueError, OSError) as exc:
+        run.fail(exc)  # the posting being restored is recorded failed (artifact_mismatch), not retried
+        if isinstance(exc, ArtifactMismatch):
+            _drop_thread(saver, target)  # the thread ends: a later --resume does not error on it again
+        return _ended(ports, target, "error", error=error_text(exc), next_step=NEXT_STEPS["error"])
+    return None
+
+
+async def _resume(
+    ports: PipelinePorts, saver: Any, target: str, *, max_requests: int, backoff: float
+) -> RunReport:
+    graph, run = _compile(ports, max_requests, backoff, saver)
+    config = _run_config(ports, max_requests, target)
+    snapshot = graph.get_state(config)
+    if not snapshot.values:
+        return _refused(ports, "no_postings", "run:no_unfinished", "there is no unfinished run to resume.")
+    if snapshot.values.get("graph_version") != GRAPH_VERSION:  # fail-closed: the topology changed
+        return _refused(
+            ports, "no_postings", "run:resume_incompatible", "the run was saved by another version; run again."
+        )
+    if _only_stale_selection(ports, snapshot):  # nothing is filled or clicked; the stale thread ends
+        _drop_thread(saver, target)
+        return _ended(ports, target, "no_postings", next_step=NEXT_STEPS["no_postings"])
+    if (failed := _restore(run, snapshot, saver, target)) is not None:
+        return failed
+    current = snapshot.values["current"]
+    if current is not None and set(snapshot.next) & _RESTART_NODES and run.session.page(current) is None:
+        # the live page is gone after a restart: reset the cursor and go back through the form fill
+        graph.update_state(config, {"cursor": None, "last_decision": "approve"}, as_node="doc_review")
+    return await _execute(ports, graph, run, config, resuming=True)
 
 
 async def resume_graph_pipeline(
     ports: PipelinePorts, *, run_id: str | None, max_requests: int = 3, backoff: float = 0.0
 ) -> RunReport:
     """Continue an unfinished run from its checkpoint; the pending node runs again with the recorded documents."""
-    lease = ports.run_lock.try_acquire() if ports.run_lock is not None else None
-    if ports.run_lock is not None and lease is None:
-        return _refused(ports, "error", "run:locked", "another run or resume is active; wait for it to finish.")
-    try:
+    with _run_lock(ports) as free:
+        if not free:
+            return _locked(ports)
         saver: Any = ports.checkpointer
         target = None if saver is None else (run_id or latest_unfinished(saver))
         if saver is None or target is None:
             return _refused(ports, "no_postings", "run:no_unfinished", "there is no unfinished run to resume.")
-        ports = replace(ports, run_id=target)
-        graph, run = _compile(ports, max_requests, backoff, saver)
-        config: Any = {
-            "configurable": {"thread_id": target},
-            "recursion_limit": _step_limit(ports, max_requests),
-        }
-        snapshot = graph.get_state(config)
-        if not snapshot.values:
-            return _refused(ports, "no_postings", "run:no_unfinished", "there is no unfinished run to resume.")
-        if snapshot.values.get("graph_version") != GRAPH_VERSION:  # fail-closed: the topology changed
-            return _refused(
-                ports, "no_postings", "run:resume_incompatible", "the run was saved by another version; run again."
-            )
-        if (
-            ports.outcomes is not None
-            and "resolve" in snapshot.next
-            and snapshot.values.get("resolve_mode") == "select"
-            and snapshot.values.get("current") is None
-            and not ports.outcomes.parked()
-        ):
-            # the run waits at resolve_select but no parked posting is left (the queued one is recorded
-            # failed/artifact_mismatch): nothing is filled or clicked; the stale thread ends
-            with contextlib.suppress(sqlite3.Error, OSError):
-                saver.delete_thread(target)
-            ports.close()
-            return RunReport(
-                run_id=target, last_step="search", stopped="no_postings", next_step=NEXT_STEPS["no_postings"],
-                search=search_stats_of(ports),
-            )
-        try:
-            rehydrate(run, snapshot.values)
-        except (DomainError, ValueError, OSError) as exc:
-            run.fail(exc)  # the posting being restored is recorded failed (artifact_mismatch), not retried
-            if isinstance(exc, ArtifactMismatch):
-                with contextlib.suppress(sqlite3.Error, OSError):
-                    saver.delete_thread(target)  # the thread ends: a later --resume does not error on it again
-            ports.close()
-            return RunReport(
-                run_id=target, last_step="search", stopped="error", error=error_text(exc),
-                next_step=NEXT_STEPS["error"], search=search_stats_of(ports),
-            )  # fmt: skip
-        current = snapshot.values["current"]
-        if current is not None and set(snapshot.next) & _RESTART_NODES and run.session.page(current) is None:
-            # the live page is gone after a restart: reset the cursor and go back through the form fill
-            graph.update_state(config, {"cursor": None, "last_decision": "approve"}, as_node="doc_review")
-        return await _execute(ports, graph, run, config, resuming=True)
-    finally:
-        if lease is not None:
-            lease.release()
+        return await _resume(replace(ports, run_id=target), saver, target, max_requests=max_requests, backoff=backoff)
 
 
 __all__ = [

@@ -32,6 +32,7 @@ from job_automation.orchestration.run_artifacts import (
 from job_automation.orchestration.run_context import (
     RunContext,
     bounded_key,
+    folder_key,
     park_reason,
     posting_state,
     report_failure,
@@ -43,7 +44,7 @@ from job_automation.orchestration.run_edges import (
     RunState,
 )
 from job_automation.shared.errors import DomainError, ExtractionInvalid, error_text
-from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS
+from job_automation.shared.llm_trace import run_trace
 
 
 @dataclass
@@ -102,7 +103,7 @@ class PostingNodes:
             page = tuple(cohort.values())
         run.page = page
         keys = ([bounded_key(p) for p in page] if ports.max_postings is not None else
-                [hashlib.sha256(posting_key(p).encode()).hexdigest()[:12] for p in page])
+                [folder_key(posting_key(p)) for p in page])
         update: dict[str, Any] = {
             "batch": keys,
             "batch_index": 0,
@@ -231,14 +232,9 @@ class PostingNodes:
         if reason is None and cached is None:
             run.calls += 1
             try:
-                token = RUN_TRACE.set(("extract", ports.run_id))
                 ordinal = {} if ports.max_postings is None else {"posting_ordinal": index + 1}
-                trace_keys = RUN_TRACE_KEYS.set(ordinal)
-                try:
+                with run_trace("extract", ports.run_id, ordinal):
                     model = run.call(lambda: ports.extractor.extract(chunks))
-                finally:
-                    RUN_TRACE_KEYS.reset(trace_keys)
-                    RUN_TRACE.reset(token)
                 # Cache extraction only, before binding each posting's facts or candidate authorization.
                 if cache is not None:
                     cache.put(digest, ports.prompt_version, model)

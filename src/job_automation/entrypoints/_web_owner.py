@@ -247,21 +247,13 @@ def _authorizations(rows: list[dict[str, str]], current: list[WorkAuthorization]
     return list(out.values())
 
 
-def save_profile(form: dict[str, Any]) -> dict[str, Any]:
-    """Save the corrected facts, apply the review choices and confirm the profile, all through the intake service."""
-    service = build_intake_container(AppSettings()).service
-    found = service.get_active_state()
-    if found is None:
-        raise NotAllowed("Add your résumé first.")
-    candidate, _ = found
-    if candidate.revision != form.get("revision"):
-        raise NotAllowed("Your details changed in the meantime. Reload the page and check them again.")
-    info, facts = candidate.personal_info, candidate.application_profile
+def _personal_values(info: PersonalInfo, fields: dict[str, Any]) -> dict[str, Any]:
+    """The typed fields, parsed; a field that was empty and stays empty is left out."""
     location = info.location or Location()
     values: dict[str, Any] = {}
     invalid: list[str] = []
     for key, label in _intake._FIELDS:
-        raw = str(form["fields"].get(key, "")).strip()
+        raw = str(fields.get(key, "")).strip()
         try:
             values[key] = _intake._parse_field(key, raw) if raw else None
         except (DomainError, ValueError):
@@ -274,9 +266,28 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
         if values[key] is not None or getattr(info, attr) is not None
     }
     personal["location"] = location.model_copy(update={k: values[k] for k in ("city", "country", "region")})
-    notice = str(form.get("notice_period_days") or "0")
+    return personal
+
+
+def _notice_days(typed: object) -> int:
+    notice = str(typed or "0")
     if not notice.isdigit() or int(notice) > 730:
         raise NotAllowed("Notice period should be a number of days.")
+    return int(notice)
+
+
+def save_profile(form: dict[str, Any]) -> dict[str, Any]:
+    """Save the corrected facts, apply the review choices and confirm the profile, all through the intake service."""
+    service = build_intake_container(AppSettings()).service
+    found = service.get_active_state()
+    if found is None:
+        raise NotAllowed("Add your résumé first.")
+    candidate, _ = found
+    if candidate.revision != form.get("revision"):
+        raise NotAllowed("Your details changed in the meantime. Reload the page and check them again.")
+    facts = candidate.application_profile
+    personal = _personal_values(candidate.personal_info, form["fields"])
+    notice = _notice_days(form.get("notice_period_days"))
     try:
         command = UpfrontPersonalFactsCommand.model_validate({
             "expected_revision": candidate.revision,
@@ -284,7 +295,7 @@ def save_profile(form: dict[str, Any]) -> dict[str, Any]:
             "application_profile": {
                 **facts.model_dump(),
                 "work_authorizations": _authorizations(form["work_authorizations"], facts.work_authorizations),
-                "notice_period_days": int(notice),
+                "notice_period_days": notice,
                 "available_from": str(form.get("available_from", "")).strip() or None,
                 "pronouns": str(form.get("pronouns", "")).strip() or None,
             },

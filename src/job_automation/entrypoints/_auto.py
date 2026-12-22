@@ -330,6 +330,12 @@ def _settled(store: SQLiteOutcomeStore) -> set[tuple[str, str, str | None]]:
     return {(key, seen.outcome, seen.reason) for key, seen in store.latest().items() if seen.outcome != "failed"}
 
 
+def _newly_settled(
+    store: SQLiteOutcomeStore, before: set[tuple[str, str, str | None]]
+) -> set[tuple[str, str, str | None]]:
+    return _settled(store) - before
+
+
 def _wait(seconds: float, owner: _Owner, sleep: Callable[[float], object]) -> None:
     while seconds > 0 and not owner.halted:
         sleep(min(1.0, seconds))
@@ -344,6 +350,129 @@ def _summary(report: RunReport) -> str:
     if report.search.boards_failed:
         text += f" {report.search.boards_failed} job boards didn’t load this time."
     return text
+
+
+_STOPPED: Final = ("Stopped, like you asked.", 0)
+_Ending = tuple[str, int]  # the closing line and the exit code
+
+
+def _run_round(
+    settings: AppSettings,
+    database: SQLiteDatabase,
+    owner: _Owner,
+    *,
+    title: str,
+    location: str,
+    greenhouse_board: str | None,
+    form_sites: frozenset[str] | None,
+    diary_flags: tuple[str, ...],
+) -> RunReport:
+    """One reading of the boards: each posting is tailored, approved, filled and handed to the owner."""
+    pipeline = build_pipeline_ports(
+        settings, title=title, location=location, greenhouse_board=greenhouse_board, form_sites=form_sites
+    )
+    per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, owner.remaining())
+    tailoring = build_tailoring_container(settings, database).service
+    pipeline = replace(
+        pipeline, run_lock=None, checkpointer=None, run_max_postings=per_cycle, owner_submits=True,
+        tailor=_with_fallback(pipeline.tailor, tailoring, owner),
+    )  # fmt: skip
+    _confirm_work_authorization(pipeline, owner)
+    wired, session = _job_search.attach_form_stage(settings, pipeline, pronouns=None, prompts=owner)
+    assert wired.form_steps is not None
+    wired = replace(wired, on_form_ready=_handoff(session, owner), form_steps=_FormSteps(wired.form_steps, owner))
+    return asyncio.run(
+        _job_search._drive(
+            wired, session, max_requests=settings.search_max_requests,
+            backoff=settings.search_backoff_seconds, diary=build_run_diary(settings),
+            did=Did("auto", diary_flags, "every matching posting is prepared and handed to the owner"),
+        )
+    )  # fmt: skip
+
+
+@dataclass
+class _Rounds:
+    """Whether another round is worth it: outages waited out and rounds without progress."""
+
+    owner: _Owner
+    watch_minutes: float | None
+    sleep: Callable[[float], object]
+    stalled: int = 0
+    outages: int = 0
+
+    def after(self, report: RunReport, progressed: Callable[[], object]) -> _Ending | None:
+        """How the session ends after this round, or None (having waited if needed) to go on."""
+        if self.owner.halted or report.stopped == "paused":
+            return _STOPPED
+        if report.next_step == NEXT_STEPS["not_ready"]:
+            return report.next_step, 1
+        if report.error.startswith(_UNAVAILABLE):
+            return self._outage()
+        self.outages = 0
+        if report.nothing_left:
+            return self._nothing_left(report)
+        self.stalled = 0 if progressed() else self.stalled + 1
+        if self.stalled == STALL_LIMIT:
+            return f"No progress in {STALL_LIMIT} rounds; see the report of run {report.run_id}.", 1
+        if report.stopped == "error":
+            self.owner.say("waiting", "Something broke. Trying again in a moment.")
+            _wait(_ERROR_PAUSE, self.owner, self.sleep)
+        return None
+
+    def _outage(self) -> _Ending | None:
+        if self.outages == len(OUTAGE_WAITS):
+            return "Still no answer from the other end. Try again later.", 1
+        wait, self.outages = OUTAGE_WAITS[self.outages], self.outages + 1
+        self.owner.say("waiting", f"Things are busy on the other end. Waiting {wait / 60:.0f} minutes. No job is lost.")
+        _wait(wait, self.owner, self.sleep)
+        return None
+
+    def _nothing_left(self, report: RunReport) -> _Ending | None:
+        if not self.watch_minutes:
+            missed = report.search.boards_failed
+            unread = f" {missed} job boards didn’t load, so try again later." if missed else ""
+            return f"That’s all of them. No matching jobs left.{unread}", 0
+        self.owner.say("waiting", f"Nothing new right now. Looking again in {self.watch_minutes:g} minutes.")
+        _wait(self.watch_minutes * 60, self.owner, self.sleep)
+        self.stalled = 0
+        return None
+
+
+def _profile_problem(settings: AppSettings) -> str | None:
+    found = build_intake_container(settings).service.get_active_state()
+    if found is None:
+        return "No résumé is loaded yet: run `load /path/to/resume.pdf` first."
+    if found[0].intake_status != "ready":
+        return "Your profile is not confirmed yet: check it with `profile`, then run `confirm`."
+    return None
+
+
+def _until_done(
+    settings: AppSettings,
+    database: SQLiteDatabase,
+    store: SQLiteOutcomeStore,
+    rounds: _Rounds,
+    run_round: Callable[..., RunReport],
+) -> _Ending:
+    owner = rounds.owner
+    while True:
+        owner.job = None
+        _ask_about_unconfirmed(settings, owner)
+        if owner.halted:
+            return _STOPPED
+        if owner.remaining() <= 0:
+            return f"That’s {settings.daily_application_cap} sent today, which is the daily limit.", 0
+        owner.said.clear()
+        owner.say("searching", "Looking through the job boards.")
+        before = _settled(store)
+        try:
+            report = run_round(settings, database, owner)
+        except (DomainError, ValueError, OSError) as exc:
+            return f"It can’t start: {type(exc).__name__}: {exc}", 1
+        owner.job = None
+        owner.say("cycle", _summary(report))
+        if ending := rounds.after(report, partial(_newly_settled, store, before)):
+            return ending
 
 
 def run_auto(
@@ -385,81 +514,14 @@ def run_auto(
 
         owner.remaining = remaining
         owner.repeat_of = partial(_set_aside.repeat_of, settings)
-        found = build_intake_container(settings).service.get_active_state()
-        if found is None:
-            return finished("No résumé is loaded yet: run `load /path/to/resume.pdf` first.", 1)
-        if found[0].intake_status != "ready":
-            return finished("Your profile is not confirmed yet: check it with `profile`, then run `confirm`.", 1)
-        diary_flags = ("--watch",) if watch_minutes else ()
-        cycle = stalled = outages = 0
-        while True:
-            owner.job = None
-            _ask_about_unconfirmed(settings, owner)
-            if owner.halted:
-                return finished("Stopped, like you asked.")
-            if remaining() <= 0:
-                return finished(f"That’s {settings.daily_application_cap} sent today, which is the daily limit.")
-            cycle += 1
-            owner.said.clear()
-            owner.say("searching", "Looking through the job boards.")
-            before = _settled(store)
-            try:
-                pipeline = build_pipeline_ports(
-                    settings, title=title, location=location, greenhouse_board=greenhouse_board, form_sites=form_sites
-                )
-                per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, remaining())
-                tailoring = build_tailoring_container(settings, database).service
-                pipeline = replace(
-                    pipeline, run_lock=None, checkpointer=None, run_max_postings=per_cycle, owner_submits=True,
-                    tailor=_with_fallback(pipeline.tailor, tailoring, owner),
-                )  # fmt: skip
-                _confirm_work_authorization(pipeline, owner)
-                wired, session = _job_search.attach_form_stage(settings, pipeline, pronouns=None, prompts=owner)
-                assert wired.form_steps is not None
-                wired = replace(
-                    wired, on_form_ready=_handoff(session, owner), form_steps=_FormSteps(wired.form_steps, owner)
-                )
-                report = asyncio.run(
-                    _job_search._drive(
-                        wired, session, max_requests=settings.search_max_requests,
-                        backoff=settings.search_backoff_seconds, diary=build_run_diary(settings),
-                        did=Did("auto", diary_flags, "every matching posting is prepared and handed to the owner"),
-                    )
-                )  # fmt: skip
-            except (DomainError, ValueError, OSError) as exc:
-                return finished(f"It can’t start: {type(exc).__name__}: {exc}", 1)
-            owner.job = None
-            owner.say("cycle", _summary(report))
-            if owner.halted or report.stopped == "paused":
-                return finished("Stopped, like you asked.")
-            if report.next_step == NEXT_STEPS["not_ready"]:
-                return finished(report.next_step, 1)
-            if report.error.startswith(_UNAVAILABLE):
-                if outages == len(OUTAGE_WAITS):
-                    return finished("Still no answer from the other end. Try again later.", 1)
-                wait, outages = OUTAGE_WAITS[outages], outages + 1
-                owner.say(
-                    "waiting",
-                    f"Things are busy on the other end. Waiting {wait / 60:.0f} minutes. No job is lost.",
-                )
-                _wait(wait, owner, sleep)
-                continue
-            outages = 0
-            if report.nothing_left:
-                if not watch_minutes:
-                    missed = report.search.boards_failed
-                    unread = f" {missed} job boards didn’t load, so try again later." if missed else ""
-                    return finished(f"That’s all of them. No matching jobs left.{unread}")
-                owner.say("waiting", f"Nothing new right now. Looking again in {watch_minutes:g} minutes.")
-                _wait(watch_minutes * 60, owner, sleep)
-                stalled = 0
-                continue
-            stalled = 0 if _settled(store) - before else stalled + 1
-            if stalled == STALL_LIMIT:
-                return finished(f"No progress in {STALL_LIMIT} rounds; see the report of run {report.run_id}.", 1)
-            if report.stopped == "error":
-                owner.say("waiting", "Something broke. Trying again in a moment.")
-                _wait(_ERROR_PAUSE, owner, sleep)
+        if problem := _profile_problem(settings):
+            return finished(problem, 1)
+        run_round = partial(
+            _run_round, title=title, location=location, greenhouse_board=greenhouse_board, form_sites=form_sites,
+            diary_flags=("--watch",) if watch_minutes else (),
+        )  # fmt: skip
+        rounds = _Rounds(owner, watch_minutes, sleep)
+        return finished(*_until_done(settings, database, store, rounds, run_round))
     finally:
         lease.release()
 

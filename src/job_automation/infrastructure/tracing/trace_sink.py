@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -78,39 +80,25 @@ def _append_jsonl(traces_dir: Path, lock: threading.Lock, record: dict[str, Any]
 def _compact_event(event: TraceEvent) -> dict[str, Any]:
     """Flatten a typed TraceEvent into a concise, human-inspectable JSONL record."""
     data = event.model_dump(mode="json", exclude_none=True)
-    ctx = data.get("context", {})
     record: dict[str, Any] = {
-        "ts": data.get("occurred_at_utc"),
-        "event": data.get("event_type"),
-        "workflow": ctx.get("workflow_name"),
-        "node": ctx.get("node_name"),
-        "trace_id": ctx.get("trace_id"),
+        "ts": data["occurred_at_utc"],
+        "event": data["event_type"],
+        "workflow": data["workflow_name"],
+        "node": data.get("node_name"),
+        "trace_id": data["trace_id"],
     }
     if (run_id := run_trace_fields().get("run_id")) is not None:  # published inside the node's context
         record["run_id"] = run_id
-    if "identity" in data:
-        ident = data["identity"]
-        record["role"] = ident.get("model_role")
-        record["model"] = ident.get("returned_model") or ident.get("requested_model")
-        record["prompt_id"] = ident.get("prompt_id")
-        if ident.get("prompt_version"):
-            record["prompt_version"] = ident["prompt_version"]
-        record["schema_id"] = ident.get("schema_id")
-    if "metrics" in data:
-        metrics = data["metrics"]
-        if metrics.get("prompt_eval_count") is not None:
-            record["prompt_tokens"] = metrics["prompt_eval_count"]
-        if metrics.get("eval_count") is not None:
-            record["completion_tokens"] = metrics["eval_count"]
-        elapsed = metrics.get("client_elapsed_ns") or metrics.get("total_duration_ns")
-        if elapsed is not None:
-            record["elapsed_ms"] = round(elapsed / 1_000_000, 1)
-    if "outcome" in data:
-        record["outcome"] = data["outcome"]
+    record.update({k: data[k] for k in ("role", "model", "prompt_id", "prompt_version", "schema_id") if k in data})
+    metrics = data.get("metrics", {})
+    if "prompt_eval_count" in metrics:
+        record["prompt_tokens"] = metrics["prompt_eval_count"]
+    if "eval_count" in metrics:
+        record["completion_tokens"] = metrics["eval_count"]
+    if metrics.get("client_elapsed_ns"):
+        record["elapsed_ms"] = round(metrics["client_elapsed_ns"] / 1_000_000, 1)
     if "error" in data:
-        record["error"] = data["error"].get("code")
-    if "status" in data:
-        record["status"] = data["status"]
+        record["error"] = data["error"]["code"]
     return record
 
 
@@ -132,6 +120,35 @@ class JsonlTraceSink:
         _append_jsonl(self._dir, self._lock, record, required=required)
 
 
+def _elapsed_ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _schema_failure(exc: BaseException, max_tokens: int) -> dict[str, object]:
+    """What a schema failure adds to its row: a plausible token count and the typed reason."""
+    if not isinstance(exc, LLMSchemaError):
+        return {}
+    extra: dict[str, object] = {}
+    if type(exc.completion_tokens) is int and 0 <= exc.completion_tokens <= max_tokens:
+        extra["completion_tokens"] = exc.completion_tokens
+    if isinstance(exc.reason, SchemaFailure):
+        extra["schema_reason"] = exc.reason.value
+    return extra
+
+
+def _result_counts(request: LLMRequest, result: LLMResult) -> dict[str, int]:
+    if request.result_meta is None:
+        return {}
+    try:
+        return {k: v for k, v in request.result_meta(result).items() if type(v) is int}
+    except Exception:
+        return {}
+
+
+def _safe_meta(value: object) -> bool:
+    return type(value) is int or (isinstance(value, str) and len(value) <= 32 and value.replace("_", "").isalnum())
+
+
 class TracingLLMPort(LLMPort, LLMToolPort):
     """Wrap any ``LLMPort`` / ``LLMToolPort`` so writer, form, and recommendation calls are recorded to JSONL traces."""
 
@@ -150,95 +167,68 @@ class TracingLLMPort(LLMPort, LLMToolPort):
         self._role = role
         self._model = model
 
-    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        started = time.perf_counter()
-        base: dict[str, Any] = {
+    def _base(self, node: str, **fields: str) -> dict[str, Any]:
+        return {
             "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "trace_id": uuid.uuid4().hex,
             "workflow": self._workflow,
-            "node": schema.__name__,
+            "node": node,
             "role": self._role,
             "model": self._model or self._role,
-            "schema_id": schema.__name__,
+            **fields,
             **run_trace_fields(),
         }
-        if request.cache_key:
-            base["prompt_version"] = request.cache_key
+
+    @contextlib.contextmanager
+    def _record_failure(
+        self, base: dict[str, Any], started: float, max_tokens: int | None = None
+    ) -> Iterator[None]:
         try:
-            result = await self._inner.invoke(request, schema)  # type: ignore[union-attr]
+            yield
         except BaseException as exc:
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            self._sink.record_direct({
-                **base,
-                "event": "call.failed",
-                "elapsed_ms": elapsed_ms,
-                "error": type(exc).__name__,
-                **({"completion_tokens": exc.completion_tokens} if isinstance(exc, LLMSchemaError)
-                   and type(exc.completion_tokens) is int and 0 <= exc.completion_tokens <= request.max_tokens else {}),
-                **({"schema_reason": exc.reason.value}
-                   if isinstance(exc, LLMSchemaError) and isinstance(exc.reason, SchemaFailure) else {}),
-            })
+            row = {**base, "event": "call.failed", "elapsed_ms": _elapsed_ms(started), "error": type(exc).__name__}
+            self._sink.record_direct({**row, **({} if max_tokens is None else _schema_failure(exc, max_tokens))})
             raise
-        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-        extra: dict[str, int] = {}
-        if request.result_meta is not None:
-            try:
-                extra = {k: v for k, v in request.result_meta(result).items() if type(v) is int}
-            except Exception:
-                extra = {}
-        merged = {**request.trace_meta, **extra}
+
+    def _record_completed(
+        self, base: dict[str, Any], started: float, meta: dict[str, Any], **fields: object
+    ) -> None:
         self._sink.record_direct({
             **base,
             "event": "call.completed",
-            "model": result.model_name or base["model"],
-            "prompt_tokens": result.usage.prompt_tokens,
-            "completion_tokens": result.usage.completion_tokens,
-            "elapsed_ms": elapsed_ms,
-            **({"trace_meta": merged} if merged else {}),
+            **fields,
+            "elapsed_ms": _elapsed_ms(started),
+            **({"trace_meta": meta} if meta else {}),
         })
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        started = time.perf_counter()
+        base = self._base(schema.__name__, schema_id=schema.__name__)
+        if request.cache_key:
+            base["prompt_version"] = request.cache_key
+        with self._record_failure(base, started, request.max_tokens):
+            result = await self._inner.invoke(request, schema)  # type: ignore[union-attr]  # a tool port has no invoke
+        self._record_completed(
+            base, started, {**request.trace_meta, **_result_counts(request, result)},
+            model=result.model_name or base["model"],
+            prompt_tokens=result.usage.prompt_tokens,
+            completion_tokens=result.usage.completion_tokens,
+        )  # fmt: skip
         return result
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
         if not isinstance(self._inner, LLMToolPort):
             raise TypeError(f"{type(self._inner).__name__} does not implement LLMToolPort")
         started = time.perf_counter()
-        base: dict[str, Any] = {
-            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-            "trace_id": uuid.uuid4().hex,
-            "workflow": self._workflow,
-            "node": request.prompt_id,
-            "role": self._role,
-            "model": self._model or self._role,
-            "prompt_id": request.prompt_id,
-            "prompt_version": request.prompt_version,
-            **run_trace_fields(),
-        }
-        try:
+        base = self._base(request.prompt_id, prompt_id=request.prompt_id, prompt_version=request.prompt_version)
+        with self._record_failure(base, started):
             response = self._inner.invoke_tools(request)
-        except BaseException as exc:
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            self._sink.record_direct({
-                **base,
-                "event": "call.failed",
-                "elapsed_ms": elapsed_ms,
-                "error": type(exc).__name__,
-            })
-            raise
-        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-        safe_meta = {
-            k: v
-            for k, v in request.trace_meta.items()
-            if type(v) is int or (isinstance(v, str) and len(v) <= 32 and v.replace("_", "").isalnum())
-        }
-        self._sink.record_direct({
-            **base,
-            "event": "call.completed",
-            "prompt_tokens": response.input_tokens,
-            "completion_tokens": response.output_tokens,
-            "tool_calls_n": len(response.tool_calls),
-            "elapsed_ms": elapsed_ms,
-            **({"trace_meta": safe_meta} if safe_meta else {}),
-        })
+        self._record_completed(
+            base, started, {k: v for k, v in request.trace_meta.items() if _safe_meta(v)},
+            prompt_tokens=response.input_tokens,
+            completion_tokens=response.output_tokens,
+            tool_calls_n=len(response.tool_calls),
+        )  # fmt: skip
         return response
 
 
