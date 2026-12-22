@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
-from typing import Final, Literal, NamedTuple
+from typing import Final, Literal, NamedTuple, get_args
 from urllib.parse import urlsplit
 
 SiteKind = Literal[
@@ -97,4 +97,4 @@ def parse_form_sites(raw: str | Sequence[str] | None) -> frozenset[SiteKind] | N
         raise FormSiteConfigError(
             f"unknown form site kind(s): {', '.join(invalid)}"
         )
-    return frozenset(kinds)  # type: ignore[arg-type]
+    return frozenset(kind for kind in get_args(SiteKind) if kind in kinds)

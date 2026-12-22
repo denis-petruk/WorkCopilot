@@ -458,33 +458,49 @@ class PrescreenProfile:
     citizenship_confirmed: bool
 
 
-def prescreen(
-    chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
-) -> SkipReason | None:
-    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or an owned
-    share of the required skills below 60% (skills offered as alternatives count once)."""
-    text = [r.strip() for key in EVIDENCE_CHUNKS for r in getattr(chunks, key).splitlines() if r.strip()]
-    for line in text:
-        if (cue := _CLEARANCE.search(line)) and not _RELIEF.search(line):
-            if not (profile.citizenship_confirmed if "citizen" in cue.group().casefold() else profile.has_clearance):
-                return "hard_clearance"
-    names = [n.strip() for n in chunks.keywords.split(",") if n.strip()]
-    lines = chunks.requirements.splitlines()
+def _lacks_clearance(chunks: JobChunks, profile: PrescreenProfile) -> bool:
+    """A line asks for clearance or citizenship that the profile has no confirmed fact for."""
+    for key in EVIDENCE_CHUNKS:
+        for line in (r.strip() for r in getattr(chunks, key).splitlines()):
+            if (cue := _CLEARANCE.search(line)) and not _RELIEF.search(line):
+                citizen = "citizen" in cue.group().casefold()
+                if not (profile.citizenship_confirmed if citizen else profile.has_clearance):
+                    return True
+    return False
+
+
+def _required_section(lines: Sequence[str]) -> Sequence[str]:
+    """The lines from the first real heading to the first preferred one; lines above never count as required."""
     real = (i for i, line in enumerate(lines) if len(line) <= 60 and line[:2] != "- " and _HEADING.search(line))
-    start = next(real, len(lines))
-    headed = lines[start:]  # signal lines above any real heading never count as required
+    headed = lines[next(real, len(lines)) :]
     cut = next((i for i, line in enumerate(headed) if _PREFERRED.search(line)), len(headed))
-    required = [n for n in names if supports_name("\n".join(headed[:cut]), n)]
-    have = {normalize_skill_name(s) for s in profile.skills}
-    section = headed[:cut]
-    if overall_years_short(section or lines, background) is not None:
-        return "hard_years"
+    return headed[:cut]
+
+
+def _owns_too_few(required: Sequence[str], section: Sequence[str], skills: frozenset[str]) -> bool:
+    have = {normalize_skill_name(s) for s in skills}
     units: dict[str, bool] = {}
     for name in required:
         line = shortest(section, naming(name)) or ""
         unit = line if has_alternatives(line) else name
         units[unit] = units.get(unit, False) or normalize_skill_name(name) in have
-    return "skills_below_60" if units and sum(units.values()) / len(units) < 0.6 else None
+    return bool(units) and sum(units.values()) / len(units) < 0.6
+
+
+def prescreen(
+    chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
+) -> SkipReason | None:
+    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or an owned
+    share of the required skills below 60% (skills offered as alternatives count once)."""
+    if _lacks_clearance(chunks, profile):
+        return "hard_clearance"
+    names = [n.strip() for n in chunks.keywords.split(",") if n.strip()]
+    lines = chunks.requirements.splitlines()
+    section = _required_section(lines)
+    if overall_years_short(section or lines, background) is not None:
+        return "hard_years"
+    required = [n for n in names if supports_name("\n".join(section), n)]
+    return "skills_below_60" if _owns_too_few(required, section, profile.skills) else None
 
 
 def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:

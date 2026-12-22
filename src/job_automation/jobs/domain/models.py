@@ -7,7 +7,7 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -63,35 +63,41 @@ class JobAlias(DomainModel):
             port = url.port
         except ValueError:
             raise ValueError("invalid_board_url") from None
-        host = url.hostname
         if self.source.provider == "greenhouse":
-            # Only Greenhouse's own pages for the selected board, not arbitrary employer URLs or redirects.
-            match = re.fullmatch(
-                r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
-            ) or re.fullmatch(
-                r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", self.url
-            )
-            if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
-                raise ValueError("invalid_board_url")
-            return self
-        domain = f"{self.source.provider}.com"
-        if (
-            url.scheme != "https"
-            or not host
-            or not url.netloc.isascii()
-            or url.netloc.lower() != host
-            or len(host) > 253
-            or _ASCII_DNS_HOST.fullmatch(host) is None
-            or not (host == domain or host.endswith("." + domain))
-            or url.username is not None
-            or url.password is not None
-            or "@" in url.netloc
-            or port is not None
-            or ":" in url.netloc
-            or url.fragment
-        ):
+            valid = _is_greenhouse_posting(self.url, self.source.provider_job_id)
+        else:
+            valid = _is_provider_page(url, port, f"{self.source.provider}.com")
+        if not valid:
             raise ValueError("invalid_board_url")
         return self
+
+
+def _is_greenhouse_posting(url: str, provider_job_id: str) -> bool:
+    """Only Greenhouse's own pages for the selected board, not arbitrary employer URLs or redirects."""
+    match = re.fullmatch(
+        r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", url
+    ) or re.fullmatch(r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", url)
+    return match is not None and provider_job_id == f"{match[1]}:{match[2]}"
+
+
+def _is_provider_page(url: SplitResult, port: int | None, domain: str) -> bool:
+    """A plain https page on the provider's own domain: no credentials, port or look-alike host."""
+    host = url.hostname
+    return not (
+        url.scheme != "https"
+        or not host
+        or not url.netloc.isascii()
+        or url.netloc.lower() != host
+        or len(host) > 253
+        or _ASCII_DNS_HOST.fullmatch(host) is None
+        or not (host == domain or host.endswith("." + domain))
+        or url.username is not None
+        or url.password is not None
+        or "@" in url.netloc
+        or port is not None
+        or ":" in url.netloc
+        or url.fragment
+    )
 
 
 class JobLocation(DomainModel):

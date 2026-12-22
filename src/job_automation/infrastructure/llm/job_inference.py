@@ -331,12 +331,21 @@ def is_jd_heading(line: str) -> bool:
     return bool(mapped or heading)
 
 
-def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
-    """Split a JD into the six fixed keys by its headings; lines are kept verbatim, nothing is invented."""
+def _is_signal(line: str, skill_names: Sequence[str]) -> bool:
+    """An unheaded line that reads as a requirement."""
+    return bool(
+        _YEARS.search(line)
+        or _SIGNAL.search(line)
+        or any(r.search(line) for r in _ADMIN.values())
+        or sum(supports_name(line, name) for name in skill_names) >= 2
+    )
+
+
+def _sections(text: str, skill_names: Sequence[str]) -> tuple[dict[str, list[str]], int]:
+    """The lines under each chunk key, and how many metadata footer lines were dropped."""
     sections: dict[str, list[str]] = {}
     key: str | None = "unheaded"
     footer_dropped = 0
-    text = without_instructions(text)
     for raw in escaped(text).splitlines():
         line = raw.strip()
         if not line:
@@ -352,16 +361,17 @@ def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
         elif key is None and line.endswith(":") and _short(line[:-1]):
             key = "unheaded"  # an unmapped "X:" heading ends a dropped section
         if key == "unheaded":
-            signal = (
-                _YEARS.search(line)
-                or _SIGNAL.search(line)
-                or any(r.search(line) for r in _ADMIN.values())
-                or sum(supports_name(line, name) for name in skill_names) >= 2
-            )
-            sections.setdefault("requirements" if signal else "unlabeled", []).append(line)
-            continue
-        if key and key != "summary":  # job-summary sections are discarded (D12)
+            target = "requirements" if _is_signal(line, skill_names) else "unlabeled"
+            sections.setdefault(target, []).append(line)
+        elif key and key != "summary":  # job-summary sections are discarded (D12)
             sections.setdefault(key, []).append(line)
+    return sections, footer_dropped
+
+
+def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
+    """Split a JD into the six fixed keys by its headings; lines are kept verbatim, nothing is invented."""
+    text = without_instructions(text)
+    sections, footer_dropped = _sections(text, skill_names)
     keywords = sorted(name for name in skill_names if supports_name(text, name))
     chunks = {name: "\n".join(lines) for name, lines in sections.items()}
     if len(unlabeled := chunks.get("unlabeled", "")) > _UNLABELED_CHARS:
@@ -617,9 +627,65 @@ async def _invoke_traced(
             return result
 
 
+def _alternatives_dropped(
+    items: Sequence[NonSkillExtraction], kept: Sequence[NonSkillRequirement], source: Sequence[str]
+) -> int:
+    """Alternatives the model offered that the source line does not state."""
+    return sum(
+        len(item.any_of) - len(stored.any_of)
+        for item in items
+        if (line := verified_line(item.line, source))
+        for stored in kept
+        if stored.line == line and stored.kind == _kind(item)
+    )
+
+
+def _requirement_lines(
+    chunks: JobChunks, base: JobModel, model_reqs: Sequence[str], duties: Sequence[str]
+) -> JobModel:
+    """``base`` with the qualification lines and their evidence; duty lines and repeats are left out."""
+    first = base.model_copy(update={"requirements": (*qualification_lines(chunks), *model_reqs)})
+    evidenced = evidence_lines(first, chunks.model_copy(update={"responsibilities": ""}))
+    seen = {_norm(line) for line in duties}
+    kept: list[str] = []
+    for line in evidenced.requirements:
+        if (key := _norm(line)) not in seen:
+            seen.add(key)
+            kept.append(line)
+    return evidenced.model_copy(update={"requirements": tuple(kept)})
+
+
+def _with_recalled_keywords(model: JobModel, chunk_text: str) -> tuple[JobModel, int]:
+    """Require the recall keywords that a requirement line states and the model left out."""
+    existing = (*(skill.name for skill in model.required_skills), *model.preferred_skills)
+    recalled, count = verbatim_keyword_recall(model.requirements, chunk_text, existing)
+    added = tuple(SkillReq(name=name) for name in recalled[len(existing) :])
+    return model.model_copy(update={"required_skills": (*model.required_skills, *added)}), count
+
+
+def _with_stated_skills(chunks: JobChunks, model: JobModel, preferred: frozenset[str]) -> tuple[JobModel, int]:
+    """Mark the lines outside any preferred block, and require the catalog skills they name."""
+    optional = {_norm(line) for line in preferred}
+    stated = [line for line in _chunk_lines(chunks, "requirements") if _norm(line) not in optional]
+    asked_for = {_norm(line) for line in stated}
+    # The posting's required lines decide, not one answer: a skill named there is required even when this
+    # sample left it out or filed it as preferred.
+    firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
+    have = [s.name for s in model.required_skills]
+    missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], firm, have)
+    promoted = {name.casefold() for name in missed}
+    model = model.model_copy(
+        update={
+            "stated_lines": tuple(line for line in model.requirements if _norm(line) in asked_for),
+            "required_skills": (*model.required_skills, *(SkillReq(name=n) for n in missed)),
+            "preferred_skills": tuple(n for n in model.preferred_skills if n.casefold() not in promoted),
+        }
+    )
+    return model, len(missed)
+
+
 def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
     """The final model, its PII-free trace counts (D14) and whether the answer carries model-derived content."""
-    footer_dropped = _FOOTER_DROPPED.get(id(chunks), 0)
     unlabeled = tuple(ln.strip() for ln in chunks.unlabeled.splitlines() if ln.strip())
     asked = (*parsed.requirement_lines, *parsed.duty_lines)
     model_reqs = [v for t in parsed.requirement_lines if (v := verified_line(t, unlabeled))]
@@ -631,39 +697,16 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         for key in ("requirements", "skills", "unlabeled", "responsibilities", "about_company")
         if (text := getattr(chunks, key))
     )
-    verified_sponsorship = verify_sponsorship(base.sponsorship, chunk_text)
-    sponsorship_reset = int(base.sponsorship == "not_offered" and verified_sponsorship == "unknown")
+    sponsorship = verify_sponsorship(base.sponsorship, chunk_text)
     duties, capped = duty_lines(chunks, model_duties)
-    duty_keys = {_norm(line) for line in duties}
-    first = base.model_copy(update={"requirements": (*qualification_lines(chunks), *model_reqs)})
-    evidenced = evidence_lines(first, chunks.model_copy(update={"responsibilities": ""}))
-    seen: set[str] = set()
-    kept: list[str] = []
-    for ln in evidenced.requirements:
-        key = _norm(ln)
-        if key in duty_keys or key in seen:
-            continue
-        seen.add(key)
-        kept.append(ln)
-    requirements = tuple(kept)
-    existing_skills = (*(skill.name for skill in evidenced.required_skills), *evidenced.preferred_skills)
-    recalled_skills, keyword_recalled = verbatim_keyword_recall(requirements, chunk_text, existing_skills)
-    recalled_required = tuple(SkillReq(name=name) for name in recalled_skills[len(existing_skills) :])
+    evidenced = _requirement_lines(chunks, base, model_reqs, duties)
+    recalled, keyword_recalled = _with_recalled_keywords(evidenced, chunk_text)
     source = _chunk_lines(chunks, "requirements", "skills", "unlabeled")
     non_skill = non_skill_requirements(parsed.non_skill_requirements, source)
-    alternatives_dropped = sum(
-        len(item.any_of) - len(kept.any_of)
-        for item in parsed.non_skill_requirements
-        if (line := verified_line(item.line, source))
-        for kept in non_skill
-        if kept.line == line and kept.kind == _kind(item)
-    )
-    model = evidenced.model_copy(
+    model = recalled.model_copy(
         update={
-            "sponsorship": verified_sponsorship,
-            "countries": stated_countries(evidenced.countries, chunk_text),
-            "required_skills": (*evidenced.required_skills, *recalled_required),
-            "requirements": requirements,
+            "sponsorship": sponsorship,
+            "countries": stated_countries(recalled.countries, chunk_text),
             "duties": duties,
             "non_skill_requirements": non_skill,
         }
@@ -671,24 +714,7 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     model_preferred = [v for t in parsed.preferred_lines if (v := verified_line(t, unlabeled))]
     block = preferred_block_lines(chunks.requirements.splitlines() + chunks.unlabeled.splitlines())
     preferred = frozenset((*model_preferred, *block))
-    optional = {_norm(line) for line in preferred}
-    stated = [line for line in _chunk_lines(chunks, "requirements") if _norm(line) not in optional]
-    asked_for = {_norm(line) for line in stated}
-    model = model.model_copy(
-        update={"stated_lines": tuple(line for line in model.requirements if _norm(line) in asked_for)}
-    )
-    # The posting's required lines decide, not one answer: a skill named there is required even when this
-    # sample left it out or filed it as preferred.
-    firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
-    have = [s.name for s in model.required_skills]
-    missed = catalog_recall([n for n in chunks.keywords.split(", ") if n], firm, have)
-    promoted = {name.casefold() for name in missed}
-    model = model.model_copy(
-        update={
-            "required_skills": (*model.required_skills, *(SkillReq(name=n) for n in missed)),
-            "preferred_skills": tuple(n for n in model.preferred_skills if n.casefold() not in promoted),
-        }
-    )
+    model, promoted = _with_stated_skills(chunks, model, preferred)
     model, refined = refine_skills(
         model,
         duties=frozenset(duties),
@@ -700,13 +726,13 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         "duties_n": len(duties),
         **refined,
         "unverified_dropped": len(asked) - len(verified) + len(parsed.non_skill_requirements) - len(non_skill)
-        + alternatives_dropped,
+        + _alternatives_dropped(parsed.non_skill_requirements, non_skill, source),
         "duties_capped": capped,
         "qualification_dropped": _qualification_dropped(chunks),
         "non_skill_n": len(model.non_skill_requirements),
-        "footer_dropped": footer_dropped,
-        "sponsorship_reset": sponsorship_reset,
-        "keyword_recalled": keyword_recalled + len(missed),
+        "footer_dropped": _FOOTER_DROPPED.get(id(chunks), 0),
+        "sponsorship_reset": int(base.sponsorship == "not_offered" and sponsorship == "unknown"),
+        "keyword_recalled": keyword_recalled + promoted,
     }
     usable = bool(
         base.required_skills
@@ -755,11 +781,11 @@ class LLMJobModelExtractor:
         self.llm, self.max_tokens, self.context_limit = llm, max_tokens, context_limit
         self.timeout_s, self.trace_publisher, self.model_name = timeout_s, trace_publisher, model_name
 
-    async def extract(self, chunks: JobChunks) -> JobModel:
+    def _request(self, chunks: JobChunks) -> LLMRequest:
         body = escaped(chunks.model_dump_json())
         messages = _inference_messages(body)
         try:
-            request = LLMRequest(
+            return LLMRequest(
                 request_id=RequestId(
                     stable_id("job-model", hashlib.sha256(body.encode()).hexdigest(), JOB_MODEL_VERSION)
                 ),
@@ -781,6 +807,29 @@ class LLMJobModelExtractor:
             )
         except LLMContextOverflow:
             raise ExtractionInvalid("context_overflow") from None
+
+    async def _ask(
+        self, request: LLMRequest, counts_of: Callable[[LLMResult], Mapping[str, int]]
+    ) -> tuple[BaseModel | None, str | None]:
+        """One sample: the parsed answer (salvaged from a schema failure when possible) and its raw text."""
+        try:
+            result = await _invoke_traced(
+                self.llm,
+                request,
+                JobModelExtraction,
+                trace_publisher=self.trace_publisher,
+                model_name=self.model_name,
+                counts=counts_of,
+            )
+            return result.parsed, result.raw_text
+        except (LLMSchemaError, ValidationError) as exc:
+            raw = getattr(exc, "raw_text", None)
+            return _salvaged(raw), raw
+        except LLMContextOverflow:
+            raise ExtractionInvalid("context_overflow") from None
+
+    async def extract(self, chunks: JobChunks) -> JobModel:
+        request = self._request(chunks)
         processed: dict[int, tuple[JobModel, dict[str, int], bool]] = {}
 
         def post_processed(parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
@@ -793,28 +842,13 @@ class LLMJobModelExtractor:
 
         code: Literal["schema", "empty"] = "schema"
         raw: str | None = None
-        parsed: BaseModel | None
         unread: JobModel | None = None  # usable, but with no required skills: worth one more sample
         for attempt in range(2):  # one retry, same prompt, new sampling
             if attempt:
                 retry_id = RequestId(stable_id("job-model-retry", str(request.request_id)))
                 retry = {"request_id": retry_id, "temperature": _RETRY_TEMPERATURE, "seed": 1}
                 request = request.model_copy(update=retry)
-            try:
-                result = await _invoke_traced(
-                    self.llm,
-                    request,
-                    JobModelExtraction,
-                    trace_publisher=self.trace_publisher,
-                    model_name=self.model_name,
-                    counts=counts_of,
-                )
-                parsed, raw = result.parsed, result.raw_text
-            except (LLMSchemaError, ValidationError) as exc:
-                raw = getattr(exc, "raw_text", None)
-                parsed = _salvaged(raw)
-            except LLMContextOverflow:
-                raise ExtractionInvalid("context_overflow") from None
+            parsed, raw = await self._ask(request, counts_of)
             if not isinstance(parsed, JobModelExtraction):
                 code = "schema"
                 continue

@@ -355,23 +355,31 @@ def unread_requirements(model: JobModel) -> tuple[list[str], list[str]]:
     return asks, other
 
 
-def match_job(
-    model: JobModel,
-    evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
-    background: CandidateBackground | None = None,
-    *,
-    draft_country: str | None = None,
-) -> MatchResult:
-    """Apply verified hard requirements and compare parsed skill evidence."""
-    supported, authorizations = evidence
-    groups = requirement_groups(model)
+@dataclass(frozen=True, slots=True)
+class _Coverage:
+    """How far the candidate's skills cover the posting's required skill groups."""
+
+    matched: tuple[GroupMark, ...]
+    missing: tuple[GroupMark, ...]  # includes the lines the app could not check
+    held_names: tuple[str, ...]
+    short: tuple[str, ...]  # required skills held, but for fewer years than asked
+    absent: tuple[str, ...]  # required skills not held at all
+    met_required: int
+    required_total: int
+    listed_total: int  # required groups the posting lists, without the unread lines
+    value: float
+    stated_no_skills: bool
+    not_checked: str
+
+
+def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool]) -> _Coverage:
     matched: list[GroupMark] = []
     missing: list[GroupMark] = []
     held_names: list[str] = []
-    short: list[str] = []  # required skills held, but for fewer years than asked
-    absent: list[str] = []  # required skills not held at all
+    short: list[str] = []
+    absent: list[str] = []
     met_required = required_total = 0
-    for group in groups:
+    for group in requirement_groups(model):
         full = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance, t.minimum_years))]
         bare = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance))]
         mark = GroupMark(label=" | ".join(t.name for t in group.terms)[:200], importance=group.importance)
@@ -388,15 +396,27 @@ def match_job(
     for line in unread_skills:  # a skill the app could not read is a requirement not covered, never a silent pass
         missing.append(GroupMark(label=f"could not check: {line}"[:200], importance="required"))
         required_total += 1
-    coverage = met_required / required_total if required_total else float(stated_no_skills)
+    value = met_required / required_total if required_total else float(stated_no_skills)
     if unread_other:
-        coverage = min(coverage, _UNREAD_CAP)
+        value = min(value, _UNREAD_CAP)
     unread = [*unread_skills, *unread_other]
-    not_checked = f"could not check: {'; '.join(unread)}"[:500] if unread else ""
-    duties = model.duties
-    duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in held_names))
-    mandatory_degree = _stated_mandatory_degree(model, background)
-    degree = mandatory_degree or _degree_check(model, background)
+    return _Coverage(
+        matched=tuple(matched),
+        missing=tuple(missing),
+        held_names=tuple(held_names),
+        short=tuple(short),
+        absent=tuple(absent),
+        met_required=met_required,
+        required_total=required_total,
+        listed_total=listed_total,
+        value=value,
+        stated_no_skills=stated_no_skills,
+        not_checked=f"could not check: {'; '.join(unread)}"[:500] if unread else "",
+    )
+
+
+def _experience_check(model: JobModel, background: CandidateBackground | None) -> tuple[YearsCheck, YearsReason]:
+    """The overall-years check on the calibrated minimum, including the alternatives a line offers."""
     years_quote = None
     if model.min_years is not None:
         years_quote = shortest(model.requirements, stating_or_range(model.min_years))
@@ -406,24 +426,13 @@ def match_job(
         alternative = _years_alternative(model, years.required, background)
         if alternative is not None:
             years = years.model_copy(update={"status": alternative})
+    return years, years_reason
 
-    def result(
-        route: Literal["proceed", "skip"], reason: SkipReason | None, cover: float, detail: str = ""
-    ) -> MatchResult:
-        detail = detail or not_checked
-        return MatchResult(
-            route=route,
-            reason=reason,
-            coverage=cover,
-            matched=tuple(matched),
-            missing=tuple(missing),
-            years=years,
-            degree=degree,
-            duty_evidence=(duty_hits, len(duties)),
-            years_reason=years_reason,
-            detail=detail,
-        )
 
+def _location_skip(
+    model: JobModel, authorizations: Sequence[AuthorizationFact], draft_country: str | None
+) -> SkipReason | None:
+    """Country and sponsorship disqualifiers, from the confirmed authorizations only."""
     allowed = {country_code(fact.country_code) for fact in authorizations if fact.authorized}
     posted = {country_code(code) for code in model.countries}
     if draft_country is not None:
@@ -431,40 +440,79 @@ def match_job(
         if (posted and draft_country not in posted) or any(
             not fact.authorized and fact.country_code.strip().upper() == draft_country for fact in authorizations
         ):
-            return result("skip", "hard_country", 0.0)
+            return "hard_country"
         posted = {draft_country}
     elif posted and not posted & allowed:  # one authorized country among those listed is enough
-        visa = model.sponsorship == "not_offered"
-        return result("skip", "hard_visa" if visa else "hard_country", 0.0)
+        return "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
     if model.sponsorship == "not_offered":
         eligible = [
             fact for fact in authorizations if fact.authorized and country_code(fact.country_code) in posted
         ]
         if eligible and all(fact.requires_sponsorship is True for fact in eligible):
-            return result("skip", "hard_visa", 0.0)
+            return "hard_visa"
+    return None
+
+
+def _too_little_experience(years: YearsCheck, cover: _Coverage) -> str:
+    """Why a posting is skipped as ``hard_years``: overall years, else skills held for too short a time."""
+    if years.status == "missing" and years.candidate is not None and years.required is not None:
+        return f"years {years.candidate:g} < required {years.required:g}"
+    if years.status == "missing" and years.required is not None:
+        return f"required {years.required:g}"
+    gaps = [f"too few years: {', '.join(cover.short)}"]
+    if cover.absent:
+        gaps.append(f"missing skills: {', '.join(cover.absent)}")
+    return "; ".join([*gaps, f"required groups {cover.met_required}/{cover.required_total}"])
+
+
+def match_job(
+    model: JobModel,
+    evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
+    background: CandidateBackground | None = None,
+    *,
+    draft_country: str | None = None,
+) -> MatchResult:
+    """Apply verified hard requirements and compare parsed skill evidence."""
+    supported, authorizations = evidence
+    cover = _skill_coverage(model, supported)
+    duties = model.duties
+    duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in cover.held_names))
+    mandatory_degree = _stated_mandatory_degree(model, background)
+    degree = mandatory_degree or _degree_check(model, background)
+    years, years_reason = _experience_check(model, background)
+
+    def result(
+        route: Literal["proceed", "skip"], reason: SkipReason | None, value: float, detail: str = ""
+    ) -> MatchResult:
+        return MatchResult(
+            route=route,
+            reason=reason,
+            coverage=value,
+            matched=cover.matched,
+            missing=cover.missing,
+            years=years,
+            degree=degree,
+            duty_evidence=(duty_hits, len(duties)),
+            years_reason=years_reason,
+            detail=detail or cover.not_checked,
+        )
+
+    if location := _location_skip(model, authorizations, draft_country):
+        return result("skip", location, 0.0)
     if model.clearance_required:
         return result("skip", "hard_clearance", 0.0)
-    if short or years.status == "missing":
-        if years.status == "missing" and years.candidate is not None and years.required is not None:
-            years_detail = f"years {years.candidate:g} < required {years.required:g}"
-        elif years.status == "missing" and years.required is not None:
-            years_detail = f"required {years.required:g}"
-        else:
-            gaps = [f"too few years: {', '.join(short)}"]
-            if absent:
-                gaps.append(f"missing skills: {', '.join(absent)}")
-            years_detail = "; ".join([*gaps, f"required groups {met_required}/{required_total}"])
-        return result("skip", "hard_years", 0.0, years_detail)
+    if cover.short or years.status == "missing":
+        return result("skip", "hard_years", 0.0, _too_little_experience(years, cover))
     if mandatory_degree is not None and degree.status in ("missing", "unknown", "met_expected"):
         return result("skip", "hard_degree", 0.0, f"mandatory degree: {degree.status}")
-    if listed_total and coverage < 0.6:
-        return result("skip", "skills_below_60", coverage)
-    if not listed_total and not stated_no_skills:  # nothing to compare: not a match
+    if cover.listed_total and cover.value < 0.6:
+        return result("skip", "skills_below_60", cover.value)
+    if not cover.listed_total and not cover.stated_no_skills:  # nothing to compare: not a match
         return result("skip", "no_required_skills", 0.0, _UNREAD_SKILLS)
     if draft_country is not None:
         reason: SkipReason = "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
-        return result("skip", reason, coverage, PROVISIONAL_DRAFT)
-    return result("proceed", None, coverage)
+        return result("skip", reason, cover.value, PROVISIONAL_DRAFT)
+    return result("proceed", None, cover.value)
 
 
 _LEVEL_ORDER: Final[dict[str, int]] = {"diploma": 0, "bachelor": 1, "master": 2, "doctorate": 3}
@@ -488,6 +536,45 @@ def _held(background: CandidateBackground, minimum: int) -> list[bool]:
     return [expected for level, expected in background.education if _LEVEL_ORDER[level] >= minimum]
 
 
+def _demanded_degree(clause: str, line: str, model: JobModel) -> tuple[int, list[str]] | None:
+    """The lowest level a clause demands and the options it offers; None when it demands no degree."""
+    if not _DEGREE_CREDENTIAL.search(clause) or _NOT_REQUIRED.search(clause) or _PREFERRED_CUE.search(clause):
+        return None
+    options = re.split(r"\bor\b", clause, flags=re.I)
+    minimum = min(
+        max((_LEVEL_ORDER[level] for level, pattern in _DEGREE_LADDER if pattern.search(option)), default=1)
+        for option in options if _DEGREE_CREDENTIAL.search(option)
+    )
+    # A posting does not list a master's or PhD among its qualifications unless it wants one. A line that
+    # also accepts a bachelor's is not such a demand.
+    advanced = minimum >= _LEVEL_ORDER["master"] and _ADVANCED_DEGREE.search(clause)
+    if not (_REQUIRED_CUE.search(clause) or (advanced and line in model.stated_lines)):
+        return None
+    return minimum, options
+
+
+def _demand_status(
+    clause: str, minimum: int, options: list[str], background: CandidateBackground
+) -> DegreeStatus:
+    held = _held(background, minimum)
+    if not all(held):
+        return "met"
+    # The years alternative must appear in this clause, not elsewhere in the posting.
+    alternatives = [option for option in options if not _DEGREE_CREDENTIAL.search(option)]
+    if background.total_months is not None and any(
+        degree_level(alt) is None and (years := stated_years(alt)) is not None
+        and background.total_months >= 12 * years
+        for alt in alternatives
+    ):
+        return "met_by_alternative"
+    if held:
+        return "met_expected"
+    unverifiable = any(degree_level(alt) is None and stated_years(alt) is None for alt in alternatives)
+    if unverifiable or (_ALTERNATIVE_DEGREE.search(clause) and not alternatives):
+        return "unknown"
+    return "missing"
+
+
 def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | None) -> DegreeCheck | None:
     """Gate a degree only from explicit source wording, not an inferred model field."""
     lines = (*model.requirements, *(
@@ -496,44 +583,16 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
     confirmed: DegreeCheck | None = None
     for line in lines:
         for clause in re.split(r"[;\n]+|(?<=[.!?])\s+(?=[A-Z])", line):
-            if (
-                not _DEGREE_CREDENTIAL.search(clause)
-                or _NOT_REQUIRED.search(clause) or _PREFERRED_CUE.search(clause)
-            ):
-                continue
-            options = re.split(r"\bor\b", clause, flags=re.I)
-            levels = [
-                max((_LEVEL_ORDER[level] for level, pattern in _DEGREE_LADDER if pattern.search(option)), default=1)
-                for option in options if _DEGREE_CREDENTIAL.search(option)
-            ]
-            minimum = min(levels)
-            # A posting does not list a master's or PhD among its qualifications unless it wants one. A line that
-            # also accepts a bachelor's is not such a demand.
-            advanced = minimum >= _LEVEL_ORDER["master"] and _ADVANCED_DEGREE.search(clause)
-            if not (_REQUIRED_CUE.search(clause) or (advanced and line in model.stated_lines)):
+            demand = _demanded_degree(clause, line, model)
+            if demand is None:
                 continue
             required = clause.strip()[:200]
             if background is None:
                 return DegreeCheck(required=required, status="unknown")
-            held = _held(background, minimum)
-            if not all(held):
-                confirmed = DegreeCheck(required=required, status="met")
-                continue
-            # The years alternative must appear in this clause, not elsewhere in the posting.
-            alternatives = [option for option in options if not _DEGREE_CREDENTIAL.search(option)]
-            if background.total_months is not None and any(
-                degree_level(alt) is None and (years := stated_years(alt)) is not None
-                and background.total_months >= 12 * years
-                for alt in alternatives
-            ):
-                confirmed = DegreeCheck(required=required, status="met_by_alternative")
-                continue
-            if held:
-                return DegreeCheck(required=required, status="met_expected")
-            unverifiable = any(degree_level(alt) is None and stated_years(alt) is None for alt in alternatives)
-            if unverifiable or (_ALTERNATIVE_DEGREE.search(clause) and not alternatives):
-                return DegreeCheck(required=required, status="unknown")
-            return DegreeCheck(required=required, status="missing")
+            status = _demand_status(clause, *demand, background)
+            if status not in ("met", "met_by_alternative"):
+                return DegreeCheck(required=required, status=status)
+            confirmed = DegreeCheck(required=required, status=status)
     return confirmed
 
 

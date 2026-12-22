@@ -94,77 +94,125 @@ def _named(text: str, names: tuple[str, ...]) -> tuple[str, bool]:
     return text, found
 
 
-def _segment(raw: str) -> Segment:
-    countries: set[str] = set()
+def _short_code(original: str) -> Literal["CA", "province", "state"] | None:
+    """A two-letter code standing for a whole part; "CA" is left for its neighbours to decide."""
+    code = original.upper().strip(".")
+    if code == "CA" and len(original) <= 3:
+        return "CA"
+    if original.isupper() and code in _CA_CODES:
+        return "province"
+    if original.isupper() and code in _US_CODES:
+        return "state"
+    return None
+
+
+def _regions(cleaned: str) -> tuple[str, set[str], bool]:
+    """Strip region words from a part: the rest, the wide regions it names, and whether it names another one."""
     wide: set[str] = set()
-    elsewhere = False
-    tokens = tuple(
-        part.strip(" .-–—") for part in re.split(r",|:|\(|\)|\[|\]|\s[-–—]\s", raw) if part.strip(" .-–—")
-    )
-    kept: list[str] = []
-    ca_city = province = us_part = other_city = ca_code = False
-    for index, token in enumerate(tokens):
-        cleaned = _MODE_WORDS.sub(" ", token.casefold())
-        cleaned = " ".join(cleaned.split()).strip(" .-–—")
-        if not cleaned:
-            continue
-        original = token.strip()
-        kept.append(cleaned)
-        code = original.upper().strip(".")
-        if code == "CA" and len(original) <= 3:
-            ca_code = True
-            continue
-        if code in _CA_CODES and original.isupper():
-            province = True
-            continue
-        if code in _US_CODES and original.isupper():
-            us_part = True
-            continue
-        for match in _CODE_WORDS.findall(original):
-            countries.add({"UK": "GB", "CAN": "CA"}.get(match, "US"))
-        for pattern, label in ((_GLOBAL, "global"), (_NORTH_AMERICA, "north_america"), (_AMERICAS_WORD, "americas")):
-            if _ELSEWHERE.search(cleaned):
-                break
-            if pattern.search(cleaned):
-                wide.add(label)
-                cleaned = pattern.sub(" ", cleaned)
+    for pattern, label in ((_GLOBAL, "global"), (_NORTH_AMERICA, "north_america"), (_AMERICAS_WORD, "americas")):
         if _ELSEWHERE.search(cleaned):
-            elsewhere = True
-            cleaned = _ELSEWHERE.sub(" ", cleaned)
-        cleaned, state = _named(cleaned, _US_STATES)
-        cleaned, in_province = _named(cleaned, _CA_PROVINCES)
-        cleaned, in_city = _named(cleaned, _CA_CITIES)
-        for name, alpha in _COUNTRIES:
-            if name in cleaned:
-                cleaned, hit = _named(cleaned, (re.escape(name),))
-                if hit:
-                    countries.add(alpha)
-        following = tokens[index + 1].strip(" .") if index + 1 < len(tokens) else ""
-        # "Vancouver, WA" and "Waterloo, Iowa" are in the United States
-        if following in _US_CODES or (
-            following.casefold() in _US_STATES and token.casefold() in ("vancouver", "waterloo")
-        ):
-            in_city = False
-        province = province or in_province
-        ca_city = ca_city or in_city
-        us_part = us_part or state
-        if cleaned.strip() and not (state or in_province or in_city):
-            other_city = True
-    ambiguous = False
-    if province or ca_city:
+            break
+        if pattern.search(cleaned):
+            wide.add(label)
+            cleaned = pattern.sub(" ", cleaned)
+    elsewhere = _ELSEWHERE.search(cleaned) is not None
+    return _ELSEWHERE.sub(" ", cleaned), wide, elsewhere
+
+
+def _places(cleaned: str) -> tuple[str, set[str], bool, bool, bool]:
+    """Strip the places a part names: the rest, the countries, and whether it names a state, province or city."""
+    cleaned, state = _named(cleaned, _US_STATES)
+    cleaned, province = _named(cleaned, _CA_PROVINCES)
+    cleaned, ca_city = _named(cleaned, _CA_CITIES)
+    countries: set[str] = set()
+    for name, alpha in _COUNTRIES:
+        if name in cleaned:
+            cleaned, hit = _named(cleaned, (re.escape(name),))
+            if hit:
+                countries.add(alpha)
+    return cleaned, countries, state, province, ca_city
+
+
+def _is_us_namesake(token: str, following: str) -> bool:
+    """"Vancouver, WA" and "Waterloo, Iowa" are in the United States."""
+    return following in _US_CODES or (
+        following.casefold() in _US_STATES and token.casefold() in ("vancouver", "waterloo")
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Part:
+    """What one comma-separated part of a place names."""
+
+    text: str
+    countries: frozenset[str] = frozenset()
+    wide: frozenset[str] = frozenset()
+    elsewhere: bool = False
+    ca_code: bool = False
+    province: bool = False
+    state: bool = False
+    ca_city: bool = False
+    other_city: bool = False
+
+
+def _part(token: str, following: str) -> _Part | None:
+    """None when the part is nothing but mode words."""
+    cleaned = _MODE_WORDS.sub(" ", token.casefold())
+    cleaned = " ".join(cleaned.split()).strip(" .-–—")
+    if not cleaned:
+        return None
+    original = token.strip()
+    if code := _short_code(original):
+        return _Part(cleaned, ca_code=code == "CA", province=code == "province", state=code == "state")
+    coded = {{"UK": "GB", "CAN": "CA"}.get(match, "US") for match in _CODE_WORDS.findall(original)}
+    rest, wide, elsewhere = _regions(cleaned)
+    rest, named, state, province, ca_city = _places(rest)
+    ca_city = ca_city and not _is_us_namesake(token, following)
+    return _Part(
+        cleaned,
+        countries=frozenset(coded | named),
+        wide=frozenset(wide),
+        elsewhere=elsewhere,
+        province=province,
+        state=state,
+        ca_city=ca_city,
+        other_city=bool(rest.strip() and not (state or province or ca_city)),
+    )
+
+
+def _home_countries(parts: list[_Part]) -> tuple[set[str], bool]:
+    """The countries the parts add up to, and whether a lone "CA" is still undecided."""
+    countries = {country for part in parts for country in part.countries}
+    canadian = any(part.province or part.ca_city for part in parts)
+    us_part = any(part.state for part in parts)
+    if canadian:
         countries.add("CA")
     if us_part:
         countries.add("US")
-    if ca_code and not (province or ca_city or "CA" in countries):
-        if other_city or us_part:
-            countries.add("US")  # "San Francisco, CA"
-        else:
-            ambiguous = True
+    if not any(part.ca_code for part in parts) or canadian or "CA" in countries:
+        return countries, False
+    if us_part or any(part.other_city for part in parts):
+        countries.add("US")  # "San Francisco, CA"
+        return countries, False
+    return countries, True
+
+
+def _segment(raw: str) -> Segment:
+    tokens = tuple(
+        part.strip(" .-–—") for part in re.split(r",|:|\(|\)|\[|\]|\s[-–—]\s", raw) if part.strip(" .-–—")
+    )
+    followings = [*(token.strip(" .") for token in tokens[1:]), ""]
+    parts = [found for token, following in zip(tokens, followings, strict=False) if (found := _part(token, following))]
+    countries, ambiguous = _home_countries(parts)
+    wide = {label for part in parts for label in part.wide}
     if countries:
         wide.clear()  # "Anywhere in the United States" is scoped to that country
-    if elsewhere and not countries and not wide:
+    elif any(part.elsewhere for part in parts) and not wide:
         countries.add("ZZ")  # a named region that no home country here belongs to
-    return Segment(frozenset(countries), frozenset(wide), ambiguous, tuple(kept), us_part)
+    return Segment(
+        frozenset(countries), frozenset(wide), ambiguous,
+        tuple(part.text for part in parts), any(part.state for part in parts),
+    )
 
 
 def parse_location(raw: str) -> Location:
