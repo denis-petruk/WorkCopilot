@@ -25,7 +25,6 @@ MAX_HIGHLIGHTS = 4
 MAX_FACT_HIGHLIGHTS = 8
 MAX_PROJECTS = 2
 MAX_SKILLS = 24
-_SKILL_FLOOR = 6
 MAX_CERTS = 3
 MAX_COURSEWORK = 6
 MAX_RESUME_LINES = 60
@@ -53,9 +52,9 @@ _TECH = (
 _DONE = ("completed", "graduated", "earned", "obtained", "received", "hold", "holds")
 _DEGREE = ("degree", "bachelor", "bachelors", "master", "masters", "msc", "bsc", "mba", "phd", "diploma")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v7"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v8"
 # v11: code writes the opening and closing and repairs the letter; no contact header in requests.
-TAILORING_VERSION: Final[str] = "tailoring-draft-v12"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v13"
 _GROUPS = (
     "Languages",
     "Backend & APIs",
@@ -851,7 +850,8 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
         : max(0, MAX_SKILLS - len(hits))
     ]
     matched = (*hits, *pos_hits)
-    fill = [r for r in scored if not r[0] and not r[1]][: max(0, _SKILL_FLOOR - len(matched))]
+    # Every confirmed skill is printed, asked ones first: a reader notices a missing one, not a longer line.
+    fill = [r for r in scored if not r[0] and not r[1]][: max(0, MAX_SKILLS - len(matched))]
     ordered = [sk for _, _, _, sk in (*matched, *fill)]
     buckets: dict[str, list[str]] = {g: [] for g in _GROUPS}
     seen_skills: set[str] = set()
@@ -875,8 +875,7 @@ def select_evidence(candidate: Candidate, terms: Iterable[str]) -> TailoringFact
         EvidenceCredential(
             name=c.name, issuer=c.issuer, date=date_label(c.date or "", False), description=c.description
         )
-        for n, _, c in certs[:MAX_CERTS]
-        if n
+        for _, _, c in certs[:MAX_CERTS]
     )
     course = sorted(
         enumerate(c for e in candidate.education for c in e.coursework), key=lambda r: (-_score(r[1], wanted), r[0])
@@ -954,13 +953,13 @@ def render_resume(evidence: TailoringFacts, parts: ResumeParts) -> str:
     if evidence.projects:
         lines += ["", "## Projects"]
         for project in evidence.projects:
-            parts_title = (project.name.replace("**", ""), (project.tagline or "").replace("**", ""))
-            title = f"**{' — '.join(x for x in parts_title if x)}**"
-            stack = _one_line(project.tech_stack)
-            lines += [
-                f"{title} · {stack}" if stack else title,
-                *(f"- {h}" for h in project.highlights),
-            ]
+            about = _one_line(project.tagline).replace("**", "")
+            short = about if len(about.split()) <= 6 else ""  # a sentence does not belong in the heading
+            title = f"**{' — '.join(x for x in (project.name.replace('**', ''), short) if x)}**"
+            # An older profile may hold the description's first line after the stack: stop at the sentence end.
+            stack = re.split(r"\.(?:\s|$)", _one_line(project.tech_stack))[0]
+            said = project.highlights or (() if short or not about else (about,))
+            lines += [f"{title} · {stack}" if stack else title, *(f"- {h}" for h in said)]
     if evidence.certifications:
         lines += ["", "## Certifications"]
         lines += [format_credential_line(r) for r in evidence.certifications]

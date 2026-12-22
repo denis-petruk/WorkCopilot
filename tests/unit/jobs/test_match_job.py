@@ -323,3 +323,18 @@ def test_resume_default_home_country_passes_home_postings_only() -> None:  # S44
     ).route == "proceed"
     result = match_job(JobModel(countries=("US",)), evidence(home))
     assert (result.route, result.reason) == ("skip", "hard_country")
+
+
+@pytest.mark.parametrize("line", ["- PhD in statistics or a related field", "Master's degree in economics"])
+def test_an_advanced_degree_listed_as_a_qualification_is_required(line: str) -> None:
+    diploma = CandidateBackground(48, (("diploma", False),))
+    model = JobModel(required_skills=skills("Python"), requirements=(line,), stated_lines=(line,))
+    assert match_job(model, _held("Python"), diploma).reason == "hard_degree"
+    listed_as_extra = model.model_copy(update={"stated_lines": ()})
+    assert match_job(listed_as_extra, _held("Python"), diploma).route == "proceed"
+
+
+def test_a_bachelor_line_without_a_demand_stays_informational() -> None:
+    line = "Bachelor's degree in computer science"
+    model = JobModel(required_skills=skills("Python"), requirements=(line,), stated_lines=(line,))
+    assert match_job(model, _held("Python"), CandidateBackground(48, ())).route == "proceed"

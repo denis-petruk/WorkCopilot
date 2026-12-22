@@ -67,6 +67,8 @@ _ARRANGEMENT: Final = re.compile(
     re.IGNORECASE,
 )
 _FIRST_PERSON: Final = re.compile(r"^I(?: have|['’]ve| also)? (?!am\b|will\b|can\b|would\b|bring\b)(?=\w)")
+_I_AM: Final = re.compile(r"^(?:I am|I['’]m) (?:an? )?(?=\w)")
+_ADDRESSED: Final = re.compile(r"\bI\b|\b(?i:my|me|you|your)\b")  # letter voice, not a résumé summary
 _PAST: Final = re.compile(r"^(?:[A-Z][a-z]+ed|Built|Grew|Wrote|Ran|Led|Cut|Made|Set|Took|Drove|Won|Taught)\b")
 _DATED: Final = re.compile(r"^(?P<name>.*?)\s*\(\d{4}(?:-\d{2}){0,2}\)$")  # a finished, not "expected", credential
 _ASKED: Final = re.compile(r"^You (?:also )?ask for [^:]{1,60}: ")
@@ -262,6 +264,7 @@ def _three(body: list[list[str]]) -> list[list[str]]:
 def repair_summary(summary: str, grounding: Grounding, *, fallback: str, bullets: Iterable[str] = ()) -> str:
     """Résumé voice, supported sentences that do not repeat a bullet. ``fallback`` is the confirmed profile
     summary."""
+    bullets = tuple(bullets)
     printed = [stems(b) for b in bullets]
     source = f"{grounding.allowed}\n{fallback}"
     for text in (summary, fallback):
@@ -270,12 +273,19 @@ def repair_summary(summary: str, grounding: Grounding, *, fallback: str, bullets
             if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
                 continue
             sentence = _FIRST_PERSON.sub("", trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed))
+            sentence = _I_AM.sub("", sentence)
             sentence = sentence[:1].upper() + sentence[1:]
             rejected = sentence_flags(sentence, grounding)[1]
+            if text is summary:  # the writer's text; the confirmed profile summary is the candidate's own voice
+                company = grounding.company
+                rejected = rejected or bool(_ADDRESSED.search(sentence) or (company and has_word(company, sentence)))
             if rejected or unconfirmed_words(sentence, source) or any(p.search(sentence) for p in _UNWANTED):
                 continue
             words = stems(sentence)
-            if sentence not in kept and not any(10 * len(words & b) >= 7 * len(words) for b in printed):
+            said = any(10 * len(words & b) >= 7 * len(words) for b in printed) or any(
+                covers(sentence, b) for b in bullets  # two bullets joined are still bullets
+            )
+            if sentence not in kept and not said:
                 kept.append(sentence)
         if kept:
             return separate_thousands(" ".join(kept[:3]))

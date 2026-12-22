@@ -490,7 +490,8 @@ _STATUS_PREFIX_RE = re.compile(r"^status\s*:\s*(.+)$", re.IGNORECASE)
 
 def _stack_line(line: str, *, allow_single: bool = False) -> str | None:
     """A plain, short, comma-style line of tech items with no contact, URL, or date content (D8)."""
-    raw = strip_control_glyphs(line).strip()
+    # A wrapped PDF line runs from the stack into the description: "Python, SQLite. An agent that ..."
+    raw = re.split(r"\.\s+(?=[A-Z])", strip_control_glyphs(line).strip())[0]
     if not raw or raw[0] in _NON_HEADING_START or raw.endswith(".") or len(raw) > 160:
         return None
     digits = sum(ch.isdigit() for ch in raw)
@@ -499,7 +500,8 @@ def _stack_line(line: str, *, allow_single: bool = False) -> str | None:
     if has_identifier_value(raw) or redact_hard_pii(raw)[1]:
         return None
     min_items = 1 if allow_single else 2
-    if len([item for item in _STACK_SPLIT.split(raw) if item.strip()]) < min_items:
+    items = [item for item in _STACK_SPLIT.split(raw) if item.strip()]
+    if len(items) < min_items or any(len(item.split()) > 5 for item in items):  # prose has long "items"
         return None
     return raw
 
