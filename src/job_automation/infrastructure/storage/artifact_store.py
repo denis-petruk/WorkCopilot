@@ -37,25 +37,31 @@ def _file_stat(directory: int, name: str) -> os.stat_result | None:
     return info
 
 
-def _dir_identity(path: Path) -> tuple[int, int]:
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+def _owned_directory(info: os.stat_result, expected: tuple[int, int] | None = None) -> tuple[int, int]:
+    """The identity of a directory only its owner can write; with ``expected``, the same one as before."""
+    identity = info.st_dev, info.st_ino
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o022
+        or expected not in (None, identity)
+    ):
         raise PathTraversalError("artifact:unsafe_directory")
-    return info.st_dev, info.st_ino
+    return identity
 
 
 class LocalFileArtifactStore:
     def __init__(self, app_data_root: Path, *, grace_seconds: int = 3600) -> None:
         raw = app_data_root.absolute()
-        if not raw.is_absolute() or ".." in raw.parts:
+        if ".." in raw.parts:
             raise PathTraversalError("artifact:unsafe_directory")
         self._root = raw.resolve()  # the descent below refuses symlinks, so a symlinked data root must be resolved
         self._grace_seconds = grace_seconds
         for directory in (self._root, self._root / "artifacts", self._root / _MASTER):
             private_directory(directory)
-        self._root_id = _dir_identity(self._root)
-        self._artifacts_id = _dir_identity(self._root / "artifacts")
-        self._master_id = _dir_identity(self._root / _MASTER)
+        self._root_id = _owned_directory(self._root.lstat())
+        self._artifacts_id = _owned_directory((self._root / "artifacts").lstat())
+        self._master_id = _owned_directory((self._root / _MASTER).lstat())
 
     @contextmanager
     def _directory(self, *, master: bool) -> Iterator[int]:
@@ -64,28 +70,12 @@ class LocalFileArtifactStore:
             try:
                 directory = os.open(self._root, flags)
                 descriptors.callback(os.close, directory)
-                root_info = os.fstat(directory)
-                if (
-                    not stat.S_ISDIR(root_info.st_mode)
-                    or root_info.st_uid != os.getuid()
-                    or root_info.st_mode & 0o022
-                    or (root_info.st_dev, root_info.st_ino) != self._root_id
-                ):
-                    raise PathTraversalError("artifact:unsafe_directory")
-                steps = (("artifacts", self._artifacts_id), ("master", self._master_id)) if master else (
-                    ("artifacts", self._artifacts_id),
-                )
-                for component, expected_id in steps:
+                _owned_directory(os.fstat(directory), self._root_id)
+                steps = [("artifacts", self._artifacts_id), ("master", self._master_id)]
+                for component, expected in steps if master else steps[:1]:
                     directory = os.open(component, flags, dir_fd=directory)
                     descriptors.callback(os.close, directory)
-                    info = os.fstat(directory)
-                    if (
-                        not stat.S_ISDIR(info.st_mode)
-                        or info.st_uid != os.getuid()
-                        or info.st_mode & 0o022
-                        or (info.st_dev, info.st_ino) != expected_id
-                    ):
-                        raise PathTraversalError("artifact:unsafe_directory")
+                    _owned_directory(os.fstat(directory), expected)
             except OSError:
                 raise PathTraversalError("artifact:unsafe_directory") from None
             try:

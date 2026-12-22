@@ -9,7 +9,15 @@ from decimal import Decimal
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 _URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\s\\]")
 _ASCII_DNS_HOST = re.compile(
@@ -21,85 +29,13 @@ class DomainModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
 
-class SearchTarget(DomainModel):
-    title: str = Field(min_length=1)
-    seniority: Literal["entry_junior", "intermediate", "senior", "staff_lead", "principal"] | None = None
-
-    @field_validator("title")
-    @classmethod
-    def title_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_title")
-        return value
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("blank_label")
+    return value
 
 
-class SearchScope(DomainModel):
-    country_code: str = Field(pattern=r"^[A-Z]{2}$")
-    work_mode: Literal["onsite", "hybrid", "remote"]
-    region: str | None = None
-    city: str | None = None
-
-    @field_validator("region", "city")
-    @classmethod
-    def reject_blank_label(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("blank_label")
-        return value
-
-    @model_validator(mode="after")
-    def check_scope(self) -> Self:
-        if self.work_mode != "remote" and (not self.region or not self.city):
-            raise ValueError("scope_requires_city_and_region")
-        return self
-
-
-class WorkAuthorizationAssumption(DomainModel):
-    country_code: str = Field(pattern=r"^[A-Z]{2}$")
-    assumes_authorized: bool
-
-
-class JobPreferencesPayload(DomainModel):
-    schema_version: Literal[1]
-    targets: tuple[SearchTarget, ...] = Field(min_length=1)
-    scopes: tuple[SearchScope, ...] = Field(min_length=1)
-    expand_titles: bool = False
-    excluded_companies: tuple[str, ...] = ()
-    excluded_keywords: tuple[str, ...] = ()
-    maximum_posting_age_days: int | None = Field(default=None, gt=0)
-    goals: str | None = None
-    work_authorization_assumptions: tuple[WorkAuthorizationAssumption, ...] = ()
-
-    @model_validator(mode="after")
-    def check_duplicates(self) -> Self:
-        targets = [
-            (" ".join(item.title.split()).casefold(), item.seniority) for item in self.targets
-        ]
-        scopes = [
-            (
-                item.country_code,
-                item.work_mode,
-                " ".join((item.region or "").split()).casefold(),
-                " ".join((item.city or "").split()).casefold(),
-            )
-            for item in self.scopes
-        ]
-        if len(targets) != len(set(targets)) or len(scopes) != len(set(scopes)):
-            raise ValueError("duplicate_profile_entry")
-        for labels in (self.excluded_companies, self.excluded_keywords):
-            keys = [item.strip().casefold() for item in labels]
-            if not all(keys) or len(keys) != len(set(keys)):
-                raise ValueError("invalid_exclusions")
-        countries = [item.country_code for item in self.work_authorization_assumptions]
-        if len(countries) != len(set(countries)):
-            raise ValueError("duplicate_authorization_country")
-        return self
-
-
-class JobPreferences(DomainModel):
-    preferences_id: str = Field(min_length=1)
-    candidate_id: str = Field(min_length=1)
-    revision: int = Field(gt=0)
-    payload: JobPreferencesPayload
+Label = Annotated[str, AfterValidator(_not_blank)]
 
 
 class JobSourceKey(DomainModel):
@@ -160,15 +96,8 @@ class JobAlias(DomainModel):
 
 class JobLocation(DomainModel):
     country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    region: str | None = None
-    city: str | None = None
-
-    @field_validator("region", "city")
-    @classmethod
-    def reject_blank_label(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("blank_label")
-        return value
+    region: Label | None = None
+    city: Label | None = None
 
     @model_validator(mode="after")
     def location_not_empty(self) -> Self:
@@ -194,20 +123,13 @@ class JobCompensation(DomainModel):
 
 
 class JobPostingFacts(DomainModel):
-    title: str = Field(min_length=1)
-    company: str = Field(min_length=1)
+    title: Label = Field(min_length=1)
+    company: Label = Field(min_length=1)
     location: JobLocation | None = None
     work_mode: Literal["onsite", "hybrid", "remote"] | None = None
     remote_country_codes: tuple[str, ...]
     posted_on: date | None = None
     compensation: JobCompensation | None = None
-
-    @field_validator("title", "company")
-    @classmethod
-    def reject_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_label")
-        return value
 
     @field_validator("remote_country_codes")
     @classmethod
@@ -502,15 +424,6 @@ class MatchResult(DomainModel):
 
 
 Route = Literal["drop", "close", "advance", "park"]
-Eligibility = Literal["met", "failed", "unknown"]
-
-
-class Score(DomainModel):
-    value: float
-    gaps: tuple[str, ...]
-    possible: int
-
-
 class JobChunks(DomainModel):
     about_company: str = ""
     responsibilities: str = ""

@@ -72,9 +72,7 @@ class SQLiteOutcomeStore:
         by_key: dict[str, list[sqlite3.Row]] = {}
         for row in rows:
             by_key.setdefault(row["posting_key"], []).append(row)
-        result: dict[str, SeenRecord] = {}
-        for key, key_rows in by_key.items():
-            result[key] = self._from_rows(key, key_rows)
+        result = {key: self._from_rows(key, key_rows) for key, key_rows in by_key.items()}
         for legacy_row in legacy:
             key = legacy_row["fingerprint"]
             if key not in result:
@@ -175,19 +173,14 @@ class SQLiteOutcomeStore:
             if row["outcome"] == "failed" and row["reason"] not in ("jd_unavailable", REOPENED)
         )
         applied_rows = [row for row in rows if row["outcome"] == "applied"]
-        if applied_rows or self._applied_identity(key):
-            if applied_rows:
-                applied = applied_rows[-1]
-                return SeenRecord("applied", applied["reason"], _stamp(applied), retries, _documents(applied))
+        if not applied_rows and self._applied_identity(key):
             return SeenRecord("applied", None, None, retries, ())
-        latest = rows[-1]
-        return SeenRecord(latest["outcome"], latest["reason"], _stamp(latest), retries, _documents(latest))
+        row = (applied_rows or rows)[-1]
+        return SeenRecord(row["outcome"], row["reason"], _stamp(row), retries, _documents(row))
 
     def _from_legacy(self, key: str, row: sqlite3.Row) -> SeenRecord:
         if self._applied_identity(key):
             return SeenRecord("applied", None, None, 0, ())
         if row["outcome"] == "tailored":
             return SeenRecord("parked", None, None, 0, ())
-        if row["outcome"] == "skipped":
-            return SeenRecord("skipped", row["reason"], None, 0, ())
         return SeenRecord(row["outcome"], row["reason"], None, 0, ())

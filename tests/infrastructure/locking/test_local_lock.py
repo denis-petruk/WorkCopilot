@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from job_automation.infrastructure.locking.local_lock import (
     AdvisoryLock,
-    AsyncSearchLease,
     SerializedLLMPort,
+    acquire_async,
 )
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
@@ -167,19 +167,19 @@ def test_cancelled_wait_leaves_the_slot_available(tmp_path: Path) -> None:
     port = SerializedLLMPort(_RecordingPort(), lock)
     assert asyncio.run(_cancel_wait(port))
     lease.release()
-    acquired = asyncio.run(AsyncSearchLease(lock).acquire(0.1))
+    acquired = asyncio.run(acquire_async(lock, 0.1))
     assert acquired is not None
     acquired.release()
 
 
-def test_search_lease_is_immediate_and_exclusive(tmp_path: Path) -> None:
+def test_async_lease_is_immediate_and_exclusive(tmp_path: Path) -> None:
     lock = AdvisoryLock(tmp_path / "jobs" / "search.lock")
-    first = asyncio.run(AsyncSearchLease(lock).acquire(0.0))
+    first = asyncio.run(acquire_async(lock, 0.0))
     assert first is not None
     try:
-        assert asyncio.run(AsyncSearchLease(lock).acquire(0.0)) is None
+        assert asyncio.run(acquire_async(lock, 0.0)) is None
     finally:
         first.release()
-    reacquired = asyncio.run(AsyncSearchLease(lock).acquire(0.0))
+    reacquired = asyncio.run(acquire_async(lock, 0.0))
     assert reacquired is not None
     reacquired.release()

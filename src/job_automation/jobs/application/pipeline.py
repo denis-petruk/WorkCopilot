@@ -234,11 +234,6 @@ class Batches:
         self._query = self._query.model_copy(update={"offset": offset})
         self.requests = requests
 
-    async def __aiter__(self) -> AsyncIterator[ProviderPosting]:
-        async for page in self.pages():
-            for posting in page:
-                yield posting
-
     async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
         offset = self._query.offset
         if self._query.greenhouse_board and offset:
@@ -444,14 +439,6 @@ NEXT_STEPS = {
 }
 
 
-def _years(value: float | None) -> Decimal | None:
-    return None if value is None else Decimal(str(value))
-
-
-def _years_quote(model: JobModel, years: float) -> str:
-    return (shortest(model.requirements, stating_or_range(years)) or f"{years:g}+ years of experience")[:500]
-
-
 _CLEARANCE = re.compile(
     # "SC" and "DV" alone are also a state and an abbreviation: they need clearance words next to them
     r"(?-i:\bTS/SCI\b|\b(?:SC|DV)[ -](?=[Cc]lear|[Vv]ett)"
@@ -511,6 +498,18 @@ def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
     )
 
 
+def _required(
+    kind: Literal["work_authorization", "sponsorship", "degree", "license"],
+    value: str,
+    quote: str | None = None,
+    country: str | None = None,
+) -> AdministrativeRequirement:
+    return AdministrativeRequirement(
+        kind=kind, value=value, country_code=country, importance="required",
+        evidence=JobEvidence(quote=quote or value),
+    )
+
+
 def model_requirements(model: JobModel) -> JobRequirements:
     """The extracted skills as requirement groups (``requirement_groups``) plus the administrative requirements."""
     groups = requirement_groups(model)
@@ -519,45 +518,22 @@ def model_requirements(model: JobModel) -> JobRequirements:
         code = country_code(raw)
         if len(code) != 2 or not code.isalpha():
             continue
-        quote = f"work authorization in {code}"
-        administrative.append(
-            AdministrativeRequirement(
-                kind="work_authorization", value=quote, country_code=code, importance="required",
-                evidence=JobEvidence(quote=quote),
-            )
-        )
+        administrative.append(_required("work_authorization", f"work authorization in {code}", country=code))
         if model.sponsorship == "not_offered":
-            text = f"no visa sponsorship in {code}"
-            administrative.append(
-                AdministrativeRequirement(
-                    kind="sponsorship", value=text, country_code=code, importance="required",
-                    evidence=JobEvidence(quote=text),
-                )
-            )
-    quote = (model.degree or "").strip()[:500]
-    if quote:
-        administrative.append(
-            AdministrativeRequirement(
-                kind="degree", value=quote, importance="required", evidence=JobEvidence(quote=quote),
-            )
-        )
+            administrative.append(_required("sponsorship", f"no visa sponsorship in {code}", country=code))
+    if degree := (model.degree or "").strip()[:500]:
+        administrative.append(_required("degree", degree))
     if model.clearance_required:
-        administrative.append(
-            AdministrativeRequirement(
-                kind="license", value="security clearance", importance="required",
-                evidence=JobEvidence(quote="security clearance required"),
-            )
-        )
-    experience = (
-        (
+        administrative.append(_required("license", "security clearance", "security clearance required"))
+    experience: tuple[ExperienceRequirement, ...] = ()
+    if (years := model.min_years) is not None:
+        quote = shortest(model.requirements, stating_or_range(years)) or f"{years:g}+ years of experience"
+        experience = (
             ExperienceRequirement(
-                kind="general", minimum_years=_years(model.min_years), importance="required",
-                evidence=JobEvidence(quote=_years_quote(model, model.min_years)),
+                kind="general", minimum_years=Decimal(str(years)), importance="required",
+                evidence=JobEvidence(quote=quote[:500]),
             ),
         )
-        if model.min_years is not None
-        else ()
-    )
     return JobRequirements(
         schema_version=1,
         coverage="requirements_found" if groups or administrative or experience else "none_stated",
@@ -567,7 +543,7 @@ def model_requirements(model: JobModel) -> JobRequirements:
     )
 
 
-def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
+def tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
     """The pipeline posting as a tailoring input: JD text plus the extracted skills as requirements."""
     source = posting.alias.source
     encoded = jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")
@@ -601,9 +577,6 @@ def _tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> J
             requirements=requirements,
         ),
     )
-
-
-tailoring_job = _tailoring_job  # the graph's tailor node imports the public name
 
 
 @dataclass(frozen=True)

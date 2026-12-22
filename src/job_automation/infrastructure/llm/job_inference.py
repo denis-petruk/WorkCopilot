@@ -8,9 +8,9 @@ import json
 import re
 import weakref
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from contextlib import nullcontext
 from time import perf_counter_ns
-from typing import Final, Literal
+from typing import Final, Literal, get_args
 
 from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptTemplate
 from pydantic import BaseModel, Field, ValidationError
@@ -27,7 +27,6 @@ from job_automation.jobs.domain.models import (
 from job_automation.jobs.domain.policies import (
     REQUIREMENT_HEADING,
     evidence_lines,
-    inherit_country,
     stated_countries,
     states_no_required_skills,
     supports_name,
@@ -379,18 +378,6 @@ _QUALIFICATION_MAX_CHARS: Final = 500  # a longer line is a paragraph, not a req
 _BULLET = re.compile(r"^\s*(?:[-*\u2022\u00b7]+|\d+[.)])\s+")
 
 
-@dataclass(frozen=True)
-class RefineCounts:
-    unverified_dropped: int
-    generic_dropped: int
-    domain_moved: int
-    preferred_moved: int
-    duties_capped: int
-    footer_dropped: int = 0
-    sponsorship_reset: int = 0
-    keyword_recalled: int = 0
-
-
 def _plain(line: str) -> str:
     return _BULLET.sub("", line.strip())
 
@@ -450,16 +437,11 @@ def duty_lines(chunks: JobChunks, model_lines: Sequence[str]) -> tuple[tuple[str
     return tuple(kept), len(lines) - len(kept)
 
 
-_NON_SKILL_KINDS: Final[Mapping[str, NonSkillKind]] = {
-    "degree": "degree",
-    "experience": "experience",
-    "portfolio": "portfolio",
-    "tool_familiarity": "tool_familiarity",
-    "work_mode": "work_mode",
-    "location": "location",
-    "domain": "domain",
-    "other": "other",
-}
+_NON_SKILL_KINDS: Final[Mapping[str, NonSkillKind]] = {kind: kind for kind in get_args(NonSkillKind)}
+
+
+def _kind(item: NonSkillExtraction) -> NonSkillKind:
+    return _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
 
 
 def non_skill_requirements(
@@ -478,8 +460,7 @@ def non_skill_requirements(
         alternatives = tuple(
             dict.fromkeys(alt.strip() for alt in item.any_of if _norm(alt) and _norm(alt) in wanted)
         )
-        kind = _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
-        kept.append(NonSkillRequirement(kind=kind, line=line, any_of=alternatives))
+        kept.append(NonSkillRequirement(kind=_kind(item), line=line, any_of=alternatives))
     return tuple(kept)
 
 
@@ -530,7 +511,7 @@ def preferred_block_lines(lines: Sequence[str]) -> frozenset[str]:
 
 def refine_skills(
     model: JobModel, *, duties: frozenset[str], preferred: frozenset[str], source_lines: Sequence[str]
-) -> tuple[JobModel, RefineCounts]:
+) -> tuple[JobModel, dict[str, int]]:
     """Drop generic names, turn domain phrases into requirements, move duty/preferred-only skills (D6-D9)."""
     soft = {_norm(line) for line in (*duties, *preferred)}
     generic = domain = moved = 0
@@ -572,7 +553,7 @@ def refine_skills(
             "non_skill_requirements": tuple(non_skill),
         }
     )
-    return refined, RefineCounts(0, generic, domain, moved, 0)
+    return refined, {"generic_dropped": generic, "domain_moved": domain, "preferred_moved": moved}
 
 
 def _trace_failure(error: Exception) -> ErrorCode:
@@ -587,29 +568,17 @@ def _trace_failure(error: Exception) -> ErrorCode:
     return "transport"
 
 
-def _output_budget(messages: tuple[LLMMessage, ...], *, max_tokens: int, context_limit: int) -> int:
-    return output_budget(
-        messages,
-        max_tokens=max_tokens,
-        context_limit=context_limit,
-        overhead_tokens=256,
-        minimum_tokens=128,
-        code="jobs",
-    )
-
-
 async def _invoke_traced(
     llm: LLMPort,
     request: LLMRequest,
     schema: type[BaseModel],
     *,
     trace_publisher: TracePublisher | None,
-    stage_name: Literal["extract_job_requirements"],
     model_name: str,
-    prompt_version: str,
-    counts: Callable[[LLMResult], Mapping[str, int]] | None = None,
+    counts: Callable[[LLMResult], Mapping[str, int]],
 ) -> LLMResult:
-    async def run() -> LLMResult:
+    scope = trace_publisher.scope("job_search", "extract_job_requirements") if trace_publisher else nullcontext()
+    with scope:
         with observe_inference(trace_publisher) as attempt:
             started = perf_counter_ns()
             if attempt:
@@ -617,7 +586,7 @@ async def _invoke_traced(
                     request.schema_name,
                     request.model_role,
                     model_name,
-                    prompt_version=prompt_version,
+                    prompt_version=JOB_MODEL_VERSION,
                     num_ctx=request.context_limit,
                     num_predict=request.max_tokens,
                 )
@@ -642,15 +611,10 @@ async def _invoke_traced(
                         "prompt_eval_count": result.usage.prompt_tokens,
                         "eval_count": result.usage.completion_tokens,
                         "client_elapsed_ns": perf_counter_ns() - started,
-                        **(counts(result) if counts else {}),
+                        **counts(result),
                     },
                 )
             return result
-
-    if trace_publisher is None:
-        return await run()
-    with trace_publisher.scope("job_search", stage_name):
-        return await run()
 
 
 def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobModel, dict[str, int], bool]:
@@ -692,7 +656,7 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
         for item in parsed.non_skill_requirements
         if (line := verified_line(item.line, source))
         for kept in non_skill
-        if kept.line == line and kept.kind == _NON_SKILL_KINDS.get(item.kind.strip().casefold(), "other")
+        if kept.line == line and kept.kind == _kind(item)
     )
     model = evidenced.model_copy(
         update={
@@ -734,9 +698,7 @@ def _post_processed(chunks: JobChunks, parsed: JobModelExtraction) -> tuple[JobM
     counts = {
         "requirements_n": len(model.requirements),
         "duties_n": len(duties),
-        "generic_dropped": refined.generic_dropped,
-        "domain_moved": refined.domain_moved,
-        "preferred_moved": refined.preferred_moved,
+        **refined,
         "unverified_dropped": len(asked) - len(verified) + len(parsed.non_skill_requirements) - len(non_skill)
         + alternatives_dropped,
         "duties_capped": capped,
@@ -807,7 +769,14 @@ class LLMJobModelExtractor:
                 model_role="MODEL_EXTRACT",
                 priority=LLMPriority.APPLICATION,
                 timeout_s=self.timeout_s,
-                max_tokens=_output_budget(messages, max_tokens=self.max_tokens, context_limit=self.context_limit),
+                max_tokens=output_budget(
+                    messages,
+                    max_tokens=self.max_tokens,
+                    context_limit=self.context_limit,
+                    overhead_tokens=256,
+                    minimum_tokens=128,
+                    code="jobs",
+                ),
                 context_limit=self.context_limit,
             )
         except LLMContextOverflow:
@@ -837,14 +806,10 @@ class LLMJobModelExtractor:
                     request,
                     JobModelExtraction,
                     trace_publisher=self.trace_publisher,
-                    stage_name="extract_job_requirements",
                     model_name=self.model_name,
-                    prompt_version=JOB_MODEL_VERSION,
                     counts=counts_of,
                 )
                 parsed, raw = result.parsed, result.raw_text
-            except LLMCancelled:
-                raise
             except (LLMSchemaError, ValidationError) as exc:
                 raw = getattr(exc, "raw_text", None)
                 parsed = _salvaged(raw)
@@ -873,17 +838,3 @@ def _salvaged(raw: str | None) -> BaseModel | None:
     except (ValueError, TypeError):
         return None
 
-
-__all__ = [
-    "DENIAL_PATTERNS",
-    "JOB_MODEL_VERSION",
-    "LLMJobModelExtractor",
-    "RefineCounts",
-    "VerifiedSponsorship",
-    "chunk_jd",
-    "inherit_country",
-    "is_jd_heading",
-    "is_metadata_footer",
-    "verbatim_keyword_recall",
-    "verify_sponsorship",
-]

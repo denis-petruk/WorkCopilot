@@ -8,7 +8,6 @@ import stat
 import sys
 import time
 from pathlib import Path
-from types import TracebackType
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -51,17 +50,6 @@ class _LockLease:
             _unlock(descriptor)
         finally:
             os.close(descriptor)
-
-    def __enter__(self) -> _LockLease:
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self.release()
 
 
 def _try_lock(descriptor: int) -> bool:
@@ -177,16 +165,6 @@ class SerializedLLMPort(LLMPort, LLMToolPort):
             lease.release()
 
 
-class AsyncSearchLease:
-    """Adapt the synchronous advisory lock to the service's async lease port."""
-
-    def __init__(self, lock: AdvisoryLock) -> None:
-        self._lock = lock
-
-    async def acquire(self, timeout_s: float) -> Lease | None:
-        return await acquire_async(self._lock, timeout_s)
-
-
 def job_locks(app_data_root: Path) -> tuple[AdvisoryLock, AdvisoryLock]:
     """Return the search and shared-inference locks for one app-data root."""
     return (
@@ -197,7 +175,6 @@ def job_locks(app_data_root: Path) -> tuple[AdvisoryLock, AdvisoryLock]:
 
 __all__ = [
     "AdvisoryLock",
-    "AsyncSearchLease",
     "Lease",
     "SerializedLLMPort",
     "acquire_async",
