@@ -9,6 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, ConfigDict
 
 from job_automation.infrastructure.llm.budget import output_budget
+from job_automation.infrastructure.llm.common import invoke_as
 from job_automation.infrastructure.llm.prompt_text import tag
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import (
@@ -25,8 +26,6 @@ from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     TAILORING_VERSION,
     Draft,
-    FactBullet,
-    PositionBullets,
     ResumeParts,
     without_contact_header,
 )
@@ -96,16 +95,7 @@ class _ResumeDTO(BaseModel):
     positions: list[_PositionDTO]
 
     def parts(self) -> ResumeParts:
-        return ResumeParts(
-            summary=self.summary,
-            positions=tuple(
-                PositionBullets(
-                    position_id=p.position_id,
-                    bullets=tuple(FactBullet(fact_id=b.fact_id, text=b.text) for b in p.bullets),
-                )
-                for p in self.positions
-            ),
-        )
+        return ResumeParts.model_validate_json(self.model_dump_json())
 
 
 class _DraftDTO(BaseModel):
@@ -113,10 +103,30 @@ class _DraftDTO(BaseModel):
     resume: _ResumeDTO
     letter: str
 
+    def as_draft(self) -> Draft:
+        return Draft(resume=self.resume.parts(), letter=self.letter)
+
 
 class _LetterDTO(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     letter: str
+
+
+_D = TypeVar("_D", _DraftDTO, _LetterDTO, _ResumeDTO)
+ResultMeta = Callable[[object], Mapping[str, int]]
+
+
+def _meta_hook(result_meta: ResultMeta | None, dto: type[_D], convert: Callable[[_D], object]) -> ResultMeta | None:
+    """The caller's counter, given the domain value of a raw result instead of the wire object."""
+    if result_meta is None:
+        return None
+
+    def hook(result: object) -> Mapping[str, int]:
+        parsed = result.parsed if isinstance(result, LLMResult) else None
+        assert isinstance(parsed, dto)
+        return result_meta(convert(parsed))
+
+    return hook
 
 
 _GUARDED = frozenset({"untrusted_posting", "context", "facts"})
@@ -132,7 +142,7 @@ class LLMTailoringWriter:
 
     async def _call(
         self, key: str, schema: type[_T], request: TailorInput, *blocks: tuple[str, str],
-        result_meta: Callable[[object], Mapping[str, int]] | None = None,
+        result_meta: ResultMeta | None = None,
     ) -> _T:  # fmt: skip
         brief = request.brief
         if brief is None:
@@ -160,7 +170,8 @@ class LLMTailoringWriter:
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit,
             overhead_tokens=256, minimum_tokens=256, code="tailoring",
         )  # fmt: skip
-        result = await self.llm.invoke(
+        return await invoke_as(
+            self.llm,
             LLMRequest(
                 request_id=RequestId(stable_id("tailoring", request.job_id, key, user)),
                 messages=messages, cache_key=TAILORING_VERSION, schema_name=schema.__name__,
@@ -169,56 +180,34 @@ class LLMTailoringWriter:
                 trace_meta=meta, result_meta=result_meta,
             ),
             schema,
+            "tailoring:invalid_output",
         )  # fmt: skip
-        if not isinstance(result.parsed, schema):
-            raise LLMSchemaError("tailoring:invalid_output")
-        return result.parsed
 
     @staticmethod
     def _facts(request: TailorInput) -> str:
         return request.brief.facts if request.brief else request.evidence.model_text()
 
-    async def draft(
-        self, request: TailorInput, *, result_meta: Callable[[object], Mapping[str, int]] | None = None
-    ) -> Draft:
-        def wrap(result: object) -> Mapping[str, int]:
-            parsed = result.parsed if isinstance(result, LLMResult) else None
-            assert result_meta is not None and isinstance(parsed, _DraftDTO)
-            return result_meta(Draft(resume=parsed.resume.parts(), letter=parsed.letter))
-
+    async def draft(self, request: TailorInput, *, result_meta: ResultMeta | None = None) -> Draft:
         args = ("draft", _DraftDTO, request, ("facts", self._facts(request)))
-        hook = wrap if result_meta else None
+        hook = _meta_hook(result_meta, _DraftDTO, _DraftDTO.as_draft)
         try:
-            return self._as_draft(await self._call(*args, result_meta=hook))
+            return (await self._call(*args, result_meta=hook)).as_draft()
         except LLMSchemaError:
             pass  # any reason: one retry below, outside the handler so the first error is not chained to it
         token = DRAFT_RETRY.set(True)  # spends the posting's retry slot, not one of its 4 dispatches
         try:
-            return self._as_draft(await self._call(*args, result_meta=hook))
+            return (await self._call(*args, result_meta=hook)).as_draft()
         finally:
             DRAFT_RETRY.reset(token)
 
-    @staticmethod
-    def _as_draft(dto: _DraftDTO) -> Draft:
-        return Draft(resume=dto.resume.parts(), letter=dto.letter)
-
     async def revise(
-        self, request: TailorInput, kind: Kind, current: str, feedback: str, *,
-        result_meta: Callable[[object], Mapping[str, int]] | None = None,
-    ) -> ResumeParts | str:  # fmt: skip
+        self, request: TailorInput, kind: Kind, current: str, feedback: str, *, result_meta: ResultMeta | None = None
+    ) -> ResumeParts | str:
         blocks = (("facts", self._facts(request)), ("current", without_contact_header(current)), ("feedback", feedback))
-
-        def wrap(result: object) -> Mapping[str, int]:
-            parsed = result.parsed if isinstance(result, LLMResult) else None
-            assert result_meta is not None
-            if isinstance(parsed, _LetterDTO):
-                return result_meta(parsed.letter)
-            assert isinstance(parsed, _ResumeDTO)
-            return result_meta(parsed.parts())
-
-        hook = wrap if result_meta else None
         if kind == "letter":
+            hook = _meta_hook(result_meta, _LetterDTO, lambda dto: dto.letter)
             return (await self._call("letter", _LetterDTO, request, *blocks, result_meta=hook)).letter
+        hook = _meta_hook(result_meta, _ResumeDTO, _ResumeDTO.parts)
         return (await self._call("resume", _ResumeDTO, request, *blocks, result_meta=hook)).parts()
 
 

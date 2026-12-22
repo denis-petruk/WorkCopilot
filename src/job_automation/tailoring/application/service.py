@@ -9,7 +9,7 @@ from datetime import date
 from typing import Final, Literal
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements, Route
+from job_automation.jobs.domain.models import Job, JobRequirements, Route
 from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
@@ -56,7 +56,6 @@ from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, Tailori
 MAX_REVISIONS = 3
 FALLBACK_RESUME: Final = "fallback_master_resume"
 FALLBACK_NO_LETTER: Final = "fallback_no_letter"
-_DIGEST_VERSION: Final = TAILORING_VERSION
 _DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
 
 
@@ -69,11 +68,6 @@ def _feedback(kind: Kind, document: Document) -> str:
         else:
             lines.append(gate_feedback((flag,)))
     return "\n".join(lines)
-
-
-def _plain(value: DomainModel) -> Mapping[str, object]:
-    """JSON-plain mapping of a model result as returned (writer_raw.json)."""
-    return value.model_dump(mode="json")
 
 
 def _stated_skills(reqs: JobRequirements, posting: str) -> tuple[str, ...]:
@@ -95,23 +89,14 @@ class Delivery:
     status: Literal["handed_off", "revision_limit"]
 
 
+@dataclass(kw_only=True, eq=False)
 class TailoringService:
-    def __init__(
-        self,
-        *,
-        port: TailoringPort,
-        repository: DocumentRepositoryPort,
-        candidate: Callable[[], Candidate | None],
-        today: Callable[[], date] = date.today,
-        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
-        term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] | None = None,
-    ) -> None:
-        self.term_expander = term_expander
-        self.term_kin = term_kin
-        self.port = port
-        self.repository = repository
-        self.candidate = candidate
-        self.today = today
+    port: TailoringPort
+    repository: DocumentRepositoryPort
+    candidate: Callable[[], Candidate | None]
+    today: Callable[[], date] = date.today
+    term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None
+    term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] | None = None
 
     def _basis(self) -> str:
         found = self.candidate()
@@ -149,7 +134,7 @@ class TailoringService:
             grounding=self._grounding(job, found, evidence, reqs, creds, today),
         )  # fmt: skip
         payload = request.model_dump_json(exclude={"context"}) + repr(creds)
-        return request, f"{_DIGEST_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
+        return request, f"{TAILORING_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
 
     def _grounding(
         self,
@@ -253,7 +238,7 @@ class TailoringService:
             BulletDrop(position="", index=i, reason="bullet_dropped" if r == "bullet_dropped" else "position_fallback")
             for i, r in enumerate(r for r in reasons if r in ("bullet_dropped", "position_fallback"))
         )
-        raw = WriterRaw(draft=_plain(draft), revision=None, bullet_drops=drops)
+        raw = WriterRaw(draft=draft.model_dump(mode="json"), revision=None, bullet_drops=drops)
         return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter)), raw, dropped
 
     async def tailor(self, job: Job, route: Route) -> DocumentPair | None:
@@ -360,7 +345,7 @@ class TailoringService:
         raw: Mapping[str, object]
         if kind == "resume" and isinstance(result, ResumeParts):
             replaced, _ = self._resume(request, result, current.revision + 1)
-            raw = _plain(result)
+            raw = result.model_dump(mode="json")
         elif kind == "letter" and isinstance(result, str):
             replaced = self._letter(request, result, current.revision + 1)
             raw = {"letter": result}

@@ -20,7 +20,7 @@ from job_automation.shared.llm import (
     LLMTimeout,
     LLMUnsupportedCapability,
 )
-from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
+from job_automation.shared.llm_trace import ErrorCode, InferenceAttempt, TracePublisher, observe_inference
 
 _T = TypeVar("_T")
 _SPECIFIC_CODES: Final[dict[str, ErrorCode]] = {
@@ -48,6 +48,48 @@ def reported_counts(exc: Exception, result: LLMResult | None) -> Mapping[str, in
     return usage if isinstance(usage, Mapping) else {}
 
 
+class _Row:
+    """The trace row of one call; does nothing when tracing is off."""
+
+    def __init__(self, attempt: InferenceAttempt | None, request: LLMRequest, model_name: str, version: str) -> None:
+        self.attempt = attempt
+        self.started = perf_counter_ns()
+        if attempt:
+            attempt.start(
+                request.schema_name,
+                request.model_role,
+                model_name,
+                prompt_version=version,
+                num_ctx=request.context_limit,
+                num_predict=request.max_tokens,
+            )
+
+    def fail(self, code: ErrorCode, exc: Exception | None = None, counts: Mapping[str, int] | None = None) -> None:
+        """``exc`` and ``counts`` are given when the caller reports usage and validation detail."""
+        if not self.attempt:
+            return
+        details: dict[str, Any] = {}
+        if exc is not None and counts is not None:
+            details = {
+                "prompt_eval_count": counts.get("prompt_eval_count"),
+                "eval_count": counts.get("eval_count"),
+                "validation_loc": tuple(getattr(exc, "validation_loc", ())),
+                "validation_type": tuple(getattr(exc, "validation_type", ())),
+            }
+        self.attempt.fail(code, elapsed_ns=perf_counter_ns() - self.started, **details)
+
+    def complete(self, result: LLMResult) -> None:
+        if self.attempt:
+            self.attempt.complete(
+                result.model_name,
+                {
+                    "prompt_eval_count": result.usage.prompt_tokens,
+                    "eval_count": result.usage.completion_tokens,
+                    "client_elapsed_ns": perf_counter_ns() - self.started,
+                },
+            )
+
+
 async def observed_call(
     llm: LLMPort,
     request: LLMRequest,
@@ -65,32 +107,8 @@ async def observed_call(
     """``accept`` of the model's answer. A failed answer goes to ``recover``, which returns a replacement, raises,
     or returns None to ask for another try. Errors leave with a ``prefix:`` code and no model output."""
     with observe_inference(publisher) as attempt:
-        started = perf_counter_ns()
-        if attempt:
-            attempt.start(
-                request.schema_name,
-                request.model_role,
-                model_name,
-                prompt_version=version,
-                num_ctx=request.context_limit,
-                num_predict=request.max_tokens,
-            )
+        row = _Row(attempt, request, model_name, version)
         result: LLMResult | None = None
-
-        def record_failure(code: ErrorCode, exc: BaseException | None = None) -> None:
-            if not attempt:
-                return
-            details: dict[str, Any] = {}
-            if report_usage and isinstance(exc, Exception):
-                counts = reported_counts(exc, result)
-                details = {
-                    "prompt_eval_count": counts.get("prompt_eval_count"),
-                    "eval_count": counts.get("eval_count"),
-                    "validation_loc": tuple(getattr(exc, "validation_loc", ())),
-                    "validation_type": tuple(getattr(exc, "validation_type", ())),
-                }
-            attempt.fail(code, elapsed_ns=perf_counter_ns() - started, **details)
-
         try:
             async with asyncio.timeout(limit_s):
                 result = await llm.invoke(request, schema)
@@ -98,28 +116,21 @@ async def observed_call(
         except TimeoutError:
             if limit_s is None:
                 raise
-            record_failure("timeout")
+            row.fail("timeout")
             raise LLMTimeout(f"{prefix}:timeout") from None
         except (asyncio.CancelledError, LLMCancelled) as exc:
-            record_failure("cancelled")
+            row.fail("cancelled")
             if isinstance(exc, LLMCancelled):
                 raise LLMCancelled(f"{prefix}:cancelled") from None
             raise asyncio.CancelledError() from None
         except (LLMContextOverflow, LLMUnsupportedCapability) as exc:
             code: ErrorCode = "context_limit" if isinstance(exc, LLMContextOverflow) else "model_unavailable"
-            record_failure(code, exc)
+            row.fail(code, exc, reported_counts(exc, result) if report_usage else None)
             raise type(exc)(f"{prefix}:{code}") from None
         except (LLMError, ValidationError) as exc:
             failure = _failure_code(exc, prefix)
-            record_failure(failure, exc)
-            return recover(exc, failure, reported_counts(exc, result))
-        if attempt:
-            attempt.complete(
-                result.model_name,
-                {
-                    "prompt_eval_count": result.usage.prompt_tokens,
-                    "eval_count": result.usage.completion_tokens,
-                    "client_elapsed_ns": perf_counter_ns() - started,
-                },
-            )
+            counts = reported_counts(exc, result)
+            row.fail(failure, exc, counts if report_usage else None)
+            return recover(exc, failure, counts)
+        row.complete(result)
         return accepted

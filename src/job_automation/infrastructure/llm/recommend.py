@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from job_automation.infrastructure.llm.budget import output_budget
+from job_automation.infrastructure.llm.common import invoke_as
 from job_automation.infrastructure.llm.prompt_text import tag
 from job_automation.resolve.ports import RecommendAnswer, RecommendRequest
 from job_automation.shared.ids import RequestId, stable_id
-from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest
 
 RECOMMEND_VERSION = "recommend-v1"
 _RULES = """You suggest portfolio projects and certifications that close skill gaps for job applications.
@@ -29,7 +30,8 @@ class LLMRecommender:
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit,
             overhead_tokens=256, minimum_tokens=256, code="recommend",
         )  # fmt: skip
-        result = await self.llm.invoke(
+        return await invoke_as(
+            self.llm,
             LLMRequest(
                 request_id=RequestId(stable_id("recommend", user)),
                 messages=messages, cache_key=RECOMMEND_VERSION, schema_name=RecommendAnswer.__name__,
@@ -37,10 +39,8 @@ class LLMRecommender:
                 context_limit=self.context_limit, timeout_s=self.timeout_s,
             ),
             RecommendAnswer,
+            "recommend:invalid_output",
         )  # fmt: skip
-        if not isinstance(result.parsed, RecommendAnswer):
-            raise LLMSchemaError("recommend:invalid_output")
-        return result.parsed
 
 
 __all__ = ["RECOMMEND_VERSION", "LLMRecommender"]

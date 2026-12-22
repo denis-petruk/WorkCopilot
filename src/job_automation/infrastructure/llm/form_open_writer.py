@@ -12,8 +12,9 @@ from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import MAX_ANSWER_CHARS, hard_pii_category, is_sensitive
 from job_automation.forms.domain.page import strip_untrusted_fences
 from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest
+from job_automation.infrastructure.llm.common import invoke_as
 from job_automation.shared.ids import RequestId, stable_id
-from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest
 
 FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v2"
 _SYSTEM_RULES = (
@@ -105,17 +106,13 @@ class FormOpenWriter(FormOpenWriterPort):
             timeout_s=self._timeout_s,
             temperature=self._writer_temperature,
         )
-        result = asyncio.run(self._llm.invoke(llm_req, OpenDraftResponse))
-        if not isinstance(result.parsed, OpenDraftResponse):
-            raise LLMSchemaError("form_open_writer:invalid_output")
+        answer = asyncio.run(invoke_as(self._llm, llm_req, OpenDraftResponse, "form_open_writer:invalid_output"))
         allowed_ids = {q.id for q in eligible}
-        drafts: dict[str, str] = {}
-        for item in result.parsed.answers:
-            if item.id in allowed_ids:
-                text = item.value.strip()
-                if text:
-                    drafts[item.id] = text[:MAX_ANSWER_CHARS]
-        return drafts
+        return {
+            item.id: text[:MAX_ANSWER_CHARS]
+            for item in answer.answers
+            if item.id in allowed_ids and (text := item.value.strip())
+        }
 
 
 __all__ = ["FORM_OPEN_WRITER_VERSION", "FormOpenWriter", "OpenDraftItem", "OpenDraftResponse"]

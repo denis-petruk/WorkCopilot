@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
+
+from pydantic import BaseModel
 
 from job_automation.shared.llm import (
+    LLMPort,
+    LLMRequest,
     LLMSchemaError,
     LLMTimeout,
     LLMUnsupportedCapability,
@@ -16,6 +20,7 @@ from job_automation.shared.llm import (
 )
 
 MAX_DETAIL_CHARS = 160
+_T = TypeVar("_T", bound=BaseModel)
 
 
 class TemperatureSettings(Protocol):
@@ -27,6 +32,14 @@ class TemperatureSettings(Protocol):
 
 def role_temperature(settings: TemperatureSettings, role: ModelRole) -> float:
     return settings.writer_temperature if role == "MODEL_WRITER" else settings.ollama_temperature
+
+
+async def invoke_as(llm: LLMPort, request: LLMRequest, schema: type[_T], invalid: str) -> _T:
+    """One call whose answer must already be a ``schema`` instance."""
+    result = await llm.invoke(request, schema)
+    if not isinstance(result.parsed, schema):
+        raise LLMSchemaError(invalid)
+    return result.parsed
 
 
 def require_role(adapter_role: ModelRole, request_role: ModelRole) -> None:
