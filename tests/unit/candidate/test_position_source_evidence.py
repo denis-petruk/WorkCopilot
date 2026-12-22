@@ -97,8 +97,9 @@ Example College
 2015 to 2019
 """
     stated = [_role("Developer", "Coast Labs"), _role("Lead", "Coast Labs"), _role("Maintainer", "Valley Software")]
-    assert _roles(_checked(source, experience=stated))[:2] == [
+    assert _roles(_checked(source, experience=stated)) == [  # the last title and company are on two lines
         ("Developer", "Coast Labs", "2021", "2022"), ("Lead", "Coast Labs", "2023", "Present"),
+        ("Maintainer", "Valley Software", "2020", "2021"),
     ]  # fmt: skip
 
 
@@ -199,6 +200,10 @@ def test_a_one_part_leadership_heading_is_one_project_never_a_role(returned: lis
     assert sorted(_names(result)) == ["Circle Facilitator", "Dock Ledger", "Tide Board"]
     assert [r[0] for r in _roles(result)] == ["Data Developer"]
     assert "Circle Facilitator" not in [r.title for r in anchored_role_evidence(_UNMARKED)]
+    if not returned:
+        assert ("Circle Facilitator", "Riverton, ON · 2022 – Present") in [p[:2] for p in _projects(result)]
+    verified, planned = partition_planned_lines(_UNMARKED, explicit_only=True)
+    assert "Dock Ledger" in verified and planned == ("RAG — planned portfolio: Harbor Oracle",)
 
 
 def test_only_explicitly_planned_entries_are_dropped_not_completed_study_named_ones() -> None:
@@ -243,5 +248,6 @@ Tide Board
 
     assert _names(result) == ["Tide Board", "Dock Ledger"] and result.credentials == []
     for explicit_only in (True, False):  # a sentence that starts with "Planned" is not a label
-        _, planned = partition_planned_lines(source, explicit_only=explicit_only)
+        verified, planned = partition_planned_lines(source, explicit_only=explicit_only)
+        assert "• Planned development of a tide API with harbor partners." in verified
         assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)

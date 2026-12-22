@@ -106,6 +106,7 @@ def test_qualification_evidence_is_named() -> None:
     assert ml.supporting_education_ids == ("edu-harbor",) and not ml.unknown_years
     assert (web.inherited_from, web.direct_skill_ids, web.unknown_years) == (("FastAPI",), (), True)
     assert (postgres.transferable_skills, postgres.direct_skill_ids) == (("SQLite",), ())
+    assert _resolve("Zorblang").transferable_skills == ()
     with pytest.raises(SkillCatalogInvariantError, match="blank_requested_skill"):
         _resolve("  ")
 
@@ -114,6 +115,12 @@ def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
     candidate = _candidate().model_copy(update={"skills": [_skill("csk-rust", "Zorblang")]})
     result = _resolve("  ZORBLANG ", candidate)
     assert (result.status, result.canonical_skill_name, result.unknown_years) == ("confirmed_direct", None, True)
+
+
+def test_project_and_education_evidence_alone_gives_zero_months() -> None:
+    skill = _skill("csk-pg", "PostgreSQL", project_ids=["proj-verifier"], education_ids=["edu-harbor"])
+    result = _resolve("PostgreSQL", _candidate().model_copy(update={"skills": [skill]}))
+    assert (result.status, _months(result), result.unknown_years) == ("confirmed_direct", (0, 0), False)
 
 
 def test_overlapping_and_ongoing_positions_are_unioned_with_the_projects() -> None:

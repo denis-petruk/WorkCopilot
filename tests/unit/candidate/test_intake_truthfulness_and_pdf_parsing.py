@@ -20,7 +20,7 @@ from job_automation.candidate.domain.extraction import (
 from job_automation.candidate.domain.intake import ExtractedResume, IntakeReviewState
 from job_automation.candidate.domain.models import Candidate, Location
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
-from job_automation.candidate.domain.skill_names import PlainSkillNames
+from job_automation.candidate.domain.skill_names import PlainSkillNames, match_text
 from job_automation.skills.domain.models import CandidateSkill
 from tests.support.intake_fakes import MemoryRepo, load_resume
 
@@ -48,8 +48,9 @@ def test_planned_and_study_skills_are_excluded_and_purged_on_the_next_load() -> 
         "- Build RAG service using vector and lexical retrieval in Python.\nCurrent study: GraphRAG\n"
     )
     role = {"company": "Acme Corp", "title": "Developer", "skills": ["Python", "SQL", "RAG"]}
-    planned = {"name": "Planned Portfolio Development (Not Yet Verified)", "skills": ["RAG", "vector retrieval"]}
-    stated = {"Python": "Languages", "RAG": "Planned", "vector retrieval": "Planned", "GraphRAG": "Current study"}
+    vector = "vector and lexical retrieval"
+    planned = {"name": "Planned Portfolio Development (Not Yet Verified)", "skills": ["RAG", vector, "Python"]}
+    stated = {"Python": "Languages", "RAG": "Planned", vector: "Planned", "GraphRAG": "Current study"}
     skills = [{"name": name, "source_category": category} for name, category in stated.items()]
     payload = _payload(experience=[role], projects=[planned], skills=skills)
     candidate = _extract(source, payload)
@@ -98,6 +99,7 @@ def test_pdf_glyph_cleanup_categories_and_wrapped_slash_phrases() -> None:
     backend = dict.fromkeys(["ASP.NET Core", "Entity Framework Core", "RESTful APIs"], "Backend & APIs")
     design = dict.fromkeys(["Unit/Integration Testing", "CI/CD", "Git", "GitHub"], "Architecture")
     assert dict(section_skills(text)) == {**backend, **design}
+    assert match_text("\x7f\ue001Entity Framework Core\x00") == "entity framework core"
 
 
 def test_a_header_contact_line_is_read_and_removed_but_a_job_location_stays() -> None:
