@@ -33,7 +33,7 @@ input[type="checkbox"], input[type="radio"] { display: inline; width: auto; marg
 .secret { -webkit-text-security: disc; }
 .row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .row > input { flex: 1; min-width: 12rem; width: auto; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 0.9rem; align-items: end; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 0.9rem; align-items: end; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--accent); border-radius: 6px;
   background: var(--accent); color: var(--accent-ink); padding: 0.45rem 1rem; margin-top: 0.6rem; }
 .row > button { margin-top: 0; }
