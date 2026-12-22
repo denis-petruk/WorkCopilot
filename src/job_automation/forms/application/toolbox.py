@@ -33,6 +33,7 @@ from job_automation.forms.domain.page import (
 from job_automation.forms.domain.profile_answers import PostingContext, profile_facts, resolve_field
 from job_automation.forms.domain.validate import match_option
 from job_automation.forms.ports import (
+    UNFILLABLE,
     AccountStore,
     CredentialStore,
     FormOpenWriterPort,
@@ -149,7 +150,9 @@ class FormToolbox(FormToolToolboxPort):
         pause: Callable[[str], Awaitable[bool]] | None = None,
         answers: Callable[[str, str], str | None] | None = None,
         posting: PostingContext | None = None,
+        hand_over: bool = False,
     ) -> None:
+        self._hand_over = hand_over
         self._site = site
         self._page = page
         self._candidate = candidate
@@ -168,6 +171,7 @@ class FormToolbox(FormToolToolboxPort):
         self._seen_hidden_pw: set[str] = set()
         self._cred_handle: str | None = None
         self._filled_ids: list[str] = []
+        self.unfillable: set[str] = set()
         self.protected_refusals = 0
         self.open_drafted = 0
         self.hidden_password_skipped = 0
@@ -453,6 +457,17 @@ class FormToolbox(FormToolToolboxPort):
         after_step = effective_auth_step(after)
         return {"ok": True, "auth_step": after_step, "captcha": detect_challenge(after)}
 
+    async def _fill_or_leave(self, field: FormField, value: str) -> bool:
+        """False when the control cannot take the value: the owner fills it in the browser."""
+        try:
+            await self._call_page_safe(self._page.fill(field.id, value), "fill", field)
+        except PageError as exc:
+            if not self._hand_over or exc.code not in UNFILLABLE:
+                raise
+            self.unfillable.add(field.id)
+            return False
+        return True
+
     async def fill_form_fields(self, answers: dict[str, str]) -> dict[str, object]:
         snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
         by_id = {f.id: f for f in snapshot.fields}
@@ -493,7 +508,9 @@ class FormToolbox(FormToolToolboxPort):
                     refused[field_id] = "unsupported_contact"
                     continue
                 value = self._vault.redact(text)
-            await self._call_page_safe(self._page.fill(field_id, value), "fill", field)
+            if not await self._fill_or_leave(field, value):
+                refused[field_id] = "left_to_owner"
+                continue
             filled.append(field_id)
             if field_id not in self._filled_ids:
                 self._filled_ids.append(field_id)
@@ -565,7 +582,9 @@ class FormToolbox(FormToolToolboxPort):
             if invented_contact(text, self._candidate):
                 refused[field.id] = "unsupported_contact"
                 continue
-            await self._call_page_safe(self._page.fill(field.id, text), "fill", field)
+            if not await self._fill_or_leave(field, text):
+                refused[field.id] = "left_to_owner"
+                continue
             filled_map[field.id] = text
             filled_ids.append(field.id)
             self.open_drafted += 1

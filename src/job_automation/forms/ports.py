@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -50,6 +50,9 @@ class PageError(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}:{self.step}"
+
+
+UNFILLABLE: Final[tuple[str, ...]] = ("option_not_found", "option_not_selected", "field_missing")  # owner's to do
 
 
 class PagePort(Protocol):

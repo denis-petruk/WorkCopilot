@@ -110,7 +110,7 @@ async def test_two_missing_required_facts_park_with_both_labels_and_optional_sta
 
 
 @_sync
-async def test_required_error_skips_reports_every_error_and_enqueues_nothing(rig: _Rig) -> None:
+async def test_rejected_fields_are_the_owners_and_a_missing_identifier_still_parks(rig: _Rig) -> None:
     """S04-01, S04-08"""
     page = HtmlPage(
         [
@@ -120,8 +120,8 @@ async def test_required_error_skips_reports_every_error_and_enqueues_nothing(rig
         ]
     )
     result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
-    assert result.status == "skipped" and result.reasons == ("ERROR:Phone", "ERROR:Email")
-    assert rig.repo.parked("job-0") is None and page.advanced == 0
+    assert result.status == "parked" and result.reasons == ("MISSING:Social security number",)
+    assert page.advanced == 0 and page.clicks == 0
 
 
 @_sync
@@ -355,13 +355,13 @@ _REFUSAL = "The posting asks for a clearance level the facts do not state."
 
 
 @_sync
-async def test_resolver_error_skips_with_label_and_reason(tmp_path: Path) -> None:
-    """S07-04: a required field the resolver refuses skips the posting with its label and reason."""
+async def test_a_field_the_resolver_refuses_is_left_to_the_owner(tmp_path: Path) -> None:
+    """S07-04: a required field the resolver refuses is named for the owner, and nothing is clicked."""
     rig = _Rig(tmp_path, [{"answers": [{"id": "why", "error": _REFUSAL}]}])
     page = HtmlPage([_form(*_KNOWN, _WHY, final=True)])
     result = await rig.service.apply(rig.job, make_pair("job-0"), page, "r.docx")
-    assert result.status == "skipped" and result.reasons == (f"ERROR:Why us?:{_REFUSAL}",)
-    assert rig.repo.parked("job-0") is None and rig.llm.dispatched_calls == 1
+    assert result.status == "parked" and result.reasons == ("ERROR:Why us?",)
+    assert page.clicks == 0 and rig.llm.dispatched_calls == 1
 
 
 @_sync

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
+import pycountry
 from patchright.async_api import Error as BrowserError
 from patchright.async_api import Locator, Page, Response
 from patchright.async_api import TimeoutError as BrowserTimeoutError
@@ -262,6 +263,7 @@ _PROBE_BUDGET_MS = 15000
 _MAX_PROBES = 30
 _SELECT_TIMEOUT_MS = 3000
 _SELECT_RETRIES = 1
+_PLACE_TIMEOUT_MS = 6000  # a geocoder answers slower than a fixed list
 _MAX_OPTIONS = 500
 _SUBMIT = re.compile(r"\bsubmit\b", re.IGNORECASE)
 _APPLY = re.compile(r"^apply(?: now| for (?:this|the) (?:job|position))?$", re.IGNORECASE)
@@ -304,6 +306,40 @@ _ADAPTER_KEYS = ("widget", "cached_options")
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+_COUNTRY_SHORT = {"US": "usa", "GB": "uk"}
+
+
+def _place_names(parts: list[str]) -> list[set[str]]:
+    """For each of "region, country" after the city, every way a suggestion may write it."""
+    try:
+        country = pycountry.countries.lookup(parts[-1])
+    except LookupError:
+        return [{part} for part in parts]
+    names = [getattr(country, key, "") for key in ("name", "official_name", "common_name", "alpha_3")]
+    wanted = [{_norm(n) for n in (*names, _COUNTRY_SHORT.get(country.alpha_2, "")) if n}]
+    regions = [r for r in pycountry.subdivisions if r.country_code == country.alpha_2]
+    for part in parts[:-1]:
+        forms = {part}
+        for region in regions:
+            found = {_norm(region.name), _norm(region.code.split("-")[-1])}
+            if part in found:
+                forms |= found
+        wanted.append(forms)
+    return wanted
+
+
+def _same_place(wanted: str, offered: list[str]) -> int | None:
+    """The one suggestion for this city whose region and country both match; none or several leaves it open."""
+    city, *rest = [_norm(part) for part in wanted.split(",")]
+    needed = _place_names(rest)
+    hits = []
+    for index, text in enumerate(offered):
+        first, *others = [_norm(part) for part in text.split(",")]
+        if first == city and all(forms & set(others) for forms in needed):
+            hits.append(index)
+    return hits[0] if len(hits) == 1 else None
 
 
 def _shows_choice(shown: str, chosen: str, options: list[str]) -> bool:
@@ -614,6 +650,12 @@ class ChromePage:
             exact = [i for i, t in enumerate(normed) if t == wanted]
             prefix = [i for i, t in enumerate(normed) if t.startswith(wanted)]
             hit = exact[0] if exact else prefix[0] if len(prefix) == 1 else None
+            if hit is None and editable and "," in value:  # a place box: it suggests for the city name only
+                self._check_destination("fill")
+                await _guard(target.fill(value.split(",")[0].strip()), "fill", field_id)
+                texts = await self._read_options(target, field_id, _PLACE_TIMEOUT_MS, False)
+                normed = [_norm(t) for t in texts]
+                hit = _same_place(value, texts)
             if hit is None:
                 failure = PageError(  # a type-ahead list derives from the typed value: its count only
                     "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),

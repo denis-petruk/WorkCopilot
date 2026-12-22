@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -112,14 +112,14 @@ _CONTACT = re.compile(
 )
 _YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
-Route = Literal["continue", "park", "skip"]
+Route = Literal["continue", "park"]
 
 
 @dataclass(frozen=True, slots=True)
 class PageRoute:
     route: Route
     reasons: tuple[str, ...] = ()
-    details: tuple[str, ...] = ()  # "<label>: <why>" per ERROR; page text, never sent to a model
+    manual: tuple[str, ...] = ()  # required fields code could not fill: the owner completes them in the browser
 
 
 HardPiiCategory = Literal["hard_pii"]
@@ -409,28 +409,32 @@ def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
     return expected(profile, field) is None
 
 
-def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str]) -> PageRoute:
-    """Skip beats park beats continue. A required field is judged on the value actually read back."""
-    errors: list[str] = []
-    details: list[str] = []
+def route_page(
+    snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str], left: Collection[str] = ()
+) -> PageRoute:
+    """Park for answers only the owner has; else continue, naming what the owner completes by hand.
+
+    A required field is judged on the value actually read back. ``left`` holds the ids code failed to fill.
+    """
+    manual: list[str] = []
     missing: list[str] = []
     answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
     for field in snapshot.fields:
         if not field.required or field.group in answered:
             continue
         want = wanted.get(field.id)
-        if field.error or (want is not None and field.value != want):
-            errors.append(f"ERROR:{field.label}")
-            why = " ".join(field.message.split())[:120]
-            why = why or ("marked invalid by the page" if field.error else "value did not stay after filling")
-            details.append(f"{field.label}: {why}")
-        elif field.id in refused and not field.value.strip() and not is_country_question(field.label):
-            errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
-            details.append(f"{field.label}: {refused[field.id]}")
-        elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
+        stuck = field.id in left or (want is not None and (field.error or field.value != want))
+        declined = field.id in refused and not field.value.strip() and not is_country_question(field.label)
+        if not stuck and not declined and want is None and (
+            _sensitive(field.label) or not field.value.strip() or field.value == "false"
+        ):
             reason = f"MISSING:{open_label(field, snapshot.fields)}"
             if reason not in missing:
                 missing.append(reason)
-    if errors:
-        return PageRoute("skip", tuple(errors), tuple(details))
-    return PageRoute("park", tuple(missing)) if missing else PageRoute("continue")
+        elif stuck or declined or field.error:
+            name = question_text(field.label.rpartition(" — ")[0] if field.group else field.label)
+            if name not in manual:
+                manual.append(name)
+    if missing:
+        return PageRoute("park", tuple(missing))
+    return PageRoute("continue", manual=tuple(manual))

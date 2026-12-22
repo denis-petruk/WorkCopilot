@@ -13,6 +13,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
 - **Review:** approve both documents, rewrite the résumé or the letter, or skip the job. Typed change requests are not read, so none is asked for.
 - **Choice questions:** options the form offers (lists, radio buttons, tick boxes) are shown as buttons. Work authorization and sponsorship are filled from your confirmed facts only when the question is worded in a known way; anything else is asked.
+- **Fields you complete:** when a box cannot be filled (a city list with no single exact match, or a control that rejects the value), the form is still handed to you (web page and `auto`) with the list "Please complete these yourself in Chrome". Fill them, check the rest, and click Submit.
 - **Saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Legal questions stay with their employer; attestations and consent are asked every time and never saved. Change or clear an answer under **Saved answers**.
 - **Set aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Offer it again**. A job that may have been submitted also has **I did submit it**.
 - **Quit:** press Ctrl-C in the launcher window or close it. Each link works once: your browser stays signed in, and a link from an earlier start no longer works.

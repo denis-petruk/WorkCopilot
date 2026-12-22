@@ -73,7 +73,7 @@ class _Owner:
     repeat_of: Callable[[Job], Mapping[str, str] | None] = lambda job: None  # an earlier application to it
     job: Job | None = None
 
-    def say(self, kind: Any, text: str, *, once: bool = False) -> None:
+    def say(self, kind: Any, text: str, *, once: bool = False, to_complete: tuple[str, ...] = ()) -> None:
         job = self.job
         if once:
             key = ("" if job is None else job.job_id, text)
@@ -83,7 +83,7 @@ class _Owner:
         about = {} if job is None else {
             "job_key": job.job_id, "company": job.posting.company, "title": job.posting.title, "url": job.apply_page,
         }  # fmt: skip
-        self.on_event(RunEvent(kind, text, **about))
+        self.on_event(RunEvent(kind, text, to_complete=to_complete, **about))
 
     @property
     def halted(self) -> bool:
@@ -221,6 +221,10 @@ class _FormSteps:
             page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
             resume_context=resume_context,
         )  # fmt: skip
+        if step.manual:
+            names = ", ".join(name[:120] for name in step.manual)
+            line = f"Please complete these yourself in Chrome: {names}."
+            self.owner.say("waiting", line, to_complete=step.manual)
         if step.status == "parked":
             if llm_retry.give_ups() != outages:
                 raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error

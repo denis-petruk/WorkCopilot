@@ -40,6 +40,7 @@ from job_automation.forms.domain.profile_answers import (
 )
 from job_automation.forms.domain.validate import validate_answers
 from job_automation.forms.ports import (
+    UNFILLABLE,
     AskField,
     FormAnswerPort,
     FormOpenWriterPort,
@@ -84,11 +85,15 @@ def form_trace(record: Callable[[dict[str, Any]], None]) -> Callable[[str, Mappi
     return trace
 
 
-async def _fill(page: PagePort, field: FormField, value: str) -> None:
-    """Fill one field; a page failure names the field's label and kind for the run diary (never the value)."""
+async def _fill(page: PagePort, field: FormField, value: str, left: set[str] | None) -> None:
+    """Fill one field. With ``left``, a control that cannot take the value is noted there for the owner. Any other
+    page failure names the field's label and kind for the run diary (never the value)."""
     try:
         await page.fill(field.id, value)
     except PageError as exc:
+        if left is not None and exc.code in UNFILLABLE:
+            left.add(field.id)
+            return
         exc.with_field(field)
         raise
 
@@ -132,6 +137,7 @@ class FillStep:
     reasons: tuple[str, ...] = ()
     calls: int = 0  # pages run through `fill_page` in this step
     details: tuple[str, ...] = ()
+    manual: tuple[str, ...] = ()  # fields the owner completes in the open browser before submitting
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +177,10 @@ class FormService:
         profile_writer: ProfileWriter | None = None,
         tool_loop: FormToolLoopPort | None = None,
         open_writer: FormOpenWriterPort | None = None,
+        hand_over: bool = False,
     ) -> None:
+        self.hand_over = hand_over  # an owner waits at the browser: a box that cannot be filled is left to them
+        self._left: set[str] | None = None  # this page's fields that could not be filled; None: a failure raises
         self.term_expander, self.trace = term_expander, trace
         self.pronoun_prompt, self.profile_writer = pronoun_prompt, profile_writer
         self.tool_loop, self.open_writer = tool_loop, open_writer
@@ -242,6 +251,7 @@ class FormService:
         self, job: Job, candidate: Candidate, page: PagePort, posting: PostingContext
     ) -> tuple[PageSnapshot, dict[str, str | None], dict[str, Resolution], dict[str, str], set[str], int]:
         """Fill deterministic profile/resolved answers on the current page with zero model calls."""
+        self._left = set() if self.hand_over else None
         snapshot = await page.snapshot()
         wanted = {
             f.id: self._known(candidate, job, f, snapshot.fields, posting)
@@ -249,7 +259,7 @@ class FormService:
         }  # fmt: skip
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
-                await _fill(page, field, str(wanted[field.id]))
+                await _fill(page, field, str(wanted[field.id]), self._left)
         for field in snapshot.fields:
             if hard_pii_category(field.label) is not None and self.trace is not None:
                 self.trace("form_field_bypass", {"field_id": field.id, "category": "hard_pii"})
@@ -287,7 +297,7 @@ class FormService:
             wanted[field.id] = res.value
             if res.value is not None:
                 if field.value != res.value:
-                    await _fill(page, field, res.value)
+                    await _fill(page, field, res.value, self._left)
             elif field.options and res.reason is not None and res.reason.endswith("_option_ambiguous"):
                 refused[field.id] = res.reason
         reasons = {r.reason for r in owned.values() if r.reason} | pre_reasons
@@ -303,7 +313,7 @@ class FormService:
                 known = self._known(candidate, job, field, after.fields)
                 wanted[field.id] = known
                 if known is not None and field.value != known:
-                    await _fill(page, field, known)
+                    await _fill(page, field, known, self._left)
                     refilled = True
         return await page.snapshot() if refilled else after
 
@@ -336,7 +346,7 @@ class FormService:
             for field in ask:
                 value = checked.accepted.get(field.id)
                 if value is not None and len(value) <= MAX_ANSWER_CHARS and not invented_contact(value, candidate):
-                    await _fill(page, field, value)
+                    await _fill(page, field, value, self._left)
                     wanted[field.id] = value
                     accepted += 1
                 elif field.id in plain or field.id in refused:
@@ -348,7 +358,7 @@ class FormService:
             page_index=page_index,
         )
         final_snap = await self._refill_newly_mounted(job, candidate, page, wanted)
-        return route_page(final_snap, wanted, refused)
+        return route_page(final_snap, wanted, refused, self._left or ())
 
     async def _model_answers(
         self, job: Job, candidate: Candidate, fields: Sequence[FormField], ask: Sequence[FormField],
@@ -431,16 +441,15 @@ class FormService:
         return False
 
     def _stopped(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
-        """A page that cannot continue: skip (nothing kept) or park (what Stage 05 needs)."""
-        if route.route == "skip":
-            return FillStep("skipped", cursor, route.reasons, calls, route.details)
+        """A page that needs answers only the owner has: keep what Stage 05 needs."""
         self._park(job, pair, cursor.page_index, route.reasons)
         return FillStep("parked", cursor, route.reasons, calls)
 
-    def _final(self, cursor: FormCursor, calls: int) -> FillStep:
-        """The last page is filled: user review when the gate asks for it, else the automatic click."""
-        if self.gate.reviewing():
-            return FillStep("review", replace(cursor, phase="review"), (), calls)
+    def _final(self, cursor: FormCursor, calls: int, manual: tuple[str, ...] = ()) -> FillStep:
+        """The last page is filled: user review when the gate asks for it, else the automatic click. A form with
+        fields left for the owner is always theirs to review."""
+        if manual or self.gate.reviewing():
+            return FillStep("review", replace(cursor, phase="review"), (), calls, manual=manual)
         return FillStep("auto_submit", replace(cursor, phase="submitting"), (), calls)
 
     @staticmethod
@@ -488,6 +497,7 @@ class FormService:
             pause=self.account.pause if self.account is not None else self.pause,
             answers=self.answers,
             posting=posting,
+            hand_over=self.hand_over,
         )
         reserve = 1 if self.open_writer is not None else 0  # the page's single writer call is outside the loop count
         base = FormToolLoopRequest(site=site, posting_title=job.posting.title, company=job.posting.company)
@@ -552,7 +562,7 @@ class FormService:
                 prefilled.fields, owned, wanted, 0, 0, 0, 0, 0, reasons, pronoun_asked,
                 extra=self._tool_trace_extra("none", "deterministic"), page_index=cur.page_index,
             )  # fmt: skip
-            return route_page(prefilled, wanted, refused), None, False
+            return route_page(prefilled, wanted, refused, self._left or ()), None, False
 
         try:
             outcome, toolbox = await self._run_tool_loop(
@@ -596,6 +606,8 @@ class FormService:
             )  # fmt: skip
             return PageRoute("continue"), None, True
 
+        if self._left is not None:
+            self._left |= toolbox.unfillable
         after = await self._refill_newly_mounted(job, candidate, page, wanted)
         if detect_challenge(after):
             return None, FillStep("captcha", replace(cur, phase="captcha"), (), calls), False
@@ -607,7 +619,7 @@ class FormService:
             after.fields, owned, wanted, len(targets), outcome.llm_calls_used,
             len(toolbox.filled_non_legal_ids), 0, 0, reasons, pronoun_asked, extra=extra, page_index=cur.page_index,
         )  # fmt: skip
-        return route_page(after, wanted, refused), None, False
+        return route_page(after, wanted, refused, self._left or ()), None, False
 
     async def fill(
         self,
@@ -737,8 +749,8 @@ class FormService:
                     return self._stopped(job, pair, cur, route, calls)
                 filled.append(step)
                 cur = replace(cur, filled_pages=tuple(filled))
-                if after.final:
-                    return self._final(cur, calls)
+                if route.manual or after.final:  # the next page cannot open with a field still empty
+                    return self._final(cur, calls, route.manual)
                 await page.advance()
                 continue
             route, stopped, already_advanced = await self._fill_form_with_tools(
@@ -754,6 +766,8 @@ class FormService:
             if step not in filled:
                 filled.append(step)
             cur = replace(cur, filled_pages=tuple(filled))
+            if route.manual:
+                return self._final(cur, calls, route.manual)
             if already_advanced:
                 continue
             after = await page.snapshot()
@@ -768,7 +782,7 @@ class FormService:
 
     def _routed(self, job: Job, pair: DocumentPair, cursor: FormCursor, route: PageRoute, calls: int) -> FillStep:
         if route.route == "continue":
-            return self._final(cursor, calls)
+            return self._final(cursor, calls, route.manual)
         return self._stopped(job, pair, cursor, route, calls)
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
@@ -809,6 +823,8 @@ class FormService:
                 letter_path=letter_path,
                 resume_context=resume_context,
             )
+        if step.manual:  # no open browser is handed over here, so nothing is clicked on an unfinished form
+            return self._park(job, pair, step.cursor.page_index, tuple(f"ERROR:{name}" for name in step.manual))
         if step.status == "review":
             for _ in range(MAX_CHANGES + 1):
                 rows = tuple((f.label, f.value) for f in (await page.snapshot()).fields if f.kind != "file")

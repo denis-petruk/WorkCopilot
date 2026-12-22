@@ -177,6 +177,8 @@ const views = {
   handoff(d) {
     return ["The form is filled: check it and click Submit in Chrome", [
       el("p", {}, [d.title, d.company].filter(Boolean).join(" at ")),
+      ...(d.complete?.length ? [el("p", {}, "Please complete these yourself in Chrome:"),
+        el("ul", {}, ...d.complete.map((name) => el("li", {}, name)))] : []),
       el("p", {}, "Read every field in the Chrome window. If it is right, click the site's Submit button there "
         + "yourself. This page moves on when it sees the confirmation."),
       el("div", { className: "buttons" },

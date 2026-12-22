@@ -65,6 +65,7 @@ class WebPrompts:
     def __init__(self, stop: threading.Event) -> None:
         self.stop = stop
         self.posting: tuple[str, str] = ("", "")  # company and title of the posting the run is on
+        self.to_complete: tuple[str, ...] = ()  # fields of the open form the owner still has to fill
         self._lock = threading.Lock()
         self._pending: _Pending | None = None
         self._ids = itertools.count(1)
@@ -202,7 +203,7 @@ class WebPrompts:
                 raise ValueError("handoff")
             return cast(HandoffResult, payload["result"])
 
-        data = {"kind": "handoff", "company": company, "title": title}
+        data = {"kind": "handoff", "company": company, "title": title, "complete": list(self.to_complete)}
         return cast(
             HandoffResult,
             await self._wait(data, parse, lambda: "stop", poll=lambda: "submitted" if submitted() else None),
@@ -262,6 +263,8 @@ class RunController:
         with self._lock:
             if event.company or event.title:
                 self.prompts.posting = (event.company, event.title)
+            if event.kind == "form" or event.to_complete:  # a new form starts with nothing left over
+                self.prompts.to_complete = event.to_complete
             if event.job_key:
                 self._postings.add(event.job_key)
             self._counts[event.kind] += 1

@@ -318,7 +318,8 @@ def attach_form_stage(
     pause = prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user)
     with _run_counters(pipeline):  # the form stage's model ports count toward this run only
         forms, documents = build_run_form_stage(
-            settings, pause=pause, review=_terminal_final_review, pronouns=pronouns
+            settings, pause=pause, review=_terminal_final_review, pronouns=pronouns,
+            hand_over=prompts is not None,  # `auto` and the web page: the owner takes over the open form
         )
     return _with_interrupts(settings, pipeline, forms=forms, documents=documents, prompts=prompts)
 

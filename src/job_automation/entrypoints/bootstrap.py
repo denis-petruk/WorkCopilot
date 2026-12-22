@@ -439,6 +439,7 @@ def build_forms_container(
     llm_port: LLMPort | None = None,
     counters: RunCounters | None = None,
     pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
+    hand_over: bool = False,
 ) -> FormsContainer:
     """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
     _, inference_lock = job_locks(settings.app_data_root)
@@ -490,6 +491,7 @@ def build_forms_container(
         profile_writer=CandidateProfileWriter(candidates),
         tool_loop=tool_loop,
         open_writer=open_writer,
+        hand_over=hand_over,
     )  # fmt: skip
     return FormsContainer(service, gate, repo)
 
@@ -625,6 +627,7 @@ def build_run_form_stage(
     pause: Callable[[str], Awaitable[bool]],
     review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
+    hand_over: bool = False,
 ) -> tuple[FormsContainer, TailoringContainer]:
     """The form and tailoring services ``run`` hands its tailored posting to, on the same app database.
 
@@ -632,7 +635,9 @@ def build_run_form_stage(
     """
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     return (
-        build_forms_container(settings, database, pause=pause, review=review, pronouns=pronouns),
+        build_forms_container(
+            settings, database, pause=pause, review=review, pronouns=pronouns, hand_over=hand_over
+        ),
         build_tailoring_container(settings, database),
     )
 

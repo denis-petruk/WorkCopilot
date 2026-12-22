@@ -25,6 +25,7 @@ class RunEvent:
     company: str = ""
     title: str = ""
     url: str = ""
+    to_complete: tuple[str, ...] = ()  # form fields the owner fills before clicking Submit
 
 
 class OwnerPrompts(Protocol):
