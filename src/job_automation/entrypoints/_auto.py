@@ -165,8 +165,11 @@ class _FormSteps:
             page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
             resume_context=resume_context,
         )  # fmt: skip
-        if step.status == "parked" and llm_retry.give_ups() != outages:
-            raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error
+        if step.status == "parked":
+            if llm_retry.give_ups() != outages:
+                raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error
+            if any(reason.startswith("MISSING:") for reason in step.reasons):
+                self.owner.say("waiting", "This form needs answers only you can give; they are asked after the others.")
         return step
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:

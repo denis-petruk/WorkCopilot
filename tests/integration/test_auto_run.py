@@ -322,6 +322,7 @@ def test_a_question_is_asked_during_the_run_and_the_form_continues(
     rig = _rig(monkeypatch, tmp_path, jobs=1, extra=_REF)
     assert rig.run() == 0
     assert rig.owner.questions == ["Who referred you to us?"]
+    assert any("asked after the others" in event.text for event in rig.events)  # the owner is told why the run moved on
     assert rig.pages[-1].values["ref"] == "A synthetic friend"
     assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")]
     assert all("synthetic friend" not in request for request in rig.wire.requests)
