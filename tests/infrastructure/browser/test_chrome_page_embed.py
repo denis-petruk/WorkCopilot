@@ -16,15 +16,11 @@ _EMBED = "https://job-boards.greenhouse.io/embed/job_app?for=example&token=42"
 
 def _open(expected: str, landed: str) -> None:
     """Snapshot the fixture served at ``landed`` by a page that expects ``expected``; nothing leaves the machine."""
-    from patchright.async_api import Error  # noqa: PLC0415
     from patchright.async_api import async_playwright as start_runtime  # noqa: PLC0415
 
     async def go() -> None:
         async with start_runtime() as runtime:
-            try:
-                browser = await runtime.chromium.launch(channel="chrome")
-            except Error:
-                pytest.skip("Chrome is not installed")
+            browser = await runtime.chromium.launch(channel="chrome")
             try:
                 tab = await browser.new_page()
                 await tab.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=_HTML))
