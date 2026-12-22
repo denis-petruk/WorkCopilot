@@ -12,7 +12,7 @@ from job_automation.entrypoints import app
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.shared.errors import OwnerNameRequiredError
+from job_automation.shared.errors import OwnerNameRequiredError, SendReviewRequiredError
 from tests.entrypoints.test_terminal_app import _FakeExtractPort
 
 _TITLE_FIRST = """Cloud Architect
@@ -43,14 +43,14 @@ def _setup(tmp_path: Path, text: str) -> tuple[AppSettings, Path, _Counting]:
 def test_nothing_is_sent_until_the_owner_gives_the_name(tmp_path: Path) -> None:
     settings, source, port = _setup(tmp_path, _TITLE_FIRST)
     with pytest.raises(OwnerNameRequiredError):
-        app.load_resume(settings, source, llm_port=port)
+        app.load_resume(settings, source, llm_port=port, private_lines=())
     assert port.calls == 0
     asked: list[str] = []
     def answer(prompt: str) -> str:
         asked.append(prompt)
-        return "Zephyrine Quillfeather"
+        return "Zephyrine Quillfeather" if "full name" in prompt else ""
 
-    saved = app.load_resume(settings, source, llm_port=port, ask=answer)
+    saved = app.load_resume(settings, source, llm_port=port, ask=answer, private_lines=())
     assert asked and port.calls > 0
     info = saved.personal_info
     assert (info.first_name, info.last_name) == ("Zephyrine", "Quillfeather")
@@ -65,7 +65,7 @@ def test_nothing_is_sent_until_the_owner_gives_the_name(tmp_path: Path) -> None:
 def test_a_missing_address_and_link_are_listed_for_correction(tmp_path: Path) -> None:
     text = "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\n- Python\n"
     settings, source, port = _setup(tmp_path, text)
-    saved = app.load_resume(settings, source, llm_port=port)
+    saved = app.load_resume(settings, source, llm_port=port, private_lines=())
     state = SQLiteCandidateRepository(SQLiteDatabase(settings.app_data_root / "application.db")).get_active_candidate()
     assert state is not None and state[1] is not None
     fields = {gap.field_key for gap in state[1].gaps}
@@ -73,6 +73,35 @@ def test_a_missing_address_and_link_are_listed_for_correction(tmp_path: Path) ->
     assert "Missing:    street address, postal code, profile link, phone" in app.format_profile_summary(saved)
     nameless = saved.model_copy(update={"personal_info": saved.personal_info.model_copy(update={"first_name": None})})
     assert "Missing:    first name" in app.format_profile_summary(nameless)
+
+
+def test_nothing_is_sent_until_the_owner_has_checked_the_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = "Zephyrine Quillfeather\nzephyrine@example.test\n\nExperience\nDeveloper, Example Corp\nAcme Widgets\n"
+    settings, source, port = _setup(tmp_path, text)
+    with pytest.raises(SendReviewRequiredError) as stop:
+        app.load_resume(settings, source, llm_port=port)
+    assert port.calls == 0 and "Acme Widgets" in stop.value.sent
+    assert "zephyrine@example.test" in stop.value.withheld
+    assert "zephyrine" not in " ".join(stop.value.sent).casefold()
+    with pytest.raises(SendReviewRequiredError):
+        app.load_resume(settings, source, llm_port=port, ask=lambda prompt: "q")
+    assert port.calls == 0
+
+    number = str(stop.value.sent.index("Acme Widgets") + 1)
+    answers = iter(["99", number])  # a wrong number is asked again
+    sent: list[str] = []
+
+    class Spy(_Counting):
+        async def invoke(self, request: Any, schema: Any) -> Any:
+            sent.append(str(request.messages))
+            return await super().invoke(request, schema)
+
+    app.load_resume(settings, source, llm_port=Spy(), ask=lambda prompt: next(answers))
+    shown = capsys.readouterr().out
+    assert "This is what will be sent" in shown and "zephyrine@example.test" in shown
+    assert sent and all("Acme Widgets" not in request for request in sent)
 
 
 def test_the_load_command_takes_the_name_as_an_option() -> None:

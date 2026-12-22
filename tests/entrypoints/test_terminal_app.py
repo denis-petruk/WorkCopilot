@@ -48,7 +48,7 @@ def test_single_step_load_resume_is_immediately_ready_and_traced(tmp_path: Path)
     resume = tmp_path / "cv.txt"
     resume.write_text("# Alex Rivera\nalex@example.test\n\nSkills: Python\n", encoding="utf-8")
 
-    loaded = app.load_resume(settings, resume, llm_port=_FakeExtractPort())
+    loaded = app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
     assert loaded.personal_info.first_name == "Alex"
 
     # Immediately ready for `run` without profile/gaps/status/confirm --expected-revision.
@@ -58,7 +58,7 @@ def test_single_step_load_resume_is_immediately_ready_and_traced(tmp_path: Path)
     # Re-loading another résumé works without passing --expected-revision.
     resume2 = tmp_path / "cv2.txt"
     resume2.write_text("# Alex Rivera\nalex@example.test\n\nSkills: Python, SQL\n", encoding="utf-8")
-    reloaded = app.load_resume(settings, resume2, llm_port=_FakeExtractPort())
+    reloaded = app.load_resume(settings, resume2, llm_port=_FakeExtractPort(), private_lines=())
     assert reloaded.revision > loaded.revision
 
     # Real JSONL traces were written under <app_data_root>/traces/ with 0o600 permissions.
@@ -75,7 +75,7 @@ def test_archive_database_and_terminal_app_smoke(
     settings = AppSettings(app_data_root=tmp_path / "data")
     resume = tmp_path / "cv.txt"
     resume.write_text("# Alex Rivera\nalex@example.test\n\nSkills: Python\n", encoding="utf-8")
-    app.load_resume(settings, resume, llm_port=_FakeExtractPort())
+    app.load_resume(settings, resume, llm_port=_FakeExtractPort(), private_lines=())
     assert (settings.app_data_root / "application.db").is_file()
 
     # Interactive terminal app: view traces (4), then quit (q).

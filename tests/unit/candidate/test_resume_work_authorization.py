@@ -158,7 +158,9 @@ def _load(repo: _Repo, text: str, revision: int | None) -> Candidate:
         decoder=_Decoder(text), artifact_store=_Artifacts(), extractor=_Extractor(), repository=repo,
         clock=lambda: _NOW,
     )
-    job = service.ingest_and_extract_resume(raw_bytes=text.encode(), filename="cv.txt", expected_revision=revision)
+    job = service.ingest_and_extract_resume(
+        private_lines=(), raw_bytes=text.encode(), filename="cv.txt", expected_revision=revision
+    )
     return asyncio.run(job)[0]
 
 

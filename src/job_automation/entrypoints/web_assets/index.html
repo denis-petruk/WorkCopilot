@@ -74,6 +74,13 @@
           <button id="upload">Read résumé</button>
         </div>
       </form>
+      <form id="send-form" hidden>
+        <h3>This is what will be sent</h3>
+        <p class="hint">Nothing has been sent yet. Tick any line that is personal; it stays on this computer.</p>
+        <div id="sent-lines"></div>
+        <details open><summary>Kept on this computer, not sent</summary><ul id="withheld-lines"></ul></details>
+        <button>Send these lines</button>
+      </form>
       <form id="profile-form" hidden novalidate>
         <h3>Check what was found</h3>
         <p class="hint">Correct anything that is wrong. Only you can confirm these facts.</p>

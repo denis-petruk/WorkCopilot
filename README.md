@@ -63,7 +63,7 @@ Blue is Python, orange is a model call, green is you. A CAPTCHA also stops the r
 | City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
 | Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers, passwords |
 
-Code removes contact details from the résumé before anything is sent, with or without section headings. A guard on every model connection then masks known identifiers again. Both match text, so a nickname or an unusually written address can slip through. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
+Only résumé lines that code classifies as work content are sent, and you see those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: read the preview. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
 
 ## Results
 

@@ -45,7 +45,12 @@ from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
 from job_automation.jobs.domain.search_plan import build_search_plan
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import PROFILE_TITLE
-from job_automation.shared.errors import CandidateNotReadyError, DomainError, OwnerNameRequiredError
+from job_automation.shared.errors import (
+    CandidateNotReadyError,
+    DomainError,
+    OwnerNameRequiredError,
+    SendReviewRequiredError,
+)
 from job_automation.shared.llm import LLMError, LLMPort
 
 _STATE_FILE = "app_state.json"
@@ -147,8 +152,10 @@ def load_resume(
     llm_port: LLMPort | None = None,
     owner_name: str | None = None,
     ask: Callable[[str], str] | None = None,
+    private_lines: Sequence[str] | None = None,
 ) -> Candidate:
-    """Decode and save a résumé. An incomplete role recovery is saved for review, not for a run.
+    """Decode and save a résumé. The owner checks what will be sent (with ``ask``, or by passing
+    ``private_lines``) before the first model call. An incomplete role recovery is saved for review, not for a run.
 
     Every load that gets past reading the file appends one run diary entry (saved, review stop or error); the
     outcome and any exception are passed on unchanged.
@@ -160,16 +167,23 @@ def load_resume(
         current = container.service.get_active_state()
         expected = current[0].revision if current is not None else None
         candidate, review = _intake.with_owner_name(
-            lambda name: asyncio.run(
-                container.service.ingest_and_extract_resume(
-                    raw_bytes=raw, filename=resume_path.name, expected_revision=expected, owner_name=name,
-                )
+            lambda name: _intake.with_send_review(
+                lambda private: asyncio.run(
+                    container.service.ingest_and_extract_resume(
+                        raw_bytes=raw, filename=resume_path.name, expected_revision=expected, owner_name=name,
+                        private_lines=private,
+                    )
+                ),
+                ask,
+                private_lines,
             ),
             owner_name,
             ask,
         )
         if review.role_evidence_requires_review:
             raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
+    except SendReviewRequiredError:
+        raise  # nothing was sent yet: the caller shows the lines and loads again
     except Exception as exc:
         if diary is not None:
             diary.record_load(did_for_load(settings.llm_provider), exc, model_calls=counters())
@@ -260,6 +274,8 @@ def _report_load_error(exc: Exception) -> None:
     print(_load_error_code(exc), file=sys.stderr)
     if isinstance(exc, OwnerNameRequiredError):
         print('Nothing was sent to a model. Pass --name "Your Full Name" as written in the résumé.', file=sys.stderr)
+    elif isinstance(exc, SendReviewRequiredError):
+        print(_intake.SEND_REVIEW_HELP, file=sys.stderr)
 
 
 def _load_error_code(exc: Exception) -> str:

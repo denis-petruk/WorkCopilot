@@ -39,6 +39,7 @@ from job_automation.shared.errors import (
     CandidateNotFoundError,
     DomainError,
     OwnerNameRequiredError,
+    SendReviewRequiredError,
     StaleRevisionError,
 )
 from job_automation.skills.domain.models import SkillCatalog
@@ -73,6 +74,49 @@ def with_owner_name(run: Callable[[str | None], _T], owner_name: str | None, ask
         if not typed:
             raise
         return run(typed)
+
+
+SEND_REVIEW_HELP = "Nothing was sent to a model. Run this in a terminal to check what will be sent."
+SEND_REVIEW_PROMPT = "Numbers of lines to keep private too (such as 2 5), Enter to send, q to cancel: "
+
+
+def _shown(line: str) -> str:
+    return "".join(char if char.isprintable() else " " for char in line)
+
+
+def review_send(sent: Sequence[str], withheld: Sequence[str], ask: Callable[[str], str]) -> tuple[str, ...] | None:
+    """Show what stays and what goes; return the lines the owner marks, or None to cancel."""
+    print("\nKept on this computer, not sent:")
+    for line in withheld:
+        print(f"      {_shown(line)}")
+    print("\nThis is what will be sent to the model:")
+    for number, line in enumerate(sent, start=1):
+        print(f"{number:4}  {_shown(line)}")
+    while True:
+        try:
+            answer = ask(SEND_REVIEW_PROMPT).strip().lower()
+        except EOFError:
+            return None
+        if answer == "q":
+            return None
+        numbers = answer.replace(",", " ").split()
+        if all(n.isdecimal() and 0 < int(n) <= len(sent) for n in numbers):
+            return tuple(sent[int(n) - 1] for n in numbers)
+        print("Type line numbers from the list, Enter, or q.")
+
+
+def with_send_review(
+    run: Callable[[Sequence[str] | None], _T], ask: Callable[[str], str] | None,
+    private_lines: Sequence[str] | None = None,
+) -> _T:
+    """Run a load; before its first model call the owner checks the lines, once, in this terminal."""
+    try:
+        return run(private_lines)
+    except SendReviewRequiredError as review:
+        marked = review_send(review.sent, review.withheld, ask) if ask is not None else None
+        if marked is None:
+            raise
+        return run(marked)
 
 
 def _revision(raw: str) -> int:
@@ -438,14 +482,19 @@ def run(args: argparse.Namespace) -> int:
             if expected is None:
                 current = service.get_active_state()
                 expected = current[0].revision if current is not None else None
+            ask = input if sys.stdin.isatty() else None
             with_owner_name(
-                lambda name: asyncio.run(
-                    service.ingest_and_extract_resume(
-                        raw_bytes=raw_bytes, filename=path.name, expected_revision=expected, owner_name=name,
+                lambda name: with_send_review(
+                    lambda private: asyncio.run(
+                        service.ingest_and_extract_resume(
+                            raw_bytes=raw_bytes, filename=path.name, expected_revision=expected, owner_name=name,
+                            private_lines=private,
+                        ),
                     ),
+                    ask,
                 ),
                 args.name,
-                input if sys.stdin.isatty() else None,
+                ask,
             )
         elif args.action == "confirm":
             state = service.get_active_state()
@@ -459,8 +508,11 @@ def run(args: argparse.Namespace) -> int:
             return _run_interactive_gaps(container, args.expected_revision)
         _show_state(service.get_active_state())
     except DomainError as error:
-        needs_name = isinstance(error, OwnerNameRequiredError)
-        code = "candidate:owner_name_required (pass --name)" if needs_name else type(error).__name__
+        code = type(error).__name__
+        if isinstance(error, OwnerNameRequiredError):
+            code = "candidate:owner_name_required (pass --name)"
+        elif isinstance(error, SendReviewRequiredError):
+            code = f"{error}. {SEND_REVIEW_HELP}"
         print(f"intake: {code}", file=sys.stderr)
         return 1
     except (EOFError, OSError, ValidationError, ValueError):
