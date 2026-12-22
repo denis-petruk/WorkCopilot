@@ -15,7 +15,7 @@ from job_automation.candidate.domain.models import (
     Project,
 )
 from job_automation.shared.errors import SkillCatalogInvariantError
-from job_automation.skills.domain.models import CandidateSkill, CanonicalSkill, SkillCatalog, SkillRelation
+from job_automation.skills.domain.models import CandidateSkill, SkillCatalog, SkillRelation
 from job_automation.skills.domain.resolver import (
     resolve_skill_qualification,
     resolve_skill_qualifications,
@@ -115,7 +115,7 @@ def test_postgresql_is_transferable_from_sqlite() -> None:
 
 
 def test_unknown_skill_is_missing() -> None:
-    result = resolve_skill_qualification(_candidate(), _catalog(), "Rust", reference_date=REFERENCE)
+    result = resolve_skill_qualification(_candidate(), _catalog(), "Zorblang", reference_date=REFERENCE)
     assert result.status == "missing"
     assert result.transferable_skills == ()
     assert result.canonical_skill_name is None
@@ -123,10 +123,10 @@ def test_unknown_skill_is_missing() -> None:
 
 def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
     candidate = _candidate().model_copy(
-        update={"skills": [CandidateSkill(candidate_skill_id="csk-rust", name="Rust")]},
+        update={"skills": [CandidateSkill(candidate_skill_id="csk-rust", name="Zorblang")]},
     )
     catalog = _catalog()
-    result = resolve_skill_qualification(candidate, catalog, "  RUST ", reference_date=REFERENCE)
+    result = resolve_skill_qualification(candidate, catalog, "  ZORBLANG ", reference_date=REFERENCE)
     assert result.status == "confirmed_direct"
     assert result.canonical_skill_name is None
     assert result.unknown_years is True
@@ -236,20 +236,20 @@ def test_blank_requested_skill_is_rejected() -> None:
 
 def test_multiple_requests_keep_input_order() -> None:
     results = resolve_skill_qualifications(
-        _candidate(), _catalog(), ["Rust", "SQL", "ML"], reference_date=REFERENCE
+        _candidate(), _catalog(), ["Zorblang", "SQL", "ML"], reference_date=REFERENCE
     )
-    assert [result.requested_skill for result in results] == ["Rust", "SQL", "ML"]
+    assert [result.requested_skill for result in results] == ["Zorblang", "SQL", "ML"]
     assert [result.status for result in results] == ["missing", "confirmed_direct", "confirmed_direct"]
 
 
 def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union() -> None:
     seed = build_seed_catalog()
     catalog = SkillCatalog(
-        skills=(*seed.skills, CanonicalSkill(skill_id="sk-k8s", canonical_name="Kubernetes")),
+        skills=seed.skills,
         relations=(
             *seed.relations,
             SkillRelation(
-                source_skill_id="sk-k8s",
+                source_skill_id="sk-kubernetes",
                 target_skill_id="sk-docker",
                 relation_type="equivalent_to",
                 source="human",
