@@ -173,22 +173,3 @@ class SQLiteOutcomeStore:
         if row["outcome"] == "skipped":
             return SeenRecord("skipped", row["reason"], None, 0, ())
         return SeenRecord(row["outcome"], row["reason"], None, 0, ())
-
-
-class SQLiteSubmitLedger:
-    """Reserve one submit per posting before any click (D22, A20); any earlier attempt, in any run, returns False."""
-
-    def __init__(self, database: SQLiteDatabase) -> None:
-        self._database = database
-
-    def reserve(self, idem_key: str, run_id: str, key: str) -> bool:
-        with self._database.transaction() as connection:
-            if connection.execute("SELECT 1 FROM submit_attempts WHERE posting_key = ?", (key,)).fetchone():
-                return False
-            cursor = connection.execute(
-                "INSERT OR IGNORE INTO submit_attempts (idem_key, run_id, posting_key, reserved_at) "
-                "VALUES (?, ?, ?, ?)",
-                (idem_key, run_id, key, _now()),
-            )
-            reserved = cursor.rowcount == 1
-        return reserved

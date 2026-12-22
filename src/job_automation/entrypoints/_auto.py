@@ -26,7 +26,7 @@ from job_automation.entrypoints.bootstrap import (
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary
-from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
+from job_automation.forms.application.service import FillStep, FormCursor
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
@@ -220,8 +220,6 @@ class _FormSteps:
                 self.owner.say("waiting", "This form needs answers only you can give; they are asked after the others.")
         return step
 
-    async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
-        raise RuntimeError("auto:submit_is_the_owners")
 
 
 def _handoff(session: BrowserRunSession, owner: _Owner) -> Callable[[], HandoffResult]:

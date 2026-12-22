@@ -135,7 +135,7 @@ def _rig(
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, checkpoint or resolve capability constructed")
 
-    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "SQLiteSubmitLedger", "open_run_state"):
+    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", board)
     wired = httpx.MockTransport(dispatch)

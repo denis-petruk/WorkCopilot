@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlparse
@@ -38,10 +37,6 @@ class FormNodes:
     def __init__(self, run: RunContext) -> None:
         self.run = run
 
-    def _no_submit(self, state: RunState) -> bool:
-        # A resumed run may tighten a saved policy, never relax it.
-        return self.run.ports.no_submit or state.get("no_submit", False)
-
     def handoff(self) -> dict[str, Any]:
         """The filled form is the owner's: only their own click submits it; nothing here clicks."""
         run, ports = self.run, self.run.ports
@@ -63,20 +58,8 @@ class FormNodes:
         return {"last_decision": "eof" if answer == "stop" else "cancel"}
 
     def form(self, state: RunState) -> dict[str, Any]:
-        run, ports = self.run, self.run.ports
-        if ports.form is None or run.job is None:
-            return {"last_decision": None}
-        run.step = "form"
-        form_port, job, key = ports.form, run.job, run.key
-        if self._no_submit(state):  # the legacy callback cannot separate filling from submission
-            run.form = FormOutcome("cancelled", ("NO_SUBMIT",))
-        else:
-            run.form = run.call(lambda: form_port(job, key))
-        run.stopped = "after_form"
-        if run.form.status == "cancelled":  # a cancelled posting is offered again on the next run
-            run.count("cancelled")
-            run.settle("cancelled" if ports.outcomes is not None else None)
-        return {"last_decision": run.form.status}
+        """A run without the step-by-step form stage opens no form. The node name is kept for saved checkpoints."""
+        return {"last_decision": None}
 
     def form_fill(self, state: RunState) -> dict[str, Any]:
         run, ports, session = self.run, self.run.ports, self.run.session
@@ -89,7 +72,6 @@ class FormNodes:
         run.step = "form"
         page = session.page(key) or session.open_page(key, job.apply_page)
         run.landed[key] = form_site(job.apply_page).label()  # the page the form step opened
-        recheck = state["last_decision"] == "changes"
         resume_path, letter_path = run.path(key, "resume") or "", run.path(key, "letter")
         redacted_resume, _ = redact_hard_pii(without_contact_header(pair.resume.text))
         cursor = run.cursor
@@ -108,7 +90,6 @@ class FormNodes:
                     cursor,
                     resume_path=resume_path,
                     letter_path=letter_path,
-                    recheck=recheck,
                     resume_context=redacted_resume,
                 )
             finally:
@@ -153,7 +134,6 @@ class FormNodes:
                 "captcha_deadline": live.captcha_deadline,
             },
             "last_decision": decision,
-            "review_rounds": state["review_rounds"] + (1 if recheck else 0),
         }
 
     def captcha(self, state: RunState) -> dict[str, Any]:
@@ -173,46 +153,14 @@ class FormNodes:
         return {"last_decision": decision if isinstance(decision, str) else None}
 
     def final_review(self, state: RunState) -> dict[str, Any]:
-        run = self.run
-        cursor = state["cursor"]
-        if self._no_submit(state):  # cancel before prompting for submission
-            return self.handoff()
-        decision = interrupt(
-            {
-                "kind": "final_review",
-                "job_key": state["current"] or run.key,
-                "pages": len(cursor["filled_pages"]) if cursor else 0,
-                "unresolved_labels": [],
-                "round": state["review_rounds"],
-            }
-        )
-        return {"last_decision": decision if isinstance(decision, str) else None}
+        """The filled form goes to the owner. No answer to a prompt can authorize a click."""
+        return self.handoff()
 
     def submit(self, state: RunState) -> dict[str, Any]:
-        run, ports, session = self.run, self.run.ports, self.run.session
-        steps, cursor, key = ports.form_steps, run.cursor, state["current"] or run.key
-        page = session.page(key)
+        """Reached when the form service asks for no review. There is no click here either."""
+        run, key = self.run, state["current"] or self.run.key
         if run.already_applied():
             return {"last_decision": "applied"}
-        if steps is None or cursor is None or page is None:
+        if run.cursor is None or run.session.page(key) is None:
             raise ValueError("submit needs an open form page")
-        run.stopped = "after_form"
-        if self._no_submit(state):  # automatic mode must stop before reserving a submission too
-            return self.handoff()
-        if state["last_decision"] != "submit" and cursor.phase != "submitting":  # defence in depth
-            run.form = FormOutcome("parked", ("NOT_AUTHORIZED",))
-            return {"last_decision": "blocked"}
-        idem = hashlib.sha256(f"{ports.run_id}|{key}|submit".encode()).hexdigest()
-        ledger = ports.submit_ledger or run.ledger
-        if not ledger.reserve(idem, ports.run_id, key):  # reserved before the click : never click twice
-            run.form = FormOutcome("parked", ("SUBMIT_UNCONFIRMED",))
-            return {"last_decision": "unconfirmed"}
-        run.reserved = True
-        approved = replace(cursor, phase="submitting") if state["last_decision"] == "submit" else cursor
-        done = run.call(lambda: steps.submit(page, approved))
-        if done.status == "applied":
-            run.form = FormOutcome("applied")
-        else:
-            reasons = ("SUBMIT_UNCONFIRMED",) if done.status == "unconfirmed" else done.reasons or (done.status,)
-            run.form = FormOutcome("parked", tuple(reasons))
-        return {"last_decision": done.status}
+        return self.handoff()

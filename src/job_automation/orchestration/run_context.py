@@ -94,19 +94,6 @@ def bounded_key(posting: ProviderPosting) -> str:
     return hashlib.sha256(f"{source.provider}:{source.provider_job_id}".encode()).hexdigest()[:12]
 
 
-class _MemoryLedger:
-    """The submit ledger used when the ports carry none (tests only): one attempt per posting, as in production."""
-
-    def __init__(self) -> None:
-        self.reserved: set[str] = set()
-
-    def reserve(self, idem_key: str, run_id: str, key: str) -> bool:
-        if key in self.reserved:
-            return False
-        self.reserved.add(key)
-        return True
-
-
 class ScratchSession:
     """The private in-memory session used when the ports carry none."""
 
@@ -167,7 +154,6 @@ class RunContext:
     files: dict[str, str | bytes] = field(default_factory=dict)
     revisions: dict[str, int] = field(default_factory=dict)
     cursor: FormCursor | None = None
-    ledger: Any = field(default_factory=_MemoryLedger)
     active: Scored | None = None  # the ranked posting being tailored and applied now
     handled: set[str] = field(default_factory=set)  # keys of tailored postings that were settled
     skipped_form: str | None = None  # `form:<status>:<code>` when the form step skipped or blocked the posting
@@ -178,7 +164,7 @@ class RunContext:
     )
     missing: list[str] = field(default_factory=list)  # labels the form revealed while resolving
     earlier: dict[str, str] = field(default_factory=dict)  # posting key -> identity (rebuilt from an earlier run)
-    reserved: bool = False  # the submit reservation succeeded for the active posting
+    reserved: bool = False  # the form was handed to the owner: nothing may retry this posting
     sites: dict[str, str] = field(default_factory=dict)  # posting key -> FormSite.label() at screening
     site_kinds: dict[str, str] = field(default_factory=dict)  # posting key -> FormSite.kind (trace enum only)
     landed: dict[str, str] = field(default_factory=dict)  # posting key -> label of the opened form page
@@ -242,7 +228,7 @@ class RunContext:
             return
         code = str(getattr(exc, "code", "") or type(exc).__name__)
         known = store.latest().get(item.identity)
-        if self.reserved:  # the submit was reserved: it may have been clicked, so never retry
+        if self.reserved:  # handed to the owner, who may have clicked: never retry
             status, reasons = "parked", ("SUBMIT_UNCONFIRMED",)
         elif known is not None and known.retries >= MAX_RETRIES:
             status, reasons = "parked", ("RETRY_LIMIT",)
@@ -403,7 +389,7 @@ def posting_state(key: str, identity: str, employer: str, route: str) -> Posting
 def park_reason(exc: BaseException, node: ParkNode, run: RunContext, ports: PipelinePorts) -> str | None:
     """``<step>:<code>`` when a bounded run parks this one posting and goes on; ``None`` keeps the run-ending path.
 
-    Unbounded runs and a reserved submit never continue. Provider auth, rate-limit and connection failures are plain
+    Unbounded runs and a handed-over form never continue. Provider auth, rate-limit and connection failures are plain
     ``LLMError`` (never ``LLMTimeout``/``LLMSchemaError``), so they still stop the run.
     """
     if ports.max_postings is None or run.reserved:

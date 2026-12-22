@@ -65,7 +65,6 @@ from job_automation.orchestration.run_edges import (
     route_after_captcha,
     route_after_doc_review,
     route_after_fetch,
-    route_after_final_review,
     route_after_form,
     route_after_form_fill,
     route_after_record,
@@ -120,7 +119,7 @@ def _compile(
     )
     builder.add_conditional_edges("resolve", route_after_resolve, ["doc_review", "form_fill", "report"])
     builder.add_conditional_edges("captcha", route_after_captcha, ["form_fill", "record"])
-    builder.add_conditional_edges("final_review", route_after_final_review, ["submit", "form_fill", "record"])
+    builder.add_edge("final_review", "record")
     builder.add_edge("submit", "record")
     builder.add_conditional_edges("form", route_after_form, ["report", "record"])
     builder.add_conditional_edges("record", route_after_record, ["tailor", "fetch_page", "resolve", "report"])

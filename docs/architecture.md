@@ -87,8 +87,6 @@ flowchart TD
     form_fill -->|"missing answer"| resolve
     captcha -->|"solved"| form_fill
     captcha -->|"timed out"| record
-    final_review --> submit
-    final_review -->|"changes"| form_fill
     final_review -->|"handed to the person"| record
     submit --> record
     record -->|"next posting"| tailor
@@ -102,16 +100,16 @@ flowchart TD
     classDef model fill:#fdebd0,stroke:#a05a00,color:#111
     classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
     class score_posting,tailor,form_fill model
-    class doc_review,captcha,final_review,resolve person
+    class doc_review,captcha,final_review,submit,resolve person
 ```
 
-**The submit node is not reachable as a click from any command.** The form stage is always wired with `no_submit=True`. `final_review` then hands the open form to the person and never asks for permission to click, and `submit` returns the same hand-off before it reserves or clicks anything. The older click path is still in the code behind a once-only ledger. `auto` adds one more stop: its form port raises an error if `submit` is called.
+**No node can click Submit.** `final_review` and `submit` only hand the open form to the person, and the form port the graph calls has no submit step. Both node names are kept so saved checkpoints still resume.
 
 **State.** `RunState` in `run_edges.py` carries keys, counters, document hashes and the last decision. Postings, documents and page objects stay outside it. The form cursor stores page numbers and a phase, not field values.
 
 **Routing.** Every edge is a pure function in `run_edges.py`, without LangGraph or model imports. An unknown value goes to `record` or `report`, never to `submit`.
 
-**Interrupts.** `doc_review`, `captcha`, `final_review` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
+**Interrupts.** `doc_review`, `captcha` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
 **Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` holds its state in memory for one round only: recorded outcomes already stop a posting from being offered twice.
 
