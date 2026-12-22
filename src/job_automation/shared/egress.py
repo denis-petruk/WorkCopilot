@@ -6,6 +6,7 @@ Sources are expected to send clean text already; this is the second line of defe
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -29,7 +30,7 @@ from job_automation.shared.llm_trace import run_trace_fields
 
 EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(
-    r"(?<![\w.])(?:"
+    r"(?<![0-9_.])(?:"
     r"(?:\+|00)[ .(-]*[0-9](?:[ .()\-]*[0-9]){6,14}|"
     r"(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4})"
     r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?!\w|\.\w)",
@@ -42,6 +43,12 @@ _PROFILE_HOSTS = (
     "linkedin.com", "github.com", "gitlab.com", "twitter.com", "x.com", "medium.com", "kaggle.com",
     "huggingface.co", "stackoverflow.com", "behance.net", "dribbble.com",
 )  # fmt: skip
+# A URL, domain, handle or dotted account: a name inside one of these is masked in any case.
+_LINKISH = re.compile(
+    r"""(?:https?://|www\.)[^\s<>"'|)\]}]+|(?<![^\s(<"'|])@[\w.-]+|"""
+    r"""(?<![^\s(<"'|])[\w-]+(?:[./_@][\w-]+)+(?:/[^\s<>"'|)\]}]*)?"""
+)
+_GENERIC_ACCOUNTS = frozenset({"info", "hello", "contact", "mail", "email", "jobs", "career", "careers", "work"})
 _SUFFIXES = (
     ("street", "st"), ("avenue", "ave"), ("road", "rd"), ("boulevard", "blvd"), ("drive", "dr"),
     ("lane", "ln"), ("court", "ct"),
@@ -85,6 +92,15 @@ def known_identifiers(identifiers: Identifiers) -> Iterator[None]:
         _CURRENT.reset(token)
 
 
+def fold_accents(text: str) -> str:
+    """Accents dropped, one character for one character, so a match position carries back to the original."""
+    out: list[str] = []
+    for char in text:
+        parts = unicodedata.normalize("NFD", char)
+        out.append(parts[0] if len(parts) > 1 and all(map(unicodedata.combining, parts[1:])) else char)
+    return "".join(out)
+
+
 def bare_link(url: str) -> str:
     return re.sub(r"^(?:https?://)?(?:www\.)?", "", url.strip(), flags=re.IGNORECASE).rstrip("/")
 
@@ -103,6 +119,17 @@ def _words(values: tuple[str, ...], flags: int = re.IGNORECASE) -> re.Pattern[st
     """Longest first, each a whole word (an underscore also separates words)."""
     parts = sorted({v for v in values if v}, key=len, reverse=True)
     return re.compile(rf"(?<![^\W_])(?:{'|'.join(map(re.escape, parts))})(?![^\W_])", flags) if parts else None
+
+
+def _joined_names(values: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Single names, also where PDF text runs words together. Long ones match anywhere; a short one needs a
+    non-letter or a capital at each side, so "Will" leaves "Willing" alone."""
+    parts = [
+        re.escape(v) if len(v) >= 5
+        else rf"(?:(?<![^\W\d_])|(?<=[a-z])){re.escape(v)}(?:(?![^\W\d_])|(?=[A-Z]))"
+        for v in sorted({v for v in values if v}, key=len, reverse=True)
+    ]
+    return re.compile("|".join(parts)) if parts else None
 
 
 def _phone_pattern(phone: str) -> str | None:
@@ -159,15 +186,52 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
         if compact := re.sub(r"[\s-]", "", code):
             body = re.escape(code) if compact.isdigit() else r"[\s-]*".join(map(re.escape, compact))
             text = apply("postal_code", loose(rf"(?<!\w){body}(?!\w)"), text)
-    names = tuple(" ".join(n.split()) for n in identifiers.names if len(n.strip()) > 1)
+    def named(kind: str, pattern: re.Pattern[str] | None, value: str, *, inside: re.Pattern[str] | None = None) -> str:
+        """Match with accents folded; replace in the original. ``inside`` limits the search to those matches."""
+        if pattern is None:
+            return value
+        folded = fold_accents(value)
+        areas = [m.span() for m in inside.finditer(folded)] if inside else [(0, len(folded))]
+        spans = [m.span() for start, end in areas for m in pattern.finditer(folded, start, end)]
+        for start, end in reversed(spans):
+            value = f"{value[:start]}[{kind.upper()}]{value[end:]}"
+        if spans:
+            found[kind] += len(spans)
+        return value
+
+    text = unicodedata.normalize("NFC", text)
+    names = tuple(fold_accents(" ".join(n.split())) for n in identifiers.names if len(n.strip()) > 1)
     for full in sorted((n for n in names if " " in n), key=len, reverse=True):
-        text = apply("name", loose(r"(?<!\w)" + r"\s+".join(map(re.escape, full.split())) + r"(?!\w)"), text)
+        pattern = r"\s*".join(map(re.escape, full.split()))  # also run together, as PDF text can be
+        if len(full) < 8:  # too short to look for inside other words
+            pattern = r"(?<!\w)" + r"\s+".join(map(re.escape, full.split())) + r"(?!\w)"
+        text = named("name", loose(pattern), text)
+    words = {w for n in names for w in n.split()}
+    parts = {p for w in words for p in (w, *w.split("-")) if len(p) > 2}
+    if parts:  # short parts need a boundary inside a link; longer ones also match a joined handle
+        inner = "|".join(
+            re.escape(p) if len(p) >= 5 else rf"(?<![^\W\d_]){re.escape(p)}(?![^\W\d_])"
+            for p in sorted(parts, key=len, reverse=True)
+        )
+        text = named("name", loose(inner), text, inside=_LINKISH)
     # Case-sensitive for single names: a given name like "Will" must not eat the word "will".
-    singles = tuple(v for n in names if " " not in n for v in (n, n.title(), n.upper()))
-    text = apply("name", _words(singles, 0), text)
-    handles = _words(tuple(h for link in identifiers.links if (h := _handle(link))))
-    if handles is not None:
-        text = apply("handle", re.compile("@?" + handles.pattern, handles.flags), text)
+    singles = {n for n in names if " " not in n}
+    singles |= {p for n in singles for p in n.split("-") if len(p) > 2}
+    text = named("name", _joined_names(tuple(v for n in singles for v in (n, n.title(), n.upper()))), text)
+    accounts: list[str] = []
+    for email in identifiers.emails:
+        account = fold_accents(email.partition("@")[0])
+        plain = account.isalpha() and len(account) < 5
+        ordinary = {*_GENERIC_ACCOUNTS, *map(str.casefold, parts)}
+        if len(account) >= 4 and not plain and account.casefold() not in ordinary:
+            accounts.append(account)
+    handles = [h for link in identifiers.links if (h := _handle(link))]
+    known = sorted({*handles, *accounts}, key=len, reverse=True)
+    if known:  # long ones are matched even when run together with the next word
+        inner = "|".join(
+            re.escape(k) if len(k) >= 5 else rf"(?<![^\W_]){re.escape(k)}(?![^\W_])" for k in known
+        )
+        text = named("handle", re.compile(f"@?(?:{inner})", re.IGNORECASE), text)
     return text, found
 
 
@@ -242,6 +306,6 @@ class EgressGuard(LLMPort, LLMToolPort):
 
 
 __all__ = [
-    "EMAIL", "PHONE", "EgressGuard", "Identifiers", "bare_link", "has_placeholder", "known_identifiers", "mask",
-    "strip_placeholders",
+    "EMAIL", "PHONE", "EgressGuard", "Identifiers", "bare_link", "fold_accents", "has_placeholder",
+    "known_identifiers", "mask", "strip_placeholders",
 ]  # fmt: skip

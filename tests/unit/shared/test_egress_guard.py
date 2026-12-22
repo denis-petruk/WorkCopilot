@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
-from job_automation.shared.egress import EgressGuard, Identifiers, has_placeholder, known_identifiers
+from job_automation.shared.egress import EgressGuard, Identifiers, has_placeholder, known_identifiers, mask
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMChatMessage,
@@ -148,3 +149,27 @@ def test_identity_provider_failure_sends_nothing() -> None:
 @pytest.mark.parametrize("text", ["[NAME]", "I am [HANDLE].", "[REDACTED_CONTACT]", "see [URL_1]"])
 def test_placeholders_are_recognised(text: str) -> None:
     assert has_placeholder(text) and not has_placeholder("[1] arrays [x] names")
+
+
+@pytest.mark.parametrize(
+    "glued",
+    [
+        "Zephyrine QuillfeatherToronto", "ZephyrineQuillfeather", "Quillfeatheralex@example.test",
+        "Quillfeather416-555-0147", "DeveloperZephyrine", "QUILLFEATHERPage 2", "Quillfeathersoftware",
+        "github.com/zq-syntheticSoftware",
+    ],
+)  # fmt: skip
+def test_identifiers_are_masked_when_pdf_text_runs_words_together(glued: str) -> None:
+    known = Identifiers(
+        names=("Zephyrine Quillfeather", "Zephyrine", "Quillfeather"), phones=("416-555-0147",),
+        links=("github.com/zq-synthetic",),
+    )  # fmt: skip
+    clean = mask(glued, known)[0].casefold()
+    for private in ("zephyrine", "quillfeather", "555-0147", "zq-synthetic"):
+        assert private not in clean, clean
+
+
+def test_a_short_name_stays_a_whole_word() -> None:
+    known = Identifiers(names=("Will Ng", "Will", "Ng"))
+    assert mask("Willing to mentor; building things.", known) == ("Willing to mentor; building things.", Counter())
+    assert "Will" not in mask("WillToronto, ON", known)[0]

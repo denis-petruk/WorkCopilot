@@ -121,6 +121,7 @@ def add_commands(actions: Any) -> None:
     )
     extract = actions.add_parser("extract", allow_abbrev=False, help="Ingest a résumé and confirm the profile.")
     extract.add_argument("--resume-file", type=Path, required=True)
+    extract.add_argument("--name", help=_intake.OWNER_NAME_HELP)
     extract.add_argument("--yes", action="store_true", help="Confirm the profile without asking.")
 
 
@@ -416,7 +417,13 @@ def _extract(
         print("extract: invalid_input", file=sys.stderr)
         return 1
     service = build_intake_container(settings, llm_port=llm_port).service
-    asyncio.run(service.ingest_and_extract_resume(raw_bytes=raw, filename=args.resume_file.name))
+    _intake.with_owner_name(
+        lambda name: asyncio.run(
+            service.ingest_and_extract_resume(raw_bytes=raw, filename=args.resume_file.name, owner_name=name)
+        ),
+        args.name,
+        confirm if sys.stdin.isatty() else None,
+    )
     _intake._show_state(service.get_active_state())
     if not args.yes and confirm("Save profile? [y/N]: ").strip().lower() not in ("y", "yes"):
         print("extract: not_saved", file=sys.stderr)

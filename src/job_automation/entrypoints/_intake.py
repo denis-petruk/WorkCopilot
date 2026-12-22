@@ -38,11 +38,13 @@ from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     CandidateNotFoundError,
     DomainError,
+    OwnerNameRequiredError,
     StaleRevisionError,
 )
 from job_automation.skills.domain.models import SkillCatalog
 
 _Command = TypeVar("_Command", bound=CandidateModel)
+_T = TypeVar("_T")
 _CONTACT_FIELDS = {"email", "phone_number", "date_of_birth"}
 _ADDRESS_FIELDS = {"street", "unit", "postal_code"}
 _PRIVATE_REVIEW_FIELDS = {
@@ -51,6 +53,26 @@ _PRIVATE_REVIEW_FIELDS = {
     "personal_info.location",
     "application_profile.work_authorizations",
 }
+
+
+OWNER_NAME_HELP = "Your full name as written in the résumé; asked for when it cannot be read with certainty."
+OWNER_NAME_PROMPT = "Your full name, as written in the résumé (it is kept from the model): "
+
+
+def with_owner_name(run: Callable[[str | None], _T], owner_name: str | None, ask: Callable[[str], str] | None) -> _T:
+    """Run a load; when it needs the name and a terminal is there, ask once and run it again."""
+    try:
+        return run(owner_name)
+    except OwnerNameRequiredError:
+        if ask is None:
+            raise
+        try:
+            typed = ask(OWNER_NAME_PROMPT).strip()
+        except EOFError:
+            typed = ""
+        if not typed:
+            raise
+        return run(typed)
 
 
 def _revision(raw: str) -> int:
@@ -70,6 +92,7 @@ def add_commands(actions: Any) -> None:
         entry.add_argument("--expected-revision", type=_revision)
     ingest = actions.add_parser("ingest", allow_abbrev=False, label="intake")
     ingest.add_argument("--resume-file", type=Path, required=True)
+    ingest.add_argument("--name", help=OWNER_NAME_HELP)
     ingest.add_argument("--expected-revision", type=_revision)
     confirm = actions.add_parser("confirm", allow_abbrev=False, label="intake")
     confirm.add_argument("--expected-revision", type=_revision)
@@ -415,10 +438,14 @@ def run(args: argparse.Namespace) -> int:
             if expected is None:
                 current = service.get_active_state()
                 expected = current[0].revision if current is not None else None
-            asyncio.run(
-                service.ingest_and_extract_resume(
-                    raw_bytes=raw_bytes, filename=path.name, expected_revision=expected,
+            with_owner_name(
+                lambda name: asyncio.run(
+                    service.ingest_and_extract_resume(
+                        raw_bytes=raw_bytes, filename=path.name, expected_revision=expected, owner_name=name,
+                    ),
                 ),
+                args.name,
+                input if sys.stdin.isatty() else None,
             )
         elif args.action == "confirm":
             state = service.get_active_state()
@@ -432,7 +459,9 @@ def run(args: argparse.Namespace) -> int:
             return _run_interactive_gaps(container, args.expected_revision)
         _show_state(service.get_active_state())
     except DomainError as error:
-        print(f"intake: {type(error).__name__}", file=sys.stderr)
+        needs_name = isinstance(error, OwnerNameRequiredError)
+        code = "candidate:owner_name_required (pass --name)" if needs_name else type(error).__name__
+        print(f"intake: {code}", file=sys.stderr)
         return 1
     except (EOFError, OSError, ValidationError, ValueError):
         print("intake: invalid_input", file=sys.stderr)

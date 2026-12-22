@@ -1,6 +1,6 @@
 """Keep the contact header out of the résumé extraction request; code reads it and puts the facts back.
 
-``privacy`` scrubs contact details wherever they are. The name is stored by ``fill_missing_name`` from the source.
+``privacy`` scrubs contact details wherever they are. The name is read by code or given by the owner.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pycountry
 
 from job_automation.candidate.domain.extraction import name_line
 from job_automation.candidate.domain.intake import ExtractedResume
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import Candidate, plausible_person_name
 from job_automation.candidate.domain.privacy import (
     HEADING_KEYS,
     LocalPIIExtraction,
@@ -21,8 +21,8 @@ from job_automation.candidate.domain.privacy import (
     trim_url_punctuation,
     url_spans,
 )
-from job_automation.shared.egress import Identifiers, bare_link, mask
-from job_automation.shared.errors import CandidateInvariantError
+from job_automation.shared.egress import Identifiers, bare_link, fold_accents, mask
+from job_automation.shared.errors import OwnerNameRequiredError
 
 # A scheme-less domain in the header. Lowercase ending only, so "Node.js" and "ASP.NET" stay prose.
 _SITE = re.compile(r"(?:[\w-]+\.)+(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech|info|site|page|blog|us|uk)(?:/\S*)?$")
@@ -89,13 +89,51 @@ def _with_address(local: LocalPIIExtraction, header: list[str]) -> LocalPIIExtra
     return local
 
 
-def withhold_identity(source_text: str, local: LocalPIIExtraction) -> WithheldIdentity:
+def _folded(text: str) -> str:
+    return fold_accents(text).casefold()
+
+
+def owner_words(
+    source_text: str, local: LocalPIIExtraction, *, owner_name: str | None = None, stored: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """The owner's name, or ``OwnerNameRequiredError``: nothing goes to a model while the name is a guess.
+
+    A typed or confirmed name must occur in the résumé. Otherwise the first line must be a plain capitalised name
+    (no all caps, no accents) that the email address or a profile handle confirms.
+    """
+    typed = tuple(owner_name.split()) if owner_name else ()
+    if known := typed or stored:
+        if all(map(plausible_person_name, known)) and _folded(known[-1]) in _folded(source_text):
+            return tuple(w.title() if w.islower() or w.isupper() else w for w in known)
+        raise OwnerNameRequiredError
+    words = name_line(source_text)
+    if words and all(w.isascii() and not (len(w) > 1 and w.isupper()) for w in words):
+        account = _folded((local.email or "").partition("@")[0])
+        for start, end in url_spans(source_text):
+            url = bare_link(trim_url_punctuation(source_text[start:end]))
+            if _PROFILE.search(url):
+                account += " " + _folded(url.rpartition("/")[2])
+        if any(len(part) >= 3 and _folded(part) in account for word in words for part in word.split("-")):
+            return words
+    raise OwnerNameRequiredError
+
+
+def name_fields(words: tuple[str, ...]) -> dict[str, str | None]:
+    """First, middle and last name; a particle ("van", "de") starts the last name."""
+    last = next((i for i in range(1, len(words)) if words[i].casefold() in _PARTICLES), len(words) - 1)
+    return {
+        "first_name": words[0],
+        "middle_name": " ".join(words[1:last]) or None,
+        "last_name": " ".join(words[last:]) if len(words) > 1 else None,
+    }
+
+
+def withhold_identity(source_text: str, local: LocalPIIExtraction, words: tuple[str, ...]) -> WithheldIdentity:
     """The request holds no contact header: code reads it. Name and links elsewhere are masked too."""
     lines, bounded = _split(local.llm_safe_text)
-    words = name_line(source_text)
-    if not bounded and not words:
-        # Nothing marks where the header ends and the name is unknown, so nothing can be masked reliably.
-        raise CandidateInvariantError("candidate:name_not_found_locally")
+    name_parts = tuple(
+        _folded(p) for w in words if w.casefold() not in _PARTICLES for p in w.split("-") if len(p) > 2
+    )
     source_lines, _ = _split(source_text)
     header = [line for private, line in source_lines if private] if bounded else source_text.splitlines()[:8]
     local = _with_address(local, header)
@@ -109,7 +147,8 @@ def withhold_identity(source_text: str, local: LocalPIIExtraction) -> WithheldId
             url = trim_url_punctuation(line[start:end])
             bare = bare_link(url)
             explicit = url.lower().startswith(("http://", "https://", "www.")) or bool(_PROFILE_HOST.search(bare))
-            if not explicit and not (in_header and _SITE.match(bare)):
+            personal = in_header or any(part in _folded(bare) for part in name_parts)
+            if not explicit and not (personal and _SITE.match(bare)):
                 continue
             token = f"[URL_{len(urls) + 1}]"
             urls[token] = url
@@ -119,10 +158,8 @@ def withhold_identity(source_text: str, local: LocalPIIExtraction) -> WithheldId
         if (not (private and bounded) or _prose(line)) and (bounded or not _STREET.match(line)):
             sent.append(line)
     own = tuple(dict.fromkeys(links))
-    names: tuple[str, ...] = ()
-    if words:
-        parts = tuple(w for w in words if w.casefold() not in _PARTICLES and len(w) > 1)
-        names = (" ".join(words), *parts)
+    parts = tuple(w for w in words if w.casefold() not in _PARTICLES and len(w) > 1)
+    names = (" ".join(words), *parts)
     identifiers = Identifiers(
         names=names,
         emails=(local.email,) if local.email else (),
@@ -142,7 +179,14 @@ def candidate_identifiers(candidate: Candidate) -> Identifiers:
     if info.first_name and info.middle_name and info.last_name:
         fulls += (f"{info.first_name} {info.middle_name} {info.last_name}",)
     where = info.location
-    links = [*candidate.links, *(link for project in candidate.projects for link in project.links)]
+    # A project link to someone else's repository would mask that owner's name everywhere; keep only personal ones.
+    personal = [_folded(n) for n in (*given, info.last_name or "") if len(n) > 2]
+    personal += [_folded(bare_link(link.url).rpartition("/")[2]) for link in candidate.links]
+    links = [*candidate.links]
+    links += [
+        link for project in candidate.projects for link in project.links
+        if any(part and part in _folded(link.url) for part in personal)
+    ]
     return Identifiers(
         names=(*fulls, *given, *(n for n in (info.middle_name, info.last_name) if n)),
         emails=(info.email,) if info.email else (),
@@ -176,7 +220,10 @@ def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> Extract
     listed = restored.get("links")
     found = list(listed) if isinstance(listed, list) else []
     seen = {bare_link(str(link.get("url", ""))).casefold() for link in found if isinstance(link, dict)}
-    found += [{"type": _link_type(u), "url": u} for u in held.links if bare_link(u).casefold() not in seen]
+    found += [
+        {"type": _link_type(u), "url": u if "://" in u else f"https://{u}"}  # a stored link needs a scheme
+        for u in held.links if bare_link(u).casefold() not in seen
+    ]
     if found:
         restored["links"] = found
     if restored == data:

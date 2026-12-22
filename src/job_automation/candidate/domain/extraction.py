@@ -1690,23 +1690,3 @@ def name_line(text: str) -> tuple[str, ...] | None:
     """The name on the first line that has content, the only place trusted enough to mask it everywhere."""
     lines = [x for x in _content_lines(text) if x.casefold() not in _NOT_A_NAME]
     return _name_words(lines[0]) if lines else None
-
-
-def name_from_source(text: str) -> tuple[str, str] | None:
-    """Deterministic fallback when the model returns no name: a short capitalised line among the first lines
-    ("# CV – First Last", "First Last"). Never guesses from the body."""
-    for line in _content_lines(text)[:8]:
-        if words := _name_words(line):
-            return words[0], words[-1]
-    return None
-
-
-def fill_missing_name(candidate: Candidate, source_text: str) -> Candidate:
-    info = candidate.personal_info
-    if info.first_name or info.last_name:
-        return candidate
-    found = name_from_source(source_text)
-    if found is None:
-        return candidate
-    updated = info.model_copy(update={"first_name": found[0], "last_name": found[1]})
-    return candidate.model_copy(update={"personal_info": updated})

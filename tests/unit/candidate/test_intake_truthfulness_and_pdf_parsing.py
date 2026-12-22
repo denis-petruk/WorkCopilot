@@ -197,7 +197,9 @@ def test_planned_and_study_skills_excluded_preserving_verified() -> None:  # S38
         clock=lambda: _NOW,
     )
     saved, _ = asyncio.run(
-        service.ingest_and_extract_resume(raw_bytes=source.encode(), filename="cv.txt", expected_revision=1)
+        service.ingest_and_extract_resume(
+            raw_bytes=source.encode(), filename="cv.txt", expected_revision=1, owner_name="Pat Doe"
+        )
     )
     saved_names = {sk.name for sk in saved.skills}
     assert {"Python", "SQL"} <= saved_names

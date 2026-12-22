@@ -83,7 +83,9 @@ def compute_intake_gaps(
     for key in ("email", "phone_number", "date_of_birth"):
         if getattr(facts, key) is None and f"personal_info.{key}" not in candidate.confirmed_fields:
             result.append(_gap(f"personal_info.{key}", "local_fact_missing"))
-    for key in ("city", "region"):
+    if not candidate.links and "links" not in candidate.confirmed_fields:
+        result.append(_gap("links", "local_fact_missing"))
+    for key in ("street", "postal_code", "city", "region"):
         location_value = getattr(facts.location, key) if facts.location is not None else None
         if location_value is None and f"personal_info.location.{key}" not in candidate.confirmed_fields:
             result.append(_gap(f"personal_info.location.{key}", "local_fact_missing"))

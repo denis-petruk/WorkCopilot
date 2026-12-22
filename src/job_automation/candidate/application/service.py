@@ -9,7 +9,6 @@ from uuid import uuid4
 from job_automation.candidate.domain.extraction import (
     bind_extraction_notices,
     clean_candidate_skills,
-    fill_missing_name,
     map_extracted_resume_indexed,
     project_tech_stacks,
     remap_review_skill_ids,
@@ -17,7 +16,12 @@ from job_automation.candidate.domain.extraction import (
     skill_id_map,
     validate_and_normalize_extraction,
 )
-from job_automation.candidate.domain.identity import restore_links, withhold_identity
+from job_automation.candidate.domain.identity import (
+    name_fields,
+    owner_words,
+    restore_links,
+    withhold_identity,
+)
 from job_automation.candidate.domain.intake import (
     ROLE_EVIDENCE_REVIEW,
     ConfirmReadyCommand,
@@ -54,6 +58,14 @@ from job_automation.shared.llm import LLMContextOverflow
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _confirmed_name(candidate: Candidate | None) -> tuple[str, ...]:
+    """The stored name, when the user has confirmed it."""
+    if candidate is None or "personal_info.first_name" not in candidate.confirmed_fields:
+        return ()
+    info = candidate.personal_info
+    return tuple(n for value in (info.first_name, info.middle_name, info.last_name) if value for n in value.split())
 
 
 class CandidateIntakeService:
@@ -132,7 +144,9 @@ class CandidateIntakeService:
         filename: str,
         media_type: str | None = None,
         expected_revision: int | None = None,
+        owner_name: str | None = None,
     ) -> tuple[Candidate, IntakeReviewState]:
+        """Raises ``OwnerNameRequiredError`` before any model call when the name cannot be read with confidence."""
         document = self._decoder.decode(raw_bytes, filename=filename, media_type=media_type)
         with self._artifacts.import_lock() as acquired:
             if not acquired:
@@ -143,10 +157,16 @@ class CandidateIntakeService:
             same_document = (
                 held_artifact is not None and self._repository.get_artifact_sha256(held_artifact) == document.sha256
             )
-            if same_document and candidate is not None and review is not None and not review.has_pending_items:
+            unchanged = same_document and not owner_name
+            if unchanged and candidate is not None and review is not None and not review.has_pending_items:
                 return candidate, review
             if len(document.text) > self._max_extract_chars:
                 raise LLMContextOverflow("resume:character_limit")
+            local = extract_and_scrub_local_pii(document.text)
+            words = owner_words(document.text, local, owner_name=owner_name, stored=_confirmed_name(candidate))
+            if owner_name and candidate is not None:  # the owner's correction wins over the stored name
+                info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
+                candidate = candidate.model_copy(update={"personal_info": info})
 
             pending: PendingArtifact | None = None
             now = self._clock()
@@ -165,8 +185,7 @@ class CandidateIntakeService:
             try:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
-                local = extract_and_scrub_local_pii(document.text)
-                held = withhold_identity(document.text, local)  # no name, contact header or profile link
+                held = withhold_identity(document.text, local, words)  # no name, contact header or profile link
                 local = held.local
                 with known_identifiers(held.identifiers):
                     extracted = restore_links(await self._extractor.extract(held.text), held)
@@ -177,7 +196,8 @@ class CandidateIntakeService:
                     names=names, tech_stacks=project_tech_stacks(document.text),
                     source_text=document.text,
                 )
-                incoming = fill_missing_name(incoming, document.text)
+                named = incoming.personal_info.model_copy(update=dict(name_fields(words)))  # never from the model
+                incoming = incoming.model_copy(update={"personal_info": named})
                 recovery_gaps: tuple[IntakeGap, ...] = ()
                 if extracted.role_evidence_only:
                     recovery_gaps = (IntakeGap(
@@ -207,6 +227,9 @@ class CandidateIntakeService:
                     section=section, source_text=document.text,
                 )
                 final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
+                if owner_name:  # typed by the owner, so it is confirmed
+                    typed = {f"personal_info.{key}" for key, value in name_fields(words).items() if value}
+                    final = final.model_copy(update={"confirmed_fields": final.confirmed_fields | typed})
                 review = remap_review_skill_ids(
                     merged.review, skill_id_map(merged.candidate.skills, cleaned, names=names)
                 )

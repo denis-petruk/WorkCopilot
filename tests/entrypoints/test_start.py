@@ -33,7 +33,7 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, candidate: Candidate)
     monkeypatch.setattr(_job_search, "build_run_form_stage", _block)
     monkeypatch.setattr(app, "_active_candidate", lambda _: None)
 
-    def load(settings: AppSettings, resume_path: Path) -> Candidate:
+    def load(settings: AppSettings, resume_path: Path, **_: object) -> Candidate:
         assert resume_path == path
         return candidate
 

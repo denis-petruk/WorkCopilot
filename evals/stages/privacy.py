@@ -19,6 +19,7 @@ from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
 from job_automation.jobs.application.pipeline import tailoring_job
 from job_automation.jobs.domain.models import Job
+from job_automation.shared.errors import OwnerNameRequiredError
 from job_automation.tailoring.domain.documents import DocumentPair
 from job_automation.tailoring.ports import Kind
 
@@ -114,6 +115,23 @@ def _load(context: World) -> None:
     asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md"))
 
 
+def _load_two_pages(context: World, recorder: Recorder) -> None:
+    """The name is under a title and recurs in page footers and links: nothing goes out until it is given."""
+    container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
+    raw = (DATA / f"resume_{WHO}_two_page.md").read_bytes()
+    info = candidates()[WHO]["personal_info"]
+    name = f"{info['first_name']} {info['last_name']}"
+    before = len(recorder.calls)
+    try:
+        asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md"))
+    except OwnerNameRequiredError:
+        if len(recorder.calls) != before:
+            raise AssertionError("a request was sent before the name was known") from None
+    else:
+        raise AssertionError("the load did not ask for the name")
+    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md", owner_name=name))
+
+
 def _extraction(context: World, case: Case) -> None:
     asyncio.run(LLMJobModelExtractor(context.router).extract(chunk_jd(case.text, context.skill_names)))
 
@@ -179,6 +197,8 @@ def run(cases: list[Case]) -> StageResult:
     recorder = Recorder(scripted())
     with world(live=False, recorder=recorder) as context:  # no candidate yet, as at first load
         watch("load", recorder, lambda: _load(context))
+    with world(live=False, recorder=recorder) as context:
+        watch("load_two_page", recorder, lambda: _load_two_pages(context, recorder))
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         watch("extraction", recorder, lambda: _extraction(context, case))
         made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
