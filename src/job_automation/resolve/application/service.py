@@ -17,15 +17,16 @@ from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.application.service import FormError, FormService
 from job_automation.forms.domain.fill import (
     GENERAL,
-    answer_scope,
     choices_of,
     country_codes,
     is_country_question,
-    is_one_time,
+    is_reusable,
     legal_question,
     legal_value,
+    saved_scope,
 )
 from job_automation.forms.ports import PagePort
+from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.jobs.ports import OutcomeStore
 from job_automation.orchestration.run_edges import OutcomeRecord, ParkedItem, ParkedRecord, QuestionItem
@@ -115,9 +116,10 @@ class ResolveService:
             raise FormError("forms:no_candidate")
         return candidate.application_profile
 
-    def _scope(self, company: str, label: str) -> str:
+    def _scope(self, job: Job, label: str) -> str:
         """A shared answer that is already saved did not fit this form, so this one stays with the employer."""
-        scope = answer_scope(company, label)
+        company = job.posting.company
+        scope = saved_scope(company, label, self.forms.posting_country(job), job.job_id)
         return company if scope == GENERAL and self.repo.answer(GENERAL, label) is not None else scope
 
     def _ask_country(self, code: str, ask: Callable[[Question], str], sponsorship: bool = False) -> None:
@@ -146,9 +148,9 @@ class ResolveService:
         """Ask employer-scoped questions; country questions are returned for the profile batch."""
         entries = confirmed_authorizations(self._profile())
         employer, countries = _plan_labels(item.job.posting.company, labels, entries)
-        for company, label in employer:
-            posting = item.job.job_id if is_one_time(label) else ""
-            scope = self._scope(company, label)
+        for _, label in employer:
+            posting = "" if is_reusable(label) else item.job.job_id
+            scope = self._scope(item.job, label)
             if (key := (scope, normalize_label(label), posting)) not in self._asked:
                 self._asked.add(key)
                 if value := ask(Question(scope, label)).strip():
@@ -194,8 +196,8 @@ class ResolveService:
             employer, named = _plan_labels(item.job.posting.company, item.questions, entries)
             for code, sponsorship in named.items():
                 countries[code] = countries.get(code, False) or sponsorship
-            for scope, label in employer:
-                add(self._scope(scope, label), label, item.job.job_id if is_one_time(label) else "")
+            for _, label in employer:
+                add(self._scope(item.job, label), label, "" if is_reusable(label) else item.job.job_id)
         for code in sorted(countries):
             if (country := pycountry.countries.get(alpha_2=code)) is None:
                 continue
@@ -281,8 +283,8 @@ class ResolveService:
                 self.repo.unpark(item.job.job_id)
                 report.skipped[item.job.job_id] = ("NOT_SELECTED",)
         countries = dict.fromkeys(close_countries, False)
-        for item in selected:  # an attestation is asked when its own form is open, not ahead of time
-            upfront = [label for label in item.questions if not is_one_time(label)]
+        for item in selected:  # an answer for one posting is asked when its own form is open, not ahead of time
+            upfront = [label for label in item.questions if is_reusable(label)]
             for code, sponsorship in self._ask_labels(item, upfront, ask).items():
                 countries[code] = countries.get(code, False) or sponsorship
         for code in sorted(countries):

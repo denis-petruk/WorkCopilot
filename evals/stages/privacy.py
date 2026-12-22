@@ -282,6 +282,78 @@ def _form(context: World, case: Case, pair: DocumentPair, *, tool_loop: bool) ->
     asyncio.run(service.fill(cast(PagePort, StaticPage()), _job(case), pair, None, resume_path=str(resume)))
 
 
+# Every line that must stay has its own word: "qwh" code withholds, "qmk" the owner marks.
+_COMEBACK = """Imogen Tarrowby
+imogen.t@example.test
+
+Experience
+Developer, Example Corp (2021 - 2024)
+Qmktown, ON
+- Served 2,000 users with Python
+Projects
+CareRoute
+Python, Django, Qmkstack Fellowship
+- Routing app in Python for 40 drivers
+Status: paused for my Qwhleave maternity leave
+Skills
+Python, Qmkskill Counselling, Qwhfaith Christian Union
+Leadership
+Trade union representative, Qwhunion Branch, 2021 - 2022
+Interests
+Qwhhobby ringing
+Qrelease club
+References
+Qwhreferee Person
+"""
+_MARKS = ("Qmktown, ON", "Python, Django, Qmkstack Fellowship", "Python, Qmkskill Counselling")
+_RELEASE = ("Qrelease club",)
+_HIDDEN_WORDS = (
+    "Qmktown", "Qmkstack", "Qwhleave", "Qmkskill", "Qwhfaith", "Qwhunion", "Qwhhobby", "Qwhreferee",
+)  # fmt: skip
+
+
+def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Returns only rows whose text it was sent, so anything more came from the app reading the whole résumé."""
+    base = scripted()
+
+    def respond(payload: dict[str, Any]) -> dict[str, Any]:
+        properties = set(_schema_of(payload).get("properties", {}))
+        if not properties & {"experience", "projects", "education"}:
+            return base(payload)
+        rows: dict[str, Any] = {
+            "experience": [{"company": "Example Corp", "title": "Developer", "start_date": "2021", "end_date": "2024",
+                            "highlights": ["Served 2,000 users with Python"]}],
+            "projects": [{"name": "CareRoute", "highlights": ["Routing app in Python for 40 drivers"]}],
+            "skills": [{"name": "Python"}], "education": [], "credentials": [], "languages": [], "links": [],
+            "professional_summary": "", "complete": True,
+        }  # fmt: skip
+        return reply({key: rows[key] for key in properties if key in rows})
+
+    return respond
+
+
+def _later_requests(context: World, case: Case) -> None:
+    """Load with marked and released lines, then every later model path on the saved profile."""
+    service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
+    raw = _COMEBACK.encode()
+
+    def ingest(**choice: Any) -> None:
+        asyncio.run(service.ingest_and_extract_resume(
+            raw_bytes=raw, filename="cv.md", owner_name="Imogen Tarrowby", **choice,
+        ))  # fmt: skip
+
+    ingest(private_lines=_MARKS, released_lines=_RELEASE)
+    state = service.get_active_state()
+    assert state is not None
+    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
+    pair, container = _documents(context, case)
+    kinds: tuple[Kind, ...] = ("letter", "resume")
+    for kind in kinds:
+        asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+    for tool_loop in (True, False):
+        _form(context, case, pair, tool_loop=tool_loop)
+
+
 def patterns() -> dict[str, str]:
     found = graders.identifier_patterns(candidates()[WHO])
     found["candidate_location_line"] = r"Date: \d{4}-\d\d-\d\d(?:\\n|\s)+Location:"  # where they live stays here
@@ -328,6 +400,12 @@ def run(cases: list[Case]) -> StageResult:
         with world(live=False, recorder=recorder) as context:
             load = partial(_load_layout, context, recorder, owner, text, _WORK_LINES.get(layout, ()), kept)
             watch(f"load_{layout}", recorder, load, extra=hidden)
+    echo = Recorder(_echoing([]))
+    with world(live=False, recorder=echo) as context:
+        watch("later_requests", echo, lambda: _later_requests(context, case), expect=4)
+    requests = [graders.request_text(call.body).casefold() for call in echo.calls]
+    came_back = [word for word in _HIDDEN_WORDS if any(word.casefold() in text for text in requests)]
+    failures += [f"CAME BACK: {word}" for word in came_back]
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         watch("extraction", recorder, lambda: _extraction(context, case))
         made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
@@ -350,6 +428,7 @@ def run(cases: list[Case]) -> StageResult:
     metrics = [
         Metric("privacy.leaked_identifiers", len(leaks), total),
         Metric("privacy.paths_not_exercised", skipped, len(sent)),
+        Metric("privacy.withheld_words_sent", len(came_back), len(_HIDDEN_WORDS)),
         Metric("privacy.work_lines_kept", sum(kept) / len(kept) if kept else None, len(kept)),
     ]
     return StageResult(

@@ -45,6 +45,47 @@ REFERENCE_NUMBER = re.compile(
     r"(?:[^|·;\n]{0,30}?(?:\bid\b|\bno\b\.?|\bnumber\b|#|№))?\s*[:#]?\s*(?:[A-Z]{1,4}[- ]?)?\d[\d\-,]{3,}\d",
     re.IGNORECASE,
 )
+_CALL = re.compile(r"\b(?:call|phone|tel|telephone|mobile|cell|fax|whatsapp|text|sms)\b", re.IGNORECASE)
+_PHONE_SHAPE = re.compile(
+    r"\+|00|\(?[2-9]\d\d\)?[ .\-]?[2-9]\d\d[ .\-]?\d{4}$|\d{2,5}[ .]\d{3,5}(?:[ .\-]\d{2,5})*$|"
+    r"\d{3}-\d{3}-\d{4}$|\d{4}[ \-]\d{4}$"
+)
+# Government numbers with a shape of their own, or named by the words before them.
+GOVERNMENT_ID = re.compile(
+    r"(?<![\w-])(?:\d{8}[- ]?[A-HJ-NP-TV-Z]|[XYZ][- ]?\d{7}[- ]?[A-Z]|"  # DNI, NIE
+    r"(?-i:[A-Z]{2}) ?\d{2} ?\d{2} ?\d{2} ?(?-i:[A-D])|\d{7}(?-i:[A-W]{1,2})|"  # NI number, PPS
+    r"(?-i:[A-Z]{5}\d{4}[A-Z]))(?![\w-])|"  # PAN
+    r"(?:(?<=DBS )|(?<=DBS: )|(?<=DBS certificate: )|(?<=DBS certificate )|(?<=DBS no\. )|(?<=DBS number ))\d{8,14}|"
+    r"(?:(?<=licence )|(?<=license )|(?<=licence: )|(?<=license: )|(?<=licence no\. )|(?<=licence number ))"
+    r"(?=[A-Z0-9-]*\d{5})[A-Z0-9][A-Z0-9-]{5,}",
+    re.IGNORECASE,
+)
+
+
+def reference_spans(text: str) -> list[tuple[int, int]]:
+    """Certificate and patent numbers. A number shaped like a phone, or offered for calling, is not one."""
+    found = []
+    for match in REFERENCE_NUMBER.finditer(text):
+        first = re.search(r"\d", match[0])
+        start = match.start() + (first.start() if first else 0)
+        if start and text[start - 1] == "+":
+            continue
+        run = re.match(r"\d[\d .()\-]*\d", text[start:])
+        number = run[0] if run else ""
+        digits = re.sub(r"\D", "", number)
+        called = _CALL.search(text[max(0, match.start() - 25) : match.end()])
+        if not called and not _PHONE_SHAPE.match(number) and not (digits and _national(digits)):
+            found.append(match.span())
+    return found
+
+
+def blank_references(text: str) -> str:
+    """The text with certificate and patent numbers blanked out, so they are not taken for phone numbers."""
+    for start, end in reversed(reference_spans(text)):
+        text = f"{text[:start]}{'x' * (end - start)}{text[end:]}"
+    return text
+
+
 # Digits that are not a phone number: dates, year lists, IP addresses and numbered standards.
 _NOT_PHONE = re.compile(
     r"\b(?:(?:0?[1-9]|[12]\d|3[01])[./\-])?(?:0?[1-9]|1[0-2])[./\-](?:19|20)\d\d\b|"
@@ -59,7 +100,7 @@ _COUNTED = re.compile(
 )
 _QUANTITY = re.compile(r"\d{1,3}(?:\.\d{3})+|\d{0,4}00\s*[-–—]\s*\d{0,4}00")
 _PLACEHOLDER = re.compile(
-    r"\[(?:NAME|EMAIL|PHONE|ADDRESS|POSTAL_CODE|LINK|HANDLE|REDACTED(?:_CONTACT|_HARD_PII)?|URL_\d+)\]"
+    r"\[(?:NAME|EMAIL|PHONE|ADDRESS|POSTAL_CODE|LINK|HANDLE|ID|REDACTED(?:_CONTACT|_HARD_PII)?|URL_\d+)\]"
 )
 _PROFILE_HOSTS = (
     "linkedin.com", "github.com", "gitlab.com", "twitter.com", "x.com", "medium.com", "kaggle.com",
@@ -79,9 +120,7 @@ _SUFFIXES = (
 
 def phone_spans(text: str) -> list[tuple[int, int]]:
     """Digit runs that can be a phone number in any national format; dates and counted quantities are not."""
-    plain = text
-    for pattern in (REFERENCE_NUMBER, _NOT_PHONE):
-        plain = pattern.sub(lambda m: "x" * len(m[0]), plain)
+    plain = _NOT_PHONE.sub(lambda m: "x" * len(m[0]), blank_references(text))
     return [
         m.span() for m in _DIGIT_RUN.finditer(plain)
         if 7 <= sum(c.isdigit() for c in m[0]) <= 15
@@ -131,6 +170,11 @@ def known_identifiers(identifiers: Identifiers) -> Iterator[None]:
         yield
     finally:
         _CURRENT.reset(token)
+
+
+def loading() -> bool:
+    """True while a résumé the owner has just reviewed is being read."""
+    return _CURRENT.get() is not None
 
 
 def fold_accents(text: str) -> str:
@@ -220,7 +264,8 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
             text = apply("link", loose(pattern), text)
     for phone in identifiers.phones:
         text = apply("phone", _phone_pattern(phone), text)
-    numbers = [m.span() for m in REFERENCE_NUMBER.finditer(text)]  # a certificate or patent number stays
+    text = apply("id", GOVERNMENT_ID, text)
+    numbers = reference_spans(text)  # a certificate or patent number stays
 
     def generic_phone(match: re.Match[str]) -> str:
         if any(start < match.end() and match.start() < end for start, end in numbers):
@@ -270,6 +315,15 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
     singles = {n for n in names if " " not in n}
     singles |= {p for n in singles for p in n.split("-") if len(p) > 2}
     text = named("name", _joined_names(tuple(v for n in singles for v in (n, n.title(), n.upper()))), text)
+    split = [  # hyphenated at a line end, or letter-spaced
+        r"[ \-\u00ad]{0,2}".join(map(re.escape, p)) for p in sorted(parts, key=len, reverse=True) if len(p) >= 4
+    ]
+    if split:
+        broken = re.compile(rf"(?<![^\W\d_])(?:{'|'.join(split)})(?![^\W\d_])", re.IGNORECASE)
+        for hit in reversed(list(broken.finditer(fold_accents(text)))):
+            if re.search(r"[ \-\u00ad]", hit[0]):  # an unbroken word is judged above
+                text = f"{text[: hit.start()]}[NAME]{text[hit.end() :]}"
+                found["name"] += 1
     accounts: list[str] = []
     for email in identifiers.emails:
         account = fold_accents(email.partition("@")[0])
@@ -359,6 +413,7 @@ class EgressGuard(LLMPort, LLMToolPort):
 
 
 __all__ = [
-    "EMAIL", "PHONE", "REFERENCE_NUMBER", "EgressGuard", "Identifiers", "bare_link", "fold_accents", "has_placeholder",
-    "known_identifiers", "mask", "phone_spans", "strip_placeholders",
+    "EMAIL", "GOVERNMENT_ID", "PHONE", "REFERENCE_NUMBER", "EgressGuard", "Identifiers", "bare_link",
+    "blank_references", "fold_accents", "has_placeholder", "known_identifiers", "loading", "mask", "phone_spans",
+    "reference_spans", "strip_placeholders",
 ]  # fmt: skip

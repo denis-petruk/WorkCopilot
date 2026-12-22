@@ -89,9 +89,10 @@
         <p class="hint">Nothing has been sent yet. Tick any line that is personal; it stays on this computer.</p>
         <div id="sent-lines"></div>
         <ul id="link-lines"></ul>
-        <details open><summary>Kept on this computer, not sent</summary>
-          <p class="hint">Tick a kept line to send it too; names, phone numbers, emails, postcodes and ID numbers in
-            it stay masked.</p>
+        <details open><summary id="withheld-count">Kept on this computer, not sent</summary>
+          <p class="hint">Tick a kept line to release it and send it too. Your name, phone numbers, emails, common
+            postcodes and common ID numbers in it are masked. Masking goes by patterns and can miss other ID numbers,
+            an address or an unusual spelling: read the line first.</p>
           <div id="withheld-lines"></div>
         </details>
         <button id="send-lines">Send these lines</button>

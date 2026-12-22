@@ -38,11 +38,12 @@ def test_the_tool_loop_never_offers_a_name_field_as_editable(label: str) -> None
 
 
 @pytest.mark.parametrize("label", ["Current Company", "Company name", "Name of your school"])
-def test_non_person_name_fields_stay_model_targets(label: str) -> None:
-    from job_automation.forms.domain.fill import is_non_legal_model_target
+def test_a_company_or_school_name_is_a_fact_for_the_owner_not_a_person_name(label: str) -> None:
+    from job_automation.forms.domain.fill import is_non_legal_model_target, is_person_name
 
     candidate = build_candidate(sample_forms_candidate())
-    assert is_non_legal_model_target(FormField(id="f", label=label, kind="text"), candidate)
+    assert not is_person_name(label)
+    assert not is_non_legal_model_target(FormField(id="f", label=label, kind="text"), candidate)
 
 
 def test_a_pronunciation_field_is_not_filled_with_the_name() -> None:

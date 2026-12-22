@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Annotated, ClassVar, Literal, Self, TypeVar
+from typing import Annotated, ClassVar, Final, Literal, Self, TypeVar
 from urllib.parse import urlparse
 
 import pycountry
@@ -411,12 +411,17 @@ class ReviewReadinessSnapshot(CandidateModel):
     pending_conflict_count: int = Field(ge=0)
 
 
+# Raised when what may be read from a résumé gets stricter: an older profile is reviewed again before a model call.
+SEND_REVIEW_VERSION: Final = 1
+
+
 class Candidate(CandidateModel):
     candidate_id: NonBlank
     schema_version: SchemaVersion = 3
     revision: int = Field(default=0, ge=0)
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None
+    send_review_version: int = 0
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
     professional_summary: str | None = None
@@ -432,6 +437,21 @@ class Candidate(CandidateModel):
     cleared_fields: frozenset[str] = frozenset()
     deleted_entity_keys: frozenset[str] = frozenset()
     confirmed_at: datetime | None = None
+
+    @property
+    def needs_resume_review(self) -> bool:
+        """A résumé was loaded by a version that could keep lines the owner never saw."""
+        return self.master_artifact_id is not None and self.send_review_version < SEND_REVIEW_VERSION
+
+    def without_resume_content(self) -> Candidate:
+        """Contact details and the owner's answers stay; everything read from the résumé is read again."""
+        mine = ("personal_info.", "application_profile")
+        return self.model_copy(update={
+            "professional_summary": None, "links": [], "employment": [], "projects": [], "skills": [],
+            "education": [], "credentials": [], "languages": [], "interests": [],
+            "confirmed_fields": frozenset(f for f in self.confirmed_fields if f.startswith(mine)),
+            "cleared_fields": frozenset(f for f in self.cleared_fields if f.startswith(mine)),
+        })  # fmt: skip
 
     def entities(self) -> Iterator[EntityRef]:
         for kind, field in ENTITY_COLLECTIONS.items():

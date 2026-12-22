@@ -11,7 +11,7 @@ import pycountry
 
 from job_automation.shared.egress import EMAIL as _EMAIL
 from job_automation.shared.egress import PHONE as _PHONE
-from job_automation.shared.egress import REFERENCE_NUMBER, strip_placeholders
+from job_automation.shared.egress import blank_references, reference_spans, strip_placeholders
 
 PLACEHOLDER_HARD_PII = "[REDACTED_HARD_PII]"
 PLACEHOLDER_CONTACT = "[REDACTED_CONTACT]"
@@ -496,14 +496,12 @@ def _extract_and_scrub_local_pii(
             result = _EMAIL.sub(PLACEHOLDER_CONTACT, result)
         numbers: list[str] = []  # certificate and patent numbers are not phone numbers
 
-        def hold(found: re.Match[str]) -> str:
-            numbers.append(found[0])
-            return "\x00"
-
-        result = REFERENCE_NUMBER.sub(hold, result)
+        for start, end in reversed(reference_spans(result)):
+            numbers.insert(0, result[start:end])
+            result = f"{result[:start]}\x00{result[end:]}"
         result, count = _sub_outside_urls(_PHONE, result, PLACEHOLDER_CONTACT)
         if count and "phone_number" not in contacts:
-            if match := _search_outside_urls(_PHONE, REFERENCE_NUMBER.sub("", text_value)):
+            if match := _search_outside_urls(_PHONE, blank_references(text_value)):
                 contacts.setdefault("phone_number", match[0])
         restored = iter(numbers)
         return re.sub("\x00", lambda _: next(restored), result)

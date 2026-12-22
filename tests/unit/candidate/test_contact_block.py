@@ -231,3 +231,29 @@ def test_a_released_line_is_sent_with_identifiers_still_masked() -> None:
 
 def test_a_writing_request_carries_no_candidate_location() -> None:
     assert context_block(date(2026, 12, 22), ()) == "Date: 2026-12-22"
+
+
+@pytest.mark.parametrize(
+    "line", ["CPR certified, call no. 415-555-0133", "Licence 07700900417", "Registration no. +44 7700 900417"]
+)
+def test_a_phone_is_never_taken_for_a_certificate_number(line: str) -> None:
+    for value in ("555-0133", "07700900417", "900417"):
+        assert value not in mask(line, Identifiers())[0] or value not in line
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ("DNI 12345678Z", "12345678Z"), ("NIE X1234567L", "X1234567L"), ("NI number QQ 12 34 56 C", "12 34 56"),
+        ("PPS 1234567TA", "1234567TA"), ("PAN ABCDE1234F", "ABCDE1234F"), 
+        ("DBS certificate: 001234567890", "001234567890"),
+        ("Driving licence 99123456", "99123456"), ("Lives in Galway H91 X2Y3", "X2Y3"), ("Warszawa 00-123", "00-123"),
+        ("Built by Tar-rowby Imo gen", "rowby"), ("I m o g e n  T a r r o w b y", "r o w b y"),
+    ],
+)
+def test_a_released_identifier_stays_masked(line: str, value: str) -> None:
+    text = _section(line, "Interests")
+    held = withhold_identity(
+        text, extract_and_scrub_local_pii(text), ("Imogen", "Tarrowby"), released_lines=(line,)
+    )
+    assert value not in held.text, held.text

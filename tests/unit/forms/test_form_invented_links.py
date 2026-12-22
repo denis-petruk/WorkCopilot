@@ -53,7 +53,7 @@ async def test_the_toolbox_refuses_invented_contacts_and_keeps_the_candidates_ow
         [
             _form(
                 _field("web", "Personal website"),
-                _field("prof", "Profile URL"),
+                _field("prof", "Share a link to something you built"),
                 _field("why", "Why this team?"),
                 *_OPTIONAL_LINKS,
                 final=True,

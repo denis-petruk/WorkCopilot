@@ -176,6 +176,29 @@ def _employer_key(name: str) -> str:
     return " ".join(tokens)
 
 
+_ABOUT_APPLICANT = re.compile(
+    r"^(?:(?:have|did) you (?:(?:ever|previously|formerly) )*(?:been )?(?:(?:previously|formerly) )?"
+    r"(?:employed|worked)|are you (?:an? )?(?:(?:current|former) (?:or (?:current|former) )?)|"
+    r"were you (?:(?:ever|previously|formerly) )?(?:employed|worked)|(?:previously|formerly) (?:employed|worked))\b"
+)
+_NOT_AN_ADDRESS = re.compile(
+    r"prefer|relocat|willing|\brights?\b|authori[sz]|eligib|sponsor|visa|^(?:are|do|does|will|would|can|is|have) "
+)
+_OTHER_PEOPLE = re.compile(r"\b(family|relative\w*|spouse|partner|friend\w*|anyone|someone|related|member|know)\b")
+
+
+def _asks_about_applicant(label: str, employer: str) -> bool:
+    """"Have you worked here?" and nothing else: not a relative's job, not experience with a tool."""
+    text = " ".join(label.casefold().split())
+    words = _employer_key(employer).split()
+    here = [r"here", r"us", r"our company", r"this company", *([re.escape(words[0])] if words else [])]
+    return bool(
+        _ABOUT_APPLICANT.search(text)
+        and not _OTHER_PEOPLE.search(text)
+        and re.search(rf"\b(?:{'|'.join(here)})\b", text)
+    )
+
+
 def _pick(field: FormField, qclass: QuestionClass, wanted: Polarity) -> Resolution:
     hits = [o for o in field.options if option_polarity(o) == wanted]
     if len(hits) == 1:
@@ -257,8 +280,8 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
     if qclass == "region":
         return _choice(field, qclass, facts.region)
     if qclass == "location":
-        if re.search(r"prefer|relocat|willing", field.label.casefold()):
-            return None  # a preference is the user's to give, not the current address
+        if _NOT_AN_ADDRESS.search(field.label.casefold()):
+            return None  # a preference or a question that only mentions a location is not the current address
         if re.search(r"\bcity\b", field.label.casefold()) and not re.search(r"\blocation\b", field.label.casefold()):
             return _choice(field, qclass, facts.city)
         parts = [p for p in (facts.city, facts.region, facts.country) if p]
@@ -269,7 +292,7 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
         return _learn_source(field, posting)
     if qclass == "pronouns":
         return _pronouns(field, facts)
-    if posting is None or not field.options:
+    if posting is None or not field.options or not _asks_about_applicant(field.label, posting.employer):
         return None
     worked = _employer_key(posting.employer) in {_employer_key(e) for e in facts.employers}
     return _pick(field, qclass, "affirmative" if worked else "negative")

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 
 from job_automation.candidate.domain.privacy import HEADING_KEYS, resume_heading
-from job_automation.shared.egress import EMAIL, PHONE, REFERENCE_NUMBER, phone_spans
+from job_automation.shared.egress import EMAIL, GOVERNMENT_ID, PHONE, blank_references, phone_spans
 
 
 def _names(*lists: str) -> frozenset[str]:
@@ -73,6 +73,8 @@ _UNIT = re.compile(
 _POSTAL = re.compile(
     r"\b[A-Z]\d[A-Z][ -]?\d[A-Z]\d\b|\b[A-Z]{1,2}\d[A-Z\d]?\s*(?!\d[GTMK]B\b)\d[A-Z]{2}\b|"
     r"(?<=\b[A-Z]{2} )\d{5}(?:-\d{4})?\b|\b\d{5}-\d{3}\b|\b(?!19|20)\d{4}\s?[A-Z]{2}(?=\s+[A-Z][a-z])"
+    r"|(?<![\w.-])\d{2}-\d{3}(?![\w.-])|"
+    r"\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W) ?(?=[0-9AC-FHKNPRTV-Y]{0,3}\d)[0-9AC-FHKNPRTV-Y]{4}\b"
 )
 # Weaker signs, trusted only on a short part of a line that is not a bullet or a sentence.
 _POSTAL_WEAK = re.compile(
@@ -210,7 +212,7 @@ def _weak_postal(line: str) -> str | None:
             return None
     if _prose(line):
         return None
-    for part in _SEGMENTS.split(REFERENCE_NUMBER.sub("", _STANDARD.sub("", line))):
+    for part in _SEGMENTS.split(blank_references(_STANDARD.sub("", line))):
         if len(part.split()) <= 8 and (found := _POSTAL_WEAK.search(part.rstrip())):
             return found[0]
     return None
@@ -236,7 +238,7 @@ def _personal(line: str, words: frozenset[str]) -> bool:
     signs = (EMAIL, _UNIT, _POSTAL, _SOCIAL, _SPELLED_EMAIL, _LABEL)
     if (
         any(sign.search(line) for sign in signs)
-        or PHONE.search(REFERENCE_NUMBER.sub("", line))
+        or PHONE.search(blank_references(line)) or GOVERNMENT_ID.search(line)
         or phone_spans(line) or _street(line) or _accounts(line) or _weak_postal(line)
         or any(part in m[1].casefold() for m in _HANDLE.finditer(line) for part in words)
     ):  # fmt: skip

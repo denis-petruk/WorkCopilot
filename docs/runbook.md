@@ -14,7 +14,8 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Review:** approve both documents, rewrite the résumé or the letter, or skip the job. Typed change requests are not read, so none is asked for.
 - **Choice questions:** options the form offers (lists, radio buttons, tick boxes) are shown as buttons. Work authorization and sponsorship are filled from your confirmed facts only when the question is worded in a known way; anything else is asked.
 - **Fields you complete:** when a box cannot be filled (a city list with no single exact match, or a control that rejects the value), the form is still handed to you (web page and `auto`) with the list "Please complete these yourself in Chrome". Fill them, check the rest, and click Submit.
-- **Saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Legal questions stay with their employer; attestations and consent are asked every time and never saved. Change or clear an answer under **Saved answers**.
+- **Saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Work authorization and sponsorship answers are kept per employer and posting country. Everything else, including attestations and consent, is asked on each form and not written down.
+- **Who writes what:** a model drafts only open text questions such as "Why do you want to work here?". Dropdowns, yes/no and factual fields are filled from your confirmed profile or asked of you, so expect a few more questions.
 - **Set aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Offer it again**. A job that may have been submitted also has **I did submit it**.
 - **Quit:** press Ctrl-C in the launcher window or close it. Each link works once: your browser stays signed in, and a link from an earlier start no longer works.
 
@@ -66,7 +67,7 @@ Without `--greenhouse-board`, `run` searches the whole catalog; pick a board onl
 
 The commands below are for verified deployments only. `--no-form` stops browser filling, not inference.
 
-Replace the path with a synthetic résumé. If `load` stops with `candidate:owner_name_required`, nothing was sent: give the name as the résumé writes it (`--name "Full Name"`). Then `load` lists the lines it keeps back and the lines it will send; type the numbers of any that are personal, `+` and a number to release a kept line (the lists are then shown again), press Enter to send, or `q` to stop. Review the profile summary after `load`; its `Missing:` line lists what to add with `review`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
+If a command stops with `candidate:resume_review_required`, the profile was made before lines were checked: run `load` on your résumé again. Replace the path with a synthetic résumé. If `load` stops with `candidate:owner_name_required`, nothing was sent: give the name as the résumé writes it (`--name "Full Name"`). Then `load` lists the lines it keeps back and the lines it will send; type the numbers of any that are personal, `+` and a number to release a kept line (the lists are then shown again), press Enter to send, or `q` to stop. Review the profile summary after `load`; its `Missing:` line lists what to add with `review`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
 
 ```bash
 .venv/bin/python -m job_automation load /path/to/resume.pdf

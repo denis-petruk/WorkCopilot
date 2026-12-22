@@ -88,7 +88,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - Greenhouse is the only job site and NVIDIA Build the only supported model provider.
 - Your work history does leave your computer. There is no fully local mode in this version.
 - The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
-- Postings with form controls the app cannot fill, such as some city search boxes, are set aside.
+- When the app cannot fill a field, such as some city search boxes, it hands you the open form with a list of what is left.
 - The full path ran live against a stand-in site, not a real employer. Tests and evaluations never submit an application.
 - The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
 

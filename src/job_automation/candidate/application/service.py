@@ -35,7 +35,7 @@ from job_automation.candidate.domain.merge import (
     build_review_readiness_snapshot,
     merge_candidate,
 )
-from job_automation.candidate.domain.models import Candidate, IntakeGap, PersonalInfo
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate, IntakeGap, PersonalInfo
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
 from job_automation.candidate.domain.work_auth import with_home_work_authorization
@@ -162,7 +162,8 @@ class CandidateIntakeService:
             same_document = (
                 held_artifact is not None and self._repository.get_artifact_sha256(held_artifact) == document.sha256
             )
-            unchanged = same_document and not owner_name
+            stale = candidate is not None and candidate.needs_resume_review
+            unchanged = same_document and not owner_name and not stale
             if unchanged and candidate is not None and review is not None and not review.has_pending_items:
                 return candidate, review
             if len(document.text) > self._max_extract_chars:
@@ -182,6 +183,10 @@ class CandidateIntakeService:
                 shown = tuple(line for line in held.text.splitlines() if line.strip())
                 links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
                 raise SendReviewRequiredError(shown, held.withheld, links)
+
+            if stale and candidate is not None:  # it may hold lines the owner has just kept back
+                candidate, review = candidate.without_resume_content(), None
+            approved = held.approved  # from here on, nothing reads the whole résumé
 
             pending: PendingArtifact | None = None
             now = self._clock()
@@ -203,11 +208,12 @@ class CandidateIntakeService:
                 with known_identifiers(held.identifiers):
                     extracted = restore_links(await self._extractor.extract(held.text), held)
                 names = self._skill_names()
-                normalized = validate_and_normalize_extraction(extracted, source_text=document.text, names=names)
+                linked = "\n".join((approved, *held.links))  # the header links code itself read and added back
+                normalized = validate_and_normalize_extraction(extracted, source_text=linked, names=names)
                 incoming, position_ids, local_gaps = map_extracted_resume_indexed(
                     normalized.payload, local, candidate_id=candidate.candidate_id if candidate else None,
-                    names=names, tech_stacks=project_tech_stacks(document.text),
-                    source_text=document.text,
+                    names=names, tech_stacks=project_tech_stacks(approved),
+                    source_text=approved,
                 )
                 named = incoming.personal_info.model_copy(update=dict(name_fields(words)))  # never from the model
                 incoming = incoming.model_copy(update={"personal_info": named})
@@ -234,12 +240,13 @@ class CandidateIntakeService:
                         *recovery_gaps,
                     ),
                 )
-                section = {match_text(n): (n, c) for n, c in section_skills(document.text, names)}
+                section = {match_text(n): (n, c) for n, c in section_skills(approved, names)}
                 cleaned = clean_candidate_skills(
                     merged.candidate.skills, names=names, confirmed=merged.candidate.confirmed_fields,
-                    section=section, source_text=document.text,
+                    section=section, source_text=approved,
                 )
                 final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
+                final = final.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})
                 if owner_name:  # typed by the owner, so it is confirmed
                     typed = {f"personal_info.{key}" for key, value in name_fields(words).items() if value}
                     final = final.model_copy(update={"confirmed_fields": final.confirmed_fields | typed})
