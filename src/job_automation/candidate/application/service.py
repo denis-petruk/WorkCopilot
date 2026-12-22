@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -182,7 +183,8 @@ class CandidateIntakeService:
             if private_lines is None:
                 shown = tuple(line for line in held.text.splitlines() if line.strip())
                 links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
-                raise SendReviewRequiredError(shown, held.withheld, links)
+                replaced = candidate.resume_entries() if stale and candidate is not None else ()
+                raise SendReviewRequiredError(shown, held.withheld, links, replaced)
 
             if stale and candidate is not None:  # it may hold lines the owner has just kept back
                 candidate, review = candidate.without_resume_content(), None
@@ -246,7 +248,10 @@ class CandidateIntakeService:
                     section=section, source_text=approved,
                 )
                 final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
-                final = final.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})
+                final = final.model_copy(update={
+                    "send_review_version": SEND_REVIEW_VERSION,
+                    "reviewed_resume_sha256": hashlib.sha256(approved.encode("utf-8")).hexdigest(),
+                })  # fmt: skip
                 if owner_name:  # typed by the owner, so it is confirmed
                     typed = {f"personal_info.{key}" for key, value in name_fields(words).items() if value}
                     final = final.model_copy(update={"confirmed_fields": final.confirmed_fields | typed})

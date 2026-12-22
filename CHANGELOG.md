@@ -5,7 +5,8 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 ## 2026-12-22: only what you approved is read, and an older profile is reviewed again
 
 - **The profile is now built only from the lines you approved.** *Why:* code read the whole résumé again after the model answered, so a line I had held back could reach later requests.
-- **If you loaded a résumé before this version, upload it again.** Every model call stops with `candidate:resume_review_required` until you do. Your contact details and your answers are kept; work history, projects, skills and education are read again, so re-enter any change you made to those. *Why:* an older profile may hold lines you never saw.
+- **If you loaded a résumé before this version, upload it again.** Every model call stops with `candidate:resume_review_required` until you do. Your contact details and your answers are kept; work history, projects, skills and education are read again, and the preview lists those entries first so you can re-enter your changes. *Why:* an older profile may hold lines you never saw.
+- **A document written before your last résumé check is not rewritten from its old text;** both are written again from the profile. *Why:* the old text could still hold a line you had kept back.
 - **A phone number beside a certificate or licence word is treated as a phone number.** *Why:* it was let through.
 - **A released line has more identity numbers and split names masked,** and the preview says masking can miss some. *Why:* it promised more than it did.
 

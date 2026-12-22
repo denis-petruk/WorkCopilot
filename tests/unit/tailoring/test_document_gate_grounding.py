@@ -84,8 +84,8 @@ class _Port:
 def _pair(resume: str, letter: str, letter_flags: tuple[str, ...] = ()) -> DocumentPair:
     return DocumentPair(
         job_id="job-1",
-        resume=Document(kind="resume", revision=1, text=resume, flags=()),
-        letter=Document(kind="letter", revision=1, text=letter, flags=letter_flags),
+        resume=Document(kind="resume", revision=1, text=resume, flags=(), basis="0:"),
+        letter=Document(kind="letter", revision=1, text=letter, flags=letter_flags, basis="0:"),
     )
 
 
@@ -106,7 +106,8 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _service(port: _Port, repo: _Repo) -> TailoringService:
-    return TailoringService(port=cast(Any, port), repository=cast(Any, repo), candidate=lambda: None)
+    return TailoringService(port=cast(Any, port), repository=cast(Any, repo),
+                            candidate=lambda: cast(Any, SimpleNamespace(review_stamp="0:")))  # fmt: skip
 
 
 def test_consuming_a_service_is_not_authorship() -> None:

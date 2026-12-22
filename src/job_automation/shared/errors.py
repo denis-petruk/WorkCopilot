@@ -38,9 +38,13 @@ class SendReviewRequiredError(CandidateNotReadyError):
     ``links`` says which address each [URL_n] token stands for; later requests can carry the address.
     """
 
-    def __init__(self, sent: tuple[str, ...], withheld: tuple[str, ...], links: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, sent: tuple[str, ...], withheld: tuple[str, ...], links: tuple[str, ...] = (),
+        replaced: tuple[str, ...] = (),
+    ) -> None:
         super().__init__("candidate:send_review_required")
         self.sent, self.withheld, self.links = sent, withheld, links
+        self.replaced = replaced  # profile entries this load reads again, so the owner's changes to them are lost
 
 
 class SkillCatalogInvariantError(DomainError):

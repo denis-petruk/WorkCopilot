@@ -343,7 +343,13 @@ function tickList(id, lines) {
 
 const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
 
-function showSend({ sent, withheld, links }) {
+function showSend({ sent, withheld, links, replaced = [] }) {
+  $("replaced-note").hidden = !replaced.length;
+  $("replaced-lines").replaceChildren(...replaced.map((line) => {
+    const item = document.createElement("li");
+    item.textContent = line;
+    return item;
+  }));
   tickList("sent-lines", sent);
   tickList("withheld-lines", withheld);
   $("withheld-count").textContent =

@@ -966,7 +966,9 @@ def build_pipeline_ports(
 
     def stored_pair(job_id: str) -> DocumentPair | None:
         found = tailoring.repo.latest(job_id)
-        return None if found is None else found[0]
+        if found is None or tailoring.service.outdated(found[0]):  # a resumed run ends rather than use old text
+            return None
+        return found[0]
 
     def locate(identity: str | None, relpath: str) -> str | None:
         """Absolute path of a stored file of this run (identity None) or of the posting's earlier run folder."""

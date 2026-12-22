@@ -77,7 +77,7 @@ def owner_revise(
     async def revise(job: Job, key: str) -> TailoredPosting:
         kind, flags = target()
         feedback = "Fix these issues: " + ", ".join(flags) if flags else "Tighten the wording; keep every fact."
-        pair = await service.revise(job, kind, feedback)
+        pair = await service.rewrite_outdated(job) or await service.revise(job, kind, feedback)
         files = dict(document_files(pair, job, render_resume=render_resume, render_letter=render_letter, today=None))
         both = (*pair.resume.flags, *pair.letter.flags)
         return TailoredPosting(

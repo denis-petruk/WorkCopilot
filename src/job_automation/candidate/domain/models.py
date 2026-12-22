@@ -422,6 +422,7 @@ class Candidate(CandidateModel):
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None
     send_review_version: int = 0
+    reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
     professional_summary: str | None = None
@@ -442,6 +443,23 @@ class Candidate(CandidateModel):
     def needs_resume_review(self) -> bool:
         """A résumé was loaded by a version that could keep lines the owner never saw."""
         return self.master_artifact_id is not None and self.send_review_version < SEND_REVIEW_VERSION
+
+    @property
+    def review_stamp(self) -> str:
+        """Which checked résumé a document is written from."""
+        return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
+
+    def resume_entries(self) -> tuple[str, ...]:
+        """One line per entry that was read from the résumé, for the owner's eyes only."""
+        return (
+            *(f"Work: {p.title}, {e.company}" for e in self.employment for p in e.positions),
+            *(f"Project: {p.name}" for p in self.projects),
+            *(f"Education: {', '.join(filter(None, (e.program, e.institution)))}" for e in self.education),
+            *(f"Credential: {c.name}" for c in self.credentials),
+            *([f"Skills: {', '.join(s.name for s in self.skills)}"] if self.skills else []),
+            *([f"Interests: {', '.join(self.interests)}"] if self.interests else []),
+            *([f"Summary: {self.professional_summary}"] if self.professional_summary else []),
+        )
 
     def without_resume_content(self) -> Candidate:
         """Contact details and the owner's answers stay; everything read from the résumé is read again."""
