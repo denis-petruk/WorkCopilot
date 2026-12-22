@@ -118,8 +118,7 @@ def test_hard_years_skill_shortfall_when_overall_years_met_detail() -> None:  # 
     for background in (CandidateBackground(48, ()), None):
         result = match_job(model, evidence(), background)
         assert result.reason == "hard_years"
-        assert result.detail.startswith("required groups ") and "<" not in result.detail
-        assert result.detail == "required groups 0/1"
+        assert result.detail == "too few years: SQL; required groups 0/1"
 
 
 def test_years_checked_before_coverage() -> None:  # S28-02

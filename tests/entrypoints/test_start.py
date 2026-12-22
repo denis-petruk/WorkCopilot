@@ -68,7 +68,7 @@ def test_start_unknown_country_is_scored_as_a_draft_not_eligible(
     fake = _Fakes(posts)
 
     def build(settings: AppSettings, *, title: str, location: str, **inputs: Any) -> PipelinePorts:
-        assert title == "Software Engineer" and location == "CA"
+        assert title == "@profile" and location == "CA"
         assert settings.model_writer == settings.model_form == "local:test"
         assert inputs == {"form_sites": frozenset({"greenhouse"}), "greenhouse_board": "example", "no_submit": True}
         return replace(

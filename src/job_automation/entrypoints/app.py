@@ -39,7 +39,9 @@ from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_l
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
+from job_automation.jobs.domain.search_plan import build_search_plan
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
+from job_automation.jobs.ports import PROFILE_TITLE
 from job_automation.shared.errors import CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMError, LLMPort
 
@@ -161,15 +163,13 @@ def load_resume(
 
 
 def _start_title(candidate: Candidate) -> str:
-    recent = max(
-        (role for employer in candidate.employment for role in employer.positions),
-        key=lambda role: (role.is_current is True, role.end_date or role.start_date or "", role.start_date or ""),
-        default=None,
+    """The profile's search plan; any title when the résumé names nothing to search for."""
+    plan = build_search_plan(
+        [role.title for employer in candidate.employment for role in employer.positions],
+        [skill.name for skill in candidate.skills],
+        None,
     )
-    if recent is None:
-        return "*"
-    title = re.sub(r"^(?:(?:junior|senior|jr\.?|sr\.?|lead|principal|staff)\s+)+", "", recent.title.strip(), flags=re.I)
-    return title.strip() or "*"
+    return PROFILE_TITLE if plan.families or plan.own_titles else "*"
 
 
 def _start_location(candidate: Candidate) -> str:
@@ -340,7 +340,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
         print("\nLoad a résumé first (option 1).")
         return
     saved = _load_state(settings)
-    default_title = str(saved.get("last_title") or settings.run_title or "Junior AI Developer")
+    default_title = str(saved.get("last_title") or settings.run_title or "")
     default_loc = str(saved.get("last_location") or settings.run_location or "CA")
     print("\n--- Run Job Pipeline ---")
     unfinished = _unfinished_run(settings)
@@ -350,7 +350,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     if resuming:
         title, location = default_title, default_loc
     else:
-        title = _ask(f"Job title [{default_title}]: ", reader) or default_title
+        title = _ask(f"Job title [{default_title or 'from your profile'}]: ", reader) or default_title
         location = _ask(f"Location (CC for remote, or 'City, Region, CC') [{default_loc}]: ", reader) or default_loc
     mode = _ask("Open browser form after tailoring? [y/N]: ", reader).lower()
     use_form = mode in ("y", "yes")
@@ -367,7 +367,7 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     _save_state(settings, {"last_title": title, "last_location": location})
 
     verb = "Resuming" if resuming else "Running"
-    print(f"\n{verb}: '{title}' in '{location}' (form={'on' if use_form else 'off'})...")
+    print(f"\n{verb}: '{title or 'your profile titles'}' in '{location}' (form={'on' if use_form else 'off'})...")
     pipeline = build_pipeline_ports(
         settings, title=title, location=location, run_id=unfinished if resuming else None,
         form_sites=form_sites,

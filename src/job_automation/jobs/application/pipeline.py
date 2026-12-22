@@ -35,8 +35,13 @@ from job_automation.jobs.domain.policies import (
     CandidateBackground,
     Qualification,
     RankScheme,
+    country_code,
+    former_fingerprints,
+    has_alternatives,
     identity_fingerprint,
     inherit_country,
+    naming,
+    overall_years_short,
     rank_key,
     requirement_groups,
     shortest,
@@ -156,6 +161,8 @@ class RunReport(DomainModel):
     loop_stop: LoopStop | Literal[""] = ""  # S35 D6: why the ranked loop ended ("" = it did not run to an end)
     counts: RunCounts = RunCounts()
     search: SearchStats = SearchStats()  # boards listed/failed, descriptions fetched (counts only)
+    # the search held no unhandled posting (on the boards that answered): another run would find nothing
+    nothing_left: bool = False
     next_step: str
 
 
@@ -165,6 +172,33 @@ def posting_key(posting: ProviderPosting) -> str:
     if identity is not None:
         return identity.model_dump_json()
     return f"{posting.alias.source.provider}:{posting.alias.source.provider_job_id}"
+
+
+def former_keys(posting: ProviderPosting) -> tuple[str, ...]:
+    """Keys this posting may be stored under from before its host was normalised."""
+    return tuple(item.model_dump_json() for item in former_fingerprints(posting))
+
+
+def unhandled(
+    postings: Sequence[ProviderPosting],
+    seen: Mapping[str, SeenRecord],
+    applied: Callable[[ProviderPosting], bool],
+    versions: VersionStamp | None,
+) -> tuple[ProviderPosting, ...]:
+    """Postings that still need work, by ``precheck_route``: new and re-evaluable first, failed retries after.
+
+    Retries go last so a posting that keeps failing cannot hold the batch. An empty result means nothing is left.
+    """
+    batch_seen: set[str] = set()
+    fresh: list[ProviderPosting] = []
+    retries: list[ProviderPosting] = []
+    for posting in postings:
+        route = precheck_route(posting, batch_seen, seen, applied, versions).route
+        if route in ("proceed", "reevaluate"):
+            fresh.append(posting)
+        elif route == "retry":
+            retries.append(posting)
+    return (*fresh, *retries)
 
 
 def dedupe_postings(postings: Sequence[PostingOutcome]) -> tuple[PostingOutcome, ...]:
@@ -234,7 +268,7 @@ def precheck_route(
 ) -> PrecheckResult:
     """Route one posting from its recorded outcome (D16, D17): applied, parked, retry, reevaluate, duplicate."""
     key = posting_key(posting)
-    record = seen.get(key)
+    record = next((seen[k] for k in (key, *former_keys(posting)) if k in seen), None)
     if record is not None:
         if record.outcome == "applied":
             return PrecheckResult("applied", None)
@@ -263,7 +297,7 @@ def precheck(
 ) -> SkipReason | None:
     """Legacy string view of ``precheck_route`` (R5): None when the posting proceeds."""
     records = {key: SeenRecord(value, None, None, 0, ()) for key, value in seen.items()}
-    key = posting_key(posting)
+    key = next((k for k in (posting_key(posting), *former_keys(posting)) if k in seen), posting_key(posting))
     if seen.get(key) == "tailored":  # read rule (D16): applied when the identity says so, else parked
         records[key] = SeenRecord("applied" if applied(posting) else "parked", None, None, 0, ())
     result = precheck_route(posting, batch_seen, records, applied, versions)
@@ -400,6 +434,7 @@ NEXT_STEPS = {
     ),
     "paused": "Paused at a review; continue with: python -m job_automation run --resume {run}.",
     "no_postings": "No new posting passed; run again later or change the title or location.",
+    "nothing_left": "Nothing left: every matching posting is already handled. Run again when boards add more.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
     "not_ready": (
@@ -419,7 +454,10 @@ def _years_quote(model: JobModel, years: float) -> str:
 
 
 _CLEARANCE = re.compile(
-    r"(?-i:\b(?:TS/SCI|DV|SC)\b)|security clearance|must be an? (?:\w+ )?citizen|citizenship (?:is )?required",
+    # "SC" and "DV" alone are also a state and an abbreviation: they need clearance words next to them
+    r"(?-i:\bTS/SCI\b|\b(?:SC|DV)[ -](?=[Cc]lear|[Vv]ett)"
+    r"|(?:(?<=[Cc]learance )|(?<=[Cc]learance: )|(?<=[Aa]ctive )|(?<=[Vv]etting ))(?:SC|DV)\b)"
+    r"|security clearance|must be an? (?:\w+ )?citizen|citizenship (?:is )?required",
     re.IGNORECASE,
 )
 _HEADING = re.compile(REQUIREMENT_HEADING, re.I)
@@ -434,8 +472,11 @@ class PrescreenProfile:
     citizenship_confirmed: bool
 
 
-def prescreen(chunks: JobChunks, profile: PrescreenProfile) -> SkipReason | None:
-    """Skip before any model call on a clearance cue with no confirmed fact, or an owned share below 60%."""
+def prescreen(
+    chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
+) -> SkipReason | None:
+    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or an owned
+    share of the required skills below 60% (skills offered as alternatives count once)."""
     text = [r.strip() for key in EVIDENCE_CHUNKS for r in getattr(chunks, key).splitlines() if r.strip()]
     for line in text:
         if (cue := _CLEARANCE.search(line)) and not _RELIEF.search(line):
@@ -449,8 +490,15 @@ def prescreen(chunks: JobChunks, profile: PrescreenProfile) -> SkipReason | None
     cut = next((i for i, line in enumerate(headed) if _PREFERRED.search(line)), len(headed))
     required = [n for n in names if supports_name("\n".join(headed[:cut]), n)]
     have = {normalize_skill_name(s) for s in profile.skills}
-    owned = sum(normalize_skill_name(n) in have for n in required)
-    return "skills_below_60" if required and owned / len(required) < 0.6 else None
+    section = headed[:cut]
+    if overall_years_short(section or lines, background) is not None:
+        return "hard_years"
+    units: dict[str, bool] = {}
+    for name in required:
+        line = shortest(section, naming(name)) or ""
+        unit = line if has_alternatives(line) else name
+        units[unit] = units.get(unit, False) or normalize_skill_name(name) in have
+    return "skills_below_60" if units and sum(units.values()) / len(units) < 0.6 else None
 
 
 def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
@@ -469,7 +517,7 @@ def model_requirements(model: JobModel) -> JobRequirements:
     groups = requirement_groups(model)
     administrative: list[AdministrativeRequirement] = []
     for raw in model.countries:
-        code = raw.strip().upper()
+        code = country_code(raw)
         if len(code) != 2 or not code.isalpha():
             continue
         quote = f"work authorization in {code}"

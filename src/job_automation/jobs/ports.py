@@ -135,6 +135,9 @@ GreenhouseBoards = Annotated[
 ]
 
 
+PROFILE_TITLE = "@profile"  # ``SearchQuery.title``: match the profile's search plan instead of one phrase
+
+
 class SearchQuery(DomainModel):
     query_ordinal: int = Field(ge=0)
     title: str
@@ -197,6 +200,7 @@ class BoardCatalogPort(Protocol):
 class BoardSearchResult(DomainModel):
     postings: tuple[ProviderPosting, ...]
     coverage: tuple[LookupCoverage, ...]
+    matched: int = 0  # postings that passed location and title, before handled ones were removed
 
 
 class JobSearchPort(Protocol):

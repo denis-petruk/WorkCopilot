@@ -41,7 +41,7 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 
-MATCHER_VERSION: Final[str] = "matcher-v4"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v5"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -186,6 +186,13 @@ def fingerprint(facts: JobPostingFacts) -> JobFingerprint | None:
 _TRACKING_PARAMS = frozenset({"gclid", "fbclid", "ref", "source", "src", "mc_cid", "mc_eid", "trk"})
 
 
+# Greenhouse serves one posting on either host; keys are stored under the newer one.
+_HOSTS: Final[Mapping[str, str]] = {
+    "boards.greenhouse.io": "job-boards.greenhouse.io",
+    "boards.eu.greenhouse.io": "job-boards.eu.greenhouse.io",
+}
+
+
 def apply_key(apply_url: str | None, company: str, requisition_id: str | None) -> str | None:
     """Employer-side identity: URL minus tracking, else company plus requisition."""
     if apply_url:
@@ -195,7 +202,11 @@ def apply_key(apply_url: str | None, company: str, requisition_id: str | None) -
             for k, v in parse_qsl(parts.query)
             if not k.casefold().startswith("utm_") and k.casefold() not in _TRACKING_PARAMS
         )
-        return f"{(parts.hostname or '').casefold()}{parts.path.rstrip('/')}?{urlencode(query)}"
+        host = (parts.hostname or "").casefold()
+        host, path, values = _HOSTS.get(host, host), parts.path.rstrip("/"), dict(query)
+        if host.endswith(".greenhouse.io") and path == "/embed/job_app" and {"for", "token"} <= values.keys():
+            path, query = f"/{values['for']}/jobs/{values['token']}", []  # the same posting as its job page
+        return f"{host}{path}?{urlencode(query)}"
     if requisition_id:
         return f"{normalize_label(company)}#{requisition_id.strip().casefold()}"
     return None
@@ -207,6 +218,18 @@ def identity_fingerprint(posting: ProviderPosting) -> JobFingerprint | None:
     if key is None:
         return fingerprint(posting.facts)
     return JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))
+
+
+def former_fingerprints(posting: ProviderPosting) -> tuple[JobFingerprint, ...]:
+    """Identities the same posting may have been stored under before hosts were normalised (old host)."""
+    current = identity_fingerprint(posting)
+    if current is None:
+        return ()
+    return tuple(
+        current.model_copy(update={"company": old + current.company.removeprefix(new)})
+        for old, new in _HOSTS.items()
+        if current.company.startswith(f"{new}/")
+    )
 
 
 def title_level(title: str) -> str | None:
@@ -552,7 +575,8 @@ def match_job(
     matched: list[GroupMark] = []
     missing: list[GroupMark] = []
     held_names: list[str] = []
-    short_years = False
+    short: list[str] = []  # required skills held, but for fewer years than asked
+    absent: list[str] = []  # required skills not held at all
     met_required = required_total = 0
     for group in groups:
         full = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance, t.minimum_years))]
@@ -563,7 +587,8 @@ def match_job(
         if group.importance == "required":
             required_total += 1
             met_required += bool(full)
-            short_years = short_years or (not full and bool(bare))
+            if not full:
+                (short if bare else absent).append(mark.label)
     stated_no_skills = any(_NO_REQUIRED_SKILLS.search(line) for line in model.requirements)
     coverage = met_required / required_total if required_total else float(stated_no_skills)
     duties = model.duties
@@ -596,32 +621,36 @@ def match_job(
             detail=detail,
         )
 
-    allowed = {fact.country_code.strip().upper() for fact in authorizations if fact.authorized}
-    posted = {code.strip().upper() for code in model.countries}
+    allowed = {country_code(fact.country_code) for fact in authorizations if fact.authorized}
+    posted = {country_code(code) for code in model.countries}
     if draft_country is not None:
         # This isolated search can only return skips. Keep every known disqualifier in force.
-        if posted - {draft_country} or any(
+        if (posted and draft_country not in posted) or any(
             not fact.authorized and fact.country_code.strip().upper() == draft_country for fact in authorizations
         ):
             return result("skip", "hard_country", 0.0)
         posted = {draft_country}
-    elif any(code not in allowed for code in posted):
+    elif posted and not posted & allowed:  # one authorized country among those listed is enough
         visa = model.sponsorship == "not_offered"
         return result("skip", "hard_visa" if visa else "hard_country", 0.0)
-    if model.sponsorship == "not_offered" and any(
-        fact.authorized and fact.requires_sponsorship is True and fact.country_code.strip().upper() in posted
-        for fact in authorizations
-    ):
-        return result("skip", "hard_visa", 0.0)
+    if model.sponsorship == "not_offered":
+        eligible = [
+            fact for fact in authorizations if fact.authorized and country_code(fact.country_code) in posted
+        ]
+        if eligible and all(fact.requires_sponsorship is True for fact in eligible):
+            return result("skip", "hard_visa", 0.0)
     if model.clearance_required:
         return result("skip", "hard_clearance", 0.0)
-    if short_years or years.status == "missing":
+    if short or years.status == "missing":
         if years.status == "missing" and years.candidate is not None and years.required is not None:
             years_detail = f"years {years.candidate:g} < required {years.required:g}"
         elif years.status == "missing" and years.required is not None:
             years_detail = f"required {years.required:g}"
         else:
-            years_detail = f"required groups {met_required}/{required_total}"
+            gaps = [f"too few years: {', '.join(short)}"]
+            if absent:
+                gaps.append(f"missing skills: {', '.join(absent)}")
+            years_detail = "; ".join([*gaps, f"required groups {met_required}/{required_total}"])
         return result("skip", "hard_years", 0.0, years_detail)
     if mandatory_degree is not None and degree.status in ("missing", "unknown", "met_expected"):
         return result("skip", "hard_degree", 0.0, f"mandatory degree: {degree.status}")
@@ -1001,6 +1030,57 @@ def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:
         if shortest(found, match) is None and (line := shortest(lines, match)) is not None:
             found += (line,)
     return model.model_copy(update={"requirements": found})
+
+
+_COUNTRY_NAMES: Final[Mapping[str, str]] = {
+    "CANADA": "CA", "CAN": "CA", "UNITED STATES": "US", "UNITED STATES OF AMERICA": "US", "USA": "US",
+}  # fmt: skip
+
+
+def country_code(value: str) -> str:
+    """The two-letter code for the country spellings a model or profile uses."""
+    text = value.strip().upper()
+    return _COUNTRY_NAMES.get(text, text)
+
+
+_DEGREE_OR_ALTERNATIVE = re.compile(r"\b(?:degree|bachelor\w*|master\w*|ph\.?d|diploma|equivalent|or)\b", re.I)
+_OVERALL_YEARS = re.compile(
+    r"^\W*(?:(?:you\s+)?(?:have|bring|possess)\s+|requires?:?\s+)?(?:a\s+)?(?:minimum(?:\s+of)?:?\s+|at\s+least\s+)?"
+    r"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\+?(?:\s*(?:-|\u2013|\u2014|to)\s*\d{1,2}\+?)?"
+    r"\s+(?:or\s+more\s+)?(?:years?|yrs?)(?:['’])?\s+(?:of\s+)?"
+    r"(?:(?:relevant|professional|industry|work|working|hands-on|full[- ]time|overall|total|software|"
+    r"development|engineering)\s+){0,4}experience"
+    r"(?=\s*(?:$|[.;,)]|(?:in|as)\s+(?:an?\s+)?(?:similar|related|software\s+(?:engineering|development|industry)|"
+    r"the\s+(?:field|industry))))",
+    re.I,
+)
+
+
+def overall_years_short(lines: Sequence[str], background: CandidateBackground | None) -> float | None:
+    """The overall experience a clear requirement line asks for when the profile has less; else None.
+
+    Only a line that opens with years of general experience counts: a skill-specific, preferred,
+    degree-alternative or company-history line is left to the model and ``match_job``.
+    """
+    if background is None or background.total_months is None:
+        return None
+    for line in lines:
+        found = _OVERALL_YEARS.match(line)
+        if found is None or _PREFERRED_CUE.search(line):
+            continue
+        phrase = found.group()
+        rest = re.sub(r"\bor\s+more\b", "", line, flags=re.I)
+        if _DEGREE_OR_ALTERNATIVE.search(rest) or (stated := stated_years(phrase)) is None:
+            continue
+        minimum, _ = calibrate_min_years(float(stated), line)
+        if _years_check(minimum, background).status == "missing":
+            return minimum
+    return None
+
+
+def has_alternatives(line: str) -> bool:
+    """Whether a requirement line offers a choice between the skills it names."""
+    return _ALTERNATIVES.search(line) is not None
 
 
 def inherit_country(countries: tuple[str, ...], posting_country: str) -> tuple[str, ...]:

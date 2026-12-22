@@ -70,15 +70,16 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
         ]})
 
     adapter = GreenhouseAdapter(transport=httpx.MockTransport(board), page_size=1)
-    first = asyncio.run(adapter.search(_query()))
-    second = asyncio.run(adapter.search(_query(offset=1)))
-    assert asyncio.run(adapter.search(_query(offset=2))).postings == ()
+    pages = [asyncio.run(adapter.search(_query(offset=n))).postings for n in range(5)]
     assert [r.method for r in requests] == ["GET"]
     assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
-    assert len(first.postings) == len(second.postings) == 1
-    a, b = first.postings[0], second.postings[0]
-    assert a.apply_url == a.alias.url == "https://job-boards.greenhouse.io/example/jobs/6"
-    assert b.apply_url == "https://job-boards.greenhouse.io/example/jobs/7"
+    # an employer-domain link is replaced by the hosted page; a country search also keeps onsite Toronto
+    hosted = "https://job-boards.greenhouse.io/"
+    assert [page[0].apply_url for page in pages if page] == [
+        f"{hosted}embed/job_app?for=example&token=3", *(f"{hosted}example/jobs/{n}" for n in (6, 7, 8))
+    ]
+    a, b = pages[1][0], pages[2][0]
+    assert a.apply_url == a.alias.url
     assert a.alias.source.provider == "greenhouse" and posting_key(a) != posting_key(b)
     assert a.facts.company == "Example Inc." and a.facts.remote_country_codes == ("CA",)
     assert a.description and "Build tools." in a.description
@@ -159,7 +160,7 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_unavail
         ((200, 200), ([], [_job(1, title="Analyst")]), None),
         ((200, 429), ([], []), "rate_limited"),
         ((200, 200), ([], [{"id": 1, "title": "Software Engineer"}]), "coverage_unknown"),
-        ((200, 200), ([], [_job(2, absolute_url="https://example.com/job")]), "coverage_unknown"),
+        ((200, 200), ([], [_job(2, absolute_url="https://job-boards.greenhouse.io/zzz/jobs/2")]), "coverage_unknown"),
     ],
 )
 def test_pipeline_distinguishes_empty_search_from_incomplete_board_coverage(

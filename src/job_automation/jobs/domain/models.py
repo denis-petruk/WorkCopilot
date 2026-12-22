@@ -129,9 +129,11 @@ class JobAlias(DomainModel):
             raise ValueError("invalid_board_url") from None
         host = url.hostname
         if self.source.provider == "greenhouse":
-            # Only hosted postings for the selected board, not arbitrary employer URLs or redirects.
+            # Only Greenhouse's own pages for the selected board, not arbitrary employer URLs or redirects.
             match = re.fullmatch(
                 r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
+            ) or re.fullmatch(
+                r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", self.url
             )
             if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
                 raise ValueError("invalid_board_url")

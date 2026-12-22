@@ -60,6 +60,7 @@ from job_automation.jobs.application.pipeline import (
 from job_automation.jobs.domain.models import Job, JobPreferencesPayload
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import (
+    PROFILE_TITLE,
     BoardSearchResult,
     JobSearchPort,
     JobSearchResultEntry,
@@ -143,12 +144,12 @@ def add_commands(actions: Any) -> None:
     run = actions.add_parser(
         "run", allow_abbrev=False, help="Search, tailor and, unless --no-form, apply to one posting at a time; report."
     )
-    run.add_argument("--title")
+    run.add_argument("--title", help="One title phrase; omit to search the titles of your profile.")
     run.add_argument(
         "--greenhouse-board", metavar="TOKEN",
         help="Debug: search 1–5 public Greenhouse boards instead of the catalog; comma-separated slugs, not URLs.",
     )
-    run.add_argument("--location", help="CC (remote) or 'City, Region, CC' (onsite and remote).")
+    run.add_argument("--location", help="CC (the whole country and remote open to it) or 'City, Region, CC' (onsite there).")
     run.add_argument(
         "--max-postings", type=int, choices=range(1, 4),
         help="Score the first N distinct results from one Greenhouse board; requires --no-form, or --no-submit"
@@ -645,7 +646,7 @@ def run(
             title, location = args.title or "", args.location or ""
             if args.max_postings is not None:
                 # Only omitted flags inherit configured defaults; an explicit blank is not a valid query.
-                title = settings.run_title if args.title is None else args.title
+                title = (settings.run_title or PROFILE_TITLE) if args.title is None else args.title
                 location = settings.run_location if args.location is None else args.location
                 try:
                     if resuming or not (args.no_form or args.no_submit):  # S44B: a form run stops before Submit
@@ -693,6 +694,7 @@ def run(
             summary = {
                 "report": str(path), "stopped": report.stopped, "next_step": report.next_step,
                 "loop_stop": report.loop_stop, "counts": report.counts.model_dump(mode="json"),
+                "nothing_left": report.nothing_left,
             }  # fmt: skip
             print(json.dumps(summary))
             return 1 if report.stopped == "error" else 0

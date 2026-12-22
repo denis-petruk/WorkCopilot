@@ -301,6 +301,7 @@ class _Run:
     key: str = ""
     form: FormOutcome = field(default_factory=lambda: FormOutcome("not_run"))
     stopped: Stopped ="no_postings"
+    nothing_left: bool = False
     step: Step = "search"
     evidence: Any = None
     next_step: str = ""
@@ -525,6 +526,8 @@ class _Run:
 
     def report(self, requests: int) -> RunReport:
         next_key = f"after_form:{self.form.status}" if self.stopped == "after_form" else self.stopped
+        if self.nothing_left and self.stopped == "no_postings":
+            next_key = "nothing_left"
         if self.stopped == "after_form" and "NO_SUBMIT" in self.form.reasons:
             next_key = "after_form:no_submit"
         postings = dedupe_postings((*self.outcomes, *self.outranked()))
@@ -554,6 +557,7 @@ class _Run:
             ),
             documents=tuple(self.documents),
             jobspy_requests=requests,
+            nothing_left=self.nothing_left,
             model_calls=self.ports.dispatched_calls() - self.base_calls if self.ports.dispatched_calls else self.calls,
             loop_stop=self.loop_stop,
             search=_search_stats(self.ports),
@@ -680,6 +684,8 @@ def _compile(
             except StopAsyncIteration:
                 run.stopped = "request_cap" if batches.capped else "no_postings"
                 run.loop_stop = "requests_exhausted" if batches.capped else "no_more_results"
+                # a fresh search (offset 0) that returned nothing; a resumed run does not search again
+                run.nothing_left = not batches.capped and state["page_offset"] == 0
                 if resolve_opens(state):  # S41: the pages are spent; parked postings are still offered
                     return {"resolve_mode": "select", "requests_used": batches.requests}
                 return {"stopped": run.stopped, "requests_used": batches.requests}
@@ -787,7 +793,7 @@ def _compile(
             chunks = ports.chunk(jd)
             ports.write(key, "chunks.json", chunks.model_dump())
             run.step = "extract"
-            reason = prescreen(chunks, run.profile) if run.profile else None
+            reason = prescreen(chunks, run.profile, run.background) if run.profile else None
             screened = reason is not None
             cache = ports.cache if reason is None else None
             digest = ""

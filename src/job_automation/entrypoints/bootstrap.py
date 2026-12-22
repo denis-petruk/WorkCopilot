@@ -64,7 +64,7 @@ from job_automation.infrastructure.storage.candidate_repo import CandidateProfil
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
-from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, SQLiteSubmitLedger
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore, SQLiteSubmitLedger, read_latest
 from job_automation.infrastructure.storage.pipeline_repo import SQLitePipelineRepository
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
@@ -73,7 +73,12 @@ from job_automation.infrastructure.tracing.trace_sink import (
     build_trace_publisher,
     build_trace_sink,
 )
-from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, PipelinePorts, PrescreenProfile
+from job_automation.jobs.application.pipeline import (
+    GREENHOUSE_CANDIDATE_LIMIT,
+    PipelinePorts,
+    PrescreenProfile,
+    unhandled,
+)
 from job_automation.jobs.application.service import JobSearchService
 from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting, SkipReason
 from job_automation.jobs.domain.policies import (
@@ -82,11 +87,14 @@ from job_automation.jobs.domain.policies import (
     CandidateBackground,
     Qualification,
     degree_level,
+    former_fingerprints,
     identity_fingerprint,
     normalize_label,
 )
+from job_automation.jobs.domain.search_plan import SearchPlan, build_search_plan
 from job_automation.jobs.ports import (
     CATALOG_BOARDS,
+    PROFILE_TITLE,
     BoardSearchResult,
     JobModelExtractor,
     JobSearchPort,
@@ -94,7 +102,7 @@ from job_automation.jobs.ports import (
     SearchStats,
 )
 from job_automation.orchestration.form_graph import LangGraphFormToolLoop
-from job_automation.orchestration.run_edges import VersionStamp
+from job_automation.orchestration.run_edges import SeenRecord, VersionStamp
 from job_automation.orchestration.run_graph import gated_tailor as gated_tailor  # shared with the 07-run bench
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.orchestration.run_graph import owner_revise as owner_revise
@@ -592,7 +600,7 @@ def build_tailoring_container(
 
 
 def _pipeline_query(title: str, location: str, greenhouse_board: str | None) -> SearchQuery:
-    """``CC`` searches remote; ``City, Region, CC`` searches onsite there. Greenhouse is the only source."""
+    """``CC`` searches the country; ``City, Region, CC`` searches onsite there. Greenhouse is the only source."""
     if greenhouse_board is None:  # a query without a board was an Indeed search
         raise ValueError(INDEED_REMOVED)
     parts = [part.strip() for part in location.split(",")]
@@ -609,6 +617,34 @@ def _pipeline_query(title: str, location: str, greenhouse_board: str | None) -> 
         providers=("greenhouse",),
         greenhouse_board=greenhouse_board,
     )
+
+
+def _search_plan(
+    candidates: SQLiteCandidateRepository, today: Callable[[], datetime]
+) -> SearchPlan | None:
+    """The title plan of the active profile; None when it names no title to look for."""
+    found = candidates.get_active_candidate()
+    if found is None:
+        return None
+    candidate, _ = found
+    plan = build_search_plan(
+        [position.title for employer in candidate.employment for position in employer.positions],
+        [skill.name for skill in candidate.skills],
+        total_experience_months(candidate, reference_date=today().date()),
+    )
+    return plan if plan.families or plan.own_titles else None
+
+
+def _profile_country(candidates: SQLiteCandidateRepository) -> str:
+    """Where to search when no location is given. A search scope only, never a claim of work authorization."""
+    found = candidates.get_active_candidate()
+    location = found[0].personal_info.location if found else None
+    if location and location.country:
+        try:
+            return str(pycountry.countries.lookup(location.country.strip()).alpha_2)
+        except LookupError:
+            pass
+    return "CA"
 
 
 def document_run_query(title: str, location: str, board: str | None, limit: int) -> SearchQuery:
@@ -855,16 +891,9 @@ def build_pipeline_ports(
     stored_query = _stored_query(output / run_id) if run_id is not None else None
     # A fresh run without a board searches the catalog; a resume keeps its stored query (Indeed-era ones refuse).
     board = greenhouse_board or settings.greenhouse_boards or CATALOG_BOARDS
-    query = document_run_query(title, location, greenhouse_board, max_postings) if max_postings is not None else (
-        stored_query or _pipeline_query(title or settings.run_title, location or settings.run_location, board)
-    )
-    if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
-        raise ValueError("run:board_mismatch")
+    given_title = title or settings.run_title or PROFILE_TITLE  # no title: the profile's search plan
+    given_location = location or settings.run_location
     counters = RunCounters()  # this run's extract, writer and form ports; owned by the built ports (no global)
-    # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
-    tailor_limit = max_postings or (
-        1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
-    )
     checkpointer = None if documents_only else open_run_state(settings.app_data_root)  # fail-closed before any search
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
@@ -874,6 +903,17 @@ def build_pipeline_ports(
     skill_names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     catalog_rev = hashlib.sha256("\n".join(sorted(skill_names)).encode("utf-8")).hexdigest()
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
+    if max_postings is None:
+        given_location = given_location or _profile_country(candidates)
+        query = stored_query or _pipeline_query(given_title, given_location, board)
+    else:
+        query = document_run_query(title, location, greenhouse_board, max_postings)
+    if greenhouse_board is not None and greenhouse_board != query.greenhouse_board:
+        raise ValueError("run:board_mismatch")
+    # Rank the full batch, but only prepare its strongest eligible posting for a direct board.
+    tailor_limit = max_postings or (
+        1 if query.greenhouse_board else min(settings.run_max_postings or 3, MAX_RUN_POSTINGS)
+    )
     resuming = run_id is not None
     run_id = run_id or "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     root = output / run_id
@@ -904,6 +944,10 @@ def build_pipeline_ports(
             return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(settings.expected_candidate[1]))
         found = candidates.get_active_candidate()
         return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, catalog_rev, str(found[0].revision) if found else "0")
+
+    def handled_history() -> Mapping[str, SeenRecord]:
+        """Read-only for the search filter: a bounded run records nothing but still skips what was handled."""
+        return outcomes.latest() if outcomes is not None else read_latest(database, _applied_identity(jobs))
 
     def stored(key: str, name: str) -> bytes | None:
         path = root / key / name if key else root / name
@@ -942,7 +986,12 @@ def build_pipeline_ports(
         """The run's one Greenhouse adapter (listing cache, stats, detail GETs), created on first use."""
         if adapters:
             return adapters[0]
+        plan = _search_plan(candidates, utc_now) if query.title == PROFILE_TITLE else None
+        if plan is not None:
+            print(f"Searching your profile's titles: {plan.describe()}", file=sys.stderr)
         created = GreenhouseAdapter(
+            plan=plan,
+            unhandled=lambda found: unhandled(found, handled_history(), applied, versions()),
             timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
             page_size=GREENHOUSE_CANDIDATE_LIMIT, sleep=asyncio.sleep,  # the ports' sleep (PipelinePorts default)
             catalog=SQLiteBoardCatalog(database), concurrency=settings.greenhouse_concurrency,
@@ -951,12 +1000,14 @@ def build_pipeline_ports(
         return created
 
     async def search(request: SearchQuery) -> tuple[ProviderPosting, ...]:
+        if request.title == PROFILE_TITLE and greenhouse().plan is None:
+            raise ValueError("run:title_required")
         result = await greenhouse().search(request)  # refuses a query without a board
         statuses = {item.status for item in result.coverage}
         if incomplete := statuses - {"exhausted_supported_search"}:
             cause = ",".join(sorted(incomplete))
             print(f"Greenhouse search incomplete ({cause}).", file=sys.stderr)
-            if not result.postings:
+            if not result.matched:  # all handled is not a failed search
                 raise ValueError(f"run:greenhouse_search_incomplete:{cause}")
         return result.postings
 
@@ -975,7 +1026,8 @@ def build_pipeline_ports(
 
     def applied(posting: ProviderPosting) -> bool:
         fingerprint = identity_fingerprint(posting)
-        found = jobs.identity_candidates((posting.alias.source,), (fingerprint,) if fingerprint else ())
+        prints = (fingerprint, *former_fingerprints(posting)) if fingerprint else ()
+        found = jobs.identity_candidates((posting.alias.source,), prints)
         return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
 
     tailor = gated_tailor(
@@ -993,7 +1045,7 @@ def build_pipeline_ports(
         if not created:
             private_directory(root, exist_ok=False)  # a run folder is never shared with another run
             created = True
-            started = {"title": title or settings.run_title, "location": location or settings.run_location}
+            started = {"title": query.title, "location": given_location}
             if query.greenhouse_board:
                 started["greenhouse_board"] = query.greenhouse_board
             _write_private(root / _QUERY_FILE, json.dumps(started))
