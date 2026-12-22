@@ -51,12 +51,8 @@ def test_canadian_address_records_resume_default(country: str) -> None:  # S44B-
 
 
 @pytest.mark.parametrize("country", [None, "Atlantis", "Ontario"])
-def test_unresolvable_country_records_nothing(country: str | None) -> None:  # S44B-02
-    assert _facts(with_home_work_authorization(_candidate(country), _NOW)) == []
-
-
-def test_unresolvable_country_drops_stale_default() -> None:  # S44B-02
-    updated = with_home_work_authorization(_candidate("Atlantis", _auth("CA", "resume_default")), _NOW)
+def test_unresolvable_country_records_nothing_and_drops_a_stale_default(country: str | None) -> None:  # S44B-02
+    updated = with_home_work_authorization(_candidate(country, _auth("CA", "resume_default")), _NOW)
     assert _facts(updated) == []
 
 

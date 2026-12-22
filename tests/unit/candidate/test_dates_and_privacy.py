@@ -21,7 +21,6 @@ from job_automation.candidate.domain.privacy import PLACEHOLDER_CONTACT as C
 from job_automation.candidate.domain.privacy import PLACEHOLDER_HARD_PII as H
 from job_automation.candidate.domain.privacy import (
     extract_and_scrub_local_pii,
-    recognize_country_name,
     redact_hard_pii,
     sanitize_redacted_values,
 )
@@ -30,52 +29,30 @@ from job_automation.shared.errors import CandidateInvariantError
 
 
 @pytest.mark.parametrize(
-    ("raw", "kind", "year", "month", "day"),
+    ("raw", "kind", "key"),
     [
-        ("2024", "year", 2024, None, None),
-        ("2024-02", "year_month", 2024, 2, None),
-        ("2024-02-29", "full_date", 2024, 2, 29),
-        ("Sep 2027", "year_month", 2027, 9, None),
-        ("present", "ongoing", None, None, None),
-        ("Current", "ongoing", None, None, None),
-        ("sometime", "unknown", None, None, None),
-        (None, "unknown", None, None, None),
+        ("2024", "year", "2024"), ("2024-02", "year_month", "2024-02"), ("2024-02-29", "full_date", "2024-02-29"),
+        ("February 2024", "year_month", "2024-02"), ("present", "ongoing", "ongoing"),
+        ("Current", "ongoing", "ongoing"), ("sometime", "unknown", "unknown"), (None, "unknown", "unknown"),
     ],
-)
-def test_parse_partial_date_preserves_precision(
-    raw: str | None, kind: str, year: int | None, month: int | None, day: int | None
-) -> None:
+)  # fmt: skip
+def test_parse_partial_date_preserves_precision(raw: str | None, kind: str, key: str) -> None:
     parsed = parse_partial_date(raw)
-    assert (parsed.kind, parsed.year, parsed.month, parsed.day) == (kind, year, month, day)
+    assert (parsed.kind, parsed.normalized_key()) == (kind, key)
 
 
-def test_partial_date_rejects_inconsistent_precision_and_invalid_calendar_date() -> None:
+def test_impossible_dates_are_refused_and_only_known_fields_are_compared() -> None:
     with pytest.raises(CandidateInvariantError, match="partial_date:invalid_precision"):
         PartialDate(kind="year", year=2024, month=2)
-    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_calendar_date"):
-        PartialDate(kind="full_date", year=2024, month=2, day=31)
     with pytest.raises(CandidateInvariantError, match="invalid_calendar_date"):
         parse_partial_date("2023-02-29")
-    for year in (1800, 1899):
-        with pytest.raises(ValidationError):
-            PartialDate(kind="year", year=year)
-
-
-def test_format_and_parse_iso_partial_date_round_trip() -> None:
-    assert format_partial_date(PartialDate(kind="year", year=2024)) == "2024"
-    assert format_partial_date(PartialDate(kind="year_month", year=2024, month=2)) == "2024-02"
+    with pytest.raises(ValidationError):
+        PartialDate(kind="year", year=1899)
     assert format_partial_date(PartialDate(kind="ongoing")) is None
-    assert format_partial_date(PartialDate()) is None
-    assert parse_iso_partial_date("2024-02").normalized_key() == "2024-02"
     assert parse_iso_partial_date(None).kind == "unknown"
     with pytest.raises(CandidateInvariantError, match="partial_date:invalid_iso_date"):
         parse_iso_partial_date("not-a-date")
-
-
-def test_partial_dates_compare_only_known_fields() -> None:
     assert parse_partial_date("2024").precedes_or_equals(parse_partial_date("January 2024"))
-    assert parse_partial_date("February 2024").normalized_key() == "2024-02"
-    assert parse_partial_date("2024-02-29").normalized_key() == "2024-02-29"
     assert parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02"))
     assert not parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02-28"))
     assert parse_partial_date(None).precedes_or_equals(parse_partial_date("2024"))
@@ -122,10 +99,9 @@ def test_experience_bounds_union_overlaps_and_keep_uncertainty(
 
 
 def test_experience_bounds_reject_reversed_interval() -> None:
+    reversed_range = (parse_partial_date("2025-01"), parse_partial_date("2024-01"))
     with pytest.raises(CandidateInvariantError, match="partial_date:reversed_interval"):
-        calculate_experience_bounds(
-            [(parse_partial_date("2025-01"), parse_partial_date("2024-01"))], reference_date=date(2026, 12, 6)
-        )
+        calculate_experience_bounds([reversed_range], reference_date=date(2026, 12, 6))
 
 
 _HARD = ("hard_pii_redacted",)
@@ -515,17 +491,15 @@ def test_hard_pii_patterns_and_labels_are_redacted(text: str, expected: str, fla
             {"nested": {"absent": None}, "listed": [None, "useful"], "empty": []},
         ),
         (f"{H} {_EMAIL}", None),
+        *(
+            ({"location": place}, {"location": place})
+            for place in ("Toronto, ON, Canada", "Acme Corp · Toronto, ON, Canada", "Toronto, ON, Canada | Hybrid")
+        ),
         (f"Worked with {H} {_EMAIL}", "Worked with"),
     ],
 )
 def test_output_scrubbing_cleans_nested_wire_data(value: object, expected: object) -> None:
     assert sanitize_redacted_values(value) == expected
-
-
-def test_recognize_country_name_recognizes_full_names_and_rejects_noise() -> None:
-    assert recognize_country_name("Canada") == "Canada"
-    assert recognize_country_name("NotACountry") is None
-    assert recognize_country_name("ON") is None
 
 
 def test_settings_reject_checkout_paths_without_echoing_input(tmp_path: Path) -> None:

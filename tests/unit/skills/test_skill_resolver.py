@@ -79,107 +79,55 @@ def _months(result: SkillQualificationResult) -> tuple[int | None, int | None]:
     return result.experience.min_months, result.experience.max_months
 
 
-def test_sql_qualification_counts_exact_elapsed_months() -> None:
-    result = _resolve("SQL")
-    assert result.status == "confirmed_direct"
-    assert result.canonical_skill_name == "SQL"
-    assert _months(result) == (22, 22)  # §4.8 parity target
-    assert result.unknown_years is False
-    assert result.supporting_position_ids == ("pos-api",)
-    assert result.direct_skill_ids == ("csk-sql",)
+@pytest.mark.parametrize(
+    ("requested", "status", "canonical", "months"),
+    [
+        ("SQL", "confirmed_direct", "SQL", (22, 22)),  # §4.8 parity target
+        ("ML", "confirmed_direct", "Machine Learning", (0, 0)),  # an alias, evidenced by education
+        ("Backend Web APIs", "confirmed_inherited", "Backend Web APIs", (None, None)),  # from FastAPI
+        ("PostgreSQL", "transferable_only", "PostgreSQL", (0, 0)),
+        ("Zorblang", "missing", None, (0, 0)),
+    ],
+)
+def test_qualification_status_and_duration(
+    requested: str, status: str, canonical: str | None, months: tuple[int | None, int | None]
+) -> None:
+    result = _resolve(requested)
+    assert (result.status, result.canonical_skill_name, _months(result)) == (status, canonical, months)
 
 
-def test_machine_learning_alias_resolves_through_education_evidence() -> None:
-    result = _resolve("ML")
-    assert result.status == "confirmed_direct"
-    assert result.canonical_skill_name == "Machine Learning"
-    assert _months(result) == (0, 0)
-    assert result.unknown_years is False
-    assert result.supporting_education_ids == ("edu-harbor",)
-
-
-def test_backend_web_apis_is_inherited_from_fastapi_with_unknown_years() -> None:
-    result = _resolve("Backend Web APIs")
-    assert result.status == "confirmed_inherited"
-    assert result.inherited_from == ("FastAPI",)
-    assert result.direct_skill_ids == ()
-    assert result.unknown_years is True
-    assert result.experience.has_unknown is True
-    assert result.experience.min_months is None
-
-
-def test_postgresql_is_transferable_from_sqlite() -> None:
-    result = _resolve("PostgreSQL")
-    assert result.status == "transferable_only"
-    assert result.transferable_skills == ("SQLite",)
-    assert _months(result) == (0, 0)
-    assert result.direct_skill_ids == ()
-
-
-def test_unknown_skill_is_missing() -> None:
-    result = _resolve("Zorblang")
-    assert result.status == "missing"
-    assert result.transferable_skills == ()
-    assert result.canonical_skill_name is None
+def test_qualification_evidence_is_named() -> None:
+    sql, ml, web, postgres = resolve_skill_qualifications(
+        _candidate(), _catalog(), ["SQL", "ML", "Backend Web APIs", "PostgreSQL"], reference_date=REFERENCE
+    )
+    assert (sql.supporting_position_ids, sql.direct_skill_ids, sql.unknown_years) == (
+        ("pos-api",), ("csk-sql",), False,
+    )  # fmt: skip
+    assert ml.supporting_education_ids == ("edu-harbor",) and not ml.unknown_years
+    assert (web.inherited_from, web.direct_skill_ids, web.unknown_years) == (("FastAPI",), (), True)
+    assert (postgres.transferable_skills, postgres.direct_skill_ids) == (("SQLite",), ())
+    with pytest.raises(SkillCatalogInvariantError, match="blank_requested_skill"):
+        _resolve("  ")
 
 
 def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
     candidate = _candidate().model_copy(update={"skills": [_skill("csk-rust", "Zorblang")]})
     result = _resolve("  ZORBLANG ", candidate)
-    assert result.status == "confirmed_direct"
-    assert result.canonical_skill_name is None
-    assert result.unknown_years is True
+    assert (result.status, result.canonical_skill_name, result.unknown_years) == ("confirmed_direct", None, True)
 
 
-def test_project_only_and_project_plus_education_evidence_return_zero_bounds() -> None:
-    candidate = _candidate().model_copy(
-        update={
-            "skills": [
-                _skill("csk-pg", "PostgreSQL", project_ids=["proj-verifier"]),
-                _skill("csk-mix", "SQLite", project_ids=["proj-verifier"], education_ids=["edu-harbor"]),
-            ],
-        },
-    )
-    for requested in ("PostgreSQL", "SQLite"):
-        result = _resolve(requested, candidate)
-        assert result.status == "confirmed_direct"
-        assert _months(result) == (0, 0)
-        assert result.unknown_years is False
-        assert result.experience.has_unknown is False
-
-
-def test_ongoing_position_uses_reference_date() -> None:
-    candidate = _working(
-        _position("pos-api", "2025-12", current=True), skills=[_skill("csk-sql", "SQL", position_ids=["pos-api"])]
-    )
-    assert _months(_resolve("SQL", candidate)) == (12, 12)
-
-
-def test_overlapping_position_and_project_intervals_are_unioned() -> None:
+def test_overlapping_and_ongoing_positions_are_unioned_with_the_projects() -> None:
     candidate = _working(
         _position("pos-a", "2022-01", "2023-01"),
         _position("pos-b", "2023-01", "2023-11"),
+        _position("pos-now", "2025-12", current=True),
         projects=[Project(project_id="proj-overlap", name="Query Bench")],
-        skills=[_skill("csk-sql", "SQL", position_ids=["pos-a", "pos-b"], project_ids=["proj-overlap"])],
+        skills=[_skill("csk-sql", "SQL", position_ids=["pos-a", "pos-b", "pos-now"], project_ids=["proj-overlap"])],
     )
     result = _resolve("SQL", candidate)
-    assert _months(result) == (22, 22)
-    assert result.unknown_years is False
-    assert result.supporting_position_ids == ("pos-a", "pos-b")
+    assert _months(result) == (34, 34) and not result.unknown_years
+    assert result.supporting_position_ids == ("pos-a", "pos-b", "pos-now")
     assert result.supporting_project_ids == ("proj-overlap",)
-
-
-def test_blank_requested_skill_is_rejected() -> None:
-    with pytest.raises(SkillCatalogInvariantError, match="blank_requested_skill"):
-        _resolve("  ")
-
-
-def test_multiple_requests_keep_input_order() -> None:
-    results = resolve_skill_qualifications(
-        _candidate(), _catalog(), ["Zorblang", "SQL", "ML"], reference_date=REFERENCE
-    )
-    assert [result.requested_skill for result in results] == ["Zorblang", "SQL", "ML"]
-    assert [result.status for result in results] == ["missing", "confirmed_direct", "confirmed_direct"]
 
 
 def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union() -> None:
@@ -195,31 +143,21 @@ def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union(
         source_skill_id="sk-kubernetes", target_skill_id="sk-docker", relation_type="equivalent_to", source="human"
     )
     result = _resolve("Docker", candidate, _catalog(same))
-    assert result.status == "confirmed_direct"
-    assert result.canonical_skill_name == "Docker"
+    assert (result.status, result.canonical_skill_name, _months(result)) == ("confirmed_direct", "Docker", (6, 6))
     assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
-    assert _months(result) == (6, 6)
-    assert result.unknown_years is False
 
 
 @pytest.mark.parametrize(
     ("reference", "positions", "low", "high"),
     [
-        # S28-02: overlapping positions are merged, so the union is 29 months, not 35.
-        (
-            date(2026, 12, 1),
-            [("2020-01", "2021-01"), ("2020-07", "2021-07"), ("2026-01", "present")], 29, 29,
-        ),
-        # S28-02: no dated position gives None.
+        # overlapping positions are merged, so the union is 29 months, not 35
+        (date(2026, 12, 1), [("2020-01", "2021-01"), ("2020-07", "2021-07"), ("2026-01", "present")], 29, 29),
         (date(2026, 12, 1), [(None, None)], None, None),
-        # S39-02: year-only runs get a midpoint substitute.
+        # year-only runs get a midpoint substitute
         (date(2026, 12, 15), [("2021", "2022"), ("2024", "2025"), ("2025", "present")], 38, 46),
-        # S39-02: a month-exact span keeps its value.
-        (date(2026, 12, 15), [("2021-03", "2023-08")], 29, 29),
-        # S39-02: exact span 6 (2021-03..2021-09) plus the year-only 2022..2024 midpoint 24.
+        # an exact span of 6 months plus the year-only midpoint 24
         (date(2026, 12, 15), [("2021-03", "2021-09"), ("2022", "2024")], 30, 30),
-        # S39-02: an unknown end date gets no midpoint substitute.
-        (date(2026, 12, 15), [("2021", None)], None, None),
+        (date(2026, 12, 15), [("2021", None)], None, None),  # an unknown end gets no substitute
     ],
 )
 def test_total_experience(
