@@ -13,6 +13,7 @@ from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements,
 from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
+    MAX_HIGHLIGHTS,
     RESUME_RENDERER_VERSION,
     TAILORING_VERSION,
     BulletDrop,
@@ -20,9 +21,11 @@ from job_automation.tailoring.domain.documents import (
     Document,
     DocumentPair,
     Draft,
+    FactBullet,
     GateOutcome,
     GateResult,
     Grounding,
+    PositionBullets,
     ResumeParts,
     TailoringError,
     TailoringFacts,
@@ -50,6 +53,8 @@ from job_automation.tailoring.domain.documents import (
 from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
 
 MAX_REVISIONS = 3
+FALLBACK_RESUME: Final = "fallback_master_resume"
+FALLBACK_NO_LETTER: Final = "fallback_no_letter"
 _DIGEST_VERSION: Final = TAILORING_VERSION
 _DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
 
@@ -257,6 +262,41 @@ class TailoringService:
             pair=pair, outcome=outcome, resume_flags=pair.resume.flags, letter_flags=pair.letter.flags,
             hard=hard, gate_calls=calls, raw=raw, facts_dropped=facts_dropped,
         )  # fmt: skip
+
+    def fallback(self, job: Job, pair: DocumentPair | None) -> DocumentPair:
+        """45e: the master résumé rendered by code from confirmed facts, with no model text.
+
+        The letter stays only when it passed the gate; otherwise there is none. Both cases are flagged.
+        """
+        found = self.candidate()
+        if found is None:
+            raise TailoringError("tailoring:missing_inputs")
+        _, payload = self._input(job)
+        evidence = select_evidence(found, ())  # no posting terms: the profile's own order
+        positions = tuple(
+            PositionBullets(
+                position_id=p.position_id,
+                bullets=tuple(FactBullet(fact_id="", text=h) for h in p.highlights[:MAX_HIGHLIGHTS]),
+            )
+            for p in evidence.positions
+        )
+        stored = self.repository.latest(job.job_id)
+        base = pair or (stored[0] if stored is not None else None)
+        resume = Document(
+            kind="resume", revision=base.resume.revision + 1 if base else _DRAFT_REVISION,
+            text=render_resume(evidence, ResumeParts(summary=evidence.summary, positions=positions)),
+            flags=(FALLBACK_RESUME,),
+        )  # fmt: skip
+        if pair is not None and not hard_flags(pair.letter.flags):
+            letter = pair.letter
+            replaced: tuple[Document, ...] = (resume,)
+        else:
+            revision = base.letter.revision + 1 if base else _DRAFT_REVISION
+            letter = Document(kind="letter", revision=revision, text="", flags=(FALLBACK_NO_LETTER,))
+            replaced = (resume, letter)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        self.repository.save(job.job_id, replaced, digest)
+        return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter))
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:
         """One call: replace only the flagged document; the other keeps its exact bytes and revision."""
