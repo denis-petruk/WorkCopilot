@@ -90,11 +90,11 @@ Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or 
 
 The page shows personal data, so `entrypoints/web.py` treats other web sites and other hosts as hostile. `tests/entrypoints/test_web_security.py` checks each rule.
 
-- Listens on `127.0.0.1` only. A random token per launch is required on every request (from the opening link, then an `HttpOnly`, `SameSite=Strict` cookie).
+- Listens on `127.0.0.1` only. Every request needs a random secret of this launch, held in an `HttpOnly`, `SameSite=Strict` cookie. A link sets the cookie; each link works once and does not contain the secret.
 - The `Host` header must be `127.0.0.1:<port>` (DNS rebinding); a POST also needs that `Origin` (cross-site posts).
 - A strict Content Security Policy allows no external resource and no inline script; the script adds text with `textContent` only.
 - No request is logged and no personal data goes into a URL. Uploads are size-limited and the temporary copy is deleted.
 - The NVIDIA key goes to the OS keychain, or stays in memory; it is never sent back to the page or written to a file.
 - There is no submit route.
 
-Not covered: another program running as your own user can read your data with or without this page, and the opening link is visible to it in the process list.
+Not covered: another program running as your own user can read your data with or without this page. The link handed to your browser is visible in the process list, so another user of the computer who uses it before your browser does would get in; your browser then says the link was already used.

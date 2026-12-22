@@ -11,7 +11,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Key:** pasted once and stored in the OS keychain. Without a keychain it lasts until you quit. A key in `.env` or the shell is used as it is.
 - **Facts:** upload a PDF with your full name, correct what was read, and confirm. Salary is not stored; it is asked when a form needs it.
 - **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
-- **Quit:** press Ctrl-C in the launcher window or close it. A link from an earlier start no longer works.
+- **Quit:** press Ctrl-C in the launcher window or close it. Each link works once: your browser stays signed in, and a link from an earlier start no longer works.
 
 ## Before You Start (Preflight Checklist)
 

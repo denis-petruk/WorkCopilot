@@ -1,7 +1,9 @@
 """The local page: `python -m job_automation web`. A standard-library server for one person on one computer.
 
-It holds personal data, so it listens on 127.0.0.1 only and every request needs the token of this launch and the
-right Host; a POST also needs our own Origin. Nothing about a request is logged.
+It holds personal data, so it listens on 127.0.0.1 only and every request needs the cookie of this launch and the
+right Host; a POST also needs our own Origin. A link sets the cookie once: the link given to the browser can be read
+in the list of running programs, so it is not the secret and stops working when used. Nothing about a request is
+logged.
 """
 
 from __future__ import annotations
@@ -43,7 +45,9 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, port: int = 0, auto_run: Callable[[], AutoRun] = default_auto_run) -> None:
         super().__init__((_HOST, port), _Handler)
-        self.token = secrets.token_urlsafe(32)
+        self.token = secrets.token_urlsafe(32)  # the cookie secret: never in a link
+        opened, printed = secrets.token_urlsafe(32), secrets.token_urlsafe(32)  # each works once
+        self.links, self._opened, self._printed = {opened, printed}, opened, printed
         self.authority = f"{_HOST}:{self.server_address[1]}"
         self.cookie = f"workcopilot_{self.server_address[1]}"
         self.run = RunController(auto_run)
@@ -53,7 +57,20 @@ class Server(ThreadingHTTPServer):
 
     @property
     def url(self) -> str:
-        return f"http://{self.authority}/?token={self.token}"
+        """The link handed to the browser."""
+        return f"http://{self.authority}/?token={self._opened}"
+
+    @property
+    def spare_url(self) -> str:
+        """The link shown in the window, for when the browser did not open. It is on no command line."""
+        return f"http://{self.authority}/?token={self._printed}"
+
+    def use_link(self, given: str) -> bool:
+        try:
+            self.links.remove(given)  # atomic, so two requests cannot both use it
+        except KeyError:
+            return False
+        return True
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         print(f"web: request_failed {type(sys.exception()).__name__}", file=sys.stderr)
@@ -106,6 +123,12 @@ class _Handler(BaseHTTPRequestHandler):
     def _token_matches(self, given: str) -> bool:
         return hmac.compare_digest(given.encode(), self.server.token.encode())
 
+    def _has_cookie(self) -> bool:
+        cookies = dict(
+            part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part
+        )
+        return self._token_matches(cookies.get(self.server.cookie, ""))
+
     def _allowed(self, *, post: bool) -> bool:
         if self.headers.get("Host") != self.server.authority:  # DNS rebinding
             self._refuse(421, "Wrong host.")
@@ -114,10 +137,7 @@ class _Handler(BaseHTTPRequestHandler):
         if (post or origin is not None) and origin != f"http://{self.server.authority}":
             self._refuse(403, "Wrong origin.")
             return False
-        cookies = dict(
-            part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part
-        )
-        if not self._token_matches(cookies.get(self.server.cookie, "")):
+        if not self._has_cookie():
             self._refuse(401, "Open the page from the link shown in the WorkCopilot window.")
             return False
         return True
@@ -126,10 +146,14 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         given = parse_qs(url.query).get("token", [""])[0]
         if url.path == "/" and given and self.headers.get("Host") == self.server.authority:
-            if not self._token_matches(given):
-                return self._refuse(401, "This link is old. Use the one in the WorkCopilot window.")
-            cookie = f"{self.server.cookie}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
-            return self._send(303, b"", "text/plain", headers=(("Set-Cookie", cookie), ("Location", "/")))
+            headers: tuple[tuple[str, str], ...] = (("Location", "/"),)
+            if self.server.use_link(given):
+                cookie = f"{self.server.cookie}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
+                headers = (("Set-Cookie", cookie), *headers)
+            elif not self._has_cookie():
+                return self._refuse(401, "This link was already used or is old. Use the one in the WorkCopilot "
+                                    "window, or start WorkCopilot again.")
+            return self._send(303, b"", "text/plain", headers=headers)
         if not self._allowed(post=False):
             return
         try:
@@ -221,7 +245,8 @@ class _Handler(BaseHTTPRequestHandler):
 def serve(port: int = 0, *, open_browser: bool = True) -> int:
     os.environ["JOB_AGENT_LLM_PROVIDER"] = "nvidia"  # v1 has one provider, and the page says so
     server = Server(port)
-    print(f"WorkCopilot is running. Open this link if your browser did not:\n\n  {server.url}\n")
+    link = server.spare_url if open_browser else server.url
+    print(f"WorkCopilot is running. Open this link if your browser did not (it works once):\n\n  {link}\n")
     print("Keep this window open. Press Ctrl-C, or close the window, to quit.", flush=True)
     if open_browser:
         threading.Timer(0.3, webbrowser.open, (server.url,)).start()
