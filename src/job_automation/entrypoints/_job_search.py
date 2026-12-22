@@ -149,7 +149,7 @@ def add_commands(actions: Any) -> None:
         "--greenhouse-board", metavar="TOKEN",
         help="Debug: search 1–5 public Greenhouse boards instead of the catalog; comma-separated slugs, not URLs.",
     )
-    run.add_argument("--location", help="CC (the whole country and remote open to it) or 'City, Region, CC' (onsite there).")
+    run.add_argument("--location", help="CC (the country and remote open to it) or 'City, Region, CC' (onsite there).")
     run.add_argument(
         "--max-postings", type=int, choices=range(1, 4),
         help="Score the first N distinct results from one Greenhouse board; requires --no-form, or --no-submit"
