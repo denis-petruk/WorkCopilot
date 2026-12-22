@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from job_automation.forms.application.service import FillStep
+from job_automation.forms.application.service import LATER_PAGES, FillStep
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError, PageErrorCode
 from tests.support.forms_rig import _Rig, _sync
@@ -63,7 +63,7 @@ async def test_a_page_that_cannot_be_left_is_handed_over_where_it_stands(tmp_pat
 
     step = await _fill(rig, page)
 
-    assert (step.status, step.manual) == ("review", ("Location (City)",)) and page.advanced == 0
+    assert (step.status, step.manual) == ("review", ("Location (City)", LATER_PAGES)) and page.advanced == 0
 
 
 @_sync

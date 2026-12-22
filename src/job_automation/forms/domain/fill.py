@@ -201,6 +201,56 @@ def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None)
 _sensitive = is_sensitive
 
 
+# The model's whole scope, stated positively: a text box whose question starts like an open question about work,
+# motivation or experience, in English. Anything code does not recognise belongs to the owner.
+_POLITE = re.compile(
+    r"^(?:(?:can|could|would|will) you |please |briefly |in (?:a few|your own) (?:words|sentences), )+"
+)
+_OPENER = re.compile(
+    r"(?:why\b|describe\b|(?:tell|walk) (?:us|me)\b|share\b|explain\b|give (?:us |me )?an example\b|"
+    r"what (?:interests|excites|draws|attracts|motivates|inspires)\b|what (?:makes|made) you\b|"
+    r"what (?:is|are|was|were) your (?:\w+ )?experiences?\b|what experience\b|what (?:have|did) you\b|"
+    r"how (?:have|would|did|do) you\b)"
+)
+_ABOUT_WORK = re.compile(
+    r"\b(work\w*|role|job|position|compan\w*|team|experienc\w*|project\w*|buil[dt]\w*|skills?|interest\w*|"
+    r"excit\w*|motivat\w*|join\w*|us|here|career|challeng\w*|problem\w*|technical|code|system\w*|"
+    r"product\w*|achievement\w*|proud|led|lead\w*|design\w*|develop\w*|engineer\w*|learn\w*)\b"
+)
+_ENGLISH = re.compile(r"\b(you|your|us|our|we|this|why|the)\b")
+_PERSONAL_OR_FACT = re.compile(  # a second barrier beside `is_sensitive`
+    r"\b(status|citizen\w*|national\w*|visa|permits?|sponsor\w*|authori[sz]\w*|immigra\w*|residen\w*|refugee|"
+    r"asylum|indigen\w*|aborigin\w*|first nations?|ancestry|ethnic\w*|disab\w*|health|medical|pregnan\w*|"
+    r"accommodation\w*|age|born|birth\w*|family|relatives?|spouse|salary|compensation|pay|clearance|"
+    r"convict\w*|arrest\w*|crim\w*|felony|offen[cs]e\w*|background|export control|itar|u\.?s\.? person|"
+    r"green card|opt|cpt|h-?1b|legal\w*|laws?|lawful\w*|eligib\w*|consent\w*|agree\w*|certif\w*|confirm\w*|"
+    r"veteran|military|gender|race|religio\w*|marital|terminat\w*|fired|dismiss\w*|non-?compete|restrict\w*|"
+    r"relocat\w*|notice period|start date|available|availability|how (?:many|much|long|old)|yes or no|"
+    r"select|choose|if (?:yes|so|no))\b"
+)
+_YES_NO_SENTENCE = re.compile(r"(?:[.?!:;]|\band\b|\bor\b) *(?:are|is|am|do|does|did|will|would|have|has|can|may) ")
+
+
+def is_open_question(field: FormField) -> bool:
+    """True only for a free text question code recognises as open: the one kind a model may draft."""
+    label = field.label.replace("résumé", "resume").replace("Résumé", "Resume")
+    if field.kind not in ("text", "textarea") or field.options or field.group or len(label) >= QUESTION_CUT:
+        return False
+    if any(c.isalpha() and not c.isascii() for c in label):
+        return False
+    text = normalize_label(label).strip(" *")
+    return bool(
+        _OPENER.match(_POLITE.sub("", text))
+        and _ABOUT_WORK.search(text)
+        and _ENGLISH.search(text)
+        and not _PERSONAL_OR_FACT.search(text)
+        and not _YES_NO_SENTENCE.search(text)
+        and not _sensitive(field.label)
+        and hard_pii_category(field.label) is None
+        and not is_person_name(field.label)
+    )
+
+
 _ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words
 
 
@@ -303,8 +353,32 @@ def answer_scope(company: str, label: str) -> str:
     return company
 
 
-def saved_answer(lookup: Callable[[str, str], str | None], company: str, label: str) -> str | None:
-    """The owner's answer for this employer, else the shared one when the question is a general one."""
+_STATEMENT = re.compile(r"\b(confirm\w*|understand|statements?|accurate|true)\b")
+
+
+def is_legal_fact(label: str) -> bool:
+    """An authorization or sponsorship question: its answer holds in one country. A statement to confirm is not."""
+    return is_country_question(label) and not is_one_time(label) and not _STATEMENT.search(normalize_label(label))
+
+
+def is_reusable(label: str) -> bool:
+    """Only a recognised question is written down and used again; anything else is answered for one posting."""
+    return is_legal_fact(label) or answer_scope("", label) == GENERAL
+
+
+def saved_scope(company: str, label: str, country: str | None, job_id: str) -> str:
+    """Who and where one answer is for. A legal answer with no known country stays with its posting."""
+    if is_legal_fact(label):
+        return f"{company} ({country or 'posting ' + job_id})"
+    return answer_scope(company, label)
+
+
+def saved_answer(
+    lookup: Callable[[str, str], str | None], company: str, label: str, country: str | None = None, job_id: str = ""
+) -> str | None:
+    """The owner's answer for this employer (and country, if legal), else the shared one for a general question."""
+    if is_legal_fact(label):
+        return lookup(saved_scope(company, label, country, job_id), label)
     found = lookup(company, label)
     if found is None and answer_scope(company, label) == GENERAL:
         found = lookup(GENERAL, label)
@@ -379,14 +453,8 @@ def is_country_question(label: str) -> bool:
 
 
 def askable(field: FormField) -> bool:
-    """Required, empty, non-sensitive text or choice fields may go to the model; everything else never does."""
-    return (
-        field.required
-        and not field.value.strip()
-        and field.kind in ("text", "textarea", "select")
-        and not _sensitive(field.label)
-        and not is_person_name(field.label)
-    )
+    """Required, empty, recognised open questions may go to the model; everything else never does."""
+    return field.required and not field.value.strip() and is_open_question(field)
 
 
 def valid_answer(field: FormField, value: str | None) -> str | None:
@@ -399,12 +467,8 @@ def valid_answer(field: FormField, value: str | None) -> str | None:
 
 
 def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
-    """True when a visible open/choice field is unresolved by profile facts and safe for model drafting."""
-    if not field.visible or field.kind not in ("text", "textarea", "select"):
-        return False
-    if field.value.strip():
-        return False
-    if _sensitive(field.label) or hard_pii_category(field.label) is not None or is_person_name(field.label):
+    """True when a visible, empty open question is unresolved by profile facts, so a model may draft it."""
+    if not field.visible or field.value.strip() or not is_open_question(field):
         return False
     return expected(profile, field) is None
 
@@ -425,13 +489,18 @@ def route_page(
         want = wanted.get(field.id)
         stuck = field.id in left or (want is not None and (field.error or field.value != want))
         declined = field.id in refused and not field.value.strip() and not is_country_question(field.label)
+        if field.kind == "file":  # nothing to ask: the owner attaches it in the browser
+            if not field.value.strip() and field.label not in manual:
+                manual.append(field.label)
+            continue
+        unticked = field.kind == "checkbox" and want is not None and field.value != "true"
         if not stuck and not declined and want is None and (
             _sensitive(field.label) or not field.value.strip() or field.value == "false"
         ):
             reason = f"MISSING:{open_label(field, snapshot.fields)}"
             if reason not in missing:
                 missing.append(reason)
-        elif stuck or declined or field.error:
+        elif stuck or declined or unticked or field.error:
             name = question_text(field.label.rpartition(" — ")[0] if field.group else field.label)
             if name not in manual:
                 manual.append(name)

@@ -149,6 +149,14 @@ class SubmitStep:
 POSTING_LLM_BUDGET = 10  # G4: model calls (tool loop + open writer) one posting may spend
 
 
+LATER_PAGES = "Later pages were not checked and may hold legal questions: check every one before you click Submit"
+
+
+def _checklist(manual: tuple[str, ...], final: bool) -> tuple[str, ...]:
+    """What the owner completes; when the app stops before the last page, say that the rest is unseen."""
+    return manual if final or not manual else (*manual, LATER_PAGES)
+
+
 class _CallBudget:
     """Remaining model calls for one posting; the auth step, every page and the writer draw from it."""
 
@@ -201,12 +209,26 @@ class FormService:
         posting: PostingContext | None = None,
     ) -> str | None:
         """Confirmed facts first, then a saved human answer that still fits the field."""
+        posting = posting or self._posting_context(job)
         value = expected(candidate, field)
-        if value is None and field.group:
-            value = self._legal_radio(candidate, field, fields, posting or self._posting_context(job))
+        if value is None:
+            value = (
+                self._legal_radio(candidate, field, fields, posting)
+                if field.group else self._legal_fact(candidate, field, posting)
+            )  # fmt: skip
         if value is None and self.answers is not None:
-            value = stored_value(field, saved_answer(self.answers, job.posting.company, open_label(field, fields)))
+            found = saved_answer(
+                self.answers, job.posting.company, open_label(field, fields), posting.country, job.job_id
+            )
+            value = stored_value(field, found)
         return value
+
+    def _legal_fact(self, candidate: Candidate, field: FormField, posting: PostingContext) -> str | None:
+        """What the confirmed facts for the asked country say: this outranks anything saved earlier."""
+        if classify_question(field.label) not in ("sponsorship", "work_authorization"):
+            return None
+        found = resolve_field(field, self._facts(candidate), posting)
+        return None if found is None else found.value
 
     def _legal_radio(
         self, candidate: Candidate, field: FormField, fields: Sequence[FormField], posting: PostingContext
@@ -221,6 +243,9 @@ class FormService:
         asked = FormField(id=field.id, label=question, kind="select", options=tuple(options))
         found = resolve_field(asked, self._facts(candidate), posting)
         return "true" if found is not None and found.value == option else None
+
+    def posting_country(self, job: Job) -> str | None:
+        return self._posting_context(job).country
 
     @staticmethod
     def _posting_context(job: Job) -> PostingContext:
@@ -497,6 +522,7 @@ class FormService:
             pause=self.account.pause if self.account is not None else self.pause,
             answers=self.answers,
             posting=posting,
+            job_id=job.job_id,
             hand_over=self.hand_over,
         )
         reserve = 1 if self.open_writer is not None else 0  # the page's single writer call is outside the loop count
@@ -750,7 +776,7 @@ class FormService:
                 filled.append(step)
                 cur = replace(cur, filled_pages=tuple(filled))
                 if route.manual or after.final:  # the next page cannot open with a field still empty
-                    return self._final(cur, calls, route.manual)
+                    return self._final(cur, calls, _checklist(route.manual, after.final))
                 await page.advance()
                 continue
             route, stopped, already_advanced = await self._fill_form_with_tools(
@@ -767,7 +793,7 @@ class FormService:
                 filled.append(step)
             cur = replace(cur, filled_pages=tuple(filled))
             if route.manual:
-                return self._final(cur, calls, route.manual)
+                return self._final(cur, calls, _checklist(route.manual, (await page.snapshot()).final))
             if already_advanced:
                 continue
             after = await page.snapshot()

@@ -121,7 +121,7 @@ The order of the work is known, so a model has nothing useful to decide there. A
 
 ## The form graph
 
-Form layouts vary too much for fixed rules alone, so this is the one place where a model chooses tools. `orchestration/form_graph.py` runs only for required, non-legal fields that are still empty.
+Form layouts vary too much for fixed rules alone, so this is the one place where a model chooses tools. `orchestration/form_graph.py` runs only for required open questions that are still empty (see the field policy in [security.md](security.md)).
 
 ```mermaid
 flowchart LR
