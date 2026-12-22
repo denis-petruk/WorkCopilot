@@ -101,7 +101,7 @@ from job_automation.tailoring.application.files import (
     writer_raw_files,
 )
 from job_automation.tailoring.application.service import TailoringService
-from job_automation.tailoring.domain.documents import hard_flags
+from job_automation.tailoring.domain.documents import hard_flags, without_contact_header
 from job_automation.tailoring.ports import Kind
 
 if TYPE_CHECKING:
@@ -1021,7 +1021,7 @@ def _compile(
         run.landed[key] = form_site(job.apply_page).label()  # S35: the page the form step opened
         recheck = state["last_decision"] == "changes"
         resume_path, letter_path = run.path(key, "resume") or "", run.path(key, "letter")
-        redacted_resume, _ = redact_hard_pii(pair.resume.text)
+        redacted_resume, _ = redact_hard_pii(without_contact_header(pair.resume.text))
         cursor = run.cursor
 
         async def _fill_traced() -> Any:

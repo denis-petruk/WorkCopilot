@@ -54,7 +54,12 @@ from job_automation.forms.ports import (
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMError
-from job_automation.tailoring.domain.documents import DocumentPair, requirement_terms, select_evidence
+from job_automation.tailoring.domain.documents import (
+    DocumentPair,
+    requirement_terms,
+    select_evidence,
+    without_contact_header,
+)
 
 MAX_PAGES = 15
 STUCK_LIMIT: Final[int] = 2
@@ -594,7 +599,7 @@ class FormService:
         """Fill from the cursor until the first CAPTCHA, the final page, or a park/skip; never clicks submit."""
         candidate, calls, budget = self._candidate(), 0, _CallBudget()
         cur = cursor or FormCursor(job.job_id, 0, (), "open", None)
-        res_text = resume_context if resume_context is not None else pair.resume.text
+        res_text = without_contact_header(resume_context if resume_context is not None else pair.resume.text)
         site = urlparse(job.apply_page).hostname or ""
         posting = self._posting_context(job)
         if recheck:  # changes requested at the final review: the current page only, once
