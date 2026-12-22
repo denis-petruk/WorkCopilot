@@ -14,7 +14,7 @@ import pycountry
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormError, FormService
-from job_automation.forms.domain.fill import choices_of, country_codes, is_country_question
+from job_automation.forms.domain.fill import choices_of, country_codes, is_country_question, is_one_time
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.jobs.ports import OutcomeStore
@@ -105,7 +105,8 @@ class ResolveService:
         """Ask employer-scoped questions; country questions are returned for the profile batch."""
         employer, countries = _plan_labels(item.job.posting.company, labels)
         for company, label in employer:
-            if (key := (company, normalize_label(label))) not in self._asked:
+            posting = item.job.job_id if is_one_time(label) else ""
+            if (key := (company, normalize_label(label), posting)) not in self._asked:
                 self._asked.add(key)
                 if value := ask(Question(company, label)).strip():
                     self.repo.save_answer(company, label, value)
@@ -134,13 +135,14 @@ class ResolveService:
         """
         items = [self._held.get(s) if isinstance(s, str) else s for s in selected]
         out: list[QuestionItem] = []
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[str, str, str]] = set()
         countries: set[str] = set()
 
-        def add(scope: str, label: str) -> None:
-            if (key := (scope, normalize_label(label))) not in seen:
+        def add(scope: str, label: str, posting: str = "") -> None:
+            if (key := (scope, normalize_label(label), posting)) not in seen:
                 seen.add(key)
-                out.append(QuestionItem(id=f"{scope}|{key[1]}", scope=scope, label=label, choices=choices_of(label)))
+                ident = "|".join(part for part in (scope, key[1], posting) if part)
+                out.append(QuestionItem(id=ident, scope=scope, label=label, choices=choices_of(label)))
 
         for item in items:
             if item is None:
@@ -148,7 +150,7 @@ class ResolveService:
             employer, named = _plan_labels(item.job.posting.company, item.questions)
             countries |= named
             for scope, label in employer:
-                add(scope, label)
+                add(scope, label, item.job.job_id if is_one_time(label) else "")
         for code in sorted(countries):
             if (country := pycountry.countries.get(alpha_2=code)) is None:
                 continue
@@ -227,15 +229,16 @@ class ResolveService:
     ) -> Report:
         chosen = select(parked)
         report = Report()
-        self._asked: set[tuple[str, str]] = set()
+        self._asked: set[tuple[str, str, str]] = set()
         selected = [p for p in parked if p.job.job_id in chosen]
         for item in parked:
             if item.job.job_id not in chosen:
                 self.repo.unpark(item.job.job_id)
                 report.skipped[item.job.job_id] = ("NOT_SELECTED",)
         countries = {*close_countries}
-        for item in selected:
-            countries |= self._ask_labels(item, item.questions, ask)
+        for item in selected:  # an attestation is asked when its own form is open, not ahead of time
+            upfront = [label for label in item.questions if not is_one_time(label)]
+            countries |= self._ask_labels(item, upfront, ask)
         for code in sorted(countries):
             self._ask_country(code, ask)
         applied: list[str] = []

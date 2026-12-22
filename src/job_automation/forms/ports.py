@@ -115,6 +115,7 @@ class ProfileWriter(Protocol):
 
 
 class ParkStore(Protocol):
+    def begin_posting(self, job_id: str) -> None: ...
     def park(self, job_id: str, record: dict[str, object]) -> None: ...
 
 

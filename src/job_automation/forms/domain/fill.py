@@ -35,6 +35,8 @@ _ATTESTATION = re.compile(
     r"\bi (hereby |have )?(read|certify|attest|declare|affirm|acknowledge|agree|consent|accept|understand|confirm|"
     r"authori[sz]e)\b|\b(certify|certifies|attest\w*|signature|e-?sign\w*)\b"
 )
+# Attestations, consent and a lone checkbox are given for one posting: never written down, never used again.
+_ONE_TIME = re.compile(r"\bby (checking|submitting|signing|clicking)\b")
 _PERSONAL = re.compile(
     r"\b(citizen(ship)?(?! developer)|your age|age (group|range|bracket)|of age|how old|years old|religio\w*|"
     r"your faith|marital|are you married|civil status|arbitrat\w*|"
@@ -130,6 +132,17 @@ def is_user_only(label: str) -> bool:
     """Consent, attestations, personal status and pay: the profile holds no answer, so only the user has one."""
     text = normalize_label(label)
     return any(p.search(text) for p in (_CONSENT, _ATTESTATION, _PERSONAL, _PAY))
+
+
+QUESTION_CUT = 200  # a question reaches the owner, and its answer comes back, cut to this many characters
+
+
+def is_one_time(label: str) -> bool:
+    text = normalize_label(label)
+    lone_checkbox = label.endswith(" — choose one: yes / no")  # as `open_label` writes it
+    if len(label) >= QUESTION_CUT:  # text this long is terms to accept, and its ending may be cut off
+        return True
+    return lone_checkbox or any(p.search(text) for p in (_CONSENT, _ATTESTATION, _ONE_TIME))
 
 
 def is_sensitive(label: str) -> bool:

@@ -601,6 +601,7 @@ class FormService:
     ) -> FillStep:
         """Fill from the cursor until the first CAPTCHA, the final page, or a park/skip; never clicks submit."""
         candidate, calls, budget = self._candidate(), 0, _CallBudget()
+        self.repository.begin_posting(job.job_id)
         cur = cursor or FormCursor(job.job_id, 0, (), "open", None)
         res_text = without_contact_header(resume_context if resume_context is not None else pair.resume.text)
         site = urlparse(job.apply_page).hostname or ""
