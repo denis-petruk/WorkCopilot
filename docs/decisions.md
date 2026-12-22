@@ -38,8 +38,6 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** Standard Playwright, for the reason above. A hidden browser for forms, because the person could not see what is sent.
 **Costs:** The tool lowers a signal that sites use, and some site owners may object to that whatever my intent is. It is also one more project to depend on, and it needs Chrome.
 
-One hidden browser remains in the code: a read-only page reader in `infrastructure/browser/jd_page.py`. It was written for postings outside Greenhouse. Greenhouse postings use the public API and never reach it. It fills nothing.
-
 ## 6. Split the posting, keep its exact words
 
 **What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.

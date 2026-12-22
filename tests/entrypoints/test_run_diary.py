@@ -152,7 +152,7 @@ def _rig(
         assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
         return _postings()
 
-    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
+    for name in ("build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     install(monkeypatch, _ScriptedModel(draft, extract, fail, birch, [] if wire is None else wire), board)
 

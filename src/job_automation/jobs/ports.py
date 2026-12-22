@@ -123,18 +123,6 @@ class JobSearchPort(Protocol):
     async def search(self, query: SearchQuery) -> BoardSearchResult: ...
 
 
-class PageRead(DomainModel):
-    status: int | None
-    final_url: str
-    challenge: bool = False
-    password_field: bool = False
-    blocks: tuple[str, ...] = ()  # article, main, section, body texts in that order
-
-
-class JDPage(Protocol):
-    async def read(self, url: str) -> PageRead: ...
-
-
 class JobModelCache(Protocol):
     def get(self, jd_sha256: str, prompt_version: str) -> JobModel | None: ...
     def put(self, jd_sha256: str, prompt_version: str, model: JobModel) -> None: ...

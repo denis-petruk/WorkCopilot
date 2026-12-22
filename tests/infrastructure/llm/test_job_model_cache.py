@@ -72,7 +72,7 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
         return replace(
             pipeline, search=search, ready=lambda: None, profile=None, background=None,
             evidence=lambda: (lambda q: q.name in {"Python", "SQL"}, (_Auth("CA"),)),
-            extractor=LLMJobModelExtractor(recorded), tailor=fakes.tailor, jd_page=fakes,
+            extractor=LLMJobModelExtractor(recorded), tailor=fakes.tailor,
         )
 
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "app"))
@@ -83,7 +83,7 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
     ]) == 0
     summary = json.loads(capsys.readouterr().out.splitlines()[-1])
     report_file = Path(summary["report"])
-    assert recorded.used == 2 and not fakes.urls  # first+second reused; the changed qualification still extracts
+    assert recorded.used == 2  # first+second reused; the changed qualification still extracts
     report = json.loads(report_file.read_text())
     assert report["counts"]["screened"] == 3 and report["counts"]["eligible"] == 2
     assert [p["reason"] for p in report["postings"]].count("hard_country") == 1

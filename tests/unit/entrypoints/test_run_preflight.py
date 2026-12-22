@@ -133,7 +133,7 @@ def test_bounded_ports_admit_a_form_stage_only_before_submit(  # S44B-03: the pi
     query = SearchQuery.model_validate({
         **base.query.model_dump(), "providers": ("greenhouse",), "greenhouse_board": "example"
     })
-    bounded = {"query": query, "record": None, "jd_page": None, "max_postings": 1, "run_max_postings": 1,
+    bounded = {"query": query, "record": None, "max_postings": 1, "run_max_postings": 1,
                "no_submit": True}
     if allowed:
         ports = replace(base, **bounded, **change)  # type: ignore[arg-type]

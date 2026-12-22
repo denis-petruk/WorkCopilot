@@ -132,7 +132,7 @@ def _script_network(monkeypatch: pytest.MonkeyPatch, wire: list[tuple[str, str]]
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("application, checkpoint or resolve capability constructed")
 
-    for name in ("ChromeJDPage", "build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
+    for name in ("build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
         monkeypatch.setattr(bootstrap, name, forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _board(_postings()))
     wired = httpx.MockTransport(partial(_nvidia, wire))  # the tool loop posts synchronously, the rest asynchronously

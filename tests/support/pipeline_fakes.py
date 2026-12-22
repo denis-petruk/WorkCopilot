@@ -17,7 +17,7 @@ from job_automation.jobs.domain.models import (
     SkillReq,
 )
 from job_automation.jobs.domain.policies import CandidateBackground
-from job_automation.jobs.ports import JobChunks, PageRead, SearchQuery
+from job_automation.jobs.ports import JobChunks, SearchQuery
 from job_automation.shared.errors import ExtractionInvalid
 
 FULL = "Requirements\n- 3+ years of Python\n" + "Synthetic platform work for example customers. " * 15
@@ -52,7 +52,6 @@ class _Fakes:
     def __init__(self, postings: list[ProviderPosting], *, tailor_error: bool = False) -> None:
         self.postings, self.tailor_error = postings, tailor_error
         self.queries: list[SearchQuery] = []
-        self.urls: list[str] = []
         self.extracted: list[str] = []
         self.tailored: list[Job] = []
         self.recorded: list[tuple[str, str, str | None]] = []
@@ -63,12 +62,6 @@ class _Fakes:
     async def search(self, query: SearchQuery) -> list[ProviderPosting]:
         self.queries.append(query)
         return self.postings[query.offset : query.offset + 10]
-
-    async def read(self, url: str) -> PageRead:
-        self.urls.append(url)
-        if url.endswith("dead"):
-            return PageRead(status=404, final_url=url)
-        return PageRead(status=200, final_url=url, blocks=("Welcome\nSearch jobs",))
 
     async def extract(self, chunks: JobChunks) -> JobModel:
         self.extracted.append(chunks.requirements)
@@ -95,8 +88,6 @@ class _Fakes:
             seen=lambda keys: {k: v for k, v in self.seen_keys.items() if k in keys},
             record=lambda fp, url, outcome, reason, run: self.recorded.append((fp, outcome, reason)),
             applied=lambda item: item.alias.source.provider_job_id in self.applied_names,
-            jd_page=self,
-            locate_jd=lambda read: "jd_unreachable" if (read.status or 0) >= 400 else "jd_not_found",
             chunk=lambda text: JobChunks(requirements=text),
             extractor=self,
             evidence=lambda: ((lambda q: True), (_Auth("CA"),)),

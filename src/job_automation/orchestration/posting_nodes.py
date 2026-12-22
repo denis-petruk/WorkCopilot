@@ -197,7 +197,7 @@ class PostingNodes:
             found.posting, found.identity, found.key, found.stamp, ports.outcomes
         )  # fmt: skip
         run.step = "jd"
-        text = run.call(lambda: resolve_jd(posting, ports.jd_page, ports.locate_jd, ports.describe))
+        text = run.call(lambda: resolve_jd(posting, ports.describe))
         if text == "jd_unavailable":  # a transient fetch failure, recorded failed so the next run retries
             run.outcomes.append(PostingOutcome(key=key, last_step="jd", status="failed", reason=text))
             if store is not None and not ports.provisional:  # unrecorded (legacy) also means retried
@@ -331,11 +331,11 @@ class PostingNodes:
         return update
 
     def rank(self, state: RunState) -> dict[str, Any]:
-        run, ports, session = self.run, self.run.ports, self.run.session
+        run, session = self.run, self.run.session
         scored: list[Scored] = []
         for key in state["ranked"]:
             kept = session.scratch(key)
             if kept is not None:
                 scored.append(Scored(kept.index, kept.posting, kept.identity, key, kept.jd, kept.model, kept.match))
-        run.ranked = rank(scored, ports.rank_scheme)
+        run.ranked = rank(scored)
         return {"ranked": [r.key for r in run.ranked], "current": run.ranked[0].key}

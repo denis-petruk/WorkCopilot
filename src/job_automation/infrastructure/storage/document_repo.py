@@ -115,9 +115,3 @@ class FileDocumentRepository:
 
     def _set_setting(self, key: str, value: bool) -> None:
         self._update(self._settings, lambda row: row.__setitem__(key, value))
-
-    def document_review(self) -> bool:
-        return self._setting("document_review", True)
-
-    def set_document_review(self, enabled: bool) -> None:
-        self._set_setting("document_review", enabled)

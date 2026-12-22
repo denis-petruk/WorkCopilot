@@ -311,7 +311,6 @@ async def test_automatic_authorization_persists_shows_a_notice_and_is_revoked_be
     """S04-10"""
     assert rig.gate.notice() is None and rig.gate.set_review(False) != ""
     assert FileFormRepository(rig.repo._root).final_review() is False and rig.gate.notice()  # noqa: SLF001
-    assert rig.repo.document_review() is True
     page = HtmlPage([_form(*_KNOWN, final=True)])
     rig.gate.set_review(True)
     rig.reviews = ["changes"] * 5

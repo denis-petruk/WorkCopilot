@@ -33,7 +33,6 @@ from job_automation.forms.application.service import FormService
 from job_automation.forms.application.service import form_trace as _form_trace
 from job_automation.forms.application.submit import SubmissionGate
 from job_automation.forms.ports import FormToolLoopPort, MailPort
-from job_automation.infrastructure.browser.jd_page import ChromeJDPage, locate_jd
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
@@ -1142,8 +1141,6 @@ class _Run:
             seen=SQLitePipelineRepository(database).seen,
             record=None,
             applied=applied,
-            jd_page=None,
-            locate_jd=lambda read: locate_jd(read, max_bytes=settings.max_job_description_bytes),
             chunk=lambda text: chunk_jd(text, self.skill_names),
             extractor=self._extractor(),
             evidence=_candidate_evidence(self.candidates, self.skills, utc_now),
@@ -1186,7 +1183,6 @@ class _Run:
         return replace(
             ports,
             record=SQLitePipelineRepository(self.database).record,
-            jd_page=ChromeJDPage(),
             read=self.files.stored,
             stored_pair=stored_pair,
             earlier=_earlier_reader(self.database, self.output),

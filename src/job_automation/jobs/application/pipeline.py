@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard, get_args
-from urllib.parse import urlsplit
 
 from job_automation.jobs.domain.models import (
     AdministrativeRequirement,
@@ -51,12 +50,10 @@ from job_automation.jobs.domain.policies import (
 from job_automation.jobs.ports import (
     FormStepPort,
     InterruptHandler,
-    JDPage,
     JobChunks,
     JobModelCache,
     JobModelExtractor,
     OutcomeStore,
-    PageRead,
     ResolvePort,
     RunLock,
     RunSession,
@@ -81,7 +78,6 @@ Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailor
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
 PAGE_SIZE = 10
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
-_CUT_OFF = re.compile(r"(?:…|\.\.\.|see more)\s*$", re.IGNORECASE)
 
 
 # mirrors tailoring.domain.documents.GateOutcome; a local alias avoids a cross-layer import
@@ -300,34 +296,16 @@ def precheck(
     return "applied" if result.route == "applied" else "duplicate"
 
 
-def truncated(text: str | None) -> bool:
-    """A JobSpy description that is empty, short or visibly cut off."""
-    return not text or len(text) < 600 or bool(_CUT_OFF.search(text))
-
-
 async def resolve_jd(
     posting: ProviderPosting,
-    page: JDPage | None,
-    locate: Callable[[PageRead], str | SkipReason],
     describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None,
 ) -> str | SkipReason:
-    """The JobSpy description when complete, else the located JD (or a skip reason) from ``job_url_direct``."""
-    if posting.alias.source.provider == "greenhouse":  # an inline row is the full post; a listed one is deferred
-        if posting.description_issue in ("needs_human", "oversize"):
-            return "jd_blocked"
-        if posting.description_issue == "deferred":  # D3: the one detail GET runs here, after every pre-JD filter
-            return "jd_not_found" if describe is None else await describe(posting)  # no describe: fail closed
-        return posting.description or "jd_not_found"
-    if page is None:  # no non-API source is supported without a JD page port
+    """The posting's own description, or a skip reason."""
+    if posting.description_issue in ("needs_human", "oversize"):
         return "jd_blocked"
-    if not truncated(posting.description):
-        return str(posting.description)
-    if posting.description_issue in ("needs_human", "oversize"):  # withheld by the sanitizer: never re-read
-        return "jd_blocked"
-    url = urlsplit(posting.apply_url or "")
-    if url.scheme not in ("http", "https") or not url.hostname:
-        return "jd_unreachable"
-    return locate(await page.read(url.geturl()))
+    if posting.description_issue == "deferred":  # D3: the one detail GET runs here, after every pre-JD filter
+        return "jd_not_found" if describe is None else await describe(posting)  # no describe: fail closed
+    return posting.description or "jd_not_found"  # an inline row is the full post
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,8 +316,6 @@ class PipelinePorts:
     seen: Callable[[Sequence[str]], dict[str, str]]
     record: Callable[[str, str | None, str, str | None, str], None] | None
     applied: Callable[[ProviderPosting], bool]
-    jd_page: JDPage | None
-    locate_jd: Callable[[PageRead], str | SkipReason]
     chunk: Callable[[str], JobChunks]
     extractor: JobModelExtractor
     evidence: Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
@@ -350,7 +326,6 @@ class PipelinePorts:
     close: Callable[[], None] = lambda: None  # releases the run's resources, called once in ``finally``
     profile: Callable[[], PrescreenProfile] | None = None  # owned skills and clearance; None skips the pre-screen
     background: Callable[[], CandidateBackground] | None = None  # None = years and degree stay unknown (D5)
-    rank_scheme: RankScheme = RANK_SCHEME  # benchmark comparison only (D17); production keeps the default
     cache: JobModelCache | None = None
     prompt_version: str = ""  # cache key part
     session: RunSession | None = None  # run-scoped scratch objects; None = a private in-memory session
@@ -392,7 +367,7 @@ class PipelinePorts:
             # S44B: the step-API form stage (session, form_steps, interrupts, handoff) may run; it always stops
             # before Submit because no_submit is required. Nothing durable or submitting is ever wired.
             forbidden = (
-                self.jd_page, self.resolver, self.checkpointer, self.outcomes, self.record,
+                self.resolver, self.checkpointer, self.outcomes, self.record,
             )
             if (type(self.max_postings) is not int or not 1 <= self.max_postings <= 3
                     or not self.query.greenhouse_board or "," in self.query.greenhouse_board

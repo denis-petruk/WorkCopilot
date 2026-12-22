@@ -58,7 +58,7 @@ def test_a_greenhouse_run_filters_by_apply_host(url: str, filtered: bool) -> Non
     ports = replace(fakes.ports(), form_sites=frozenset({"greenhouse"}))
     report = asyncio.run(run_pipeline(ports, max_requests=3, backoff=0.0))
     assert ([row.status for row in report.postings] == ["site_filtered"]) is filtered
-    assert (not fakes.urls and not fakes.tailored) is filtered
+    assert (not fakes.tailored) is filtered
 
 
 def test_the_flags_override_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:  # S35-01, S35-04

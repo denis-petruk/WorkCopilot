@@ -19,7 +19,6 @@ from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatal
 from job_automation.jobs.application.pipeline import posting_key, resolve_jd, tailoring_job
 from job_automation.jobs.domain.models import JobModel, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, SearchQuery
-from tests.support.pipeline_fakes import _Fakes
 from tests.unit.jobs.builders import database, no_sleep
 
 
@@ -320,10 +319,9 @@ def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monk
 
 def test_a_listed_posting_without_a_detail_reader_fails_closed() -> None:
     posting = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]}))).postings[0]
-    ports = _Fakes([]).ports()
-    assert asyncio.run(resolve_jd(posting, None, ports.locate_jd)) == "jd_not_found"  # never an empty description
+    assert asyncio.run(resolve_jd(posting)) == "jd_not_found"  # never an empty description
 
     async def describe(item: ProviderPosting) -> str:
         return "Full description."
 
-    assert asyncio.run(resolve_jd(posting, None, ports.locate_jd, describe)) == "Full description."
+    assert asyncio.run(resolve_jd(posting, describe)) == "Full description."
