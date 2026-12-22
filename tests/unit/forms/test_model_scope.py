@@ -45,6 +45,33 @@ OWNER_ONLY = (
     "Please describe whether you are a citizen",
     "When can you start?",
     "Anything else?",
+    # clearance
+    "Describe any experience you have with security clearances you currently hold",
+    "Tell us about your experience with classified work and whether you are security cleared",
+    # dismissal and reasons for leaving
+    "Why were you let go from a previous role?",
+    "Why are you leaving your current company?",
+    "Tell us why you were laid off from your last job",
+    "Why are you looking for a new role?",
+    # relatives and connections at the company
+    "Describe your relationship to anyone who works at Example Corp",
+    "Tell us about friends or connections you have at our company",
+    "Do tell: who referred you to us?",
+    "Share the name of an employee you know here",
+    # military service
+    "Describe your experience in the armed forces",
+    "Tell us about your time serving in the navy or army reserves",
+    # leave and gaps
+    "Share your experience with maternity or parental leave",
+    "Explain the gap on your resume and your career break",
+    "Tell us about your time off work as a caregiver",
+    # health
+    "Describe how your ADHD affects your work",
+    "Tell us about an injury or illness that affected your role",
+    # nationality and origin
+    "What is your motivation for leaving your home country?",
+    "Tell us where you grew up and your first language",
+    "Why did you move to this country from abroad?",
 )
 OPEN = (
     "Why do you want to work here?",
@@ -228,3 +255,14 @@ async def test_a_question_that_mentions_a_location_is_not_given_the_address(tmp_
     page = HtmlPage([_form(_field("q", "Do you have unrestricted work rights in the location of this role?"))])
     await rig.service.fill_page(rig.job, page)
     assert page.values == {}
+
+
+@pytest.mark.parametrize(
+    "question", ["What is your home country?", "Country of origin", "Who referred you, and how did you hear of us?"]
+)
+@_sync
+async def test_code_does_not_answer_origin_or_a_referrer(question: str, tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    page = HtmlPage([_form(_field("q", question), final=True)])
+    route = await rig.service.fill_page(rig.job, page)
+    assert page.values == {} and route.reasons == (f"MISSING:{question}",)

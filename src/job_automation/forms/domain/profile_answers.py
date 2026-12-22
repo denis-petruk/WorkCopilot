@@ -184,6 +184,7 @@ _ABOUT_APPLICANT = re.compile(
 _NOT_AN_ADDRESS = re.compile(
     r"prefer|relocat|willing|\brights?\b|authori[sz]|eligib|sponsor|visa|^(?:are|do|does|will|would|can|is|have) "
 )
+_NOT_WHERE_YOU_LIVE = re.compile(r"\b(home|origin\w*|born|birth|citizen\w*|national\w*|passport|grew|leav\w*)\b")
 _OTHER_PEOPLE = re.compile(r"\b(family|relative\w*|spouse|partner|friend\w*|anyone|someone|related|member|know)\b")
 
 
@@ -276,6 +277,8 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
     if qclass in ("sponsorship", "work_authorization"):
         return _legal(field, qclass, facts, posting)
     if qclass == "country":
+        if _NOT_WHERE_YOU_LIVE.search(field.label.casefold()):
+            return None  # "home country" is not the country of the address
         return _country(field, facts.country)
     if qclass == "region":
         return _choice(field, qclass, facts.region)
@@ -289,6 +292,8 @@ def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext
     if qclass == "preferred_name":
         return _choice(field, qclass, facts.first_name)
     if qclass == "learn_source":
+        if re.search(r"\bwho\b", field.label.casefold()):
+            return None  # a person's name is the owner's to give
         return _learn_source(field, posting)
     if qclass == "pronouns":
         return _pronouns(field, facts)

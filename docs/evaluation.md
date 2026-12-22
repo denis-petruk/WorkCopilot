@@ -102,6 +102,15 @@ The privacy stage also measures the other side of withholding, on synthetic rés
 
 The held-out figure is the honest one. A lost line is listed in the preview, where you can release it.
 
+## Which form questions reach a model
+
+A model may draft only text questions that code recognises as open. The last attack used 40 personal questions worded to look like work questions, and 20 ordinary ones, all written before the rule was read. It was run before the latest fix and found:
+
+- 5 of the 40 reached the model: security clearances held, being "let go", relationship to staff, armed forces and parental leave. Code also answered "home country" with the country of the address.
+- 7 of the 20 ordinary questions went to the owner. That is the accepted price of a narrow rule.
+
+Each was then blocked by topic, with neighbouring wordings, in `tests/unit/forms/test_model_scope.py`. These tests cover known wordings only. A new wording can still pass, so read every drafted answer before you click Submit.
+
 ## What these graders cannot judge
 
 - Whether a letter is persuasive, well written or honest in meaning. The claim check sees numbers, years, a fixed list of tools, employer names and some credentials. A false sentence with none of these passes.
