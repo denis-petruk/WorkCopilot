@@ -10,6 +10,7 @@ import pytest
 from pypdf import PdfReader
 
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf
+from job_automation.shared.egress import Identifiers, mask
 from job_automation.tailoring.domain.documents import (
     BriefFact,
     DatedEntity,
@@ -28,7 +29,7 @@ from job_automation.tailoring.domain.documents import (
     writer_prose,
 )
 from tests.support.sample_data import sample_tailor_case
-from tests.unit.tailoring.builders import grounding
+from tests.unit.tailoring.builders import facts, grounding
 
 COOP = DatedEntity("Software Engineer Co-op", "Acme Corp", ("co-op",), date(2026, 5, 1), date(2026, 8, 1))
 ANALYST = DatedEntity("Data Analyst", "Acme Corp", (), date(2024, 1, 1), date(2025, 1, 1))
@@ -189,3 +190,10 @@ def test_letter_length_flag_uses_the_60_to_400_range(words: int, flagged: bool) 
 def test_a_400_word_letter_still_renders_on_one_page() -> None:
     data = render_letter_pdf(_letter(400), "# Pat Doe", company="Harbor", role="Engineer", today=date(2026, 12, 18))
     assert len(PdfReader(io.BytesIO(data)).pages) == 1
+
+
+def test_a_random_position_id_that_reads_as_a_phone_number_is_never_sent() -> None:
+    position = facts().positions[0].model_copy(update={"position_id": "pos-ab4165550147"})
+    assert mask(f"[{position.position_id}]", Identifiers())[1]  # the guard would blank part of it
+    sent = facts(positions=(position,)).model_text()
+    assert mask(sent, Identifiers()) == (sent, {}) and sent.startswith("Developer at Northwind Ledger (2024)\n")

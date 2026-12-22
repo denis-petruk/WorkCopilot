@@ -378,9 +378,9 @@ class TailoringFacts(DomainModel):
     skills_zero_fill: int = 0
 
     def model_text(self) -> str:
-        """Everything the model may use: no contact, birth date or other personal fields."""
+        """Everything the model may use: no contact, birth date or other personal fields, and no internal id."""
         rows = [
-            f"[{p.position_id}] {p.title} at {p.company} ({p.dates})\n" + "\n".join(f"- {h}" for h in p.highlights)
+            f"{p.title} at {p.company} ({p.dates})\n" + "\n".join(f"- {h}" for h in p.highlights)
             for p in self.positions
         ]
         projects = [
