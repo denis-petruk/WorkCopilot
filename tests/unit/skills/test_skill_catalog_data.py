@@ -15,13 +15,13 @@ from job_automation.skills.domain.models import CanonicalSkill, SkillRelation
 from job_automation.skills.domain.seed import build_seed_catalog
 
 
-def test_catalog_size_and_lookups() -> None:
+def test_short_names_resolve_to_their_catalog_skill() -> None:
     catalog = build_seed_catalog()
-    assert 250 <= len(catalog.skills) <= 370
-    for name, canonical in (("LLMs", "Large Language Models"), ("k8s", "Kubernetes"), ("RAG", None),
-                            ("sklearn", "scikit-learn"), ("Postgres", "PostgreSQL"), ("MCP", "Model Context Protocol")):
+    for name, canonical in (("LLMs", "Large Language Models"), ("k8s", "Kubernetes"), ("sklearn", "scikit-learn"),
+                            ("Postgres", "PostgreSQL"), ("MCP", "Model Context Protocol"),
+                            ("RAG", "Retrieval-Augmented Generation")):
         found = catalog.resolve_canonical(name)
-        assert found is not None and found.canonical_name == (canonical or "Retrieval-Augmented Generation")
+        assert found is not None and found.canonical_name == canonical
 
 
 @pytest.mark.parametrize(

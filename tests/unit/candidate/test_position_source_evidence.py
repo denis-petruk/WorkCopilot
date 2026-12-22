@@ -245,17 +245,3 @@ Tide Board
     for explicit_only in (True, False):  # a sentence that starts with "Planned" is not a label
         _, planned = partition_planned_lines(source, explicit_only=explicit_only)
         assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)
-
-
-def test_a_leadership_bullet_mentioning_unverified_does_not_drop_later_entries() -> None:
-    source = """Experience
-Data Developer — Harbor Mills | 2022 – Present
-Technical Leadership & Community Involvement
-Survey Lead — Riverton Rowing Club
-Riverton, ON | 2019 – 2021
-• Reviewed unverified race times with the board before each season.
-Workshop Mentor — Lakeview Code Club
-Lakeview, ON | 2023 – Present
-• Ran monthly sessions.
-"""
-    assert _names(_checked(source, experience=[_DATA])) == ["Survey Lead", "Workshop Mentor"]

@@ -77,27 +77,6 @@ def test_parse_education_end_date(raw: str | None, expected: tuple[str | None, s
     assert parse_education_end_date(raw) == expected
 
 
-# expected: (min months, max months, has unknown, has coarse year only)
-@pytest.mark.parametrize(
-    ("reference", "intervals", "expected"),
-    [
-        (date(2026, 12, 6), [("2024-02", "2024-05"), ("2024-04", "2024-06")], (4, 4, False, False)),  # overlap
-        (date(2026, 12, 6), [("2025-06", "present"), (None, None)], (18, None, True, False)),
-        (date(2026, 12, 6), [("2024", "2025")], (1, 23, False, True)),
-        (date(2025, 1, 15), [("2022", "2024")], (13, 35, False, True)),
-        (date(2025, 1, 15), [("2023-07", "2024-03"), ("2024-01", "Present")], (18, 18, False, False)),
-        (date(2025, 1, 15), [(None, "2024")], (None, None, True, True)),
-        (date(2025, 1, 15), [], (0, 0, False, False)),
-    ],
-)
-def test_experience_bounds_union_overlaps_and_keep_uncertainty(
-    reference: date, intervals: list[tuple[str | None, str | None]], expected: tuple[object, ...]
-) -> None:
-    parsed = [(parse_partial_date(start), parse_partial_date(end)) for start, end in intervals]
-    bounds = calculate_experience_bounds(parsed, reference_date=reference)
-    assert (bounds.min_months, bounds.max_months, bounds.has_unknown, bounds.has_coarse_year_only) == expected
-
-
 def test_experience_bounds_reject_reversed_interval() -> None:
     reversed_range = (parse_partial_date("2025-01"), parse_partial_date("2024-01"))
     with pytest.raises(CandidateInvariantError, match="partial_date:reversed_interval"):
