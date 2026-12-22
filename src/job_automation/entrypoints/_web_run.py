@@ -140,10 +140,10 @@ class WebPrompts:
         def parse(payload: dict[str, Any]) -> Decision:
             if payload["action"] in ("approve", "skip"):
                 return Decision(payload["action"])
-            kind, feedback = payload["kind"], str(payload["feedback"]).strip()
-            if payload["action"] != "revise" or kind not in ("resume", "letter") or not feedback:
+            kind = payload["kind"]
+            if payload["action"] != "revise" or kind not in ("resume", "letter"):
                 raise ValueError("review")
-            return Decision("revise", kind, feedback[:2000])
+            return Decision("revise", kind)
 
         def cancelled() -> Decision:
             raise ReviewCancelled

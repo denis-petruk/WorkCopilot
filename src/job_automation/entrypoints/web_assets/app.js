@@ -106,18 +106,14 @@ const views = {
       }
       nodes.push(el("pre", { tabIndex: 0 }, d[name].replace(/^#+ /gm, "")));
     }
-    const kind = el("select", {}, el("option", { value: "letter" }, "Cover letter"),
-      el("option", { value: "resume" }, "Résumé"));
-    const feedback = el("textarea", { rows: 3 });
+    const rewrite = (kind) => () => send(d.id, { action: "revise", kind });
     nodes.push(
       el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" })),
+        button("Rewrite the résumé", rewrite("resume"), "quiet"),
+        button("Rewrite the cover letter", rewrite("letter"), "quiet"),
         button("Skip this job", () => send(d.id, { action: "skip" }), "quiet")),
-      el("p", { className: "hint" }, "A skipped job is not offered again."),
-      el("label", {}, "Or ask for changes to", kind), el("label", {}, "What should change?", feedback),
-      button("Ask for changes", () => {
-        if (!feedback.value.trim()) return feedback.focus();
-        send(d.id, { action: "revise", kind: kind.value, feedback: feedback.value });
-      }, "quiet"));
+      el("p", { className: "hint" }, "A rewrite fixes the points under Please check, or tightens the wording. "
+        + "A skipped job is not offered again."));
     return ["Approve the résumé and letter", nodes];
   },
   ask(d) {

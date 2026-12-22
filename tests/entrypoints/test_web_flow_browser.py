@@ -85,6 +85,9 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         assert run.search == ("", "CA")  # empty title: every title of the résumé
         shoot("review")
         assert tab.get_by_role("button", name="Skip this job").is_visible()
+        # the writer never reads typed text, so the page offers no box that would be ignored
+        assert tab.locator("#decision textarea").count() == 0
+        assert tab.get_by_role("button", name="Rewrite the cover letter").is_visible()
         tab.get_by_role("button", name="Approve both").click()
 
         heading("A question for you")
