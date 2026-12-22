@@ -45,7 +45,7 @@ async def test_an_ambiguous_sponsorship_dropdown_is_asked_and_not_skipped(tmp_pa
     assert first.status == "parked" and first.reasons == (f"MISSING:{_ASKED}",)
     assert choices_of(_ASKED) == list(_OPTIONS) and rig.llm.recorded_requests == []
 
-    rig.repo.save_answer(rig.job.posting.company, _ASKED, _OPTIONS[1])
+    rig.repo.save_answer(f"{rig.job.posting.company} (CA)", _ASKED, _OPTIONS[1])
     page = _dropdown()
     await rig.service.apply(rig.job, make_pair("job-0"), page, "/tmp/resume.pdf")
     assert page.values["s"] == _OPTIONS[1]
@@ -68,4 +68,4 @@ def test_the_literal_question_is_asked_when_no_confirmed_fact_answers_it(tmp_pat
 
     [question] = resolver.questions([Parked(rig.job, make_pair("job-0"), (label,))])
 
-    assert (question["label"], question["scope"]) == (label, rig.job.posting.company)
+    assert (question["label"], question["scope"]) == (label, f"{rig.job.posting.company} (CA)")

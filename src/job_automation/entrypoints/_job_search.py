@@ -142,7 +142,7 @@ FLAG_HINTS: Final[Mapping[str, str]] = {
     "ownership_mismatch": "It may say you built something that you only used or connected.",
     "unsupported_summary": "The summary claims something that is not in your profile.",
     "placeholder_in_output": "A blank such as [Name] was left in the text.",
-    "letter_shape": "The letter is not laid out as usual: the company may be missing from the opening or closing.",
+    "letter_shape": "The letter is laid out differently than usual. Read it through before you approve it.",
     "bullet_dropped": "One line about your work was left out because it could not be checked against your profile.",
     "position_fallback": "One job shows a line straight from your profile instead of a rewritten one.",
     "unsupported_employer": "It names an employer that is not in your profile.",

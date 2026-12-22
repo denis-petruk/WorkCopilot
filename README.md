@@ -35,7 +35,8 @@ cp .env.example .env                                         # add NVIDIA_API_KE
 
 ```mermaid
 flowchart TD
-    A["Résumé: contact details removed"]:::code --> B["Read work history and skills"]:::model
+    A["Résumé: work lines picked out"]:::code --> A2["Check what will be sent"]:::person
+    A2 --> B["Read work history and skills"]:::model
     B --> C["Confirm the facts"]:::person
     C --> D["Search boards, drop postings that cannot fit"]:::code
     D --> E["Read the job description"]:::model

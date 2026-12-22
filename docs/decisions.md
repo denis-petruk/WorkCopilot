@@ -169,3 +169,24 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Why:** The site is asking for a human, and the answer should come from one.
 **Rejected:** Solving services, and switching browsers to avoid the check.
 **Costs:** An unattended run waits or loses that posting.
+
+## 24. The owner sees the exact lines before they are sent
+
+**What:** Code sorts each résumé line into work or not work. The owner sees both lists before the first model call, can hold back more, and can release a line held back by mistake. Later requests are built only from approved lines.
+**Why:** Pattern matching kept missing things: a contact block at the bottom, a referee, a street taken for a city. An independent check then found that held-back lines came back through the stored profile, because code had read the whole résumé a second time.
+**Rejected:** Better patterns alone. Sending the full résumé after masking.
+**Costs:** One more screen. On ten résumés the filter was not tuned on, it kept 78% of work lines, so the owner has to release the rest. Nursing and warehouse résumés did worst.
+
+## 25. A model writes only questions that code recognises as open
+
+**What:** A model may draft an answer only when code recognises an English free-text question about work, motivation or experience. Every other question is answered by an exact rule from a confirmed fact, or goes to the owner. The model's own tools enforce this.
+**Why:** The first version listed sensitive topics and let the model take the rest. An attack with 105 new wordings found 24 legal or personal questions that the list had missed, some in French and Spanish.
+**Rejected:** A longer list of forbidden words, because each attack found new wordings.
+**Costs:** The owner answers more: 16 questions instead of 13 on the three test forms, and 7 of 20 ordinary open questions.
+
+## 26. A larger model writes, a smaller one reads
+
+**What:** A 120B model writes documents. The 30B model still reads postings, and also writes when the larger one is unavailable.
+**Why:** In a blind comparison the 120B letters ranked first on all five postings and needed less repair, at about five seconds each. When reading postings it missed the required years on 3 of 14, and the smaller one missed none.
+**Rejected:** The 550B model, whose drafts had the most unsupported wording. One model for everything.
+**Costs:** One run per writer, ranked by an AI reviewer rather than a recruiter. Two models to keep an eye on.

@@ -155,13 +155,10 @@ const views = {
   },
   ask(d) {
     const input = d.choices.length
-      ? el("select", {}, el("option", { value: "" }, "Choose"), ...d.choices.map((c) => el("option", {}, c)))
+      ? el("select", {}, el("option", { value: "" }, "Choose"), ...d.choices.map((c) => el("option", { value: c }, c.charAt(0).toUpperCase() + c.slice(1))))
       : el("input", {});
-    const saved = d.scope === "profile" ? "It is kept in your profile."
-      : d.scope === "any employer" ? "It is used for every employer that asks this; change it under Saved answers."
-        : `It is saved for ${d.scope} only; change it under Saved answers.`;
     const form = el("form", { onsubmit: (event) => { event.preventDefault(); send(d.id, { answer: input.value }); } },
-      el("label", {}, d.label, input), el("p", { className: "hint" }, `Only you can answer this. ${saved}`),
+      el("label", {}, d.label, input), el("p", { className: "hint" }, `Only you can answer this. ${d.note}`),
       el("div", { className: "buttons" }, el("button", {}, "Save answer"),
         button("Leave unanswered", () => send(d.id, { answer: "" }), "quiet")));
     return ["A question for you", [form]];

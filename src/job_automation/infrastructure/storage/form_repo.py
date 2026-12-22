@@ -9,10 +9,11 @@ import hashlib
 import json
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from job_automation.forms.domain.fill import QUESTION_CUT, is_one_time
+from job_automation.forms.domain.fill import QUESTION_CUT, is_legal_fact, is_reusable
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.jobs.domain.policies import normalize_label
@@ -26,17 +27,28 @@ def _slug(scope: str) -> str:
     return hashlib.sha256(normalize_label(scope).encode()).hexdigest()[:32]
 
 
+@dataclass
+class _OnePosting:
+    """Answers that are never written down: memory only, for the posting whose form is open."""
+
+    job_id: str = ""
+    answers: dict[tuple[str, str], str] = field(default_factory=dict)
+
+
+# One per data folder: the owner's answer is saved through the resolver's instance and read through the form's.
+_OPEN: dict[Path, _OnePosting] = {}
+
+
 class FileFormRepository(FileDocumentRepository):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._once: dict[tuple[str, str], str] = {}  # attestations and consent: memory only, one posting
-        self._posting = ""
+        self._once = _OPEN.setdefault(self._root.resolve(), _OnePosting())
 
     def begin_posting(self, job_id: str) -> None:
-        """Forget the attestation and consent answers when another posting's form is opened."""
-        if job_id != self._posting:
-            self._once.clear()
-            self._posting = job_id
+        """Forget the one-posting answers when another posting's form is opened."""
+        if job_id != self._once.job_id:
+            self._once.answers.clear()
+            self._once.job_id = job_id
 
     def _file(self, folder: str, name: str) -> Path:
         if not _SAFE.fullmatch(name):
@@ -94,14 +106,14 @@ class FileFormRepository(FileDocumentRepository):
 
     def answer(self, scope: str, label: str) -> str | None:
         """A human answer saved for this employer scope and question label."""
-        if is_one_time(label):
-            return self._once.get((_slug(scope), normalize_label(label[:QUESTION_CUT])))
+        if not is_reusable(label):
+            return self._once.answers.get((_slug(scope), normalize_label(label[:QUESTION_CUT])))
         row = self._read(self._file("answers", _slug(scope)))
         return None if row is None else row.get(normalize_label(label))
 
     def save_answer(self, scope: str, label: str, value: str) -> None:
-        if is_one_time(label):
-            self._once[(_slug(scope), normalize_label(label[:QUESTION_CUT]))] = value
+        if not is_reusable(label):  # kept for this posting's form only, never written down
+            self._once.answers[(_slug(scope), normalize_label(label[:QUESTION_CUT]))] = value
             return
         path = self._file("answers", _slug(scope))
         self._update(
@@ -116,12 +128,16 @@ class FileFormRepository(FileDocumentRepository):
         self._update(self._file("answers", _slug(scope)), change, unreadable="forms:unreadable")
 
     def saved_answers(self) -> list[tuple[str, str, str]]:
-        """Every saved answer as (scope, question, answer), for the owner to check and change."""
+        """Every answer that can be used again, as (scope, question, answer), for the owner to check and change."""
         found: list[tuple[str, str, str]] = []
         for path in (self._root / "answers").glob("*.json"):
             row = self._read(path) or {}
             if scope := str(row.get(_SCOPE, "")):
-                found.extend((scope, label, str(value)) for label, value in row.items() if label != _SCOPE)
+                found.extend(
+                    (scope, label, str(value)) for label, value in row.items()
+                    if label != _SCOPE and is_reusable(label)  # older files may hold answers no longer used
+                    and (not is_legal_fact(label) or scope.endswith(")"))  # one without a country is not either
+                )  # fmt: skip
         return sorted(found)
 
     def account(self, site: str) -> tuple[str, str] | None:

@@ -15,7 +15,7 @@ from typing import Any, cast
 from job_automation.entrypoints import _job_search
 from job_automation.entrypoints._prompts import AutoRun, HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.domain.fill import question_text
+from job_automation.forms.domain.fill import is_one_time, question_text
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.ports import ReviewCancelled
 from job_automation.tailoring.application.service import Decision
@@ -44,6 +44,17 @@ def plain_error(exc: Exception) -> str:
         return _REASONS[message]
     code = message if 0 < len(message) < 80 and " " not in message and ":" in message else type(exc).__name__
     return f"Something went wrong ({code})."
+
+
+def _answer_note(label: str, scope: str) -> str:
+    """What happens to the answer, so the page never says it is saved when it is not."""
+    if is_one_time(label):
+        return "This application only. It is not saved, so you are asked again next time."
+    if scope == "profile":
+        return "It is kept in your profile."
+    if scope == "any employer":
+        return "It is used for every employer that asks this; change it under Saved answers."
+    return f"It is saved for {scope} only; change it under Saved answers."
 
 
 def default_auto_run() -> AutoRun:
@@ -186,9 +197,10 @@ class WebPrompts:
         )
 
     async def ask(self, question: Any) -> str:
+        label, scope = str(question["label"]), str(question.get("scope", ""))
         data = {
-            "kind": "ask", "label": question_text(str(question["label"])),
-            "scope": str(question.get("scope", "")), "choices": list(question.get("choices") or ()),
+            "kind": "ask", "label": question_text(label), "note": _answer_note(label, scope),
+            "choices": list(question.get("choices") or ()),
         }
 
         def parse(payload: dict[str, Any]) -> str:
