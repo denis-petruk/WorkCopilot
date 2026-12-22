@@ -115,8 +115,8 @@ class TerminalInterruptHandler:
                 )
             if kind == "doc_review" and self._box.pair is not None:
                 decision = asyncio.run(_wait(self._review(self._box.pair)))
-                if decision.action == "approve":
-                    return "approve"
+                if decision.action in ("approve", "skip"):
+                    return cast(ResumeValue, decision.action)
                 self._box.revise_kind = decision.kind
                 return "revise"
             if kind == "resolve_select" and self._select is not None:
@@ -157,6 +157,10 @@ class BrowserRunSession:
 
     def page(self, job_key: str) -> PagePort | None:
         return self._pages.get(job_key)
+
+    def current(self) -> tuple[str, PagePort] | None:
+        """The posting whose window is open now (one at a time)."""
+        return next(iter(self._pages.items()), None)
 
     def open_page(self, job_key: str, url: str) -> PagePort:
         """Called from the graph's thread: the browser lives on the run's event loop, where steps use it."""

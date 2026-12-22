@@ -126,6 +126,16 @@ class SQLiteOutcomeStore:
                 (key, None, row.outcome, row.reason, run_id, now),
             )
 
+    def applied_since(self, since: datetime) -> int:
+        """Postings recorded as applied at or after ``since``: the daily cap, also across restarts."""
+        with self._database.transaction(write=False) as connection:
+            row = connection.execute(
+                "SELECT COUNT(DISTINCT posting_key) FROM posting_outcomes WHERE outcome = 'applied' "
+                "AND created_at >= ?",
+                (since.astimezone(UTC).isoformat(),),
+            ).fetchone()
+        return int(row[0])
+
     def parked(self) -> Sequence[ParkedRecord]:
         return [
             ParkedRecord(
@@ -140,7 +150,11 @@ class SQLiteOutcomeStore:
         ]
 
     def _from_rows(self, key: str, rows: list[sqlite3.Row]) -> SeenRecord:
-        retries = sum(_attempts(row["detail"]) for row in rows if row["outcome"] == "failed")
+        retries = sum(  # a board outage while fetching the description never uses up the posting's retries
+            _attempts(row["detail"])
+            for row in rows
+            if row["outcome"] == "failed" and row["reason"] != "jd_unavailable"
+        )
         applied_rows = [row for row in rows if row["outcome"] == "applied"]
         if applied_rows or self._applied_identity(key):
             if applied_rows:

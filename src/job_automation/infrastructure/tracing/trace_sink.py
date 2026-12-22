@@ -86,6 +86,8 @@ def _compact_event(event: TraceEvent) -> dict[str, Any]:
         "node": ctx.get("node_name"),
         "trace_id": ctx.get("trace_id"),
     }
+    if (run_id := run_trace_fields().get("run_id")) is not None:  # published inside the node's context
+        record["run_id"] = run_id
     if "identity" in data:
         ident = data["identity"]
         record["role"] = ident.get("model_role")

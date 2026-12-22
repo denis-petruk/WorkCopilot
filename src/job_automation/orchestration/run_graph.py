@@ -92,7 +92,7 @@ from job_automation.orchestration.run_edges import (
 )
 from job_automation.resolve.domain.models import Parked
 from job_automation.shared.errors import CandidateNotReadyError, DomainError, ExtractionInvalid, error_text
-from job_automation.shared.llm import LLMSchemaError, LLMTimeout
+from job_automation.shared.llm import LLMSchemaError, LLMTimeout, LLMUnavailable
 from job_automation.shared.llm_trace import RUN_TRACE, RUN_TRACE_KEYS, run_trace_fields
 from job_automation.tailoring.application.files import (
     LetterRenderer,
@@ -110,6 +110,7 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 _M = TypeVar("_M", bound=BaseModel)
+MODEL_UNAVAILABLE = "run:model_unavailable"  # rate limit or outage that outlasted the retries
 CAPTCHA_SECONDS = 900  # how long a CAPTCHA may stay unsolved before the posting parks (security.md)
 MAX_ROUNDS = 3  # question rounds per resolved posting (D21)
 MAX_RETRIES = 3  # failed attempts of one posting before it parks RETRY_LIMIT (D13)
@@ -362,7 +363,7 @@ class _Run:
         if self.skipped_form is not None:
             return "skipped", (self.skipped_form,)
         if self.form.status == "applied":
-            return "applied", ()
+            return "applied", self.form.reasons
         if self.form.status == "parked":
             return "parked", self.form.reasons
         if self.form.status == "cancelled":
@@ -389,6 +390,9 @@ class _Run:
             self.active = None
             return
         if item is None or store is None or self.ports.provisional:
+            return
+        if isinstance(exc, LLMUnavailable):  # an outage never uses up the posting's retries: nothing is recorded
+            self.active = None
             return
         code = str(getattr(exc, "code", "") or type(exc).__name__)
         known = store.latest().get(item.identity)
@@ -658,10 +662,20 @@ def _compile(
         return ports.no_submit or state.get("no_submit", False)
 
     def handoff() -> dict[str, Any]:
+        """The filled form is the owner's: only their own click submits it; nothing here clicks."""
         run.form, run.stopped = FormOutcome("cancelled", ("NO_SUBMIT",)), "after_form"
-        if ports.on_form_ready is not None:
-            ports.on_form_ready()
-        return {"last_decision": "cancel"}
+        if ports.on_form_ready is None:
+            return {"last_decision": "cancel"}
+        if ports.owner_submits and ports.outcomes is not None and run.active is not None:
+            # written before the owner can click: a crash from here on never offers the posting again
+            run.persist(run.active, "parked", ("SUBMIT_UNCONFIRMED",))
+        answer = ports.on_form_ready()
+        if answer == "submitted":
+            run.form = FormOutcome("applied", ("OWNER_SUBMITTED",))
+            return {"last_decision": "applied"}
+        if answer in ("not_submitted", "stop"):
+            run.form = FormOutcome("parked", ("NOT_SUBMITTED",))
+        return {"last_decision": "eof" if answer == "stop" else "cancel"}
 
     def resolve_opens(state: RunState) -> bool:
         """The resolve phase opens once the ranked loop is over (S35 D21); the same gate as the record node."""
@@ -805,16 +819,14 @@ def _compile(
             if reason is None and cached is None:
                 run.calls += 1
                 try:
-                    if ports.max_postings is None:
+                    token = RUN_TRACE.set(("extract", ports.run_id))
+                    ordinal = {} if ports.max_postings is None else {"posting_ordinal": index + 1}
+                    trace_keys = RUN_TRACE_KEYS.set(ordinal)
+                    try:
                         model = run.call(lambda: ports.extractor.extract(chunks))
-                    else:
-                        token = RUN_TRACE.set(("extract", ports.run_id))
-                        trace_keys = RUN_TRACE_KEYS.set({"posting_ordinal": index + 1})
-                        try:
-                            model = run.call(lambda: ports.extractor.extract(chunks))
-                        finally:
-                            RUN_TRACE_KEYS.reset(trace_keys)
-                            RUN_TRACE.reset(token)
+                    finally:
+                        RUN_TRACE_KEYS.reset(trace_keys)
+                        RUN_TRACE.reset(token)
                     # Cache extraction only, before binding each posting's facts or candidate authorization.
                     if cache is not None:
                         cache.put(digest, ports.prompt_version, model)
@@ -1000,6 +1012,8 @@ def _compile(
             }
         )
         update: dict[str, Any] = {"last_decision": decision if isinstance(decision, str) else None}
+        if decision == "skip":  # the owner does not want this posting: recorded, never offered again
+            run.skipped_form = "OWNER_SKIPPED"
         if decision == "revise":
             update["doc_revisions"] = state["doc_revisions"] + 1
             if ports.revise is not None and run.job is not None and state["doc_revisions"] < MAX_REVISIONS:
@@ -1533,6 +1547,7 @@ def _rehydrate(run: _Run, state: Mapping[str, Any]) -> None:
         ports.on_posting(None, None)  # a restart holds no posting until one is loaded below
     run.batches.resume_at(state["page_offset"], state["requests_used"])
     run.calls = state["calls"]
+    _restore_outcomes(run, state)
     ref = state["batch_ref"]
     if ports.read is None or ref is None:
         return
@@ -1591,6 +1606,22 @@ def _rehydrate(run: _Run, state: Mapping[str, Any]) -> None:
             cursor["phase"],
             cursor["captcha_deadline"],
         )
+
+
+def _restore_outcomes(run: _Run, state: Mapping[str, Any]) -> None:
+    """The postings settled before the interruption stay in the resumed run's report and counts."""
+    for row in state.get("outcomes", []):
+        key, status, reasons = row["job_key"], row["outcome"], row["reasons"]
+        run.outcomes.append(
+            PostingOutcome(
+                key=key, last_step=row["step"], status=status,
+                reason=(reasons[0] if reasons else "parked") if status == "parked" else None,
+            )
+        )
+        run.handled.add(key)
+        run.count(status)
+        run.sites[key], run.landed[key] = row.get("form_site", ""), row.get("form_site_landed", "")
+        run.documents.extend(doc["relpath"] for doc in state["docs"].get(key, []))
 
 
 def _check_pair(pair: DocumentPair | None, docs: Sequence[DocRef]) -> None:
@@ -1738,6 +1769,8 @@ async def _execute(
     except (DomainError, ValueError, OSError, PageError) as exc:  # stop; the posting stays unrecorded. Bugs propagate.
         _report_failure(ports, run, exc)  # before fail(), which clears the active posting
         run.stopped, run.error = "error", error_text(exc)
+        if isinstance(exc, LLMUnavailable):
+            run.error, run.next_step = MODEL_UNAVAILABLE, NEXT_STEPS["model_unavailable"]
         run.fail(exc)  # D13: the tailored posting in progress is recorded failed; the report keeps every outcome
     except Exception as exc:  # an unexpected bug: recorded for the run diary, then re-raised unchanged
         _report_failure(ports, run, exc)
@@ -1756,11 +1789,19 @@ async def _execute(
     return report
 
 
+_RESOLVE_STEPS = 24  # load, review revisions, three question rounds, each with a refill, and the record
+
+
 def _step_limit(ports: PipelinePorts, max_requests: int) -> int:
     # The public board provider scores its entire bounded pool in a single request.
     if ports.query.greenhouse_board:
-        return recursion_limit(1, ports.run_max_postings, batch_size=GREENHOUSE_CANDIDATE_LIMIT)
-    return recursion_limit(max_requests, ports.run_max_postings, batch_size=PAGE_SIZE)
+        limit = recursion_limit(1, ports.run_max_postings, batch_size=GREENHOUSE_CANDIDATE_LIMIT)
+    else:
+        limit = recursion_limit(max_requests, ports.run_max_postings, batch_size=PAGE_SIZE)
+    if ports.resolver is None or ports.outcomes is None:
+        return limit
+    # every parked posting can be resolved in this run: earlier ones and those this run may park
+    return limit + _RESOLVE_STEPS * (len(ports.outcomes.parked()) + ports.run_max_postings)
 
 
 async def run_graph_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:

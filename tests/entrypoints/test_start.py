@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,18 +10,12 @@ from typing import Any
 import pytest
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints import _auto, _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.ports import PagePort
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.application.pipeline import PipelinePorts, TailoredPosting
-from job_automation.jobs.domain.models import Job
+from job_automation.jobs.application.pipeline import PipelinePorts
 from job_automation.shared.errors import StaleRevisionError
 from tests.entrypoints.test_terminal_app import _FakeExtractPort
-from tests.support.forms_rig import _KNOWN, _form, _Rig
-from tests.support.html_page import HtmlPage
 from tests.support.pipeline_fakes import FULL, _Auth, _Fakes, posting
-from tests.support.sample_data import make_pair
 
 
 def _block(*args: Any, **kwargs: Any) -> None:
@@ -105,30 +97,31 @@ def test_start_does_not_draft_disqualified_posts(
     assert fake.extracted and not fake.tailored
 
 
-def test_drop_pdf_preserves_case_and_uses_configured_query(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("country", ["US", "CA"])
+def test_a_confirmed_profile_leads_start_into_the_automatic_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, country: str
 ) -> None:
     path = _load(monkeypatch, tmp_path, Candidate.model_validate({
         "candidate_id": "test",
         "application_profile": {"work_authorizations": [{
-            "country_code": "US", "authorized": True, "requires_sponsorship": False,
+            "country_code": country, "authorized": True, "requires_sponsorship": False,
             "confirmed_at": "2025-01-01T00:00:00Z",
         }]},
     }))
     monkeypatch.setenv("JOB_AGENT_RUN_TITLE", "Platform Engineer")
-    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", "US")
-    seen: list[str] = []
+    monkeypatch.setenv("JOB_AGENT_RUN_LOCATION", country)
+    seen: list[dict[str, Any]] = []
 
-    def run(args: Any, **kwargs: Any) -> int:
-        assert args.action == "run" and args.no_submit and not args.no_form
-        assert args.location == "US" and args.form_site == ["greenhouse"] and args.greenhouse_board == "example"
-        seen.append(args.title)
+    def run_auto(settings: AppSettings, prompts: object, on_event: object, stop: object, **options: Any) -> int:
+        assert not settings.public_start  # every document is reviewed and every question is asked
+        seen.append(options)
         return 0
 
-    monkeypatch.setattr(_job_search, "run", run)
+    monkeypatch.setattr(_auto, "run_auto", run_auto)
+    monkeypatch.setattr(_job_search, "run", _block)
     answers = iter([f"'{path}'", "q"])
     assert app.run_terminal_app(reader=lambda _: next(answers)) == 0
-    assert seen == ["Platform Engineer"]
+    assert seen == [{"title": "Platform Engineer", "location": country, "greenhouse_board": "example"}]
 
 
 def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -202,70 +195,3 @@ def test_public_start_model_transport(tmp_path: Path) -> None:
         )
         assert options["base_url"] == "http://127.0.0.1:11434"
         assert not options["client_kwargs"]["follow_redirects"] and not options["client_kwargs"]["trust_env"]
-
-
-@pytest.mark.parametrize("close", [False, True])
-def test_start_human_verification_same_session_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], close: bool
-) -> None:
-    candidate = Candidate.model_validate({
-        "candidate_id": "test",
-        "application_profile": {"work_authorizations": [{
-            "country_code": "CA", "authorized": True, "requires_sponsorship": False,
-            "confirmed_at": "2025-01-01T00:00:00Z",
-        }]},
-    })
-    path = _load(monkeypatch, tmp_path, candidate)
-    rig = _Rig(tmp_path, with_prompt=False)
-    rig.service.account = None
-    fake = _Fakes([posting("test").model_copy(update={"apply_url": "https://job-boards.greenhouse.io/example/jobs/1"})])
-    page = HtmlPage(['<div class="g-recaptcha"></div>', _form(*_KNOWN, final=True)])
-    events: list[str] = []
-
-    async def tailor(job: Job) -> TailoredPosting:
-        pair = make_pair(job.job_id)
-        files = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
-        return TailoredPosting(files, (), (), "passed", (), 0, pair=pair)
-
-    def build(settings: AppSettings, *, title: str, location: str, **inputs: Any) -> PipelinePorts:
-        assert settings.expected_candidate == ("test", 0)
-        return replace(
-            fake.ports(), query=bootstrap._pipeline_query(title, location, "example"),
-            no_submit=inputs["no_submit"], tailor=tailor,
-        )
-
-    def stage(settings: AppSettings, **kwargs: Any) -> tuple[bootstrap.FormsContainer, bootstrap.TailoringContainer]:
-        assert kwargs["pronouns"] is None
-        database = SQLiteDatabase(settings.app_data_root / "application.db")
-        forms = bootstrap.FormsContainer(rig.service, rig.gate, rig.repo)
-        return forms, bootstrap.build_tailoring_container(settings, database)
-
-    @asynccontextmanager
-    async def browser(*args: Any, **kwargs: Any) -> AsyncIterator[tuple[PagePort, str]]:
-        events.append("open")
-        yield page, "example.pdf"
-        events.append("close")
-
-    async def human(reason: str, *, user: str) -> bool:
-        assert not page.filled and not page.clicks
-        events.append(reason)
-        if close:
-            raise KeyboardInterrupt
-        page.index = 1  # Synthetic page changed by the human, not by the program.
-        return True
-
-    def handoff() -> None:
-        assert page.filled and not page.clicks and not page.auth_calls
-        events.append("manual")
-
-    monkeypatch.setattr(_job_search, "build_pipeline_ports", build)
-    monkeypatch.setattr(_job_search, "build_run_form_stage", stage)
-    monkeypatch.setattr(_job_search, "_browser", browser)
-    monkeypatch.setattr(_job_search, "_terminal_pause", human)
-    monkeypatch.setattr(_job_search, "_manual_handoff", handoff)
-    monkeypatch.setattr(_job_search, "_terminal_review", _block)
-    assert app.main(["start", str(path)]) == 0
-    assert events == ["open", "CAPTCHA", *(["manual"] if not close else []), "close"]
-    report = json.loads(capsys.readouterr().out.splitlines()[-1])
-    assert "run --resume" not in report["next_step"] and not page.clicks
-    assert report["stopped"] == ("paused" if close else "after_form")

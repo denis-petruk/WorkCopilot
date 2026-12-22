@@ -49,9 +49,3 @@ def test_resuming_an_indeed_era_run_exits_2_without_search_or_model(
     assert app.main(["run", "--resume", "old-run", "--no-form"]) == 2
     assert capsys.readouterr().err.strip().splitlines()[-1] == "run:indeed_removed"
     assert calls == {"search": 0, "llm": 0}
-
-
-def test_legacy_preference_search_is_refused(calls: dict[str, int], capsys: pytest.CaptureFixture[str]) -> None:
-    assert app.main(["search", "--preferences-id", "p1", "--expected-revision", "1"]) == 2
-    assert capsys.readouterr().err.strip() == "search:indeed_removed"
-    assert calls == {"search": 0, "llm": 0}

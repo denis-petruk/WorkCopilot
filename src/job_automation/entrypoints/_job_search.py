@@ -1,4 +1,4 @@
-"""Run local job search, preferences and preparation through safe metadata output."""
+"""The `run` and `extract` commands, their terminal prompts and the browser form stage."""
 
 from __future__ import annotations
 
@@ -6,10 +6,7 @@ import argparse
 import asyncio
 import getpass
 import json
-import os
-import stat
 import sys
-import warnings
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -22,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 from job_automation.candidate.domain.intake import ConfirmReadyCommand
 from job_automation.entrypoints import _intake
+from job_automation.entrypoints._prompts import OwnerPrompts
 from job_automation.entrypoints._run_driver import (
     BrowserRunSession,
     PairBox,
@@ -32,14 +30,11 @@ from job_automation.entrypoints._run_driver import (
 from job_automation.entrypoints.bootstrap import (
     INDEED_REMOVED,
     FormsContainer,
-    JobSearchContainer,
     RunCounters,
     TailoringContainer,
     build_intake_container,
-    build_job_search_container,
     build_pipeline_ports,
     build_run_form_stage,
-    build_tailoring_container,
     document_run_query,
     open_run_state,
     owner_revise,
@@ -56,24 +51,19 @@ from job_automation.jobs.application.pipeline import (
     resume_pipeline,
     run_pipeline,
 )
-from job_automation.jobs.domain.models import Job, JobPreferencesPayload
+from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
 from job_automation.jobs.ports import (
     PROFILE_TITLE,
-    BoardSearchResult,
     JobSearchPort,
-    JobSearchResultEntry,
-    ListJobResults,
     ReviewCancelled,
-    RunJobSearch,
-    SearchQuery,
 )
 from job_automation.orchestration.run_graph import latest_unfinished
 from job_automation.resolve.application.service import ResolveService
-from job_automation.shared.errors import ArtifactSizeLimitError, CandidateNotReadyError, DomainError
+from job_automation.shared.errors import CandidateNotReadyError, DomainError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.tailoring.application.service import Decision
-from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
+from job_automation.tailoring.domain.documents import DocumentPair
 
 _Command = TypeVar("_Command", bound=BaseModel)
 _INPUT_LIMIT = 1_048_576
@@ -96,50 +86,8 @@ class MissingRolesError(DomainError):
     """Injected ports lack a model role."""
 
 
-class NoPreferencesError(DomainError):
-    """No saved search matches."""
-
-
-class AmbiguousPreferencesError(DomainError):
-    """Several saved searches match and none was chosen."""
-
-
-def _revision(raw: str) -> int:
-    value = int(raw)
-    if value < 1:
-        raise argparse.ArgumentTypeError("expected a positive revision")
-    return value
-
-
 def add_commands(actions: Any) -> None:
-    """Register the saved-search, run, extract and tailor subcommands on the app's subparser group."""
-    for action in ("preferences-create", "preferences-replace"):
-        entry = actions.add_parser(action, allow_abbrev=False, label="search")
-        source = entry.add_mutually_exclusive_group(required=True)
-        source.add_argument("--input-file", type=Path, help="Read a private local JSON file.")
-        source.add_argument("--json-stdin", action="store_true", help="Read JSON from stdin.")
-        source.add_argument("--prompt", action="store_true", help="Enter JSON with terminal echo disabled.")
-        if action == "preferences-replace":
-            entry.add_argument("--preferences-id", required=True)
-            entry.add_argument("--expected-revision", type=_revision, required=True)
-    for action in ("preferences-show", "results"):
-        entry = actions.add_parser(action, allow_abbrev=False, label="search")
-        entry.add_argument("--preferences-id", required=True)
-    actions.add_parser(
-        "sources", allow_abbrev=False, help="Show supported discovery sources. This does not contact any site."
-    )
-    actions.add_parser("preferences-list", allow_abbrev=False, label="search")
-    search = actions.add_parser("search", allow_abbrev=False, label="search")
-    search.add_argument("--preferences-id", required=True)
-    search.add_argument("--expected-revision", type=_revision, required=True)
-    resume = actions.add_parser("resume-search", allow_abbrev=False, label="search")
-    resume.add_argument("--preferences-id", required=True)
-    resume.add_argument("--expected-revision", type=_revision, required=True)
-    resume.add_argument("--run-id", required=True)
-    review = actions.add_parser("document-review", allow_abbrev=False, help="Show or set the persisted review setting.")
-    review.add_argument("--set", choices=("on", "off"), default=None)
-    final = actions.add_parser("final-review", allow_abbrev=False, help="Show the manual-only submission policy.")
-    final.add_argument("--set", choices=("on", "off"), default=None)
+    """Register the run and extract subcommands on the app's subparser group."""
     run = actions.add_parser(
         "run", allow_abbrev=False, help="Search, tailor and, unless --no-form, apply to one posting at a time; report."
     )
@@ -175,9 +123,6 @@ def add_commands(actions: Any) -> None:
     extract.add_argument("--resume-file", type=Path, required=True)
     extract.add_argument("--name", help=_intake.OWNER_NAME_HELP)
     extract.add_argument("--yes", action="store_true", help="Confirm the profile without asking.")
-    tailor = actions.add_parser("tailor", allow_abbrev=False, help="Draft documents for ready postings.")
-    tailor.add_argument("--preferences-id", default="")
-    tailor.add_argument("--max-postings", type=_revision, default=None)
 
 
 def _ask(prompt: str) -> str:
@@ -205,6 +150,10 @@ FLAG_HINTS: Final[Mapping[str, str]] = {
     "gap_admission": "the document admits a gap in your experience",
     "letter_resume_mismatch": "the cover letter names a tool or detail the résumé does not include",
     "commute_unconfirmed": "the cover letter claims a work arrangement (e.g. hybrid) the posting does not state",
+    "fallback_master_resume": (
+        "tailoring failed its checks: this is your master resume from your confirmed profile, written by code"
+    ),
+    "fallback_no_letter": "no cover letter passed the checks, so none will be attached",
 }
 
 
@@ -216,13 +165,6 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
             hint = FLAG_HINTS.get(code)
             lines.append(f"  ! {label}: {code} - {hint}" if hint else f"  ! {label}: {code}")
     return tuple(lines)
-
-
-async def _continue_clean_documents(pair: DocumentPair) -> Decision:
-    """Continue past the document step only. This decision cannot submit an application."""
-    if hard_flags((*pair.resume.flags, *pair.letter.flags)):
-        raise ReviewCancelled
-    return Decision("approve")
 
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
@@ -346,14 +288,15 @@ def attach_form_stage(
     pipeline: PipelinePorts,
     *,
     pronouns: Callable[[tuple[str, ...]], str | None] | None,
+    prompts: OwnerPrompts | None = None,
 ) -> tuple[PipelinePorts, BrowserRunSession]:
-    """Wire the browser form stage and interrupt handler onto a pipeline."""
-    pause = partial(_terminal_pause, user=settings.mail_user)
+    """Wire the browser form stage and interrupt handler onto a pipeline; ``prompts`` replaces the terminal's."""
+    pause = prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user)
     with _run_counters(pipeline):  # the form stage's model ports count toward this run only
         forms, documents = build_run_form_stage(
             settings, pause=pause, review=_terminal_final_review, pronouns=pronouns
         )
-    return _with_interrupts(settings, pipeline, forms=forms, documents=documents)
+    return _with_interrupts(settings, pipeline, forms=forms, documents=documents, prompts=prompts)
 
 
 def _unfinished_run(settings: AppSettings) -> str | None:
@@ -371,7 +314,8 @@ def _resume_target(settings: AppSettings, given: str | None) -> str | None:
 
 
 def _with_interrupts(
-    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer
+    settings: AppSettings, ports: PipelinePorts, *, forms: FormsContainer, documents: TailoringContainer,
+    prompts: OwnerPrompts | None = None,
 ) -> tuple[PipelinePorts, BrowserRunSession]:
     """The form-on run on the graph: terminal handler, run-scoped browser session, step API and user revise."""
     box = PairBox()
@@ -397,13 +341,13 @@ def _with_interrupts(
 
     session = BrowserRunSession(launch)
     handler = TerminalInterruptHandler(
-        pause=partial(_terminal_pause, user=settings.mail_user),
+        pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
         final_review=_terminal_final_review,
-        review=_continue_clean_documents if settings.public_start else _terminal_review,
+        review=prompts.review if prompts else _terminal_review,
         box=box,
         session=session,
-        select=_terminal_resolve_select,
-        ask=_terminal_resolve_ask,
+        select=prompts.select if prompts else _terminal_resolve_select,
+        ask=prompts.ask if prompts else _terminal_resolve_ask,
         save_answer=ports.resolver.save_answer if isinstance(ports.resolver, ResolveService) else None,
     )
     revise = owner_revise(
@@ -463,93 +407,6 @@ async def _drive(
     return report
 
 
-def _read_file(path: Path, limit: int) -> bytes:
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
-    with os.fdopen(os.open(path, flags), "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise OSError("search:invalid_source_file")
-        data = source.read(limit + 1)
-    if len(data) > limit:
-        raise ArtifactSizeLimitError("search:input_byte_limit")
-    return data
-
-
-def _read_command(args: argparse.Namespace, model: type[_Command]) -> _Command:
-    path: Path | None = args.input_file
-    if path is not None:
-        data: str | bytes = _read_file(path, _INPUT_LIMIT)
-    elif args.prompt:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            data = getpass.getpass("JSON: ")
-        if len(data.encode("utf-8")) > _INPUT_LIMIT:
-            raise ArtifactSizeLimitError("search:input_byte_limit")
-    else:
-        data = sys.stdin.buffer.read(_INPUT_LIMIT + 1)
-        if len(data) > _INPUT_LIMIT:
-            raise ArtifactSizeLimitError("search:input_byte_limit")
-    return model.model_validate_json(data)
-
-
-def _results_payload(results: ListJobResults) -> dict[str, object]:
-    prepared = {job.job_id: job for job in results.prepared}
-
-    def entries(items: tuple[JobSearchResultEntry, ...]) -> list[dict[str, object]]:
-        output: list[dict[str, object]] = []
-        for entry in items:
-            row: dict[str, object] = {
-                "job_id": entry.job_id,
-                "queue_position": entry.queue_position,
-                "job_revision": entry.job_revision,
-                "reason": entry.reason,
-                "cache": entry.cache,
-                "score": entry.score,
-                "gaps": list(entry.gaps),
-                "eligibility": entry.eligibility,
-                "route": entry.route,
-            }
-            job = prepared.get(entry.job_id)
-            if job is not None:
-                posting = job.posting
-                key = job.fingerprint.company if job.fingerprint and job.fingerprint.title == "apply-key" else None
-                source = job.canonical_source
-                row.update(
-                    {
-                        "identity": {"source": f"{source.provider}:{source.provider_job_id}", "apply_key": key},
-                        "title": posting.title,
-                        "company": posting.company,
-                        "work_mode": posting.work_mode,
-                        "posted_on": posting.posted_on.isoformat() if posting.posted_on else None,
-                    }
-                )
-            output.append(row)
-        return output
-
-    return {
-        "preferences_id": results.preferences_id,
-        "preferences_revision": results.preferences_revision,
-        "run_id": results.run_id,
-        "phase": results.phase,
-        "coverage": [item.model_dump(mode="json") for item in results.coverage],
-        "counts": {
-            "ready": len(results.ready),
-            "pending": len(results.pending),
-            "unresolved": len(results.unresolved),
-        },
-        "ready": entries(results.ready),
-        "pending": entries(results.pending),
-        "unresolved": entries(results.unresolved),
-    }
-
-
-def _handoff_line(pair: DocumentPair) -> str:
-    """The document references the form stage receives: job, revision and hash per document, never the text."""
-    docs = (("resume", pair.resume), ("letter", pair.letter))
-    refs = {kind: {"revision": doc.revision, "sha256": doc.sha256} for kind, doc in docs}
-    return "HANDOFF " + json.dumps({"job_id": pair.job_id, **refs})
-
-
 def _extract(
     args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None, confirm: Callable[[str], str] = input,
 ) -> int:
@@ -585,63 +442,16 @@ def _extract(
     return 0
 
 
-_SOURCES = {
-    "sources": [{"source": "greenhouse", "discovery": "public_api_start"}],
-    "note": "Discovery support is separate from form support. No live checks were run by this command.",
-}
-
-
-class _NoSearch:
-    """``tailor`` reads saved results only; a search here would be a bug."""
-
-    async def search(self, query: SearchQuery) -> BoardSearchResult:
-        raise RuntimeError("tailor:search_unused")
-
-
-def _tailor(args: argparse.Namespace, settings: AppSettings, *, llm_port: LLMPort | None) -> int:
-    """Tailor documents for the ready advance postings of one saved search; prints a handoff line per pair."""
-    container = build_job_search_container(settings, search_port=_NoSearch())
-    try:
-        documents = build_tailoring_container(settings, container.db, llm_port=llm_port)
-        saved = container.service.list_preferences()
-        ids = [p.preferences_id for p in saved if args.preferences_id in ("", p.preferences_id)]
-        if not ids:
-            raise NoPreferencesError("tailor:no_preferences")
-        if len(ids) > 1:
-            raise AmbiguousPreferencesError("tailor:preferences_ambiguous")
-        results = container.service.list_results(ids[0])
-        jobs = {job.job_id: job for job in results.prepared}
-        items = [(jobs[e.job_id], e.route) for e in results.ready if e.route == "advance" and e.job_id in jobs]
-        items = items[: args.max_postings or settings.run_max_postings]
-        done = asyncio.run(documents.service.deliver(items, _terminal_review, lambda p: print(_handoff_line(p))))
-        print(f"handed off: {sum(d.status == 'handed_off' for d in done)} of {len(done)} tailored")
-        return 0
-    finally:
-        container.close()
-
-
 def run(
     args: argparse.Namespace, *, ports: CliPorts | None = None, start_settings: AppSettings | None = None
 ) -> int:
-    container: JobSearchContainer | None = None
     try:
-        if args.action == "sources":
-            print(json.dumps(_SOURCES))
-            return 0
         settings = start_settings or AppSettings()
-        if args.action == "final-review":
-            if args.set == "off":
-                print("Submission is manual only. Final review cannot be disabled.", file=sys.stderr)
-                return 2
-            print(json.dumps({"final_review": True, "submission": "manual"}))
-            return 0
         if args.action == "run" and ports is not None:
             print("run:offline_unsupported", file=sys.stderr)
             return 2
         if args.action == "extract":
             return _extract(args, settings, llm_port=None if ports is None else ports.llm["MODEL_EXTRACT"])
-        if args.action == "tailor":
-            return _tailor(args, settings, llm_port=None if ports is None else ports.llm["MODEL_WRITER"])
         if args.action == "run":  # bounded pipeline: tailor, then the form stage unless --no-form
             try:  # S35 D3: validated before any port, search or model call; the flag overrides the env
                 form_sites = parse_form_sites(args.form_site or settings.run_form_sites)
@@ -704,84 +514,11 @@ def run(
             }  # fmt: skip
             print(json.dumps(summary))
             return 1 if report.stopped == "error" else 0
-        if args.action in ("search", "resume-search") and ports is None:
-            print("search:indeed_removed", file=sys.stderr)  # the preference search was Indeed-only; use `run`
-            return 2
-        if ports is None:
-            container = build_job_search_container(settings)
-        else:
-            container = build_job_search_container(
-                settings, llm_port=ports.llm["MODEL_EXTRACT"], search_port=ports.search
-            )
-        service = container.service
-        if args.action == "preferences-create":
-            preferences = service.create_preferences(_read_command(args, JobPreferencesPayload))
-            print(json.dumps({"preferences_id": preferences.preferences_id, "revision": preferences.revision}))
-            return 0
-        if args.action == "preferences-replace":
-            preferences = service.replace_preferences(
-                args.preferences_id,
-                args.expected_revision,
-                _read_command(args, JobPreferencesPayload),
-            )
-            print(json.dumps({"preferences_id": preferences.preferences_id, "revision": preferences.revision}))
-            return 0
-        if args.action == "preferences-show":
-            preferences = service.show_preferences(args.preferences_id)
-            print(
-                json.dumps(
-                    {
-                        "preferences_id": preferences.preferences_id,
-                        "revision": preferences.revision,
-                        "payload": preferences.payload.model_dump(mode="json"),
-                    }
-                )
-            )
-            return 0
-        if args.action == "preferences-list":
-            print(
-                json.dumps(
-                    {
-                        "preferences": [
-                            {
-                                "preferences_id": item.preferences_id,
-                                "revision": item.revision,
-                                "title_count": len(item.payload.targets),
-                                "scope_count": len(item.payload.scopes),
-                            }
-                            for item in service.list_preferences()
-                        ]
-                    }
-                )
-            )
-            return 0
-        if args.action == "search":
-            outcome: RunJobSearch = asyncio.run(
-                service.search_jobs(args.preferences_id, args.expected_revision)
-            )
-            print(outcome.model_dump_json())
-            return 0
-        if args.action == "resume-search":
-            outcome = asyncio.run(
-                service.resume_search(args.preferences_id, args.expected_revision, args.run_id)
-            )
-            print(outcome.model_dump_json())
-            return 0
-        if args.action == "document-review":
-            documents = build_tailoring_container(settings, container.db)
-            if args.set is not None:
-                documents.repo.set_document_review(args.set == "on")
-            print(json.dumps({"document_review": documents.repo.document_review()}))
-            return 0
-        print(json.dumps(_results_payload(service.list_results(args.preferences_id))))
-        return 0
+        raise ValueError("run:unknown_action")
     except DomainError as error:
-        print(f"search: {type(error).__name__}", file=sys.stderr)
+        print(f"run: {type(error).__name__}", file=sys.stderr)
         return 1
     except (EOFError, getpass.GetPassWarning, OSError, ValidationError, ValueError):
-        print("search: invalid_input", file=sys.stderr)
+        print("run: invalid_input", file=sys.stderr)
         return 1
-    finally:
-        if container is not None:
-            container.close()
 

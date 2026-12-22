@@ -4,6 +4,7 @@ Run ``python -m job_automation`` with no arguments to open the interactive termi
 or use direct one-step commands:
   - ``python -m job_automation web``  (a local page in your browser; no terminal skills needed)
   - ``python -m job_automation load /path/to/resume.pdf``
+  - ``python -m job_automation auto [--watch MINUTES]``
   - ``python -m job_automation run --title "Junior AI Developer" --location CA [--no-form]``
   - ``python -m job_automation traces [N]``
   - ``python -m job_automation reset [--yes]``
@@ -19,6 +20,7 @@ import re
 import shlex
 import shutil
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,12 +30,11 @@ import pycountry
 
 from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
-from job_automation.entrypoints import _intake, _job_search
+from job_automation.entrypoints import _auto, _intake, _job_search
 from job_automation.entrypoints.bootstrap import (
     RunCounters,
     build_intake_container,
     build_pipeline_ports,
-    build_tailoring_container,
 )
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_load, expected_outcome
@@ -222,17 +223,32 @@ def _start_pdf(settings: AppSettings, path: Path, owner_name: str | None = None)
     if fact and (not fact.authorized or (fact.valid_until and fact.valid_until < today[:len(fact.valid_until)])):
         print("start:work_authorization_denied_or_expired", file=sys.stderr)
         return 1
+    if fact is not None and fact.requires_sponsorship is not None:  # the profile is confirmed: run to the end
+        print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
+        return _run_auto(
+            settings.without_public_start(), title=title, location=location,
+            greenhouse_board=settings.greenhouse_boards,
+        )
     run = [
         "run", f"--title={title}", f"--location={location}", "--form-site=greenhouse", "--no-submit",
     ]
     if settings.greenhouse_boards is not None:  # unset = the whole board catalog
         run.insert(3, f"--greenhouse-board={settings.greenhouse_boards}")
-    if fact is None or fact.requires_sponsorship is None:
-        run.append("--no-form")
-        print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
-    else:
-        print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
+    run.append("--no-form")
+    print("Provisional drafts only: work authorization or sponsorship is unconfirmed. No forms will open.")
+    print("To apply, run: python -m job_automation auto (it asks you those two questions first).")
     return _job_search.run(build_parser().parse_args(run), start_settings=settings)
+
+
+def _run_auto(settings: AppSettings, **options: Any) -> int:
+    """`run_auto` with the terminal's prompts; Ctrl-C stops it."""
+    try:
+        return _auto.run_auto(
+            settings, _auto.TerminalPrompts(settings.mail_user), _auto.print_event, threading.Event(), **options
+        )
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 130
 
 
 def _terminal_ask() -> Callable[[str], str] | None:
@@ -432,25 +448,18 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
 
 
 def _settings_interactive(settings: AppSettings, reader: Callable[[str], str] = input) -> None:
-    db = SQLiteDatabase(settings.app_data_root / "application.db")
-    db.apply_migrations()
-    docs = build_tailoring_container(settings, db)
     print("\n--- Settings & Maintenance ---")
     print(f"  Data root:       {settings.app_data_root}")
     print(f"  Provider:        {settings.llm_provider}")
     print(f"  Models:          extract={settings.effective_model_name('MODEL_EXTRACT') or '(unset)'} "
           f"| writer={settings.effective_model_name('MODEL_WRITER') or '(unset)'} "
           f"| form={settings.effective_model_name('MODEL_FORM') or '(unset)'}")
-    print(f"  Document review: {'on' if docs.repo.document_review() else 'off'}")
+    print("  Document review: always")
     print("  Submission:      manual only")
     print(f"  LLM tracing:     {'on' if settings.trace_enabled else 'off'} ({settings.app_data_root / 'traces'})")
-    print("\n  [d] Toggle document review   [r] Archive & reset DB   [Enter] Back")
+    print("\n  [r] Archive & reset DB   [Enter] Back")
     choice = _ask("Choice: ", reader).lower()
-    if choice == "d":
-        new_val = not docs.repo.document_review()
-        docs.repo.set_document_review(new_val)
-        print(f"Document review is now {'on' if new_val else 'off'}.")
-    elif choice == "r":
+    if choice == "r":
         confirm = _ask("Archive current DB and start fresh? [y/N]: ", reader).lower()
         if confirm in ("y", "yes"):
             backup = archive_database(settings)
@@ -595,6 +604,16 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--name", help=_intake.OWNER_NAME_HELP)
     _add_provider_flag(start)
 
+    auto = actions.add_parser(
+        "auto", allow_abbrev=False,
+        help="Search, prepare and fill until nothing is left; stops for your approval, answers and Submit.",
+    )
+    auto.add_argument("--title", default="", help="One title phrase; omit to search the titles of your profile.")
+    auto.add_argument("--location", default="", help="CC or 'City, Region, CC'; omit to use your profile.")
+    auto.add_argument("--greenhouse-board", default=None, help="Debug: 1–5 board slugs instead of the catalog.")
+    auto.add_argument("--watch", type=float, default=None, metavar="MINUTES", help="Keep searching at this interval.")
+    _add_provider_flag(auto)
+
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
     traces.add_argument("limit", nargs="?", default="")
     reset = actions.add_parser("reset", allow_abbrev=False, help="Archive the database and start fresh.")
@@ -631,6 +650,14 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
         except (OSError, RuntimeError, ValueError):
             print("start:invalid_input", file=sys.stderr)
             return 2
+    if action == "auto":
+        if ports is not None or (args.watch is not None and args.watch <= 0):
+            print("auto: invalid_arguments", file=sys.stderr)
+            return 2
+        return _run_auto(
+            _settings_with_provider(provider), title=args.title, location=args.location,
+            greenhouse_board=args.greenhouse_board, watch_minutes=args.watch,
+        )
     if action == "load":
         settings = _settings_with_provider(provider)
         if settings.llm_provider != "ollama":

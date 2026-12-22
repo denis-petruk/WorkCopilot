@@ -461,6 +461,9 @@ class HtmlPage:
         self.clicks += 1
         self.on_submit()
 
+    async def arm_confirmation(self) -> None:
+        return None
+
     async def submitted(self) -> bool:
         return self.confirms
 

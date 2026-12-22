@@ -32,11 +32,11 @@ classifiers = [
 ]
 
 dependencies = [
+    "langchain-core>=1.0,<2",
     "langchain-ollama>=1.1.0,<2.0",
     "reportlab>=4",
     "pypdf>=4",
     "python-dotenv>=1,<2",
-    "pandas>=3.1.1,<4.0",
     "pydantic>=2.14.3,<3.0",
     "pydantic-settings>=2.6,<3",
     "pycountry>=24.6.1,<26",
@@ -49,7 +49,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-nvidia-benchmark = ["langchain-nvidia-ai-endpoints==1.5.0"]
 test = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",
@@ -109,8 +108,3 @@ mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
 init_typed = true
 init_forbid_extra = true
 warn_required_dynamic_aliases = true
-
-[[tool.mypy.overrides]]
-module = "pandas"
-ignore_missing_imports = true
-

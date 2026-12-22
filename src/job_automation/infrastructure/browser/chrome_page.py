@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, Literal, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from patchright.async_api import Error as BrowserError
 from patchright.async_api import Locator, Page, Response
@@ -28,6 +28,7 @@ from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 
 _GREENHOUSE_HOST = re.compile(r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io")
 _GREENHOUSE_JOB_PATH = re.compile(r"/[A-Za-z0-9_-]+/jobs/[0-9]+")
+_GREENHOUSE_EMBED = re.compile(r"[A-Za-z0-9_-]+/[0-9]+")  # board/posting of the embed form
 _MAX_TEXT = 200
 _NEXT_CONTROL = 'button[type="button" i],input[type="button" i],button:not([type]):not([form]):not(form button)'
 _CHALLENGE_SIGNALS = """() => {
@@ -323,11 +324,16 @@ def _greenhouse_destination(url: str) -> tuple[str, str] | None:
         parts = urlsplit(url)
     except ValueError:
         return None
-    if (
-        parts.scheme != "https"
-        or not _GREENHOUSE_HOST.fullmatch(parts.netloc)
-        or not _GREENHOUSE_JOB_PATH.fullmatch(parts.path)
-    ):
+    if parts.scheme != "https" or not _GREENHOUSE_HOST.fullmatch(parts.netloc):
+        return None
+    if parts.netloc == "job-boards.greenhouse.io" and parts.path == "/embed/job_app":
+        # the form of a board with its own careers site: the board and posting live in the query
+        query = parse_qs(parts.query)
+        board, token = query.get("for", []), query.get("token", [])
+        if len(board) != 1 or len(token) != 1 or not _GREENHOUSE_EMBED.fullmatch(f"{board[0]}/{token[0]}"):
+            return None
+        return parts.netloc, f"{parts.path}?for={board[0]}&token={token[0]}"
+    if not _GREENHOUSE_JOB_PATH.fullmatch(parts.path):
         return None
     return parts.netloc, parts.path
 
