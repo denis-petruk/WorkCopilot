@@ -6,6 +6,7 @@ import asyncio
 import email
 import imaplib
 import re
+from collections.abc import Iterable, Iterator
 from email.message import Message
 
 from job_automation.forms.ports import MailNotAuthorized, Purpose
@@ -81,7 +82,16 @@ def site_domain(site: str) -> str:
     return ".".join(labels[-keep:])
 
 
-_domain = site_domain
+def first_code(messages: Iterable[tuple[str, str]], purpose: Purpose) -> str | None:
+    """The code from (subject, body) pairs, newest first. For a login code a subject that names one wins over an
+    earlier generic verification message."""
+    fallback: str | None = None
+    for subject, body in messages:
+        if value := extract(body, purpose):
+            if purpose != "login_code" or is_primary_login_subject(subject):
+                return value
+            fallback = fallback or value
+    return fallback
 
 
 def _mail_error(exc: imaplib.IMAP4.error | OSError, *, logged_in: bool) -> Exception:
@@ -93,6 +103,18 @@ def _mail_error(exc: imaplib.IMAP4.error | OSError, *, logged_in: bool) -> Excep
     return DomainError("mail:unavailable:timeout" if isinstance(exc, TimeoutError) else "mail:unavailable:network")
 
 
+def _recent(box: imaplib.IMAP4, domain: str, purpose: Purpose) -> Iterator[tuple[str, str]]:
+    """(subject, body) of the sender domain's last five messages whose subject fits, newest first."""
+    _, found = box.search(None, "FROM", f'"{domain}"')
+    for number in reversed(found[0].split()[-5:]):
+        _, data = box.fetch(number, "(RFC822)")
+        raw = data[0][1] if data and isinstance(data[0], tuple) else b""
+        message = email.message_from_bytes(raw if isinstance(raw, bytes) else b"")
+        subject = str(message["Subject"] or "")
+        if subject_matches_purpose(subject, purpose):
+            yield subject, _body(message)
+
+
 class ImapMail:
     """Gmail or iCloud with an app password kept in the Keychain; first use raises ``MailNotAuthorized``."""
 
@@ -102,32 +124,16 @@ class ImapMail:
     def _fetch(self, site: str, purpose: Purpose, password: str) -> str | None:
         if not self.host:
             raise MailNotAuthorized("mail:host_missing")
-        domain = _domain(site)
+        domain = site_domain(site)
         logged_in = False
         try:
             with imaplib.IMAP4_SSL(self.host, timeout=_IMAP_TIMEOUT_S) as box:
                 box.login(self.user, password)
                 logged_in = True
                 box.select("INBOX", readonly=True)
-                _, found = box.search(None, "FROM", f'"{domain}"')
-                fallback_code: str | None = None
-                for number in reversed(found[0].split()[-5:]):
-                    _, data = box.fetch(number, "(RFC822)")
-                    raw = data[0][1] if data and isinstance(data[0], tuple) else b""
-                    message = email.message_from_bytes(raw if isinstance(raw, bytes) else b"")
-                    subject = str(message["Subject"] or "")
-                    if subject_matches_purpose(subject, purpose) and (
-                        value := extract(_body(message), purpose)
-                    ):
-                        if purpose != "login_code" or is_primary_login_subject(subject):
-                            return value
-                        if fallback_code is None:
-                            fallback_code = value
-                if fallback_code is not None:
-                    return fallback_code
+                return first_code(_recent(box, domain, purpose), purpose)
         except (imaplib.IMAP4.error, OSError) as exc:
             raise _mail_error(exc, logged_in=logged_in) from exc
-        return None
 
     async def message(self, site: str, purpose: Purpose) -> str | None:
         password = self.keys.get(f"job-automation:mail:{self.user}")

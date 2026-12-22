@@ -20,7 +20,6 @@ class OwnedAnswer(Protocol):
 class ValidatedAnswers:
     accepted: dict[str, str]
     corrected: tuple[str, ...] = ()  # field ids whose model value was replaced by an owned value
-    dropped: tuple[str, ...] = ()  # field ids only; values never leave this module
 
 
 def _normal(text: str) -> str:
@@ -44,33 +43,21 @@ def validate_answers(
     answers: Mapping[str, str],
     owned: Mapping[str, OwnedAnswer],
 ) -> ValidatedAnswers:
+    """The model's answers that fit their field; a Python-owned value always replaces the model's."""
     accepted: dict[str, str] = {}
     corrected: list[str] = []
-    dropped: list[str] = []
     for field in fields:
+        model = answers.get(field.id)
         if field.id in owned:
             value = owned[field.id].value
-            if value is None:
-                dropped.append(field.id)
-                continue
-            model = answers.get(field.id)
-            if model is not None and model != value:
+            if value is not None and model is not None and model != value:
                 corrected.append(field.id)
-            accepted[field.id] = value
-            continue
-        raw = answers.get(field.id)
-        if raw is None:
-            continue
-        if field.kind in ("select", "radio") or field.options:
-            chosen = match_option(raw, field.options)
-            if chosen is None:
-                dropped.append(field.id)
-            else:
-                accepted[field.id] = chosen
+        elif model is None:
+            value = None
+        elif field.kind in ("select", "radio") or field.options:
+            value = match_option(model, field.options)
         else:
-            text = raw.strip()
-            if text:
-                accepted[field.id] = text
-            else:
-                dropped.append(field.id)
-    return ValidatedAnswers(accepted=accepted, corrected=tuple(corrected), dropped=tuple(dropped))
+            value = model.strip() or None
+        if value is not None:
+            accepted[field.id] = value
+    return ValidatedAnswers(accepted=accepted, corrected=tuple(corrected))

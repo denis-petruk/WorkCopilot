@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import queue
 import re
 import subprocess
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Literal
@@ -19,9 +20,8 @@ import httpx
 
 from job_automation.forms.ports import MailNotAuthorized, MailPort, Purpose
 from job_automation.infrastructure.mail.imap import (
-    extract,
+    first_code,
     html_to_text,
-    is_primary_login_subject,
     site_domain,
     subject_matches_purpose,
 )
@@ -32,7 +32,21 @@ _SHELL_BINARIES = frozenset({
     "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh",
 })
 _UNSAFE_CMD_CHARS = re.compile(r"[\s;&|`$<>(){}*?\x00-\x1f\x7f]")
-_PROTOCOL_VERSION = "2024-11-05"
+_INITIALIZE: dict[str, Any] = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2024-11-05",
+        "capabilities": {},
+        "clientInfo": {"name": "job-automation", "version": "1.0"},
+    },
+}
+_INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+_LIST_KEYS = ("messages", "items", "results", "emails")
+_SENDER_KEYS = ("from", "sender", "from_address", "from_email")
+_CONTENT_KEYS = ("body", "text", "snippet", "plain_text", "html", "subject")
+_NOTHING = object()  # no line in time, or text that is not JSON
 
 
 class McpMailError(DomainError):
@@ -86,17 +100,33 @@ def _sender_matches_domain(sender: str, target_domain: str) -> bool:
 
 
 def _first_str(mapping: dict[str, Any], *keys: str) -> str:
-    for key in keys:
-        val = mapping.get(key)
-        if isinstance(val, str) and val.strip():
-            return val
     headers = mapping.get("headers")
-    if isinstance(headers, dict):
+    for source in (mapping, headers if isinstance(headers, dict) else {}):
         for key in keys:
-            val = headers.get(key)
+            val = source.get(key)
             if isinstance(val, str) and val.strip():
                 return val
     return ""
+
+
+def _decode(text: str | bytes) -> Any:
+    with contextlib.suppress(ValueError):
+        return json.loads(text)
+    return _NOTHING
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [elem for elem in value if isinstance(elem, dict)] if isinstance(value, list) else []
+
+
+def _messages_in(item: Any) -> list[dict[str, Any]]:
+    """The messages one payload holds: a list of them, one under a usual key, or the payload itself."""
+    if not isinstance(item, dict):
+        return _dicts(item)
+    messages = [message for key in _LIST_KEYS for message in _dicts(item.get(key))]
+    if any(k in item for k in _SENDER_KEYS) and any(k in item for k in _CONTENT_KEYS):
+        messages.append(item)
+    return messages
 
 
 def _extract_messages(result: Any) -> list[dict[str, Any]]:
@@ -106,112 +136,125 @@ def _extract_messages(result: Any) -> list[dict[str, Any]]:
     candidates: list[Any] = []
     if "structuredContent" in result:
         candidates.append(result["structuredContent"])
-    for block in result.get("content", ()) if isinstance(result.get("content"), list) else ():
+    content = result.get("content")
+    for block in content if isinstance(content, list) else ():
         if isinstance(block, dict) and isinstance(block.get("text"), str):
-            try:
-                candidates.append(json.loads(block["text"]))
-            except ValueError:
-                continue
+            candidates.append(_decode(block["text"]))
     candidates.append(result)
-
-    messages: list[dict[str, Any]] = []
-    for item in candidates:
-        if isinstance(item, list):
-            messages.extend(elem for elem in item if isinstance(elem, dict))
-        elif isinstance(item, dict):
-            for key in ("messages", "items", "results", "emails"):
-                seq = item.get(key)
-                if isinstance(seq, list):
-                    messages.extend(elem for elem in seq if isinstance(elem, dict))
-            if any(k in item for k in ("from", "sender", "from_address", "from_email")) and any(
-                k in item for k in ("body", "text", "snippet", "plain_text", "html", "subject")
-            ):
-                messages.append(item)
-    return messages
+    return [message for item in candidates for message in _messages_in(item)]
 
 
-def _select_site_code(result: Any, site: str, purpose: Purpose) -> str | None:
+def _site_messages(result: Any, site: str, purpose: Purpose) -> Iterator[tuple[str, str]]:
+    """(subject, body) of the returned messages sent by the site's own domain with a fitting subject."""
     target_domain = site_domain(site)
-    fallback_code: str | None = None
     for msg in _extract_messages(result):
-        sender = _first_str(msg, "from", "sender", "from_address", "from_email", "author")
-        if not _sender_matches_domain(sender, target_domain):
-            continue
+        sender = _first_str(msg, *_SENDER_KEYS, "author")
         subject = _first_str(msg, "subject", "title")
-        if not subject_matches_purpose(subject, purpose):
+        if not _sender_matches_domain(sender, target_domain) or not subject_matches_purpose(subject, purpose):
             continue
         body = _first_str(msg, "plain_text", "text", "body", "snippet", "content")
-        if not body:
-            raw_html = _first_str(msg, "html")
-            body = html_to_text(raw_html) if raw_html else ""
-        if not body:
-            continue
-        if value := extract(body, purpose):
-            if purpose != "login_code" or is_primary_login_subject(subject):
-                return value
-            if fallback_code is None:
-                fallback_code = value
-    return fallback_code
+        yield subject, body or html_to_text(_first_str(msg, "html"))
 
 
 def _parse_http_rpc(response: httpx.Response) -> dict[str, Any]:
-    content_type = response.headers.get("content-type", "").casefold()
-    if "text/event-stream" in content_type:
-        last_obj: dict[str, Any] | None = None
-        for line in response.text.splitlines():
-            if line.startswith("data:"):
-                payload = line[5:].strip()
-                if not payload or payload == "[DONE]":
-                    continue
-                try:
-                    parsed = json.loads(payload)
-                except ValueError:
-                    continue
-                if isinstance(parsed, dict):
-                    last_obj = parsed
-        if last_obj is None:
-            raise McpMailError("mail:mcp_invalid_response")
-        return last_obj
-    body: Any = None
-    valid = True
-    try:
-        body = response.json()
-    except ValueError:
-        valid = False
-    if not valid or not isinstance(body, dict):
+    if "text/event-stream" in response.headers.get("content-type", "").casefold():
+        lines = response.text.splitlines()
+        events = [_decode(line[5:].strip()) for line in lines if line.startswith("data:")]
+        body = next((event for event in reversed(events) if isinstance(event, dict)), None)
+    else:
+        body = _decode(response.content)
+    if not isinstance(body, dict):
         raise McpMailError("mail:mcp_invalid_response")
     return body
 
 
+def _check_initialized(response: dict[str, Any]) -> None:
+    """A server without ``initialize`` (method not found) is still usable."""
+    err = response.get("error")
+    if isinstance(err, dict) and err.get("code") != -32601:
+        raise McpMailError("mail:mcp_init_error")
+
+
+def _tool_result(response: dict[str, Any]) -> Any:
+    result = response.get("result")
+    if "error" in response or (isinstance(result, dict) and result.get("isError")):
+        raise McpMailError("mail:mcp_tool_error")
+    return result
+
+
+def _next_line(lines: queue.Queue[str | None], timeout: float) -> object:
+    if timeout > 0:
+        with contextlib.suppress(queue.Empty):
+            return lines.get(timeout=timeout)
+    return _NOTHING
+
+
 def _read_stdio_response(lines: queue.Queue[str | None], expected_id: int, deadline: float) -> dict[str, Any]:
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        raw = _next_line(lines, deadline - time.monotonic())
+        if raw is _NOTHING:
             raise McpMailError("mail:mcp_timeout")
-        try:
-            raw = lines.get(timeout=remaining)
-        except queue.Empty:
-            raw = ""
-            timed_out = True
-        else:
-            timed_out = False
-        if timed_out:
-            raise McpMailError("mail:mcp_timeout")
-        if raw is None:
+        if not isinstance(raw, str):
             raise McpMailError("mail:mcp_eof")
-        text = raw.strip()
-        if not text:
+        if not raw.strip():
             continue
-        obj: Any = None
-        valid = True
-        try:
-            obj = json.loads(text)
-        except ValueError:
-            valid = False
-        if not valid:
+        obj = _decode(raw.strip())
+        if obj is _NOTHING:
             raise McpMailError("mail:mcp_invalid_json")
         if isinstance(obj, dict) and obj.get("id") == expected_id:
             return obj
+
+
+def _spawn(argv: list[str]) -> subprocess.Popen[str]:
+    with contextlib.suppress(OSError):
+        return subprocess.Popen(
+            argv,
+            shell=False,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    raise McpMailError("mail:mcp_spawn_failed")
+
+
+def _reader(proc: subprocess.Popen[str]) -> queue.Queue[str | None]:
+    """The server's output lines, read on a thread so that waiting for one can time out; None marks the end."""
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    return lines
+
+
+def _send(proc: subprocess.Popen[str], *messages: dict[str, Any]) -> None:
+    assert proc.stdin is not None
+    proc.stdin.write("".join(json.dumps(message) + "\n" for message in messages))
+    proc.stdin.flush()
+
+
+def _shut_down(proc: subprocess.Popen[str]) -> None:
+    with contextlib.suppress(OSError):
+        if proc.stdin is not None:
+            proc.stdin.close()
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1.0)
 
 
 class McpMailAdapter(MailPort):
@@ -240,159 +283,56 @@ class McpMailAdapter(MailPort):
         self._poll_interval_s = max(0.0, float(poll_interval_s))
         self._http_transport = http_transport
 
+    def _tool_call(self, site: str, purpose: Purpose) -> dict[str, Any]:
+        arguments = {"domain": site_domain(site), "site": site, "purpose": purpose}
+        return {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": self._tool_name, "arguments": arguments},
+        }
+
     def _call_stdio(self, site: str, purpose: Purpose) -> Any:
         cmd, args = validate_mcp_command(self._command, self._args)
-        domain = site_domain(site)
         deadline = time.monotonic() + self._timeout_s
-        spawn_failed = False
+        proc = _spawn([cmd, *args])
+        lines = _reader(proc)
         try:
-            proc = subprocess.Popen(
-                [cmd, *args],
-                shell=False,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-        except OSError:
-            spawn_failed = True
-        if spawn_failed:
-            raise McpMailError("mail:mcp_spawn_failed")
-
-        lines: queue.Queue[str | None] = queue.Queue()
-
-        def _pump() -> None:
-            assert proc.stdout is not None
-            try:
-                for line in proc.stdout:
-                    lines.put(line)
-            finally:
-                lines.put(None)
-
-        reader = threading.Thread(target=_pump, daemon=True)
-        reader.start()
-
-        try:
-            assert proc.stdin is not None
-            init_req = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": _PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "job-automation", "version": "1.0"},
-                },
-            }
-            proc.stdin.write(json.dumps(init_req) + "\n")
-            proc.stdin.flush()
-            init_resp = _read_stdio_response(lines, 1, deadline)
-            err = init_resp.get("error")
-            if isinstance(err, dict) and err.get("code") != -32601:
-                raise McpMailError("mail:mcp_init_error")
-
-            notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-            call_req = {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": self._tool_name,
-                    "arguments": {"domain": domain, "site": site, "purpose": purpose},
-                },
-            }
-            proc.stdin.write(json.dumps(notif) + "\n" + json.dumps(call_req) + "\n")
-            proc.stdin.flush()
-            resp = _read_stdio_response(lines, 2, deadline)
-            if "error" in resp:
-                raise McpMailError("mail:mcp_tool_error")
-            result = resp.get("result")
-            if isinstance(result, dict) and result.get("isError"):
-                raise McpMailError("mail:mcp_tool_error")
-            return result
-        except BrokenPipeError:
-            pass  # the failure is raised below, outside the handler, so it keeps no cause or context
+            with contextlib.suppress(BrokenPipeError):  # raised below, so it keeps no cause or context
+                _send(proc, _INITIALIZE)
+                _check_initialized(_read_stdio_response(lines, 1, deadline))
+                _send(proc, _INITIALIZED, self._tool_call(site, purpose))
+                return _tool_result(_read_stdio_response(lines, 2, deadline))
         finally:
-            try:
-                if proc.stdin is not None:
-                    proc.stdin.close()
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=1.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-        raise McpMailError("mail:mcp_pipe_closed")  # reached only after a BrokenPipeError
+            _shut_down(proc)
+        raise McpMailError("mail:mcp_pipe_closed")
+
+    async def _handshake(self, client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict[str, str]:
+        """Initialize and return the headers for the calls that follow; a 4xx server is called without it."""
+        response = await client.post(url, json=_INITIALIZE, headers=headers)
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            headers = {**headers, "Mcp-Session-Id": session_id}
+        if response.status_code >= 500:
+            raise McpMailError("mail:mcp_http_status")
+        if response.status_code < 400:
+            _check_initialized(_parse_http_rpc(response))
+            await client.post(url, json=_INITIALIZED, headers=headers)
+        return headers
 
     async def _call_http(self, site: str, purpose: Purpose) -> Any:
         url = validate_mcp_url(self._url)
-        domain = site_domain(site)
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        http_failed = False
-        try:
+        with contextlib.suppress(httpx.HTTPError):  # raised below, so it keeps no cause or context
             async with httpx.AsyncClient(
-                timeout=self._timeout_s,
-                follow_redirects=False,
-                trust_env=False,
-                transport=self._http_transport,
+                timeout=self._timeout_s, follow_redirects=False, trust_env=False, transport=self._http_transport
             ) as client:
-                init_payload = {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": _PROTOCOL_VERSION,
-                        "capabilities": {},
-                        "clientInfo": {"name": "job-automation", "version": "1.0"},
-                    },
-                }
-                init_resp = await client.post(url, json=init_payload, headers=headers)
-                session_id = init_resp.headers.get("mcp-session-id")
-                req_headers = {**headers, **({"Mcp-Session-Id": session_id} if session_id else {})}
-                if init_resp.status_code < 400:
-                    init_obj = _parse_http_rpc(init_resp)
-                    err = init_obj.get("error")
-                    if isinstance(err, dict) and err.get("code") != -32601:
-                        raise McpMailError("mail:mcp_init_error")
-                    await client.post(
-                        url,
-                        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-                        headers=req_headers,
-                    )
-                elif init_resp.status_code >= 500:
+                headers = await self._handshake(client, url, headers)
+                response = await client.post(url, json=self._tool_call(site, purpose), headers=headers)
+                if response.status_code >= 400:
                     raise McpMailError("mail:mcp_http_status")
-
-                call_payload = {
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {
-                        "name": self._tool_name,
-                        "arguments": {"domain": domain, "site": site, "purpose": purpose},
-                    },
-                }
-                call_resp = await client.post(url, json=call_payload, headers=req_headers)
-                if call_resp.status_code >= 400:
-                    raise McpMailError("mail:mcp_http_status")
-                obj = _parse_http_rpc(call_resp)
-        except httpx.HTTPError:
-            http_failed = True
-        if http_failed:
-            raise McpMailError("mail:mcp_http_error")
-
-        if "error" in obj:
-            raise McpMailError("mail:mcp_tool_error")
-        result = obj.get("result")
-        if isinstance(result, dict) and result.get("isError"):
-            raise McpMailError("mail:mcp_tool_error")
-        return result
+                return _tool_result(_parse_http_rpc(response))
+        raise McpMailError("mail:mcp_http_error")
 
     async def _query_once(self, site: str, purpose: Purpose) -> Any:
         if self._transport == "http":
@@ -402,7 +342,7 @@ class McpMailAdapter(MailPort):
     async def message(self, site: str, purpose: Purpose) -> str | None:
         for attempt in range(self._poll_attempts):
             result = await self._query_once(site, purpose)
-            code = _select_site_code(result, site, purpose)
+            code = first_code(_site_messages(result, site, purpose), purpose)
             if code is not None:
                 return code
             if attempt + 1 < self._poll_attempts and self._poll_interval_s > 0:

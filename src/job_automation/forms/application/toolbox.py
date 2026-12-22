@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal, TypeVar
 
@@ -31,7 +32,7 @@ from job_automation.forms.domain.page import (
     detect_challenge,
     strip_untrusted_fences,
 )
-from job_automation.forms.domain.profile_answers import PostingContext, profile_facts, resolve_field
+from job_automation.forms.domain.profile_answers import PostingContext, is_ambiguous, profile_facts, resolve_field
 from job_automation.forms.ports import (
     UNFILLABLE,
     AccountStore,
@@ -54,6 +55,7 @@ _CLICKABLE_AUTH = frozenset(
     {"submit_sign_in", "submit_register", "submit_continue", "submit_code", "switch_sign_in", "switch_register"}
 )
 _SUBMIT_AUTH = frozenset({"submit_sign_in", "submit_register", "submit_continue"})
+_UNSUPPORTED_STEPS = ("secondary_mfa", "sso_only")
 _APPLY_LABEL = re.compile(r"\b(submit|send)\b.{0,20}\bapplication\b|\bapply (now|for this)\b", re.IGNORECASE)
 _AUTH_LABEL = re.compile(r"e-?mail|password|code|user ?name", re.IGNORECASE)
 _WOULD_SEND = {"ok": False, "error": "final_application_page"}
@@ -75,11 +77,61 @@ def effective_auth_step(snapshot: PageSnapshot) -> AuthStepKind:
     """Resolve the active auth step, falling back to control classification or legacy ``snapshot.auth``."""
     if snapshot.auth_step != "none":
         return snapshot.auth_step
-    if snapshot.auth_controls:
-        classified = classify_auth_page(snapshot.auth_controls)
-        if classified != "none":
-            return classified
+    classified = classify_auth_page(snapshot.auth_controls) if snapshot.auth_controls else "none"
+    if classified != "none":
+        return classified
     return "sign_in" if snapshot.auth else "none"
+
+
+async def read_mail(
+    mail: MailPort, pause: Callable[[str], Awaitable[bool]] | None, site: str, purpose: Purpose
+) -> str | None:
+    """A first-time mailbox authorization pauses the whole run, then the same step is tried once more.
+
+    Raises: MailNotAuthorized when the mailbox stays closed.
+    """
+    try:
+        return await mail.message(site, purpose)
+    except MailNotAuthorized:
+        if pause is None or not await pause("MAIL_AUTHORIZATION"):
+            raise
+        return await mail.message(site, purpose)
+
+
+def _refuse(error: str, key: str = "ok") -> dict[str, object]:
+    return {key: False, "error": error}
+
+
+def _closed_reason(field: FormField | None) -> str | None:
+    """Why no model value may go into this field at all, before its subject is looked at."""
+    if field is None:
+        return "unknown_field"
+    if not field.visible:
+        return "hidden_field"
+    if not field.required:  # the loop exists for empty required fields only (F-P3-6, F-P3-8)
+        return "optional_field"
+    return None
+
+
+def _unfinished(snapshot: PageSnapshot) -> tuple[int, list[str], list[str]]:
+    """What keeps the page from advancing: the count of protected gaps, the empty ids and the errored ids."""
+    protected, missing, errored = 0, [], []
+    answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
+    for field in snapshot.fields:
+        if not field.required or field.group in answered:
+            continue
+        hard = hard_pii_category(field.label) is not None
+        if field.error:
+            if hard:
+                protected += 1
+            else:
+                errored.append(field.id)
+        elif not field.value.strip() or field.value == "false":
+            if hard or is_sensitive(field.label):
+                protected += 1
+            elif field.visible and field.kind != "file":
+                missing.append(field.id)
+    return protected, missing, errored
 
 
 class SecretVault:
@@ -88,27 +140,24 @@ class SecretVault:
     def __init__(self) -> None:
         self._secrets: dict[str, str] = {}
         self._seen: set[str] = set()
-        self._cred_seq = 0
-        self._otp_seq = 0
+        self._issued: Counter[str] = Counter()
 
     def __repr__(self) -> str:
         return "SecretVault(<redacted>)"
 
-    def store_credential(self, secret: str) -> str:
-        self._cred_seq += 1
-        handle = f"cred_{self._cred_seq}"
+    def _store(self, prefix: str, secret: str) -> str:
+        self._issued[prefix] += 1
+        handle = f"{prefix}_{self._issued[prefix]}"
         self._secrets[handle] = secret
         if secret:
             self._seen.add(secret)
         return handle
 
+    def store_credential(self, secret: str) -> str:
+        return self._store("cred", secret)
+
     def store_otp(self, code: str) -> str:
-        self._otp_seq += 1
-        handle = f"otp_{self._otp_seq}"
-        self._secrets[handle] = code
-        if code:
-            self._seen.add(code)
-        return handle
+        return self._store("otp", code)
 
     def get(self, handle: str) -> str | None:
         return self._secrets.get(handle)
@@ -117,13 +166,9 @@ class SecretVault:
         return self._secrets.pop(handle, None)
 
     def redact(self, text: str) -> str:
-        if not text or not self._seen:
-            return text
-        redacted = text
-        for secret in sorted((s for s in self._seen if s), key=len, reverse=True):
-            if secret in redacted:
-                redacted = redacted.replace(secret, "[REDACTED]")
-        return redacted
+        for secret in sorted(self._seen, key=len, reverse=True):  # longest first: one may contain another
+            text = text.replace(secret, "[REDACTED]")
+        return text
 
     def clear(self) -> None:
         self._secrets.clear()
@@ -212,69 +257,81 @@ class FormToolbox(FormToolToolboxPort):
             if stored_value(field, saved) is not None:
                 return "profile_owned"
         res = resolve_field(field, self._facts, self._posting)
-        if res is not None and (
-            res.value is not None
-            or (field.options and res.reason is not None and res.reason.endswith("_option_ambiguous"))
-        ):
+        if res is not None and (res.value is not None or is_ambiguous(field, res)):
             return "profile_owned"
         return None
 
     async def _call_page_safe(self, call: Awaitable[_T], step: PageStep, field: FormField | None = None) -> _T:
-        """Await a page call; a vendor error becomes a code-only PageError raised outside the handler.
-
-        The rebuilt error keeps the field context (label, kind, option count, static options) through the vault
-        and the original ``src`` frames, so the run diary names the page code that failed, not this wrapper.
-        """
+        """Await a page call; a vendor error becomes a code-only PageError raised outside the handler."""
         failure: PageError | None = None
         try:
             return await call
         except PageError as exc:
             if field is not None:
                 exc.with_field(field)
-            redact = self._vault.redact
-            failure = PageError(
-                exc.code, exc.step, redact(exc.field_id) if exc.field_id is not None else None,
-                label=redact(exc.label) if exc.label is not None else None, kind=exc.kind,
-                option_count=exc.option_count, options=tuple(redact(o) for o in exc.options),
-                typeahead=exc.typeahead, frames=exc.frames or source_frames(exc.__traceback__),
-            )  # fmt: skip
+            failure = self._redacted(exc)
         except Exception:
             failure = PageError("browser_error", step)
         raise failure
 
-    async def inspect_page(self) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
+    def _redacted(self, exc: PageError) -> PageError:
+        """The same error with the field context through the vault and the original ``src`` frames, so the run
+        diary names the page code that failed, not this wrapper."""
+        redact = self._vault.redact
+        return PageError(
+            exc.code, exc.step, redact(exc.field_id) if exc.field_id is not None else None,
+            label=redact(exc.label) if exc.label is not None else None, kind=exc.kind,
+            option_count=exc.option_count, options=tuple(redact(o) for o in exc.options),
+            typeahead=exc.typeahead, frames=exc.frames or source_frames(exc.__traceback__),
+        )  # fmt: skip
+
+    async def _snapshot(self) -> PageSnapshot:
+        return await self._call_page_safe(self._page.snapshot(), "snapshot")
+
+    async def _press(self, control_id: str) -> None:
+        await self._call_page_safe(self._page.click_auth(control_id), "click")
+        await self._call_page_safe(self._page.wait_settle(), "click")
+
+    def _note_step(self, snapshot: PageSnapshot) -> AuthStepKind:
         auth_step = effective_auth_step(snapshot)
         if auth_step != "none":
             self.last_auth_step = auth_step
+        return auth_step
+
+    async def _after_action(self) -> dict[str, object]:
+        after = await self._snapshot()
+        return {"auth_step": self._note_step(after), "captcha": detect_challenge(after)}
+
+    def _visible_field(self, field: FormField) -> dict[str, object]:
+        return {
+            "id": field.id,
+            "label": strip_untrusted_fences(field.label),
+            "kind": field.kind,
+            "required": field.required,
+            "options": [strip_untrusted_fences(o) for o in field.options],
+            "filled": bool(field.value.strip()),
+            "error": field.error,
+            "editable": field.required and is_non_legal_model_target(field, self._candidate),
+        }
+
+    async def inspect_page(self) -> dict[str, object]:
+        snapshot = await self._snapshot()
+        auth_step = self._note_step(snapshot)
         self._record_hidden_passwords(snapshot.auth_controls)
-        visible_controls = [
-            {"id": c.id, "kind": c.kind, "label": strip_untrusted_fences(c.label)}
-            for c in snapshot.auth_controls
-            if c.visible
-        ]
-        visible_fields: list[dict[str, object]] = []
-        for field in snapshot.fields:
-            if not field.visible or field.kind == "file" or hard_pii_category(field.label) is not None:
-                continue
-            visible_fields.append(
-                {
-                    "id": field.id,
-                    "label": strip_untrusted_fences(field.label),
-                    "kind": field.kind,
-                    "required": field.required,
-                    "options": [strip_untrusted_fences(o) for o in field.options],
-                    "filled": bool(field.value.strip()),
-                    "error": field.error,
-                    "editable": field.required and is_non_legal_model_target(field, self._candidate),
-                }
-            )
         return {
             "captcha": detect_challenge(snapshot),
             "auth": bool(snapshot.auth or auth_step != "none"),
             "auth_step": auth_step,
-            "auth_controls": visible_controls,
-            "fields": visible_fields,
+            "auth_controls": [
+                {"id": c.id, "kind": c.kind, "label": strip_untrusted_fences(c.label)}
+                for c in snapshot.auth_controls
+                if c.visible
+            ],
+            "fields": [
+                self._visible_field(f)
+                for f in snapshot.fields
+                if f.visible and f.kind != "file" and hard_pii_category(f.label) is None
+            ],
             "final": snapshot.final,
             "has_next_button": snapshot.has_next_button,
         }
@@ -324,143 +381,123 @@ class FormToolbox(FormToolToolboxPort):
     ) -> dict[str, object]:
         secret = self._vault.get(handle)
         if secret is None:
-            return {"ok": False, "error": "invalid_credential_handle"}
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        auth_step = effective_auth_step(snapshot)
-        if auth_step != "none":
-            self.last_auth_step = auth_step
-        if auth_step in ("secondary_mfa", "sso_only"):
-            return {"ok": False, "error": auth_step}
+            return _refuse("invalid_credential_handle")
+        snapshot = await self._snapshot()
+        auth_step = self._note_step(snapshot)
+        refused = self._credential_refusal(snapshot, auth_step, submit_control_id)
+        if refused is not None:
+            return refused
+        filled_kinds = await self._type_credentials(snapshot, secret)
+        if submit_control_id is not None:
+            await self._press(submit_control_id)
+        return {"ok": True, "filled": filled_kinds, **await self._after_action()}
+
+    def _credential_refusal(
+        self, snapshot: PageSnapshot, auth_step: AuthStepKind, submit_control_id: str | None
+    ) -> dict[str, object] | None:
+        """Why the credential is not typed on this page, or None when it may be."""
+        if auth_step in _UNSUPPORTED_STEPS:
+            return _refuse(auth_step)
         if submit_control_id is not None and _sends_application(snapshot, submit_control_id):
             return dict(_WOULD_SEND)
-
-        visible = [c for c in snapshot.auth_controls if c.visible]
         hidden_pw = self._record_hidden_passwords(snapshot.auth_controls)
-        vis_email = [c for c in visible if c.kind == "email"]
-        vis_pw = [c for c in visible if c.kind == "password"]
-
-        if not vis_pw and not (auth_step == "email_first" and vis_email):
+        kinds = {c.kind for c in snapshot.auth_controls if c.visible}
+        if "password" not in kinds and not (auth_step == "email_first" and "email" in kinds):
             if hidden_pw:
                 raise PageError("hidden_input", "login", hidden_pw[0].id)
-            return {"ok": False, "error": "no_visible_auth_inputs"}
+            return _refuse("no_visible_auth_inputs")
+        if submit_control_id is None:
+            return None
+        ctrl = next((c for c in snapshot.auth_controls if c.id == submit_control_id), None)
+        if ctrl is None or ctrl.kind not in _SUBMIT_AUTH:
+            return _refuse("invalid_auth_control")
+        if not ctrl.visible:
+            raise PageError("hidden_input", "login", ctrl.id)
+        return None
 
-        if submit_control_id is not None:
-            ctrl = next((c for c in snapshot.auth_controls if c.id == submit_control_id), None)
-            if ctrl is None or ctrl.kind not in _SUBMIT_AUTH:
-                return {"ok": False, "error": "invalid_auth_control"}
-            if not ctrl.visible:
-                raise PageError("hidden_input", "login", ctrl.id)
-
+    async def _type_credentials(self, snapshot: PageSnapshot, secret: str) -> list[str]:
+        visible = [c for c in snapshot.auth_controls if c.visible]
         email = self._auth_email()
-        filled_kinds: list[str] = []
-        for ctrl in vis_email:
-            if email:
-                await self._call_page_safe(self._page.fill_auth_control(ctrl.id, email), "fill")
-                filled_kinds.append("email")
-        if auth_step != "email_first" or vis_pw:
-            for ctrl in vis_pw:
-                await self._call_page_safe(self._page.fill_auth_control(ctrl.id, secret), "fill")
-                filled_kinds.append("password")
-
-        if submit_control_id is not None:
-            await self._call_page_safe(self._page.click_auth(submit_control_id), "click")
-            await self._call_page_safe(self._page.wait_settle(), "click")
-
-        after = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        after_step = effective_auth_step(after)
-        if after_step != "none":
-            self.last_auth_step = after_step
-        return {
-            "ok": True,
-            "filled": filled_kinds,
-            "auth_step": after_step,
-            "captcha": detect_challenge(after),
-        }
+        inputs = [(c.id, "email", email) for c in visible if c.kind == "email" and email]
+        inputs += [(c.id, "password", secret) for c in visible if c.kind == "password"]
+        for control_id, _, value in inputs:
+            await self._call_page_safe(self._page.fill_auth_control(control_id, value), "fill")
+        return [kind for _, kind, _ in inputs]
 
     async def click_auth_control(self, control_id: str) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
+        snapshot = await self._snapshot()
         ctrl = next((c for c in snapshot.auth_controls if c.id == control_id), None)
         if ctrl is None:
-            return {"ok": False, "error": "control_not_found"}
+            return _refuse("control_not_found")
         if not ctrl.visible:
             if ctrl.kind == "password":
                 self._record_hidden_passwords((ctrl,))
             raise PageError("hidden_input", "click", ctrl.id)
         if ctrl.kind == "sso":
-            return {"ok": False, "error": "sso_not_supported"}
+            return _refuse("sso_not_supported")
         if ctrl.kind not in _CLICKABLE_AUTH:
-            return {"ok": False, "error": "control_not_clickable"}
+            return _refuse("control_not_clickable")
         if _sends_application(snapshot, control_id):
             return dict(_WOULD_SEND)
-        await self._call_page_safe(self._page.click_auth(control_id), "click")
-        await self._call_page_safe(self._page.wait_settle(), "click")
-        after = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        after_step = effective_auth_step(after)
-        if after_step != "none":
-            self.last_auth_step = after_step
-        return {"ok": True, "auth_step": after_step, "captcha": detect_challenge(after)}
+        await self._press(control_id)
+        return {"ok": True, **await self._after_action()}
 
     async def fetch_email_verification_code(
         self, purpose: Literal["verification", "login_code"]
     ) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        auth_step = effective_auth_step(snapshot)
-        if auth_step in ("secondary_mfa", "sso_only"):
-            return {"found": False, "error": auth_step}
+        auth_step = effective_auth_step(await self._snapshot())
+        if auth_step in _UNSUPPORTED_STEPS:
+            return _refuse(auth_step, "found")
         if self._mail is None:
-            return {"found": False, "error": "mail_unavailable"}
-        mail_purpose: Purpose = purpose
-        code: str | None = None
+            return _refuse("mail_unavailable", "found")
         try:
-            code = await self._mail.message(self._site, mail_purpose)
+            code = await read_mail(self._mail, self._pause, self._site, purpose)
         except MailNotAuthorized:
-            if self._pause is None or not await self._pause("MAIL_AUTHORIZATION"):
-                return {"found": False, "error": "mail_not_authorized"}
-            try:
-                code = await self._mail.message(self._site, mail_purpose)
-            except MailNotAuthorized:
-                return {"found": False, "error": "mail_not_authorized"}
+            return _refuse("mail_not_authorized", "found")
         if code is None or not code.strip():
-            return {"found": False, "error": "no_verification_mail"}
-        otp_handle = self._vault.store_otp(code.strip())
-        return {"found": True, "otp_handle": otp_handle}
+            return _refuse("no_verification_mail", "found")
+        return {"found": True, "otp_handle": self._vault.store_otp(code.strip())}
 
     async def apply_email_verification_code(
         self, otp_handle: str, submit_control_id: str | None = None
     ) -> dict[str, object]:
         code = self._vault.get(otp_handle)
         if code is None:
-            return {"ok": False, "error": "invalid_otp_handle"}
+            return _refuse("invalid_otp_handle")
         try:
-            snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
-            auth_step = effective_auth_step(snapshot)
-            if auth_step == "secondary_mfa":
-                return {"ok": False, "error": "secondary_mfa"}
-            button = submit_control_id or next(
-                (c.id for c in snapshot.auth_controls if c.visible and c.kind == "submit_code"), None
-            )
-            if _sends_application(snapshot, button):  # entering a code also clicks Verify or Submit
-                return dict(_WOULD_SEND)
-            vis_codes = [c for c in snapshot.auth_controls if c.visible and c.kind == "code"]
-            hid_codes = [c for c in snapshot.auth_controls if not c.visible and c.kind == "code"]
-            if hid_codes and not vis_codes:
-                raise PageError("hidden_input", "code_entry", hid_codes[0].id)
-            if vis_codes:
-                await self._call_page_safe(self._page.fill_auth_control(vis_codes[0].id, code), "fill")
-                if (btn_id := button) is not None:
-                    btn = next((c for c in snapshot.auth_controls if c.id == btn_id), None)
-                    if btn is None or not btn.visible or btn.kind not in _CLICKABLE_AUTH:
-                        return {"ok": False, "error": "invalid_auth_control"}
-                    await self._call_page_safe(self._page.click_auth(btn_id), "click")
-                    await self._call_page_safe(self._page.wait_settle(), "click")
-            else:
-                if not await self._call_page_safe(self._page.enter_code(code), "code_entry"):
-                    return {"ok": False, "error": "verification_rejected"}
+            refused = await self._enter_otp(code, submit_control_id)
         finally:
             self._vault.pop(otp_handle)
-        after = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        after_step = effective_auth_step(after)
-        return {"ok": True, "auth_step": after_step, "captcha": detect_challenge(after)}
+        if refused is not None:
+            return refused
+        after = await self._snapshot()
+        return {"ok": True, "auth_step": effective_auth_step(after), "captcha": detect_challenge(after)}
+
+    async def _enter_otp(self, code: str, submit_control_id: str | None) -> dict[str, object] | None:
+        """Type the code on the live page and confirm it; a refusal comes back, else None."""
+        snapshot = await self._snapshot()
+        if effective_auth_step(snapshot) == "secondary_mfa":
+            return _refuse("secondary_mfa")
+        button = submit_control_id or next(
+            (c.id for c in snapshot.auth_controls if c.visible and c.kind == "submit_code"), None
+        )
+        if _sends_application(snapshot, button):  # entering a code also clicks Verify or Submit
+            return dict(_WOULD_SEND)
+        boxes = [c for c in snapshot.auth_controls if c.kind == "code"]
+        visible = [c for c in boxes if c.visible]
+        if not visible:
+            if boxes:
+                raise PageError("hidden_input", "code_entry", boxes[0].id)
+            entered = await self._call_page_safe(self._page.enter_code(code), "code_entry")
+            return None if entered else _refuse("verification_rejected")
+        await self._call_page_safe(self._page.fill_auth_control(visible[0].id, code), "fill")
+        if button is None:
+            return None
+        btn = next((c for c in snapshot.auth_controls if c.id == button), None)
+        if btn is None or not btn.visible or btn.kind not in _CLICKABLE_AUTH:
+            return _refuse("invalid_auth_control")
+        await self._press(button)
+        return None
 
     async def _fill_or_leave(self, field: FormField, value: str) -> bool:
         """False when the control cannot take the value: the owner fills it in the browser."""
@@ -473,160 +510,136 @@ class FormToolbox(FormToolToolboxPort):
             return False
         return True
 
+    def _protected(self, reason: str | None) -> str | None:
+        if reason is not None:
+            self.protected_refusals += 1
+        return reason
+
+    def _fill_refusal(self, field: FormField | None) -> str | None:
+        """Why the loop may not write this field, or None."""
+        closed = _closed_reason(field)
+        if closed is not None or field is None:
+            return closed
+        if field.kind == "file":
+            return "file_field_protected"
+        # A checkbox or radio can be an attestation ("I certify ..."): the model never sets one.
+        attestation = field.kind in ("checkbox", "radio")
+        reason = self._protected("protected_field" if attestation else self._is_protected_or_owned(field))
+        if reason is not None:
+            return reason
+        # choices, facts and anything unrecognised are the owner's
+        return None if is_open_question(field) else "not_open_question"
+
+    def _draft_refusal(self, field: FormField | None) -> str | None:
+        """Why the writer may not be asked about this field, or None."""
+        closed = _closed_reason(field)
+        if closed is not None or field is None:
+            return closed
+        reason = self._protected(self._is_protected_or_owned(field))
+        if reason is not None:
+            return reason
+        if field.kind not in ("text", "textarea"):
+            return "not_open_text"
+        return None if is_open_question(field) else "not_open_question"
+
+    def _text_refusal(self, text: str) -> str | None:
+        if not text or len(text) > MAX_ANSWER_CHARS:
+            return "empty_or_too_long"
+        return "unsupported_contact" if invented_contact(text, self._candidate) else None
+
+    async def _write(self, field: FormField, value: str) -> str | None:
+        """Fill a checked value; the refusal code when the owner must do it instead."""
+        if not await self._fill_or_leave(field, value):
+            return "left_to_owner"
+        if field.id not in self._filled_ids:
+            self._filled_ids.append(field.id)
+        return None
+
     async def fill_form_fields(self, answers: dict[str, str]) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        by_id = {f.id: f for f in snapshot.fields}
+        by_id = {f.id: f for f in (await self._snapshot()).fields}
         filled: list[str] = []
         refused: dict[str, str] = {}
         for field_id, raw_value in answers.items():
             field = by_id.get(field_id)
-            if field is None:
-                refused[field_id] = "unknown_field"
-                continue
-            if not field.visible:
-                refused[field_id] = "hidden_field"
-                continue
-            if not field.required:  # the loop exists for empty required fields only (F-P3-6, F-P3-8)
-                refused[field_id] = "optional_field"
-                continue
-            if field.kind == "file":
-                refused[field_id] = "file_field_protected"
-                continue
-            # A checkbox or radio can be an attestation ("I certify ..."): the model never sets one.
-            reason = "protected_field" if field.kind in ("checkbox", "radio") else self._is_protected_or_owned(field)
-            if reason is not None:
-                self.protected_refusals += 1
-                refused[field_id] = reason
-                continue
-            if not is_open_question(field):  # choices, facts and anything unrecognised are the owner's
-                refused[field_id] = "not_open_question"
-                continue
             text = raw_value.strip()
-            if not text or len(text) > MAX_ANSWER_CHARS:
-                refused[field_id] = "empty_or_too_long"
-                continue
-            if invented_contact(text, self._candidate):
-                refused[field_id] = "unsupported_contact"
-                continue
-            value = self._vault.redact(text)
-            if not await self._fill_or_leave(field, value):
-                refused[field_id] = "left_to_owner"
-                continue
-            filled.append(field_id)
-            if field_id not in self._filled_ids:
-                self._filled_ids.append(field_id)
+            reason = self._fill_refusal(field) or self._text_refusal(text)
+            if reason is None and field is not None:
+                reason = await self._write(field, self._vault.redact(text))
+            if reason is None:
+                filled.append(field_id)
+            else:
+                refused[field_id] = reason
         return {"filled": filled, "refused": refused}
 
     async def draft_open_response(self, field_ids: list[str]) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
-        by_id = {f.id: f for f in snapshot.fields}
+        by_id = {f.id: f for f in (await self._snapshot()).fields}
         eligible: list[FormField] = []
         refused: dict[str, str] = {}
         for fid in field_ids:
             field = by_id.get(fid)
-            if field is None:
-                refused[fid] = "unknown_field"
-                continue
-            if not field.visible:
-                refused[fid] = "hidden_field"
-                continue
-            if not field.required:
-                refused[fid] = "optional_field"
-                continue
-            reason = self._is_protected_or_owned(field)
+            reason = self._draft_refusal(field)
             if reason is not None:
-                self.protected_refusals += 1
                 refused[fid] = reason
-                continue
-            if field.kind not in ("text", "textarea"):
-                refused[fid] = "not_open_text"
-                continue
-            if not is_open_question(field):
-                refused[fid] = "not_open_question"
-                continue
-            eligible.append(field.model_copy(update={"label": strip_untrusted_fences(field.label)}))
+            elif field is not None:
+                eligible.append(field.model_copy(update={"label": strip_untrusted_fences(field.label)}))
+        nothing: dict[str, object] = {"drafts": {}, "filled": []}
         if not eligible:
-            return {"drafts": {}, "filled": [], "refused": refused}
-        if self.writer_calls >= 1:  # one MODEL_WRITER call per page; the posting budget counts it
-            return {
-                "drafts": {},
-                "filled": [],
-                "refused": {**refused, **{f.id: "writer_already_used" for f in eligible}},
-            }
-        if self._open_writer is None:
-            return {
-                "drafts": {},
-                "filled": [],
-                "refused": {**refused, **{f.id: "open_writer_unavailable" for f in eligible}},
-            }
+            return {**nothing, "refused": refused}
+        # one MODEL_WRITER call per page; the posting budget counts it
+        writer = self._open_writer
+        if self.writer_calls >= 1 or writer is None:
+            why = "writer_already_used" if self.writer_calls >= 1 else "open_writer_unavailable"
+            return {**nothing, "refused": {**refused, **{f.id: why for f in eligible}}}
+        try:
+            drafts = await self._draft(writer, eligible)
+        except LLMError:
+            return {**nothing, "error": "open_writer_error", "refused": refused}
+        return await self._fill_drafts(eligible, drafts, refused)
+
+    async def _draft(self, writer: FormOpenWriterPort, questions: list[FormField]) -> dict[str, str]:
         redacted_resume, _ = redact_hard_pii(self._resume_context)
         req = OpenResponseRequest(
             posting_title=strip_untrusted_fences(self._posting_title),
             company=strip_untrusted_fences(self._company),
             resume_context_redacted=strip_untrusted_fences(self._vault.redact(redacted_resume)),
-            questions=tuple(eligible),
+            questions=tuple(questions),
         )
         self.writer_calls += 1
-        try:  # off the loop: the sync writer blocks for up to its timeout
-            drafts = await asyncio.to_thread(self._open_writer.draft, req)
-        except LLMError:
-            return {"drafts": {}, "filled": [], "error": "open_writer_error", "refused": refused}
+        return await asyncio.to_thread(writer.draft, req)  # off the loop: the sync writer blocks up to its timeout
 
-        filled_map: dict[str, str] = {}
-        filled_ids: list[str] = []
-        for field in eligible:
+    async def _fill_drafts(
+        self, fields: list[FormField], drafts: dict[str, str], refused: dict[str, str]
+    ) -> dict[str, object]:
+        written: dict[str, str] = {}
+        filled: list[str] = []
+        for field in fields:
             raw = drafts.get(field.id)
             if not isinstance(raw, str):
                 refused[field.id] = "missing_draft"
                 continue
             text = self._vault.redact(raw.strip())
-            if not text or len(text) > MAX_ANSWER_CHARS:
-                refused[field.id] = "empty_or_too_long"
+            reason = self._text_refusal(text) or await self._write(field, text)
+            if reason is not None:
+                refused[field.id] = reason
                 continue
-            if invented_contact(text, self._candidate):
-                refused[field.id] = "unsupported_contact"
-                continue
-            if not await self._fill_or_leave(field, text):
-                refused[field.id] = "left_to_owner"
-                continue
-            filled_map[field.id] = text
-            filled_ids.append(field.id)
+            written[field.id] = text
+            filled.append(field.id)
             self.open_drafted += 1
-            if field.id not in self._filled_ids:
-                self._filled_ids.append(field.id)
-        return {"drafts": filled_map, "filled": filled_ids, "refused": refused}
+        return {"drafts": written, "filled": filled, "refused": refused}
 
     async def advance_form_page(self) -> dict[str, object]:
-        snapshot = await self._call_page_safe(self._page.snapshot(), "snapshot")
+        snapshot = await self._snapshot()
         if detect_challenge(snapshot):
             return {"advanced": False, "captcha": True, "final": snapshot.final, "error": "captcha"}
         auth_step = effective_auth_step(snapshot)
         if auth_step != "none":
             return {"advanced": False, "auth_step": auth_step, "error": "auth_required"}
-        missing_protected = 0
-        missing_ids: list[str] = []
-        errored_ids: list[str] = []
-        answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
-        for field in snapshot.fields:
-            if not field.required or field.group in answered:
-                continue
-            if field.error:
-                if hard_pii_category(field.label) is None:
-                    errored_ids.append(field.id)
-                else:
-                    missing_protected += 1
-                continue
-            empty = not field.value.strip() or field.value == "false"
-            if empty:
-                if is_sensitive(field.label) or hard_pii_category(field.label) is not None:
-                    missing_protected += 1
-                elif field.visible and field.kind != "file":
-                    missing_ids.append(field.id)
-        if missing_protected or missing_ids or errored_ids:
+        protected, missing_ids, errored_ids = _unfinished(snapshot)
+        if protected or missing_ids or errored_ids:
             return {
                 "advanced": False,
                 "final": snapshot.final,
-                "missing_protected": missing_protected,
+                "missing_protected": protected,
                 "missing_ids": missing_ids,
                 "errored_ids": errored_ids,
                 "error": "page_incomplete",
@@ -636,7 +649,7 @@ class FormToolbox(FormToolToolboxPort):
         await self._call_page_safe(self._page.advance(), "click")
         await self._call_page_safe(self._page.wait_settle(), "click")
         self.pages_advanced += 1
-        after = await self._call_page_safe(self._page.snapshot(), "snapshot")
+        after = await self._snapshot()
         return {
             "advanced": True,
             "final": after.final,

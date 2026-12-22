@@ -6,8 +6,8 @@ import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from job_automation.forms.application.toolbox import effective_auth_step
-from job_automation.forms.domain.page import AuthControl, PageSnapshot
+from job_automation.forms.application.toolbox import effective_auth_step, read_mail
+from job_automation.forms.domain.page import AuthControl, AuthStepKind, PageSnapshot
 from job_automation.forms.ports import (
     AccountStore,
     CredentialStore,
@@ -19,6 +19,26 @@ from job_automation.forms.ports import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class Access:
+    ok: bool
+    reason: str = ""
+
+
+@dataclass
+class _Visit:
+    """One access attempt through the page's own auth controls."""
+
+    site: str
+    email: str
+    ref: str
+    has_account: bool
+    page: PagePort
+
+    def rejected(self) -> Access:
+        return Access(False, "LOGIN_REJECTED" if self.has_account else "REGISTER_REJECTED")
+
+
 def _pick_control(controls: Sequence[AuthControl], *kinds: str) -> AuthControl | None:
     for kind in kinds:
         found = next((c for c in controls if c.kind == kind), None)
@@ -27,10 +47,57 @@ def _pick_control(controls: Sequence[AuthControl], *kinds: str) -> AuthControl |
     return None
 
 
-@dataclass(frozen=True, slots=True)
-class Access:
-    ok: bool
-    reason: str = ""
+def _visible(snap: PageSnapshot) -> list[AuthControl]:
+    return [c for c in snap.auth_controls if c.visible]
+
+
+def _unsupported(step: AuthStepKind) -> Access | None:
+    """A second factor or an SSO-only page: nothing here gets past it."""
+    if step == "secondary_mfa":
+        return Access(False, "MFA")
+    return Access(False, "SSO_ONLY") if step == "sso_only" else None
+
+
+def _password_missing(snap: PageSnapshot, visit: _Visit) -> Access:
+    """No password box to type into; one that is there but hidden is an error, never a place to type."""
+    hidden = [c for c in snap.auth_controls if not c.visible and c.kind == "password"]
+    if hidden:
+        raise PageError("hidden_input", "login", hidden[0].id)
+    return visit.rejected()
+
+
+async def _press(page: PagePort, control: AuthControl) -> PageSnapshot:
+    await page.click_auth(control.id)
+    await page.wait_settle()
+    return await page.snapshot()
+
+
+async def _send_credentials(visit: _Visit, controls: Sequence[AuthControl], secret: str, button: AuthControl) -> None:
+    page = visit.page
+    for ctrl in controls:
+        if ctrl.kind == "email" and visit.email:
+            await page.fill_auth_control(ctrl.id, visit.email)
+    for ctrl in controls:
+        if ctrl.kind == "password":
+            await page.fill_auth_control(ctrl.id, secret)
+    await page.click_auth(button.id)
+    await page.wait_settle()
+
+
+async def _enter_email(visit: _Visit, snap: PageSnapshot) -> Access | PageSnapshot:
+    """The first page of an email-then-password flow."""
+    visible = _visible(snap)
+    box = _pick_control(visible, "email")
+    order = (
+        ("submit_sign_in", "submit_continue")
+        if visit.has_account
+        else ("submit_continue", "submit_register", "submit_sign_in")
+    )
+    button = _pick_control(visible, *order)
+    if box is None or button is None:
+        return visit.rejected()
+    await visit.page.fill_auth_control(box.id, visit.email)
+    return await _press(visit.page, button)
 
 
 class AccountService:
@@ -39,15 +106,13 @@ class AccountService:
     ) -> None:
         self.accounts, self.keys, self.mail, self.pause = accounts, keys, mail, pause
 
+    def _save(self, site: str, email: str, ref: str, secret: str) -> None:
+        self.keys.set(ref, secret)
+        self.accounts.save_account(site, email, ref)
+
     async def _message(self, site: str, purpose: Purpose) -> str | None:
-        """A first-time mailbox authorization pauses the whole run, then the same step is tried again."""
         try:
-            return await self.mail.message(site, purpose)
-        except MailNotAuthorized:
-            if not await self.pause("MAIL_AUTHORIZATION"):
-                return None
-        try:
-            return await self.mail.message(site, purpose)
+            return await read_mail(self.mail, self.pause, site, purpose)
         except MailNotAuthorized:
             return None
 
@@ -86,157 +151,107 @@ class AccountService:
         code = await self._message(site, "verification")
         if code is None:
             return Access(False, "NO_VERIFICATION_MAIL")
-        vis_codes = [c for c in snap.auth_controls if c.visible and c.kind == "code"]
-        submit = next(
-            (c for c in snap.auth_controls if c.visible and c.kind in ("submit_code", "submit_continue")),
-            None,
-        )
-        if vis_codes and submit is not None:
-            await page.fill_auth_control(vis_codes[0].id, code)
-            await page.click_auth(submit.id)
-            await page.wait_settle()
-            after = await page.snapshot()
-            step = effective_auth_step(after)
-            if step in ("code_entry", "secondary_mfa", "sso_only"):
-                return Access(False, "MFA" if step == "secondary_mfa" else "VERIFICATION_REJECTED")
-            return Access(True)
-        return Access(True) if await page.enter_code(code) else Access(False, "VERIFICATION_REJECTED")
+        box = _pick_control(_visible(snap), "code")
+        submit = next((c for c in _visible(snap) if c.kind in ("submit_code", "submit_continue")), None)
+        if box is None or submit is None:
+            return Access(True) if await page.enter_code(code) else Access(False, "VERIFICATION_REJECTED")
+        await page.fill_auth_control(box.id, code)
+        step = effective_auth_step(await _press(page, submit))
+        if step in ("code_entry", "secondary_mfa", "sso_only"):
+            return Access(False, "MFA" if step == "secondary_mfa" else "VERIFICATION_REJECTED")
+        return Access(True)
 
-    async def _access_controls(
-        self, site: str, email: str, ref: str, has_account: bool, page: PagePort, snap: PageSnapshot
-    ) -> Access:
+    async def _sign_in(self, visit: _Visit, snap: PageSnapshot) -> Access | PageSnapshot:
+        visible = _visible(snap)
+        if effective_auth_step(snap) == "register" and (switch := _pick_control(visible, "switch_sign_in")) is not None:
+            return await _press(visit.page, switch)
+        if _pick_control(visible, "password") is None:
+            return _password_missing(snap, visit)
+        secret = self.keys.get(visit.ref)
+        if not secret:
+            return await self._recover(visit.site, visit.email, visit.ref, visit.page)
+        button = _pick_control(visible, "submit_sign_in", "submit_continue")
+        if button is None:
+            return visit.rejected()
+        await _send_credentials(visit, visible, secret, button)
+        after = await visit.page.snapshot()
+        return visit.rejected() if effective_auth_step(after) == "sign_in" else after
+
+    async def _register(self, visit: _Visit, snap: PageSnapshot) -> Access | PageSnapshot:
+        visible = _visible(snap)
+        if effective_auth_step(snap) == "sign_in" and (switch := _pick_control(visible, "switch_register")) is not None:
+            return await _press(visit.page, switch)
+        if _pick_control(visible, "password") is None:
+            return _password_missing(snap, visit)
+        button = _pick_control(visible, "submit_register", "submit_continue")
+        if button is None:
+            return visit.rejected()
+        secret = f"A1!{secrets.token_urlsafe(16)}"
+        try:
+            await _send_credentials(visit, visible, secret, button)
+        except BaseException:
+            self._save(visit.site, visit.email, visit.ref, secret)
+            raise
+        after = await visit.page.snapshot()
+        step = effective_auth_step(after)
+        if (blocked := _unsupported(step)) is not None:
+            return blocked
+        if step != "code_entry" and (step != "none" or after.auth):
+            return visit.rejected()
+        self._save(visit.site, visit.email, visit.ref, secret)
+        visit.has_account = True
+        return after
+
+    async def _access_controls(self, visit: _Visit, snap: PageSnapshot) -> Access:
         for _ in range(4):
             step = effective_auth_step(snap)
             if step == "none" and not snap.auth:
                 return Access(True)
-            if step == "secondary_mfa":
-                return Access(False, "MFA")
-            if step == "sso_only":
-                return Access(False, "SSO_ONLY")
+            if (blocked := _unsupported(step)) is not None:
+                return blocked
             if step == "code_entry":
-                return await self._verify_controls(site, page, snap)
-
-            visible = [c for c in snap.auth_controls if c.visible]
-            hidden_pw = [c for c in snap.auth_controls if not c.visible and c.kind == "password"]
-            vis_email = [c for c in visible if c.kind == "email"]
-            vis_pw = [c for c in visible if c.kind == "password"]
-
+                return await self._verify_controls(visit.site, visit.page, snap)
             if step == "email_first":
-                btn = (
-                    _pick_control(visible, "submit_sign_in", "submit_continue")
-                    if has_account
-                    else _pick_control(visible, "submit_continue", "submit_register", "submit_sign_in")
-                )
-                if not vis_email or btn is None:
-                    return Access(False, "LOGIN_REJECTED" if has_account else "REGISTER_REJECTED")
-                await page.fill_auth_control(vis_email[0].id, email)
-                await page.click_auth(btn.id)
-                await page.wait_settle()
-                snap = await page.snapshot()
-                continue
-
-            if has_account:
-                if step == "register" and (sw := _pick_control(visible, "switch_sign_in")) is not None:
-                    await page.click_auth(sw.id)
-                    await page.wait_settle()
-                    snap = await page.snapshot()
-                    continue
-                if not vis_pw:
-                    if hidden_pw:
-                        raise PageError("hidden_input", "login", hidden_pw[0].id)
-                    return Access(False, "LOGIN_REJECTED")
-                secret = self.keys.get(ref)
-                if not secret:
-                    return await self._recover(site, email, ref, page)
-                btn = _pick_control(visible, "submit_sign_in", "submit_continue")
-                if btn is None:
-                    return Access(False, "LOGIN_REJECTED")
-                for ctrl in vis_email:
-                    if email:
-                        await page.fill_auth_control(ctrl.id, email)
-                for ctrl in vis_pw:
-                    await page.fill_auth_control(ctrl.id, secret)
-                await page.click_auth(btn.id)
-                await page.wait_settle()
-                snap = await page.snapshot()
-                if effective_auth_step(snap) == "sign_in":
-                    return Access(False, "LOGIN_REJECTED")
-                continue
-
-            if step == "sign_in" and (sw := _pick_control(visible, "switch_register")) is not None:
-                await page.click_auth(sw.id)
-                await page.wait_settle()
-                snap = await page.snapshot()
-                continue
-            if not vis_pw:
-                if hidden_pw:
-                    raise PageError("hidden_input", "login", hidden_pw[0].id)
-                return Access(False, "REGISTER_REJECTED")
-            btn = _pick_control(visible, "submit_register", "submit_continue")
-            if btn is None:
-                return Access(False, "REGISTER_REJECTED")
-            secret = f"A1!{secrets.token_urlsafe(16)}"
-            try:
-                for ctrl in vis_email:
-                    if email:
-                        await page.fill_auth_control(ctrl.id, email)
-                for ctrl in vis_pw:
-                    await page.fill_auth_control(ctrl.id, secret)
-                await page.click_auth(btn.id)
-                await page.wait_settle()
-            except BaseException:
-                self.keys.set(ref, secret)
-                self.accounts.save_account(site, email, ref)
-                raise
-            snap = await page.snapshot()
-            next_step = effective_auth_step(snap)
-            if next_step == "secondary_mfa":
-                return Access(False, "MFA")
-            if next_step == "sso_only":
-                return Access(False, "SSO_ONLY")
-            if next_step == "code_entry" or (next_step == "none" and not snap.auth):
-                self.keys.set(ref, secret)
-                self.accounts.save_account(site, email, ref)
-                has_account = True
-                continue
-            return Access(False, "REGISTER_REJECTED")
-        return Access(False, "LOGIN_REJECTED" if has_account else "REGISTER_REJECTED")
+                result = await _enter_email(visit, snap)
+            elif visit.has_account:
+                result = await self._sign_in(visit, snap)
+            else:
+                result = await self._register(visit, snap)
+            if isinstance(result, Access):
+                return result
+            snap = result
+        return visit.rejected()
 
     async def access(self, site: str, email: str, page: PagePort) -> Access:
         known = self.accounts.account(site)
-        default_ref = f"job-automation:{site}"
-        if known is not None:
-            account_email, ref = known
-            has_key = self.keys.get(ref) is not None
-        else:
-            account_email, ref = email, default_ref
-            has_key = self.keys.get(ref) is not None
-            if has_key and email:
-                self.accounts.save_account(site, email, ref)
+        account_email, ref = known if known is not None else (email, f"job-automation:{site}")
+        has_key = self.keys.get(ref) is not None
+        if known is None and has_key and email:
+            self.accounts.save_account(site, email, ref)
 
         snap = await page.snapshot()
         step = effective_auth_step(snap)
-        if step == "secondary_mfa":
-            return Access(False, "MFA")
-        if step == "sso_only":
-            return Access(False, "SSO_ONLY")
+        if (blocked := _unsupported(step)) is not None:
+            return blocked
         if step == "code_entry" and not snap.auth_controls:
             return await self._verify(site, page)
+        has_account = known is not None or has_key
         if snap.auth_controls:
-            return await self._access_controls(site, account_email, ref, known is not None or has_key, page, snap)
-
-        if known is not None or has_key:
+            return await self._access_controls(_Visit(site, account_email, ref, has_account, page), snap)
+        if has_account:
             return await self._login(site, account_email, ref, page)
+        return await self._sign_up(site, email, ref, page)
+
+    async def _sign_up(self, site: str, email: str, ref: str, page: PagePort) -> Access:
+        """Register on a page that exposes no auth controls."""
         secret = secrets.token_urlsafe(18)
         try:
             result = await page.auth("register", email, secret)
         except BaseException:  # the click may have created the account: keep the credential, so resume logs in (D4)
-            self.keys.set(ref, secret)
-            self.accounts.save_account(site, email, ref)
+            self._save(site, email, ref, secret)
             raise
         if result in ("ok", "verify"):  # saved only once the site accepted the account
-            self.keys.set(ref, secret)
-            self.accounts.save_account(site, email, ref)
+            self._save(site, email, ref, secret)
         if result == "verify":
             return await self._verify(site, page)
         if result == "mfa":

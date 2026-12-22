@@ -9,7 +9,7 @@ from typing import Literal
 
 import pycountry
 
-from job_automation.candidate.domain.models import Candidate, WorkAuthorization
+from job_automation.candidate.domain.models import Candidate, PersonalInfo, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.jobs.domain.policies import normalize_label
@@ -198,9 +198,6 @@ def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None)
     return None
 
 
-_sensitive = is_sensitive
-
-
 # The model's whole scope, stated positively: a text box whose question starts like an open question about work,
 # motivation or experience, in English. Anything code does not recognise belongs to the owner.
 _POLITE = re.compile(
@@ -272,7 +269,7 @@ def is_open_question(field: FormField) -> bool:
         and not _PERSONAL_OR_FACT.search(text)
         and not _OWNER_TOPICS.search(text)
         and not _YES_NO_SENTENCE.search(text)
-        and not _sensitive(field.label)
+        and not is_sensitive(field.label)
         and hard_pii_category(field.label) is None
         and not is_person_name(field.label)
     )
@@ -297,28 +294,47 @@ def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None
     return next((e for e in confirmed_authorizations(candidate.application_profile) if e.country_code in named), None)
 
 
+def _first_name_asked(text: str) -> bool:
+    asked = re.search(r"first name|given name|\bpreferred names?\b", text)
+    return bool(asked) and "pronunciation" not in text
+
+
+# Personal details by the words that ask for them, in order: the first rule that matches answers.
+_DETAILS: tuple[tuple[Callable[[str, PersonalInfo], object], Callable[[PersonalInfo], str | None]], ...] = (
+    (
+        lambda text, _: re.search(r"birth|dob", text),
+        lambda info: info.date_of_birth.isoformat() if info.date_of_birth else None,
+    ),
+    (lambda text, _: _first_name_asked(text), lambda info: info.first_name),
+    (lambda text, _: re.search(r"last name|surname|family name", text), lambda info: info.last_name),
+    (
+        lambda text, _: re.fullmatch(r"(full |legal )?name", text),
+        lambda info: " ".join(part for part in (info.first_name, info.last_name) if part) or None,
+    ),
+    (lambda text, _: re.search(r"e-?mail", text), lambda info: info.email),
+    (lambda text, _: "phone" in text or "mobile" in text, lambda info: info.phone_number),
+    (
+        lambda text, info: text in ("city", "current city") and info.location,
+        lambda info: info.location.city if info.location else None,
+    ),
+)
+
+
+def _legal_word(candidate: Candidate, label: str) -> str | None:
+    entry = _authorization(candidate, label)
+    value = None if entry is None else legal_value(label, entry.authorized, entry.requires_sponsorship)
+    return None if value is None else ("Yes" if value else "No")
+
+
 def _known(candidate: Candidate, label: str) -> str | None:
     text, info = normalize_label(label), candidate.personal_info
     if is_user_only(label):
         return None
     if _SPONSOR.search(text) or _AUTH.search(text):
-        entry = _authorization(candidate, label)
-        value = None if entry is None else legal_value(label, entry.authorized, entry.requires_sponsorship)
-        return None if value is None else ("Yes" if value else "No")
-    if re.search(r"birth|dob", text):
-        return info.date_of_birth.isoformat() if info.date_of_birth else None
-    if re.search(r"first name|given name|\bpreferred names?\b", text) and "pronunciation" not in text:
-        return info.first_name
-    if re.search(r"last name|surname|family name", text):
-        return info.last_name
-    if re.fullmatch(r"(full |legal )?name", text):
-        return " ".join(part for part in (info.first_name, info.last_name) if part) or None
-    if re.search(r"e-?mail", text):
-        return info.email
-    if "phone" in text or "mobile" in text:
-        return info.phone_number
-    if text in ("city", "current city") and info.location:
-        return info.location.city
+        return _legal_word(candidate, label)
+    for asks, detail in _DETAILS:
+        if asks(text, info):
+            return detail(info)
     if _NOTICE.search(text):
         return str(candidate.application_profile.notice_period_days)
     return next((link.url for link in candidate.links if link.type.strip() and link.type.casefold() in text), None)
@@ -335,7 +351,7 @@ def _choose(field: FormField, value: str) -> str | None:
         if option.casefold() == folded or (folded in ("yes", "no") and option.casefold().startswith(folded)):
             return option
     other = next((o for o in field.options if o.casefold() == "other"), None)
-    return None if _sensitive(field.label) else other
+    return None if is_sensitive(field.label) else other
 
 
 def expected(candidate: Candidate, field: FormField) -> str | None:
@@ -500,6 +516,18 @@ def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
     return expected(profile, field) is None
 
 
+def _write_failed(field: FormField, want: str | None, refused: dict[str, str], left: Collection[str]) -> bool:
+    """Code or the model could not put an answer in this field, judged on the value actually read back."""
+    if field.id in left or (want is not None and (field.error or field.value != want)):
+        return True
+    return field.id in refused and not field.value.strip() and not is_country_question(field.label)
+
+
+def _needs_answer(field: FormField, want: str | None) -> bool:
+    """Only the owner has an answer: Python wants nothing here and the field is protected or still empty."""
+    return want is None and (is_sensitive(field.label) or not field.value.strip() or field.value == "false")
+
+
 def route_page(
     snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str], left: Collection[str] = ()
 ) -> PageRoute:
@@ -507,30 +535,23 @@ def route_page(
 
     A required field is judged on the value actually read back. ``left`` holds the ids code failed to fill.
     """
-    manual: list[str] = []
-    missing: list[str] = []
+    missing: dict[str, None] = {}  # insertion-ordered sets
+    manual: dict[str, None] = {}
     answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
     for field in snapshot.fields:
         if not field.required or field.group in answered:
             continue
-        want = wanted.get(field.id)
-        stuck = field.id in left or (want is not None and (field.error or field.value != want))
-        declined = field.id in refused and not field.value.strip() and not is_country_question(field.label)
         if field.kind == "file":  # nothing to ask: the owner attaches it in the browser
-            if not field.value.strip() and field.label not in manual:
-                manual.append(field.label)
+            if not field.value.strip():
+                manual[field.label] = None
             continue
+        want = wanted.get(field.id)
+        failed = _write_failed(field, want, refused, left)
         unticked = field.kind == "checkbox" and want is not None and field.value != "true"
-        if not stuck and not declined and want is None and (
-            _sensitive(field.label) or not field.value.strip() or field.value == "false"
-        ):
-            reason = f"MISSING:{open_label(field, snapshot.fields)}"
-            if reason not in missing:
-                missing.append(reason)
-        elif stuck or declined or unticked or field.error:
-            name = question_text(field.label.rpartition(" — ")[0] if field.group else field.label)
-            if name not in manual:
-                manual.append(name)
+        if not failed and _needs_answer(field, want):
+            missing[f"MISSING:{open_label(field, snapshot.fields)}"] = None
+        elif failed or unticked or field.error:
+            manual[question_text(field.label.rpartition(" — ")[0] if field.group else field.label)] = None
     if missing:
         return PageRoute("park", tuple(missing))
     return PageRoute("continue", manual=tuple(manual))
