@@ -1,0 +1,24 @@
+Applied AI Engineer
+Harbourline Robotics | Toronto, ON (hybrid)
+
+About us
+Harbourline builds inspection robots for shipyards. Our team of 40 is growing quickly.
+
+What you'll do
+- Ship retrieval and agent features to production
+- Evaluate model quality with offline test sets
+
+Requirements
+- 2-4 years of professional software development experience
+- Strong Python skills
+- Experience with LangChain or LlamaIndex
+- Experience building APIs with FastAPI
+
+Nice to have
+- Kubernetes
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Harbourline Robotics is an equal opportunity employer. Accommodations are available on request.

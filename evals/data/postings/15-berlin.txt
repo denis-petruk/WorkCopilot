@@ -1,0 +1,19 @@
+Platform Engineer
+Kranich Daten | Berlin, Germany
+
+About us
+Kranich Daten hosts analytics for museums.
+
+What you'll do
+- Operate our hosting platform
+
+Requirements
+- 3+ years of Python experience
+- Docker and PostgreSQL
+- You must have the right to work in Germany
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Kranich Daten is an equal opportunity employer. Accommodations are available on request.

@@ -1,0 +1,23 @@
+ML Platform Engineer
+Cobalt Meridian | Remote - North America
+
+About us
+Cobalt Meridian is a remote-first company serving utilities across North America.
+
+What you'll do
+- Run the model serving platform
+- Cut inference cost and latency
+
+Requirements
+- At least 2 years of software engineering experience
+- Python, AWS and Docker
+- You are eligible to work in Canada or the United States
+
+Nice to have
+- Airflow
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Cobalt Meridian is an equal opportunity employer. Accommodations are available on request.
