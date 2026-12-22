@@ -90,6 +90,18 @@ The repair and that grader look for the same thing, although they are written se
 
 **Reading requirements.** This remains the weak spot on postings I had not tuned for. Three runs on the held-out set at commit `70c291a` found 0.71 of required skills on average, below the 0.80 pass mark. The app now sets a posting aside when it cannot read any required skill. That prevents some bad matches, but it does not find the missing skills.
 
+## Résumé lines: what is withheld and what is lost
+
+The privacy stage also measures the other side of withholding, on synthetic résumés in [privacy.py](../evals/stages/privacy.py).
+
+| Measure | Value | How to read it |
+| --- | --- | --- |
+| Withheld or marked words that reach any later request | 0 of 8 | Load, tailoring, revision and both form paths, offline. |
+| Work lines kept, on the layouts in the privacy stage | 38 of 38 | **Tuned.** I fixed the code against these lines, so this is a regression check only. |
+| Work lines kept, held-out set, at commit `d17c43b` | 61 of 78 (78%) | **Held out.** Ten résumés written by a separate reviewer, nine outside software, worst for a warehouse and a nursing résumé. Not tuned on and not in this repository. Not measured again since. |
+
+The held-out figure is the honest one. A lost line is listed in the preview, where you can release it.
+
 ## What these graders cannot judge
 
 - Whether a letter is persuasive, well written or honest in meaning. The claim check sees numbers, years, a fixed list of tools, employer names and some credentials. A false sentence with none of these passes.

@@ -2,6 +2,13 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-22: only what you approved is read, and an older profile is reviewed again
+
+- **The profile is now built only from the lines you approved.** *Why:* code read the whole résumé again after the model answered, so a line I had held back could reach later requests.
+- **If you loaded a résumé before this version, upload it again.** Every model call stops with `candidate:resume_review_required` until you do. Your contact details and your answers are kept; work history, projects, skills and education are read again, so re-enter any change you made to those. *Why:* an older profile may hold lines you never saw.
+- **A phone number beside a certificate or licence word is treated as a phone number.** *Why:* it was let through.
+- **A released line has more identity numbers and split names masked,** and the preview says masking can miss some. *Why:* it promised more than it did.
+
 ## 2026-12-22: one command, a page for everyone, and measured safety
 
 **Checked by a full live run**

@@ -346,6 +346,8 @@ const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) =>
 function showSend({ sent, withheld, links }) {
   tickList("sent-lines", sent);
   tickList("withheld-lines", withheld);
+  $("withheld-count").textContent =
+    `${withheld.length} lines kept on this computer, not sent. You can release any of them.`;
   $("link-lines").replaceChildren(...links.map((link) => {
     const item = document.createElement("li");
     item.textContent = `${link} (added back on this computer; later requests can carry it)`;

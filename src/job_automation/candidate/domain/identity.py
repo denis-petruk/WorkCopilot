@@ -48,6 +48,14 @@ class WithheldIdentity:
     links: tuple[str, ...]  # the candidate's own profile and website links
     withheld: tuple[str, ...]  # lines that are not sent; for the owner only
 
+    @property
+    def approved(self) -> str:
+        """What the owner let go, links put back: the only résumé text that code may copy into the profile."""
+        text = self.text
+        for token, url in self.urls:
+            text = text.replace(token, url)
+        return text
+
 
 def _with_address(local: LocalPIIExtraction, held: Private, withheld: tuple[str, ...]) -> LocalPIIExtraction:
     """What the shared scrubber did not recognise, read from the withheld lines."""
