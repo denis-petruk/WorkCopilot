@@ -6,7 +6,8 @@ import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -16,7 +17,7 @@ from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import PipelinePorts, TailoredPosting, resume_pipeline, run_pipeline
 from job_automation.jobs.domain.models import Job, JobModel
-from job_automation.jobs.ports import JobChunks
+from job_automation.jobs.ports import JobChunks, JobModelExtractor, ResolvePort
 from job_automation.orchestration.run_edges import QuestionItem
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.shared.llm_trace import TracePublisher
@@ -148,9 +149,12 @@ def test_twenty_parked_postings_are_asked_about_and_finished_without_graph_limit
             return {"answered": [payload["questions"][0]["id"]]}
         return "approve"
 
+    def click() -> str:
+        clicks.append("owner")
+        return "submitted"
+
     ports = replace(
-        ports, resolver=resolver, interrupts=owner,
-        on_form_ready=lambda: clicks.append("owner") or "submitted",
+        ports, resolver=cast(ResolvePort, resolver), interrupts=owner, on_form_ready=click,
     )
     report = _run(ports)
     assert report.error == "" and len(clicks) == 20
@@ -163,7 +167,7 @@ def test_resumed_report_keeps_the_postings_settled_before_the_pause(tmp_path: Pa
     saver = open_sqlite_checkpointer(tmp_path / "run-state.db")
     reviews: list[str] = []
 
-    def owner(payload: Any) -> str:
+    def owner(payload: Any) -> Literal["approve"]:
         reviews.append(payload["job_key"])
         if len(reviews) == 2:
             raise KeyboardInterrupt
@@ -200,10 +204,8 @@ def test_extraction_trace_rows_carry_the_run_id(tmp_path: Path) -> None:
         with publisher.scope("job_search", "extract_job_requirements"):
             return JobModel(countries=("CA",))
 
-    class Extractor:
-        pass
-
-    Extractor.extract = staticmethod(extract)  # type: ignore[attr-defined]
-    _run(replace(ports, extractor=Extractor(), interrupts=lambda payload: "skip"))
-    rows = [json.loads(line) for path in (tmp_path / "traces").glob("*.jsonl") for line in path.read_text().splitlines()]
+    extractor = cast(JobModelExtractor, SimpleNamespace(extract=extract))
+    _run(replace(ports, extractor=extractor, interrupts=lambda payload: "skip"))
+    logs = [path.read_text() for path in (tmp_path / "traces").glob("*.jsonl")]
+    rows = [json.loads(line) for log in logs for line in log.splitlines()]
     assert rows and all(row["run_id"] == "run-1" for row in rows)
