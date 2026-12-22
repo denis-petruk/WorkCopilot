@@ -2,6 +2,7 @@
 
 Run ``python -m job_automation`` with no arguments to open the interactive terminal app,
 or use direct one-step commands:
+  - ``python -m job_automation web``  (a local page in your browser; no terminal skills needed)
   - ``python -m job_automation load /path/to/resume.pdf``
   - ``python -m job_automation run --title "Junior AI Developer" --location CA [--no-form]``
   - ``python -m job_automation traces [N]``
@@ -555,6 +556,9 @@ def build_parser() -> argparse.ArgumentParser:
     actions = parser.add_subparsers(dest="action", required=True)
     app_cmd = actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
     _add_provider_flag(app_cmd)
+    web_cmd = actions.add_parser("web", allow_abbrev=False, help="Use WorkCopilot from a page in your browser.")
+    web_cmd.add_argument("--port", type=int, default=0, help="Local port (default: any free one).")
+    web_cmd.add_argument("--no-browser", action="store_true", help="Print the link instead of opening it.")
     load = actions.add_parser("load", allow_abbrev=False, help="Load a résumé file and show the profile summary.")
     load.add_argument("resume_file")
     _add_provider_flag(load)
@@ -585,6 +589,10 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
     args = build_parser().parse_args(raw)
     action: str = args.action
     provider: str | None = getattr(args, "provider", None)
+    if action == "web":
+        from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
+
+        return web.serve(args.port, open_browser=not args.no_browser)
     if action == "app":
         return run_terminal_app(_settings_with_provider(provider))
 

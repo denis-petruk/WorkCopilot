@@ -1,0 +1,300 @@
+"use strict";
+// Everything from postings, models and the résumé is added as text (textContent), never as markup.
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+let shownDecision = null;
+let profile = null;
+let busy = false;
+let loading = false;
+let shownKey;
+let lastEvents = "";
+
+async function call(path, body, type = "application/json", extra = {}) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": type, ...extra }, body: type === "application/json" ? JSON.stringify(body) : body,
+  };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+
+function alertOwner(text) {
+  $("alert").textContent = text;
+  $("alert").hidden = !text;
+  if (text) $("alert").scrollIntoView({ block: "center" });
+}
+
+async function act(work) {
+  alertOwner("");
+  try { await work(); } catch (error) { alertOwner(error.message); }
+}
+
+function render(state) {
+  const run = state.run;
+  const running = run.status === "running" || run.status === "stopping";
+  $("status").textContent = state.decision ? "Waiting for you"
+    : { idle: "Ready", running: "Working", stopping: "Stopping", finished: "Finished", failed: "Stopped" }[run.status];
+  $("stop").hidden = !running;
+  $("stop").disabled = run.status === "stopping";
+  if (state.key !== shownKey) { shownKey = state.key; $("key-details").open = !state.key; }
+  $("key-state").textContent = {
+    keychain: "Key saved in your keychain.",
+    environment: "Key found in your settings file or environment.",
+    session: "No keychain is available on this computer. The key is kept only until you close WorkCopilot.",
+  }[state.key] || "No key yet.";
+  $("chrome-state").textContent = state.chrome ? "Google Chrome: found."
+    : "Google Chrome: not found. Install it from google.com/chrome, then reload this page. It is needed to fill forms.";
+  if (!busy) $("upload").disabled = !state.key || running;
+  $("resume").classList.toggle("waiting", !state.key);
+  $("search").classList.toggle("waiting", !state.ready);
+  $("start").disabled = !state.key || !state.ready || running;
+  $("start-hint").textContent = state.key && state.ready ? "" : "Finish steps 1 and 2 first.";
+  renderRun(run);
+  renderDecision(state.decision);
+  if (state.loaded && !profile && !busy) loadProfile();
+}
+
+function renderRun(run) {
+  $("progress").hidden = run.status === "idle";
+  $("run-message").textContent = run.message;
+  const at = run.current;
+  $("current").textContent = at ? `Now: ${[at.title, at.company].filter(Boolean).join(" at ")}` : "";
+  for (const key of ["postings", "submitted", "skipped"]) $(`count-${key}`).textContent = run.counts[key];
+  const seen = JSON.stringify(run.events);
+  if (seen === lastEvents) return;
+  lastEvents = seen;
+  $("events").replaceChildren(...[...run.events].reverse().map((event) => {
+    const where = [event.title, event.company].filter(Boolean).join(" at ");
+    const item = el("li", {}, where ? `${where}: ` : "", event.text);
+    if (/^https?:\/\//i.test(event.url)) {
+      item.append(" ", el("a", { href: event.url, target: "_blank", rel: "noopener noreferrer" }, "Posting"));
+    }
+    return item;
+  }));
+}
+
+const button = (text, onclick, kind = "") => el("button", { type: "button", className: kind, onclick }, text);
+
+function send(id, value) {
+  return act(async () => {
+    for (const node of $("decision").querySelectorAll("button")) node.disabled = true;
+    try {
+      render(await call("/api/answer", { id, value }));
+    } catch (error) {
+      for (const node of $("decision").querySelectorAll("button")) node.disabled = false;
+      throw error;
+    }
+  });
+}
+
+const views = {
+  review(d) {
+    const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Check both before they are used.")];
+    if (d.flags.length) {
+      nodes.push(el("h3", {}, "Please check"), el("ul", {}, ...d.flags.map((flag) =>
+        el("li", {}, el("strong", {}, `${flag.document}${flag.serious ? " (important)" : ""}: `), flag.text))));
+    }
+    for (const [name, label] of [["resume", "Résumé"], ["letter", "Cover letter"]]) {
+      nodes.push(el("h3", {}, label));
+      if (d.files.includes(`${name}.pdf`)) {
+        nodes.push(el("a", { href: `/files/${d.id}/${name}.pdf`, target: "_blank" }, `Open the ${label} PDF`));
+      }
+      nodes.push(el("pre", { tabIndex: 0 }, d[name].replace(/^#+ /gm, "")));
+    }
+    const kind = el("select", {}, el("option", { value: "letter" }, "Cover letter"),
+      el("option", { value: "resume" }, "Résumé"));
+    const feedback = el("textarea", { rows: 3 });
+    nodes.push(
+      el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" }))),
+      el("label", {}, "Or ask for changes to", kind), el("label", {}, "What should change?", feedback),
+      button("Ask for changes", () => {
+        if (!feedback.value.trim()) return feedback.focus();
+        send(d.id, { action: "revise", kind: kind.value, feedback: feedback.value });
+      }, "quiet"));
+    return ["Approve the résumé and letter", nodes];
+  },
+  ask(d) {
+    const input = d.choices.length
+      ? el("select", {}, el("option", { value: "" }, "Choose"), ...d.choices.map((c) => el("option", {}, c)))
+      : el("input", {});
+    const form = el("form", { onsubmit: (event) => { event.preventDefault(); send(d.id, { answer: input.value }); } },
+      el("label", {}, d.label, input), el("p", { className: "hint" },
+        `Only you can answer this${d.scope && d.scope !== "profile" ? ` (asked by ${d.scope})` : ""}.`),
+      el("div", { className: "buttons" }, el("button", {}, "Save answer"),
+        button("Leave unanswered", () => send(d.id, { answer: "" }), "quiet")));
+    return ["A question for you", [form]];
+  },
+  pause(d) {
+    return ["Complete the check in the Chrome window", [
+      el("p", {}, d.reason === "CAPTCHA" ? "The site is showing a CAPTCHA. The app never solves these."
+        : "The site is asking for a check that only you can do."),
+      el("p", {}, "Go to the Chrome window, complete it, then come back here."),
+      el("div", { className: "buttons" }, button("I completed it", () => send(d.id, { done: true })),
+        button("Skip this posting", () => send(d.id, { done: false }), "quiet"))]];
+  },
+  handoff(d) {
+    return ["The form is filled: check it and click Submit in Chrome", [
+      el("p", {}, [d.title, d.company].filter(Boolean).join(" at ")),
+      el("p", {}, "Read every field in the Chrome window. If it is right, click the site's Submit button there "
+        + "yourself. This page moves on when it sees the confirmation."),
+      el("div", { className: "buttons" },
+        button("I did not submit this one", () => send(d.id, { result: "not_submitted" }), "quiet"),
+        button("I clicked Submit, but this page has not noticed", () => send(d.id, { result: "submitted" }), "quiet"))]];
+  },
+  select(d) {
+    const rows = d.parked.map((entry) => {
+      const choice = el("select", {}, el("option", { value: "" }, "Leave for later"),
+        ...(entry.resumable ? [el("option", { value: "finish" }, "Finish now")] : []),
+        el("option", { value: "close" }, "Close for good"));
+      choice.dataset.key = entry.job_key;
+      return el("label", {}, `${entry.employer}: ${entry.reasons.join(", ")}`, choice);
+    });
+    const picked = (value) => rows.map((row) => row.querySelector("select"))
+      .filter((s) => s.value === value).map((s) => s.dataset.key);
+    return ["Unfinished applications", [...rows,
+      button("Continue", () => send(d.id, { finish: picked("finish"), close: picked("close") }))]];
+  },
+};
+
+function renderDecision(decision) {
+  const id = decision ? decision.id : null;
+  document.title = decision ? "(1) Needs you - WorkCopilot" : "WorkCopilot";
+  if (id === shownDecision) return;
+  shownDecision = id;
+  $("decision").hidden = !decision;
+  if (!decision) return $("decision").replaceChildren();
+  const [title, nodes] = views[decision.kind](decision);
+  const heading = el("h2", { id: "decision-title", tabIndex: -1 }, title);
+  $("decision").replaceChildren(el("p", { className: "eyebrow" }, "Your turn"), heading, ...nodes);
+  heading.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  if (window.Notification && Notification.permission === "granted") {
+    new Notification("WorkCopilot needs you", { body: title, tag: "workcopilot" });
+  }
+}
+
+function authRow(row = { country: "", authorized: "yes", sponsorship: "unknown" }) {
+  const select = (name, label, options) => {
+    const node = el("select", { name }, ...options.map(([value, text]) => el("option", { value }, text)));
+    node.value = row[name];
+    return el("label", {}, label, node);
+  };
+  const box = el("div", { className: "auth" },
+    el("label", {}, "Country", el("input", { name: "country", value: row.country })),
+    select("authorized", "Allowed to work there", [["yes", "Yes"], ["no", "No"]]),
+    select("sponsorship", "Needs sponsorship", [["unknown", "Not sure"], ["no", "No"], ["yes", "Yes"]]));
+  box.append(button("Remove", () => box.remove(), "quiet"));
+  return box;
+}
+
+function showProfile(data) {
+  profile = data;
+  const form = $("profile-form");
+  form.hidden = false;
+  $("fields").replaceChildren(...data.fields.map((field) =>
+    el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
+  $("auths").replaceChildren(...data.work_authorizations.map(authRow));
+  for (const name of ["notice_period_days", "available_from", "pronouns"]) form.elements[name].value = data[name];
+  $("pending").replaceChildren(...data.pending.map((item) => {
+    const choice = el("select", {}, el("option", { value: "" }, "Choose"),
+      ...item.options.map(([value, text]) => el("option", { value }, text)));
+    choice.dataset.id = item.id;
+    return el("label", {}, item.text, choice);
+  }));
+  $("history").replaceChildren(...[["Roles", data.history], ["Projects", data.projects],
+    ["Education", data.education], ["Skills", [data.skills.join(", ")]]].flatMap(([title, items]) =>
+    [el("h3", {}, title), el("ul", {}, ...items.filter(Boolean).map((text) => el("li", {}, text)))]));
+  $("profile-state").textContent = data.ready ? "Confirmed." : "";
+  if (!$("title").value) $("title").value = data.search.title;
+  if (!$("location").value) $("location").value = data.search.location;
+}
+
+// One load at a time: a second, late answer would overwrite what the owner is typing.
+function loadProfile() {
+  if (loading) return;
+  loading = true;
+  act(async () => showProfile(await call("/api/profile"))).finally(() => { loading = false; });
+}
+
+$("key-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  act(async () => {
+    const key = $("key").value;
+    $("key").value = "";
+    render(await call("/api/key", { key }));
+  });
+});
+
+$("upload-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = $("owner-name").value.trim();
+  if (!name) return $("owner-name").focus();
+  act(async () => {
+    busy = true;
+    profile = null;
+    $("profile-form").hidden = true;
+    $("upload").disabled = true;
+    $("upload").textContent = "Reading your résumé. This can take a minute.";
+    try {
+      const state = await call("/api/resume", $("file").files[0], "application/pdf",
+        { "X-Owner-Name": encodeURIComponent(name) });  // a header: never in the address
+      busy = false;
+      render(state);
+    } finally {
+      busy = false;
+      $("upload").textContent = "Read résumé";
+      $("upload").disabled = false;
+    }
+  });
+});
+
+$("add-auth").addEventListener("click", () => $("auths").append(authRow()));
+
+$("profile-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  act(async () => {
+    const form = event.target;
+    const body = {
+      revision: profile.revision,
+      fields: Object.fromEntries([...$("fields").querySelectorAll("input")].map((n) => [n.name, n.value])),
+      work_authorizations: [...$("auths").children].map((row) => Object.fromEntries(
+        [...row.querySelectorAll("input, select")].map((node) => [node.name, node.value]))),
+      choices: Object.fromEntries([...$("pending").querySelectorAll("select")].map((s) => [s.dataset.id, s.value])),
+    };
+    for (const name of ["notice_period_days", "available_from", "pronouns"]) body[name] = form.elements[name].value;
+    try {
+      showProfile(await call("/api/profile", body));
+    } catch (error) {
+      profile = (await call("/api/profile"));
+      $("profile-state").textContent = "";
+      throw error;
+    }
+    render(await call("/api/state"));
+  });
+});
+
+$("search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (window.Notification && Notification.permission === "default") Notification.requestPermission();
+  act(async () => render(await call("/api/start", { title: $("title").value, location: $("location").value })));
+});
+
+$("stop").addEventListener("click", () => act(async () => render(await call("/api/stop", {}))));
+
+async function poll() {
+  try {
+    render(await call("/api/state"));
+    if ($("status").dataset.lost) { delete $("status").dataset.lost; alertOwner(""); }
+  } catch (error) {
+    $("status").textContent = "Not connected";
+    $("status").dataset.lost = "1";
+    alertOwner("WorkCopilot is not answering. Check that its window is still open, then use the link shown there.");
+  }
+  setTimeout(poll, 1000);
+}
+poll();

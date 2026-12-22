@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WorkCopilot</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>WorkCopilot</h1>
+      <span id="status" role="status">Starting</span>
+      <button id="stop" type="button" class="danger" hidden>Stop</button>
+    </div>
+  </header>
+  <main>
+    <p id="alert" role="alert" hidden></p>
+    <section id="decision" aria-labelledby="decision-title" hidden></section>
+
+    <section id="progress" aria-labelledby="progress-title" hidden>
+      <h2 id="progress-title">Progress</h2>
+      <p id="run-message"></p>
+      <p id="current"></p>
+      <dl class="counts">
+        <div><dt>Postings looked at</dt><dd id="count-postings">0</dd></div>
+        <div><dt>Submitted by you</dt><dd id="count-submitted">0</dd></div>
+        <div><dt>Skipped</dt><dd id="count-skipped">0</dd></div>
+      </dl>
+      <ol id="events" reversed></ol>
+    </section>
+
+    <section id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title"><span class="step">1</span> Setup</h2>
+      <p id="key-state"></p>
+      <details id="key-details" open>
+      <summary>Enter or replace the key</summary>
+      <form id="key-form" autocomplete="off">
+        <label for="key">NVIDIA Build key</label>
+        <p class="hint" id="key-hint">Create one at build.nvidia.com and paste it here once. It is stored in your
+          computer's keychain and is never shown again.</p>
+        <div class="row">
+          <input id="key" type="password" aria-describedby="key-hint" spellcheck="false" autocomplete="off" required>
+          <button>Save key</button>
+        </div>
+      </form>
+      </details>
+      <p id="chrome-state"></p>
+    </section>
+
+    <section id="resume" aria-labelledby="resume-title">
+      <h2 id="resume-title"><span class="step">2</span> Your résumé and facts</h2>
+      <div class="privacy">
+        <p><strong>Sent to NVIDIA:</strong> your work history, projects, skills and education, so the model can read
+          the résumé and write for each posting.</p>
+        <p><strong>Stays on this computer:</strong> your name, contact details, address and your answers to legal
+          questions. The app's own code puts them on documents and forms.</p>
+      </div>
+      <form id="upload-form">
+        <label for="owner-name">Full name as it appears on your résumé</label>
+        <p class="hint" id="owner-name-hint">This lets the app remove your name from the text before anything is
+          sent.</p>
+        <input id="owner-name" maxlength="120" autocomplete="name" aria-describedby="owner-name-hint" required>
+        <label for="file">Résumé (PDF, up to 10 MB)</label>
+        <div class="row">
+          <input id="file" type="file" accept="application/pdf,.pdf" required>
+          <button id="upload">Read résumé</button>
+        </div>
+      </form>
+      <form id="profile-form" hidden novalidate>
+        <h3>Check what was found</h3>
+        <p class="hint">Correct anything that is wrong. Only you can confirm these facts.</p>
+        <div id="fields" class="grid"></div>
+        <fieldset>
+          <legend>Work authorization</legend>
+          <p class="hint">One entry for each country you apply in. If you leave sponsorship as "Not sure",
+            forms are not filled for that country.</p>
+          <div id="auths"></div>
+          <button type="button" id="add-auth" class="quiet">Add a country</button>
+        </fieldset>
+        <div class="grid">
+          <label>Notice period in days<input name="notice_period_days" type="number" min="0" max="730"></label>
+          <label>Available from (YYYY-MM-DD, optional)<input name="available_from"></label>
+          <label>Pronouns (optional)<input name="pronouns"></label>
+        </div>
+        <p class="hint">Salary expectations are not stored. When a form asks, the app asks you.</p>
+        <div id="pending"></div>
+        <details><summary>Work history, skills and education read from the résumé</summary><div id="history"></div>
+          <p class="hint">To change these, edit your résumé and upload it again.</p></details>
+        <button>These are correct</button>
+        <span id="profile-state" role="status"></span>
+      </form>
+    </section>
+
+    <section id="search" aria-labelledby="search-title">
+      <h2 id="search-title"><span class="step">3</span> Search</h2>
+      <p class="hint">Company job boards on Greenhouse. Forms are filled in a Chrome window; you press Submit there
+        yourself. Filling a form can send what is typed to the employer before you submit.</p>
+      <form id="search-form">
+        <label for="title">Job title</label>
+        <input id="title" maxlength="120" aria-describedby="title-hint">
+        <p class="hint" id="title-hint">Leave empty to search every title in your résumé.</p>
+        <label for="location">Location</label>
+        <input id="location" maxlength="120" required aria-describedby="location-hint">
+        <p class="hint" id="location-hint">CA for a whole country and remote, or "Toronto, ON, CA" for on site.</p>
+        <button id="start">Start</button>
+        <span id="start-hint" class="hint"></span>
+      </form>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,287 @@
+"""The automatic run behind the local page: what it asks the owner, and what it reported so far."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import itertools
+import threading
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from typing import Any, cast
+
+from job_automation.entrypoints import _job_search
+from job_automation.entrypoints._prompts import AutoRun, HandoffResult, RunEvent
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.jobs.ports import ReviewCancelled
+from job_automation.tailoring.application.service import Decision
+from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
+
+_POLL_S = 0.2
+_KEPT_EVENTS = 200
+_REASONS = {
+    "config:nvidia_api_key_required": "The NVIDIA key is missing. Add it in step 1.",
+    "run:no_candidate": "No résumé is loaded yet.",
+    "run:unconfirmed_candidate": "Confirm your profile in step 2 first.",
+    "candidate:role_review_required": "Some roles on the résumé need your check in step 2.",
+    "run:already_active": "Another run is already using this data. Close it and try again.",
+}
+
+
+class NotAllowed(Exception):
+    """A request that cannot be done now. The message is plain text for the owner."""
+
+
+def plain_error(exc: Exception) -> str:
+    """A short explanation. Only a typed code or the error's type name is shown, never its free text."""
+    message = str(exc)
+    if message in _REASONS:
+        return _REASONS[message]
+    code = message if 0 < len(message) < 80 and " " not in message and ":" in message else type(exc).__name__
+    return f"Something went wrong ({code})."
+
+
+def default_auto_run() -> AutoRun:
+    return cast(AutoRun, importlib.import_module("job_automation.entrypoints._auto").run_auto)
+
+
+@dataclass
+class _Pending:
+    id: str
+    data: dict[str, Any]
+    parse: Callable[[dict[str, Any]], Any]
+    files: dict[str, bytes] = field(default_factory=dict)
+    answered: bool = False
+    result: Any = None
+
+
+class WebPrompts:
+    """`OwnerPrompts` for the page. One decision is open at a time; Stop cancels whatever is waiting."""
+
+    def __init__(self, stop: threading.Event) -> None:
+        self.stop = stop
+        self.posting: tuple[str, str] = ("", "")  # company and title of the posting the run is on
+        self._lock = threading.Lock()
+        self._pending: _Pending | None = None
+        self._ids = itertools.count(1)
+
+    def decision(self) -> dict[str, Any] | None:
+        pending = self._pending
+        return None if pending is None or pending.answered else {"id": pending.id, **pending.data}
+
+    def file(self, decision_id: str, name: str) -> bytes | None:
+        pending = self._pending
+        return pending.files.get(name) if pending is not None and pending.id == decision_id else None
+
+    def answer(self, decision_id: str, payload: dict[str, Any]) -> None:
+        with self._lock:
+            pending = self._pending
+            if pending is None or pending.answered or pending.id != decision_id:
+                raise NotAllowed("That question is no longer open.")
+            try:
+                pending.result = pending.parse(payload)
+            except (KeyError, TypeError, ValueError):
+                raise NotAllowed("That answer was not understood.") from None
+            pending.answered = True
+
+    async def _wait(
+        self,
+        data: dict[str, Any],
+        parse: Callable[[dict[str, Any]], Any],
+        cancelled: Callable[[], Any],
+        *,
+        poll: Callable[[], Any] | None = None,
+        files: dict[str, bytes] | None = None,
+    ) -> Any:
+        pending = _Pending(f"d{next(self._ids)}", data, parse, files or {})
+        while True:
+            if self.stop.is_set():
+                return cancelled()
+            with self._lock:
+                if self._pending is None:
+                    self._pending = pending
+                    break
+            await asyncio.sleep(_POLL_S)
+        try:
+            while not pending.answered:
+                if self.stop.is_set():
+                    return cancelled()
+                if poll is not None and (found := poll()) is not None:
+                    return found
+                await asyncio.sleep(_POLL_S)
+            return pending.result
+        finally:
+            with self._lock:
+                self._pending = None
+
+    async def review(self, pair: DocumentPair) -> Decision:
+        company, title = self.posting
+        files: dict[str, bytes] = {}
+        try:
+            files["resume.pdf"] = render_resume_pdf(pair.resume.text)
+            files["letter.pdf"] = render_letter_pdf(
+                pair.letter.text, pair.resume.text, company=company, role=title, today=date.today()
+            )
+        except ValueError:
+            pass  # the page shows the text, which is what would be rendered
+        flags = [
+            {
+                "document": "Résumé" if document is pair.resume else "Cover letter",
+                "text": _job_search.FLAG_HINTS.get(code, code),
+                "serious": bool(hard_flags((code,))),
+            }
+            for document in (pair.resume, pair.letter)
+            for code in document.flags
+        ]
+
+        def parse(payload: dict[str, Any]) -> Decision:
+            if payload["action"] == "approve":
+                return Decision("approve")
+            kind, feedback = payload["kind"], str(payload["feedback"]).strip()
+            if payload["action"] != "revise" or kind not in ("resume", "letter") or not feedback:
+                raise ValueError("review")
+            return Decision("revise", kind, feedback[:2000])
+
+        def cancelled() -> Decision:
+            raise ReviewCancelled
+
+        data = {
+            "kind": "review", "company": company, "title": title, "flags": flags, "files": sorted(files),
+            "resume": pair.resume.text, "letter": pair.letter.text,
+        }
+        return cast(Decision, await self._wait(data, parse, cancelled, files=files))
+
+    async def pause(self, reason: str) -> bool:
+        def parse(payload: dict[str, Any]) -> bool:
+            return payload["done"] is True
+
+        return bool(await self._wait({"kind": "pause", "reason": reason}, parse, lambda: False))
+
+    async def select(self, parked: list[Any]) -> dict[str, list[str]]:
+        items = [
+            {
+                "job_key": e["job_key"], "employer": e["employer"],
+                "reasons": list(e["reasons"]), "resumable": bool(e["resumable"]),
+            }
+            for e in parked
+        ]
+
+        def parse(payload: dict[str, Any]) -> dict[str, list[str]]:
+            finish, close = set(payload["finish"]), set(payload["close"])
+            return {
+                "finish": [e["job_key"] for e in items if e["job_key"] in finish and e["resumable"]],
+                "close": [e["job_key"] for e in items if e["job_key"] in close - finish],
+            }
+
+        data = {"kind": "select", "parked": items}
+        return cast(
+            "dict[str, list[str]]", await self._wait(data, parse, lambda: {"finish": [], "close": []})
+        )
+
+    async def ask(self, question: Any) -> str:
+        data = {
+            "kind": "ask", "label": str(question["label"]),
+            "scope": str(question.get("scope", "")), "choices": list(question.get("choices") or ()),
+        }
+
+        def parse(payload: dict[str, Any]) -> str:
+            return str(payload["answer"]).strip()[:4000]
+
+        return str(await self._wait(data, parse, lambda: ""))
+
+    async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
+        company, title = self.posting
+
+        def parse(payload: dict[str, Any]) -> HandoffResult:
+            if payload["result"] not in ("submitted", "not_submitted"):
+                raise ValueError("handoff")
+            return cast(HandoffResult, payload["result"])
+
+        data = {"kind": "handoff", "company": company, "title": title}
+        return cast(
+            HandoffResult,
+            await self._wait(data, parse, lambda: "stop", poll=lambda: "submitted" if submitted() else None),
+        )
+
+
+class RunController:
+    """One run at a time, on its own thread. `auto_run` returns the `AutoRun` to call."""
+
+    def __init__(self, auto_run: Callable[[], AutoRun] = default_auto_run) -> None:
+        self._auto_run = auto_run
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
+        self.prompts = WebPrompts(self.stop_event)
+        self._events: list[dict[str, Any]] = []
+        self._counts: Counter[str] = Counter()
+        self._postings: set[str] = set()
+        self._status, self._message = "idle", ""
+
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        with self._lock:
+            if self.active:
+                raise NotAllowed("A search is already running.")
+            try:
+                run = self._auto_run()
+            except (ImportError, AttributeError):
+                raise NotAllowed("This version does not include the automatic search yet.") from None
+            self.stop_event = threading.Event()
+            self.prompts = WebPrompts(self.stop_event)
+            self._events, self._counts, self._postings = [], Counter(), set()
+            self._status, self._message = "running", ""
+            self._thread = threading.Thread(target=self._drive, args=(run,), daemon=True)
+            self._thread.start()
+
+    def _drive(self, run: AutoRun) -> None:
+        try:
+            code = run(self.prompts, self.on_event, self.stop_event)
+        except ReviewCancelled:
+            code = 0
+        except Exception as exc:  # the thread must report, not die silently
+            self._status, self._message = "failed", plain_error(exc)
+            return
+        if self.stop_event.is_set():
+            self._status, self._message = "finished", "Stopped. Start again whenever you like."
+        elif code:
+            self._status, self._message = "failed", "The search ended early. The list below shows how far it got."
+        else:
+            self._status, self._message = "finished", "The search is finished."
+
+    def on_event(self, event: RunEvent) -> None:
+        with self._lock:
+            if event.company or event.title:
+                self.prompts.posting = (event.company, event.title)
+            if event.job_key:
+                self._postings.add(event.job_key)
+            self._counts[event.kind] += 1
+            self._events = [*self._events[-_KEPT_EVENTS + 1 :], asdict(event)]
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def join(self, timeout: float) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            status = "stopping" if self.active and self.stop_event.is_set() else self._status
+            current = next((e for e in reversed(self._events) if e["title"] or e["company"]), None)
+            return {
+                "status": status,
+                "message": self._message,
+                "current": current if self.active else None,
+                "counts": {
+                    "postings": len(self._postings),
+                    "submitted": self._counts["submitted"],
+                    "skipped": self._counts["skipped"],
+                },
+                "events": list(self._events),
+            }

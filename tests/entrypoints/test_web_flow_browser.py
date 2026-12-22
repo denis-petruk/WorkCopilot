@@ -1,0 +1,119 @@
+"""The whole page in real Chrome: setup to handoff, with a scripted run and a synthetic résumé.
+
+Set WORKCOPILOT_SCREENSHOTS to a folder to keep pictures of each step.
+"""
+
+from __future__ import annotations
+
+import os
+from functools import partial
+from pathlib import Path
+from typing import Any, Literal
+
+import pytest
+from patchright.sync_api import sync_playwright as start_runtime
+
+from job_automation.entrypoints import _web_owner, app
+from tests.support.web_rig import HOSTILE, KEY, PDF_HEADERS, ScriptedRun, SyntheticExtract, resume_pdf, serving
+
+
+def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(app, "load_resume", partial(app.load_resume, llm_port=SyntheticExtract()))
+    monkeypatch.setattr(_web_owner, "chrome_found", lambda: True)
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(resume_pdf())
+    shots = os.environ.get("WORKCOPILOT_SCREENSHOTS")
+    title = "Python Developer" if shots else HOSTILE  # pictures show ordinary data; the check run is hostile
+    run = ScriptedRun(title)
+
+    with serving(monkeypatch, run) as running, start_runtime() as runtime:
+        browser = runtime.chromium.launch(channel="chrome")
+        tab = browser.new_page(viewport={"width": 1100, "height": 860}, device_scale_factor=2)
+        problems: list[str] = []
+        tab.on("pageerror", lambda error: problems.append(str(error)))
+        tab.on("console", lambda message: problems.append(message.text) if "Content Security" in message.text else None)
+
+        def shoot(name: str) -> None:
+            if not shots:
+                return
+            sizes: tuple[tuple[int, int, Literal["light", "dark"], str], ...] = (
+                (1100, 860, "light", "desk"), (390, 800, "dark", "phone"),
+            )
+            for width, height, scheme, label in sizes:
+                tab.set_viewport_size({"width": width, "height": height})
+                tab.emulate_media(color_scheme=scheme)
+                tab.screenshot(path=f"{shots}/{name}-{label}-{scheme}.png")
+            tab.set_viewport_size({"width": 1100, "height": 860})
+            tab.emulate_media(color_scheme="light")
+
+        def heading(text: str) -> None:
+            tab.locator("#decision-title", has_text=text).wait_for()
+            assert tab.evaluate("document.activeElement.id") == "decision-title"
+            assert tab.title().startswith("(1)")
+
+        tab.goto(running.server.url)
+        assert "token" not in tab.url
+        tab.get_by_label("NVIDIA Build key").fill(KEY)
+        tab.get_by_role("button", name="Save key").click()
+        tab.get_by_text("Key saved in your keychain.").wait_for()
+        assert KEY not in tab.content()
+        shoot("setup")
+
+        tab.get_by_label("Full name as it appears").fill("Alex Example")
+        tab.get_by_label("Résumé (PDF").set_input_files(str(resume))
+        tab.get_by_role("button", name="Read résumé").click()
+        tab.get_by_text("Check what was found").wait_for()
+        for label, value in (("First name", "Alex"), ("Last name", "Example"), ("Country", "Canada")):
+            tab.locator("#fields").get_by_label(label).fill(value)
+        if not tab.locator("#auths .auth").count():
+            tab.get_by_role("button", name="Add a country").click()
+        auth = tab.locator("#auths .auth").first
+        auth.get_by_label("Country").fill("CA")
+        auth.get_by_label("Allowed to work there").select_option("yes")
+        auth.get_by_label("Needs sponsorship").select_option("no")
+        tab.get_by_role("button", name="These are correct").click()
+        tab.get_by_text("Confirmed.").wait_for()
+        assert tab.locator("#fields").get_by_label("Email").input_value() == "alex@example.test"
+        tab.locator("#profile-form h3").first.scroll_into_view_if_needed()
+        shoot("profile")
+
+        tab.get_by_label("Location").fill("CA")
+        tab.get_by_role("button", name="Start").click()
+        heading("Approve the résumé and letter")
+        assert tab.evaluate("window.pwned") is None and tab.locator("#events img, #decision img").count() == 0
+        assert title in tab.locator("#decision").inner_text()
+        run_title = os.environ[_web_owner.TITLE_ENV]
+        assert run_title == "Developer" and os.environ[_web_owner.LOCATION_ENV] == "CA"
+        shoot("review")
+        tab.get_by_role("button", name="Approve both").click()
+
+        heading("A question for you")
+        tab.get_by_label("What salary do you expect?").fill("90000")
+        shoot("question")
+        tab.keyboard.press("Enter")
+        heading("Complete the check")
+        tab.get_by_role("button", name="I completed it").click()
+        heading("click Submit in Chrome")
+        assert tab.get_by_role("button", name="Submit", exact=True).count() == 0
+        shoot("handoff")
+        run.submitted.set()
+        heading("Unfinished applications")
+        tab.get_by_role("button", name="Continue").click()
+        tab.get_by_text("The search is finished.").wait_for()
+        assert tab.title() == "WorkCopilot"
+        tab.locator("#progress").scroll_into_view_if_needed()
+        shoot("progress")
+        browser.close()
+
+    assert not problems, problems
+    assert run.answers["handoff"] == "submitted" and run.answers["ask"] == "90000"
+
+
+def test_nothing_is_left_of_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app, "load_resume", partial(app.load_resume, llm_port=SyntheticExtract()))
+    with serving(monkeypatch, ScriptedRun()) as running:
+        running.request("POST", "/api/key", {"key": KEY})
+        data: Any = resume_pdf()
+        assert running.request("POST", "/api/resume", data, headers=PDF_HEADERS)[0] == 200
+        root = Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])
+        assert not list(root.glob("tmp*"))
