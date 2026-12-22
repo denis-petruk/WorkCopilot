@@ -3,23 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime
-from typing import Annotated, Any, ClassVar, Final, Literal, Self, TypeVar
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 from urllib.parse import urlparse
 
 import pycountry
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ModelWrapValidatorHandler,
-    StringConstraints,
-    ValidationError,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
 from job_automation.candidate.domain.dates import (
     EducationEndStatus,
@@ -28,7 +19,8 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
 )
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
-from job_automation.skills.domain.models import CandidateSkill
+from job_automation.shared.ids import stable_id
+from job_automation.skills.domain.models import CandidateSkill, ClosedModel
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _PERSON_NAME = re.compile(r"[^\W\d_](?:[^\W\d_]|[ '\u2019.\-])*")
@@ -56,25 +48,8 @@ def is_http_url(value: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
-
-
-def hide_unknown_fields(data: object, handler: ModelWrapValidatorHandler[_ModelT]) -> _ModelT:
-    try:
-        return handler(data)
-    except ValidationError as exc:
-        if any(error["type"] == "extra_forbidden" for error in exc.errors(include_input=False)):
-            raise ValueError("candidate:invalid_fields") from None
-        raise
-
-
-class CandidateModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _hide_unknown_fields(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        return hide_unknown_fields(data, handler)
+class CandidateModel(ClosedModel):
+    """A stored candidate value: unknown fields are refused and input is never echoed."""
 
 
 class Location(CandidateModel):
@@ -261,16 +236,6 @@ ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
     Language: "language_id",
     Link: "link_id",
 }
-ENTITY_KINDS: dict[type[AmbiguousEntity], EntityKind] = {
-    Employment: "employment",
-    Position: "position",
-    Project: "project",
-    CandidateSkill: "skill",
-    Education: "education",
-    Credential: "credential",
-    Language: "language",
-    Link: "link",
-}
 ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
     "employment": Employment,
     "position": Position,
@@ -281,6 +246,7 @@ ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
     "language": Language,
     "link": Link,
 }
+ENTITY_KINDS: dict[type[AmbiguousEntity], EntityKind] = {model: kind for kind, model in ENTITY_TYPES.items()}
 ENTITY_COLLECTIONS: dict[EntityKind, str] = {
     "employment": "employment",
     "project": "projects",
@@ -305,6 +271,22 @@ class IntakeGap(CandidateModel):
     reason: NonBlank
     blocking: bool
     detail: str | None = None
+
+
+def intake_gap(field_key: str, reason: str, *, blocking: bool = False, detail: str | None = None) -> IntakeGap:
+    """A gap whose id follows from its field and reason, so the same finding is stored once."""
+    return IntakeGap(
+        gap_id=stable_id("gap", field_key, reason),
+        field_key=field_key,
+        reason=reason,
+        blocking=blocking,
+        detail=detail,
+    )
+
+
+def moved_gap(gap: IntakeGap, field_key: str, *id_parts: str) -> IntakeGap:
+    """The same finding about another field."""
+    return gap.model_copy(update={"field_key": field_key, "gap_id": stable_id("gap", field_key, *id_parts)})
 
 
 class MergeAmbiguity(CandidateModel):
@@ -491,34 +473,18 @@ class Candidate(CandidateModel):
 
     @model_validator(mode="after")
     def _valid_entity_references(self) -> Self:
+        ids_by_kind: defaultdict[str, set[str]] = defaultdict(set)
         ids: set[str] = set()
-        position_ids: set[str] = set()
-        project_ids: set[str] = set()
-        education_ids: set[str] = set()
-        credential_ids: set[str] = set()
         for kind, _, row in self.entities():
             row_id = entity_id(row)
             if row_id in ids:
                 raise CandidateInvariantError("candidate.entities:duplicate_id")
             ids.add(row_id)
-            if kind == "position":
-                position_ids.add(row_id)
-            elif kind == "project":
-                project_ids.add(row_id)
-            elif kind == "education":
-                education_ids.add(row_id)
-            elif kind == "credential":
-                credential_ids.add(row_id)
-        valid = {
-            "position_ids": position_ids,
-            "project_ids": project_ids,
-            "education_ids": education_ids,
-            "credential_ids": credential_ids,
-        }
+            ids_by_kind[kind].add(row_id)
         for skill in self.skills:
             for field in SKILL_REF_FIELDS:
                 linked: list[str] = getattr(skill, field)
-                if len(set(linked)) != len(linked) or not set(linked) <= valid[field]:
+                if len(set(linked)) != len(linked) or not set(linked) <= ids_by_kind[field.removesuffix("_ids")]:
                     raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
         return self
 
@@ -585,25 +551,17 @@ def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None 
     if ":" in where:
         kind, row_id = where.split(":", maxsplit=1)
         model_cls = ENTITY_TYPES.get(kind) if kind in ENTITY_TYPES else None
-        if not row_id or model_cls is None:
+        if not row_id or model_cls is None or row_id != target_entity_id or len(parts) != 2:
             return False
-        if row_id != target_entity_id:
-            return False
-        return (
-            len(parts) == 2
-            and parts[1] in model_cls.model_fields
-            and parts[1] not in {ENTITY_ID_FIELDS[model_cls], "positions", "links"}
-        )
+        return parts[1] in model_cls.model_fields.keys() - {ENTITY_ID_FIELDS[model_cls], "positions", "links"}
     if target_entity_id is not None:
         return False
     if field_key in {"professional_summary", "interests"}:
         return True
-    if where == "personal_info":
-        if len(parts) == 2:
-            return parts[1] in PersonalInfo.model_fields
-        if len(parts) == 3 and parts[1] == "location":
-            return parts[2] in Location.model_fields
-        return False
+    if where == "personal_info" and len(parts) == 3:
+        return parts[1] == "location" and parts[2] in Location.model_fields
+    if where == "personal_info" and len(parts) == 2:
+        return parts[1] in PersonalInfo.model_fields
     if where == "application_profile" and len(parts) == 2:
         return parts[1] in ApplicationProfile.model_fields
     return False
@@ -659,12 +617,7 @@ class _Support:
             field: [kept for row in getattr(found, field) if (kept := self.row(row)) is not None]
             for field in ("employment", "projects", "skills", "education", "credentials", "languages")
         }
-        valid = {entity_id(r) for f in ("projects", "education", "credentials") for r in update[f]}
-        valid |= {p.position_id for e in update["employment"] for p in e.positions}
-        update["skills"] = [
-            s.model_copy(update={f: [i for i in getattr(s, f) if i in valid] for f in SKILL_REF_FIELDS})
-            for s in update["skills"]
-        ]
+        update["skills"] = _with_live_refs(update)
         update["links"] = [link for link in found.links if self.ok(link.url, entity_id(link) in found.typed_ids)]
         update["interests"] = [i for i in found.interests if self.ok(i, False)]
         if not self.ok(found.professional_summary, False):
@@ -673,3 +626,12 @@ class _Support:
         for field in ("confirmed_fields", "cleared_fields"):
             update[field] = frozenset(k for k in getattr(found, field) if not any(d in k for d in dropped))
         return found.model_copy(update=update)
+
+
+def _with_live_refs(kept: dict[str, Any]) -> list[CandidateSkill]:
+    valid = {entity_id(r) for f in ("projects", "education", "credentials") for r in kept[f]}
+    valid |= {p.position_id for e in kept["employment"] for p in e.positions}
+    return [
+        s.model_copy(update={f: [i for i in getattr(s, f) if i in valid] for f in SKILL_REF_FIELDS})
+        for s in kept["skills"]
+    ]

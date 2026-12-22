@@ -7,15 +7,10 @@ from datetime import date
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.shared.errors import SkillCatalogInvariantError
-from job_automation.skills.domain.models import (
-    SkillCatalog,
-    SkillRelation,
-    SkillRelationSource,
-    SkillRelationType,
-)
+from job_automation.skills.domain.models import SkillCatalog, SkillRelation
 from job_automation.skills.domain.resolver import SkillQualificationResult, resolve_skill_qualifications
 from job_automation.skills.domain.seed import build_seed_catalog, seed_upgrade_rows
-from job_automation.skills.ports import SkillRelationProposalPort, SkillRepository
+from job_automation.skills.ports import ProposedSkillRelation, SkillRelationProposalPort, SkillRepository
 
 
 class SkillCatalogService:
@@ -56,15 +51,7 @@ class SkillCatalogService:
         relations: list[SkillRelation] = []
         for proposal in proposals.relations:
             try:
-                relations.append(
-                    self._relation(
-                        catalog,
-                        proposal.source_skill,
-                        proposal.target_skill,
-                        proposal.relation_type,
-                        "llm_validated",
-                    )
-                )
+                relations.append(_validated_relation(catalog, proposal))
             except SkillCatalogInvariantError:
                 continue
         self._persist_new(catalog, relations)
@@ -81,48 +68,37 @@ class SkillCatalogService:
             candidate, self.catalog(), requested_skills, reference_date=reference_date
         )
 
-    @staticmethod
-    def _relation(
-        catalog: SkillCatalog,
-        source_skill: str,
-        target_skill: str,
-        relation_type: SkillRelationType,
-        source: SkillRelationSource,
-    ) -> SkillRelation:
-        source_canonical = catalog.resolve_canonical(source_skill)
-        target_canonical = catalog.resolve_canonical(target_skill)
-        if source_canonical is None or target_canonical is None:
-            raise SkillCatalogInvariantError("skill_catalog:unknown_skill_name")
-        return SkillRelation(
-            source_skill_id=source_canonical.skill_id,
-            target_skill_id=target_canonical.skill_id,
-            relation_type=relation_type,
-            source=source,
-        )
-
     def _persist_new(self, catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> None:
-        known = {
-            (relation.source_skill_id, relation.target_skill_id, relation.relation_type)
-            for relation in catalog.relations
-        }
-        fresh = [r for r in relations if (r.source_skill_id, r.target_skill_id, r.relation_type) not in known]
-        try:
-            SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *fresh))
-            if fresh:
-                self._repository.upsert_relations(fresh)
-            return
-        except SkillCatalogInvariantError:
-            pass
-        accepted: list[SkillRelation] = []
-        for relation in relations:
-            key = (relation.source_skill_id, relation.target_skill_id, relation.relation_type)
-            if key in known:
-                continue
-            try:
-                SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *accepted, relation))
-            except SkillCatalogInvariantError:
-                continue
-            known.add(key)
-            accepted.append(relation)
+        """Store the relations the catalog does not have yet and can take without breaking it."""
+        known = {relation.edge for relation in catalog.relations}
+        accepted = [relation for relation in relations if relation.edge not in known]
+        if not _is_valid_with(catalog, accepted):  # one by one, leaving out those that break it
+            accepted = []
+            for relation in relations:
+                if relation.edge not in known and _is_valid_with(catalog, [*accepted, relation]):
+                    known.add(relation.edge)
+                    accepted.append(relation)
         if accepted:
             self._repository.upsert_relations(accepted)
+
+
+def _validated_relation(catalog: SkillCatalog, proposal: ProposedSkillRelation) -> SkillRelation:
+    """A model's proposal between two catalog skills; other names are refused."""
+    source = catalog.resolve_canonical(proposal.source_skill)
+    target = catalog.resolve_canonical(proposal.target_skill)
+    if source is None or target is None:
+        raise SkillCatalogInvariantError("skill_catalog:unknown_skill_name")
+    return SkillRelation(
+        source_skill_id=source.skill_id,
+        target_skill_id=target.skill_id,
+        relation_type=proposal.relation_type,
+        source="llm_validated",
+    )
+
+
+def _is_valid_with(catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> bool:
+    try:
+        SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *relations))
+    except SkillCatalogInvariantError:
+        return False
+    return True

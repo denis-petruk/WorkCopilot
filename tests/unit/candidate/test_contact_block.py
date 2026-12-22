@@ -111,6 +111,11 @@ def test_the_profile_keeps_what_was_withheld(block: str, street: str, code: str,
     assert phone not in mask(f"Call {phone} today", held.identifiers)[0]
 
 
+def test_a_country_after_a_comma_is_read_from_the_withheld_address() -> None:
+    held = _held(f"Zephyrine Quillfeather\nHauptstraße 5, 10115 Berlin, Germany\n\nExperience\n{_ROLE}")
+    assert held.local.country == "Germany" and "Berlin" not in held.text
+
+
 @pytest.mark.parametrize("phone", ["020 7946 0958", "06 12 34 56 78", "030 1234567", "8 701 123 45 67"])
 def test_the_guard_masks_national_phone_formats(phone: str) -> None:
     assert phone not in mask(f"Reach me on {phone}.", Identifiers())[0]

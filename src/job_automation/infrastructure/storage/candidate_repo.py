@@ -64,23 +64,23 @@ def _review_payload(row: sqlite3.Row | None) -> dict[str, object] | None:
         raise PersistenceError("candidate:invalid_persisted_review") from None
 
 
-def _review_from_payload(row: sqlite3.Row, payload: dict[str, object]) -> IntakeReviewState:
+def _require_known_schema(version: object) -> None:
+    if isinstance(version, bool) or version not in (1, 2, 3):
+        raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
+
+
+def _current_review(payload: dict[str, object] | None) -> IntakeReviewState | None:
+    if payload is None:
+        return None
     try:
-        return IntakeReviewState(
-            base_revision=row["base_revision"],
-            upfront_facts_reviewed=bool(row["upfront_facts_reviewed"]),
-            gaps=_GAPS.validate_python(payload["gaps"]),
-            ambiguities=_AMBIGUITIES.validate_python(payload["ambiguities"]),
-            conflicts=_CONFLICTS.validate_python(payload["conflicts"]),
-        )
-    except (CandidateInvariantError, ValidationError, ValueError, TypeError, KeyError):
+        return IntakeReviewState.model_validate(payload)
+    except (CandidateInvariantError, ValidationError, ValueError, TypeError):
         raise PersistenceError("candidate:invalid_persisted_review") from None
 
 
 def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candidate, IntakeReviewState | None]:
     version = row["schema_version"]
-    if isinstance(version, bool) or version not in (1, 2, 3):
-        raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
+    _require_known_schema(version)
     review_row = connection.execute(
         "SELECT * FROM intake_reviews WHERE candidate_id = ?", (row["candidate_id"],)
     ).fetchone()
@@ -97,13 +97,123 @@ def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candi
             candidate, review = upgrade_persisted_candidate(version, payload, _review_payload(review_row))
         else:
             candidate = Candidate.model_validate(payload)
-            raw = _review_payload(review_row)
-            review = None if review_row is None or raw is None else _review_from_payload(review_row, raw)
+            review = _current_review(_review_payload(review_row))
         if review is not None:
             validate_review_state(candidate, review)
         return candidate, review
     except (CandidateInvariantError, ValidationError, ValueError, TypeError):
         raise PersistenceError("candidate:invalid_persisted_payload") from None
+
+
+def _require_current(
+    old: sqlite3.Row | None, candidate: Candidate, review: IntakeReviewState, expected_revision: int | None
+) -> None:
+    """The write is based on what is stored now."""
+    if old is not None:
+        _require_known_schema(old["schema_version"])
+    if expected_revision is None:
+        if old is not None:
+            raise SingleActiveCandidateError("candidate:already_active")
+    elif old is None or old["candidate_id"] != candidate.candidate_id or old["revision"] != expected_revision:
+        raise StaleRevisionError("candidate:stale_revision")
+    revision = expected_revision or 0
+    if candidate.revision != revision or review.base_revision != revision:
+        raise StaleRevisionError("candidate:stale_review_revision")
+
+
+def _require_ready(
+    connection: sqlite3.Connection,
+    old: sqlite3.Row | None,
+    candidate: Candidate,
+    review: IntakeReviewState,
+    *,
+    master: str | None,
+    now: datetime,
+    allow_confirm: bool,
+) -> None:
+    """A ready profile needs an imported résumé and the owner's confirmation of exactly what was saved."""
+    if master is None or old is None or old["intake_status"] == "draft":
+        raise CandidateNotReadyError("candidate:review_incomplete")
+    if old["intake_status"] != "in_review":
+        candidate.confirm_ready(now, review_state=build_review_readiness_snapshot(candidate, review))
+        return
+    if not allow_confirm or candidate.confirmed_at is None:
+        raise CandidateNotReadyError("candidate:explicit_confirmation_required")
+    prior, prior_review = _load_state(connection, old)
+    confirmed = prior.confirm_ready(
+        candidate.confirmed_at, review_state=build_review_readiness_snapshot(prior, prior_review)
+    )
+    if confirmed != candidate or prior_review != review:
+        raise CandidateNotReadyError("candidate:confirmation_state_mismatch")
+
+
+def _promote_artifact(
+    connection: sqlite3.Connection, candidate_id: str, artifact_id: str, prior_artifact: str | None, stamp: str
+) -> None:
+    cursor = connection.execute(
+        "UPDATE artifacts SET status = 'active', candidate_id = ?, updated_at = ? "
+        "WHERE artifact_id = ? AND status = 'pending_import'",
+        (candidate_id, stamp, artifact_id),
+    )
+    if cursor.rowcount != 1:
+        raise PersistenceError("artifact:pending_reservation_missing")
+    if prior_artifact is not None:
+        connection.execute(
+            "UPDATE artifacts SET status = 'superseded', updated_at = ? WHERE artifact_id = ?",
+            (stamp, prior_artifact),
+        )
+
+
+def _write_candidate(
+    connection: sqlite3.Connection, updated: Candidate, expected_revision: int | None, stamp: str
+) -> None:
+    values = (
+        updated.schema_version,
+        updated.intake_status,
+        updated.master_artifact_id,
+        updated.model_dump_json(exclude=_CANDIDATE_COLUMNS),
+        stamp,
+        updated.confirmed_at.isoformat() if updated.confirmed_at is not None else None,
+    )
+    if expected_revision is None:
+        connection.execute(
+            "INSERT INTO candidates (schema_version, intake_status, master_artifact_id, "
+            "payload_json, updated_at, confirmed_at, revision, candidate_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*values, updated.revision, updated.candidate_id, stamp),
+        )
+        return
+    cursor = connection.execute(
+        "UPDATE candidates SET schema_version = ?, intake_status = ?, master_artifact_id = ?, "
+        "payload_json = ?, updated_at = ?, confirmed_at = ?, "
+        "revision = revision + 1 WHERE candidate_id = ? AND revision = ?",
+        (*values, updated.candidate_id, expected_revision),
+    )
+    if cursor.rowcount != 1:
+        raise StaleRevisionError("candidate:stale_revision")
+
+
+def _write_review(
+    connection: sqlite3.Connection, candidate: Candidate, review: IntakeReviewState, stamp: str
+) -> None:
+    connection.execute(
+        "INSERT INTO intake_reviews (candidate_id, base_revision, artifact_id, upfront_facts_reviewed, "
+        "gaps_json, ambiguities_json, conflicts_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(candidate_id) DO UPDATE SET base_revision = excluded.base_revision, "
+        "artifact_id = excluded.artifact_id, upfront_facts_reviewed = excluded.upfront_facts_reviewed, "
+        "gaps_json = excluded.gaps_json, ambiguities_json = excluded.ambiguities_json, "
+        "conflicts_json = excluded.conflicts_json, updated_at = excluded.updated_at",
+        (
+            candidate.candidate_id,
+            candidate.revision,
+            candidate.master_artifact_id,
+            review.upfront_facts_reviewed,
+            _GAPS.dump_json(review.gaps),
+            _AMBIGUITIES.dump_json(review.ambiguities, exclude_unset=True),
+            _CONFLICTS.dump_json(review.conflicts),
+            stamp,
+        ),
+    )
 
 
 class SQLiteCandidateRepository:
@@ -194,21 +304,7 @@ class SQLiteCandidateRepository:
     ) -> Candidate:
         with self._database.transaction() as connection:
             old = connection.execute("SELECT * FROM candidates WHERE is_active = 1").fetchone()
-            if old is not None and (isinstance(old["schema_version"], bool) or old["schema_version"] not in (1, 2, 3)):
-                raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
-            if expected_revision is None:
-                if old is not None:
-                    raise SingleActiveCandidateError("candidate:already_active")
-                revision = 0
-            else:
-                if (
-                    old is None or old["candidate_id"] != candidate.candidate_id
-                    or old["revision"] != expected_revision
-                ):
-                    raise StaleRevisionError("candidate:stale_revision")
-                revision = expected_revision
-            if candidate.revision != revision or review.base_revision != revision:
-                raise StaleRevisionError("candidate:stale_review_revision")
+            _require_current(old, candidate, review, expected_revision)
             validate_review_state(candidate, review)
 
             prior_artifact = old["master_artifact_id"] if old is not None else None
@@ -218,78 +314,18 @@ class SQLiteCandidateRepository:
             if promote_artifact_id is not None and candidate.intake_status == "draft":
                 raise CandidateInvariantError("candidate:import_requires_review")
             if candidate.intake_status == "ready":
-                if master is None or old is None or old["intake_status"] == "draft":
-                    raise CandidateNotReadyError("candidate:review_incomplete")
-                if old["intake_status"] == "in_review":
-                    if not allow_confirm or candidate.confirmed_at is None:
-                        raise CandidateNotReadyError("candidate:explicit_confirmation_required")
-                    prior, prior_review = _load_state(connection, old)
-                    confirmed = prior.confirm_ready(
-                        candidate.confirmed_at, review_state=build_review_readiness_snapshot(prior, prior_review)
-                    )
-                    if confirmed != candidate or prior_review != review:
-                        raise CandidateNotReadyError("candidate:confirmation_state_mismatch")
-                else:
-                    candidate.confirm_ready(now, review_state=build_review_readiness_snapshot(candidate, review))
+                _require_ready(
+                    connection, old, candidate, review, master=master, now=now, allow_confirm=allow_confirm
+                )
 
             stamp = now.isoformat()
             if promote_artifact_id is not None:
-                cursor = connection.execute(
-                    "UPDATE artifacts SET status = 'active', candidate_id = ?, updated_at = ? "
-                    "WHERE artifact_id = ? AND status = 'pending_import'",
-                    (candidate.candidate_id, stamp, promote_artifact_id),
-                )
-                if cursor.rowcount != 1:
-                    raise PersistenceError("artifact:pending_reservation_missing")
-                if prior_artifact is not None:
-                    connection.execute(
-                        "UPDATE artifacts SET status = 'superseded', updated_at = ? WHERE artifact_id = ?",
-                        (stamp, prior_artifact),
-                    )
-
-            updated = candidate.model_copy(update={"revision": revision + 1, "master_artifact_id": master})
-            values = (
-                updated.schema_version,
-                updated.intake_status,
-                updated.master_artifact_id,
-                updated.model_dump_json(exclude=_CANDIDATE_COLUMNS),
-                stamp,
-                updated.confirmed_at.isoformat() if updated.confirmed_at is not None else None,
+                _promote_artifact(connection, candidate.candidate_id, promote_artifact_id, prior_artifact, stamp)
+            updated = candidate.model_copy(
+                update={"revision": candidate.revision + 1, "master_artifact_id": master}
             )
-            if expected_revision is None:
-                connection.execute(
-                    "INSERT INTO candidates (schema_version, intake_status, master_artifact_id, "
-                    "payload_json, updated_at, confirmed_at, revision, candidate_id, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (*values, updated.revision, updated.candidate_id, stamp),
-                )
-            else:
-                cursor = connection.execute(
-                    "UPDATE candidates SET schema_version = ?, intake_status = ?, master_artifact_id = ?, "
-                    "payload_json = ?, updated_at = ?, confirmed_at = ?, "
-                    "revision = revision + 1 WHERE candidate_id = ? AND revision = ?",
-                    (*values, updated.candidate_id, expected_revision),
-                )
-                if cursor.rowcount != 1:
-                    raise StaleRevisionError("candidate:stale_revision")
-            connection.execute(
-                "INSERT INTO intake_reviews (candidate_id, base_revision, artifact_id, upfront_facts_reviewed, "
-                "gaps_json, ambiguities_json, conflicts_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(candidate_id) DO UPDATE SET base_revision = excluded.base_revision, "
-                "artifact_id = excluded.artifact_id, upfront_facts_reviewed = excluded.upfront_facts_reviewed, "
-                "gaps_json = excluded.gaps_json, ambiguities_json = excluded.ambiguities_json, "
-                "conflicts_json = excluded.conflicts_json, updated_at = excluded.updated_at",
-                (
-                    updated.candidate_id,
-                    updated.revision,
-                    updated.master_artifact_id,
-                    review.upfront_facts_reviewed,
-                    _GAPS.dump_json(review.gaps),
-                    _AMBIGUITIES.dump_json(review.ambiguities, exclude_unset=True),
-                    _CONFLICTS.dump_json(review.conflicts),
-                    stamp,
-                ),
-            )
+            _write_candidate(connection, updated, expected_revision, stamp)
+            _write_review(connection, updated, review, stamp)
             return updated
 
     def reconcile_orphan_artifacts(self, store: ArtifactStorePort, *, now: datetime) -> int:

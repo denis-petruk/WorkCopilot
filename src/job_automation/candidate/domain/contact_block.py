@@ -302,57 +302,98 @@ def _section(line: str) -> str | None:
     return "open" if _unknown_heading(line) else None
 
 
-def classify(text: str, *, name: tuple[str, ...] = (), released: frozenset[str] = frozenset()) -> Lines:
-    """``released`` are stripped lines the owner lets go although code withheld them."""
-    lines = [cell for line in text.splitlines() for cell in _CELLS.split(line)]
-    words = frozenset(w.casefold() for n in name for w in n.split("-") if len(w) > 1)
-    parts = frozenset(w for w in words if len(w) > 2)
-    given, family = (name[0].casefold(), name[-1].casefold()) if len(name) > 1 else ("", "")
+@dataclass(frozen=True, slots=True)
+class _Name:
+    words: frozenset[str]
+    parts: frozenset[str]  # long enough to look for inside a handle
+    given: str
+    family: str
 
-    private: list[bool] = []
-    seeds: list[int] = []
-    work: list[bool] = []  # work content on its own evidence, or a work heading
-    sendable: list[bool] = []
+    @classmethod
+    def of(cls, name: tuple[str, ...]) -> _Name:
+        words = frozenset(w.casefold() for n in name for w in n.split("-") if len(w) > 1)
+        given, family = (name[0].casefold(), name[-1].casefold()) if len(name) > 1 else ("", "")
+        return cls(words, frozenset(w for w in words if len(w) > 2), given, family)
+
+    def alone(self, line: str) -> bool:
+        found = re.findall(r"[^\W\d_]+", line.casefold())
+        return bool(found) and set(found) <= self.words
+
+    def in_full(self, line: str) -> bool:
+        folded = line.casefold()
+        return bool(self.family) and self.given in folded and self.family in folded
+
+
+def _about_the_owner(line: str, name: _Name) -> bool:
+    if not line.strip():
+        return False
+    signed = name.in_full(line) and not _BULLET.match(line) and not _prose(line)
+    return _personal(line, name.parts) or name.alone(line) or signed
+
+
+@dataclass(frozen=True, slots=True)
+class _Verdict:
+    private: bool
+    seed: bool  # the short lines around it belong to the same block
+    evidence: bool  # work content on its own
+    work: bool  # evidence, or a work heading
+    sendable: bool
+
+
+def _judge(
+    line: str, name: _Name, *, personal: bool, section: str | None, opened: str | None, wrapped: bool
+) -> _Verdict:
+    hidden = section in ("contact", "private")
+    evidence = not personal and not hidden and (_evidence(line) or wrapped)
+    page = bool(_PAGE.search(line)) and not evidence
+    return _Verdict(
+        private=personal or page or (hidden and bool(line.strip())),
+        seed=page or name.alone(line) or (personal and _contact_sign(line)),
+        evidence=evidence,
+        work=evidence or opened == "work",
+        sendable=evidence or section == "work",
+    )
+
+
+def _read(lines: list[str], name: _Name) -> list[_Verdict]:
+    verdicts: list[_Verdict] = []
     section: str | None = None
     continues = False
     for line in lines:
         opened = _section(line) if line.strip() else None
         section = opened or section
-        found = re.findall(r"[^\W\d_]+", line.casefold())
-        folded = line.casefold()
-        personal = bool(line.strip()) and (
-            _personal(line, parts)
-            or bool(found and set(found) <= words)  # the name alone
-            or bool(family) and given in folded and family in folded and not _BULLET.match(line) and not _prose(line)
-        )
+        personal = _about_the_owner(line, name)
         if section == "contact" and not opened and not personal and _job_line(line):
-            section = None
+            section = None  # a contact sidebar also ends at a line that is clearly a job
         wrapped = continues and line.lstrip()[:1].islower()
-        hidden = section in ("contact", "private")
-        evidence = not personal and not hidden and (_evidence(line) or wrapped)
-        page = bool(_PAGE.search(line)) and not evidence
-        name_alone = bool(found and set(found) <= words)
-        if page or name_alone or (personal and _contact_sign(line)):
-            seeds.append(len(private))
-        private.append(personal or page or (hidden and bool(line.strip())))
-        work.append(evidence or opened == "work")
-        sendable.append(evidence or section == "work")
+        verdict = _judge(line, name, personal=personal, section=section, opened=opened, wrapped=wrapped)
+        verdicts.append(verdict)
         if line.strip():
-            continues = evidence and not line.rstrip().endswith((".", "!", "?"))
+            continues = verdict.evidence and not line.rstrip().endswith((".", "!", "?"))
+    return verdicts
 
-    # A short unclear line touching a personal line belongs to the same block ("Lesser Wapping").
-    for start in seeds:
+
+def _sendable(lines: list[str], verdicts: list[_Verdict]) -> list[bool]:
+    """A short unclear line touching a personal line belongs to the same block ("Lesser Wapping")."""
+    sendable = [verdict.sendable for verdict in verdicts]
+    for start in (i for i, verdict in enumerate(verdicts) if verdict.seed):
         for step in (-1, 1):
             for i in range(start + step, start + 4 * step, step):
-                if not (0 <= i < len(lines)) or not lines[i].strip() or work[i] or len(lines[i].split()) > 6:
+                if not (0 <= i < len(lines)) or not lines[i].strip() or verdicts[i].work or len(lines[i].split()) > 6:
                     break
                 sendable[i] = False
+    return sendable
 
+
+def classify(text: str, *, name: tuple[str, ...] = (), released: frozenset[str] = frozenset()) -> Lines:
+    """``released`` are stripped lines the owner lets go although code withheld them."""
+    lines = [cell for line in text.splitlines() for cell in _CELLS.split(line)]
+    verdicts = _read(lines, _Name.of(name))
     kept: list[str] = []
     withheld: list[str] = []
     freed: list[str] = []
-    for line, is_private, may_go in zip(lines, private, sendable, strict=True):
-        if not line.strip() or (may_go and not is_private):
+    for line, verdict, may_go in zip(lines, verdicts, _sendable(lines, verdicts), strict=True):
+        if not line.strip() or (may_go and not verdict.private):
             kept.append(line)
         elif line.strip() in released:
             kept.append(line)
