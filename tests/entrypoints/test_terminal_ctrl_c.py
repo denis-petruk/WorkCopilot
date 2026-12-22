@@ -7,8 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 _LEFT_WAITING = """
 import threading, time
 from job_automation.entrypoints import app
@@ -18,7 +16,6 @@ time.sleep(0.5)
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
 def test_the_process_ends_while_a_review_prompt_is_still_waiting(tmp_path: Path) -> None:
     master, slave = os.openpty()  # input() takes the C stdio path only on a real terminal
     env = {**os.environ, "JOB_AGENT_APP_DATA_ROOT": str(tmp_path), "TERM": "xterm"}
