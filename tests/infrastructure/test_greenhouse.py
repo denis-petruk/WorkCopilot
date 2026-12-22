@@ -16,8 +16,8 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
-from job_automation.jobs.application.pipeline import posting_key, resolve_jd
-from job_automation.jobs.domain.models import ProviderPosting
+from job_automation.jobs.application.pipeline import posting_key, resolve_jd, tailoring_job
+from job_automation.jobs.domain.models import JobModel, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, SearchQuery
 from tests.support.pipeline_fakes import _Fakes
 from tests.unit.jobs.builders import database, no_sleep
@@ -88,6 +88,7 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     assert a.description and "Build tools." in a.description
     assert not any(s in a.description for s in ("<p>", "ignored", "hr@example.com"))
     assert asyncio.run(adapter.describe(a)) == a.description and len(requests) == 1  # inline content: no detail GET
+    assert tailoring_job(a, a.description, JobModel()).apply_page == a.alias.url  # the form opens on Greenhouse
     local = _search(adapter, city="Toronto", region="ON", work_mode="onsite")
     assert [p.apply_url for p in local.postings] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 
@@ -321,3 +322,8 @@ def test_a_listed_posting_without_a_detail_reader_fails_closed() -> None:
     posting = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]}))).postings[0]
     ports = _Fakes([]).ports()
     assert asyncio.run(resolve_jd(posting, None, ports.locate_jd)) == "jd_not_found"  # never an empty description
+
+    async def describe(item: ProviderPosting) -> str:
+        return "Full description."
+
+    assert asyncio.run(resolve_jd(posting, None, ports.locate_jd, describe)) == "Full description."
