@@ -36,6 +36,22 @@ PHONE = re.compile(
     r"(?:[ \t]*(?:ext\.?|x)[ \t]*[0-9]{1,6})?(?!\w|\.\w)",
     re.IGNORECASE,
 )
+_DIGIT_RUN = re.compile(
+    r"(?<![\w.,#$€£/\-])(?:\+ ?)?\(?\+?\d(?:[ \t\xa0.()/\-–—]{0,3}\d){5,18}(?![\w%]|[.,]\d)"
+)
+# Digits that are not a phone number: dates, year lists, IP addresses and numbered standards.
+_NOT_PHONE = re.compile(
+    r"\b(?:(?:0?[1-9]|[12]\d|3[01])[./\-])?(?:0?[1-9]|1[0-2])[./\-](?:19|20)\d\d\b|"
+    r"\b(?:19|20)\d\d[./\-](?:0[1-9]|1[0-2])(?:[./\-](?:0[1-9]|[12]\d|3[01]))?\b|"
+    r"\b(?:19|20)\d\d(?:\s*[-–—/,;]?\s*(?:19|20)\d\d)+\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|"
+    r"\b(?:ISO|IEC|RFC|PCI|DIN|ГОСТ)(?:[ /\-]{1,2}(?:IEC|DSS))?[ \-]?\d{3,5}(?:[ /,\-]{1,2}\d{4,5})*\b"
+)
+_COUNTED = re.compile(
+    r"\+?\s*(?:users|records|requests|rows|events|transactions|customers|messages|lines|downloads|visitors|"
+    r"пользовател|записей|запросов|тенге|тг\b|₸|\$|€|£|USD|EUR|GBP|KZT)",
+    re.IGNORECASE,
+)
+_QUANTITY = re.compile(r"\d{1,3}(?:\.\d{3})+|\d{0,4}00\s*[-–—]\s*\d{0,4}00")
 _PLACEHOLDER = re.compile(
     r"\[(?:NAME|EMAIL|PHONE|ADDRESS|POSTAL_CODE|LINK|HANDLE|REDACTED(?:_CONTACT|_HARD_PII)?|URL_\d+)\]"
 )
@@ -53,6 +69,22 @@ _SUFFIXES = (
     ("street", "st"), ("avenue", "ave"), ("road", "rd"), ("boulevard", "blvd"), ("drive", "dr"),
     ("lane", "ln"), ("court", "ct"),
 )  # fmt: skip
+
+
+def phone_spans(text: str) -> list[tuple[int, int]]:
+    """Digit runs that can be a phone number in any national format; dates and counted quantities are not."""
+    plain = _NOT_PHONE.sub(lambda m: "x" * len(m[0]), text)
+    return [
+        m.span() for m in _DIGIT_RUN.finditer(plain)
+        if 7 <= sum(c.isdigit() for c in m[0]) <= 15
+        and not _COUNTED.match(plain, m.end()) and not _QUANTITY.fullmatch(m[0])
+    ]
+
+
+def _national(run: str) -> bool:
+    """A trunk-prefixed number (0..., or 7/8 and ten digits), safe to mask in any request."""
+    digits = re.sub(r"\D", "", run)
+    return (digits[0] == "0" and 9 <= len(digits) <= 12) or (digits[0] in "78" and len(digits) == 11)
 
 
 def has_placeholder(text: str) -> bool:
@@ -74,6 +106,7 @@ class Identifiers:
     streets: tuple[str, ...] = ()
     postal_codes: tuple[str, ...] = ()
     links: tuple[str, ...] = ()
+    handles: tuple[str, ...] = ()  # account names with no link: messaging apps
 
     def __add__(self, other: Identifiers) -> Identifiers:
         return Identifiers(*((*getattr(self, f.name), *getattr(other, f.name)) for f in fields(self)))
@@ -180,6 +213,9 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
     for phone in identifiers.phones:
         text = apply("phone", _phone_pattern(phone), text)
     text = apply("phone", PHONE, text)
+    for start, end in reversed([s for s in phone_spans(text) if _national(text[s[0] : s[1]])]):
+        text = f"{text[:start]}[PHONE]{text[end:]}"
+        found["phone"] += 1
     for street in identifiers.streets:
         text = apply("address", loose(_street_pattern(street)), text)
     for code in identifiers.postal_codes:
@@ -226,6 +262,7 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
         if len(account) >= 4 and not plain and account.casefold() not in ordinary:
             accounts.append(account)
     handles = [h for link in identifiers.links if (h := _handle(link))]
+    handles += [h for h in identifiers.handles if len(h) >= 3]
     known = sorted({*handles, *accounts}, key=len, reverse=True)
     if known:  # long ones are matched even when run together with the next word
         inner = "|".join(
@@ -307,5 +344,5 @@ class EgressGuard(LLMPort, LLMToolPort):
 
 __all__ = [
     "EMAIL", "PHONE", "EgressGuard", "Identifiers", "bare_link", "fold_accents", "has_placeholder",
-    "known_identifiers", "mask", "strip_placeholders",
+    "known_identifiers", "mask", "phone_spans", "strip_placeholders",
 ]  # fmt: skip

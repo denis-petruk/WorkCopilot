@@ -56,7 +56,7 @@ def test_the_name_email_and_handles_are_masked_wherever_the_body_repeats_them() 
     folded = held.text.casefold()
     for private in ("zephyrine", "zéphyrine", "quillfeather", "zq.dev42", "zq-handle"):
         assert private not in folded, private
-    assert "I will ship." in held.text and "Page 1 of 2" in held.text
+    assert "I will ship." in held.text and "Page 1 of 2" not in held.text  # page footers stay here
     assert mask(held.text, held.identifiers)[1] == {}
 
 
