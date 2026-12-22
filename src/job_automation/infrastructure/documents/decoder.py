@@ -19,6 +19,7 @@ from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.intake import DecodedDocument
+from job_automation.candidate.domain.privacy import resume_heading
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     DocumentDecodeError,
@@ -30,6 +31,7 @@ from job_automation.shared.errors import (
 
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
+_HEADER_LINES = 8
 _PDF_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
 
 
@@ -73,7 +75,33 @@ def _restore_winansi_bullets(raw: str, layout: str) -> str:
     return "\n".join(line for i, line in enumerate(plain) if i not in merged)
 
 
-def _extract_pdf_text(page: PageObject) -> str:
+def _split_cells(line: str, cells: list[str]) -> list[str]:
+    """``line`` as the layout cells it is made of, or unchanged when it is not exactly several of them."""
+    pieces: list[str] = []
+    start = 0
+    while line[start:].strip():
+        for cell in cells:
+            if found := re.compile(r"\s*" + r"\s*".join(map(re.escape, cell))).match(line, start):
+                pieces.append(found[0].strip())
+                start = found.end()
+                break
+        else:
+            return [line]
+    return pieces if len(pieces) > 1 else [line]
+
+
+def _unglue_header(raw: str, layout: str) -> str:
+    """pypdf joins separate header blocks ("NameToronto, ON", or two columns on one line); the layout view keeps
+    them apart, so the first lines are split where they are exactly several layout cells."""
+    found = {"".join(cell.split()) for line in layout.split("\n") for cell in re.split(r"\s{8,}", line)}
+    cells = sorted(found - {""}, key=len, reverse=True)
+    lines = raw.split("\n")
+    end = next((i for i, line in enumerate(lines[:_HEADER_LINES]) if resume_heading(line)), _HEADER_LINES)
+    head = [piece for line in lines[:end] for piece in _split_cells(line, cells)]
+    return "\n".join(head + lines[end:])
+
+
+def _extract_pdf_text(page: PageObject, *, header: bool = False) -> str:
     verified_del_count = 0
 
     def count_winansi(text: str, _cm: list[float], _tm: list[float], font: Any, _size: float) -> None:
@@ -93,6 +121,11 @@ def _extract_pdf_text(page: PageObject) -> str:
             raw = _restore_winansi_bullets(raw, page.extract_text(extraction_mode="layout") or "")
         except (PdfReadError, KeyError, TypeError, ValueError):
             pass  # Optional geometry must not make otherwise readable plain text fail.
+    if header:
+        try:
+            raw = _unglue_header(raw, page.extract_text(extraction_mode="layout") or "")
+        except (PdfReadError, KeyError, TypeError, ValueError):
+            pass
     return _strip_pdf_control_glyphs(raw)
 
 
@@ -202,8 +235,8 @@ class LocalDocumentDecoder:
                 pages: list[str] = []
                 uris: list[str] = []
                 seen_uris: set[str] = set()
-                for page in reader.pages:
-                    page_text = _extract_pdf_text(page)
+                for number, page in enumerate(reader.pages):
+                    page_text = _extract_pdf_text(page, header=number == 0)
                     page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
                     if not page_text.strip() and not page_has_uri and len(page.images):
                         raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
