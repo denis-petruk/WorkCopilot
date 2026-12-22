@@ -22,14 +22,17 @@ This app speaks to employers in a real person's name. A mistake can become a fal
 
 The [evaluation](evaluation.md) attacks four of these from outside: privacy, protected form fields, injection and unsupported claims.
 
-## One default worth checking
+## Your country is a suggestion, not an answer
 
-When you load a résumé, the app records the country of your address as one where you can work without sponsorship. No model is involved, but it is still an assumption about a legal fact. You see it before you confirm your profile. Correct it if it is wrong; your answer is kept.
+When you load a résumé, the app suggests the country of your address as one where you may be allowed to work. Nothing uses that suggestion until you answer the question yourself.
 
 ## What remains risky
 
 - **Your work history goes to NVIDIA.** Employers, dates, projects and education are often enough to recognise someone, even without a name. This is data minimisation, not anonymity.
 - **The guard is pattern-based.** It can miss a nickname, an initial on its own, a letter-spaced name or an encoded value. It can also mask an employer that shares your surname.
+- **Sorting résumé lines is imperfect both ways.** On ten résumés the filter was not tuned on, 3 of 58 personal lines were picked for sending, and the preview showed all three. It also held back 22% of real work lines. So read both lists.
+- **Local files keep the originals.** Your résumé and older documents stay in the app's data folder, including lines you marked private. They are not used for model requests.
+- **A legal question can be worded in a new way.** The last attack found none of 105 answered wrongly, and five of 40 disguised ones reached the model before I fixed them. Check every answer before you click Submit.
 - **The gate checks facts, not meaning.** A sentence can use true facts and still give a wrong impression. That is why a person approves it.
 - **Injection filtering can be rephrased around.** The lasting protection is that a model has little power: it cannot submit, answer a legal question or change a protected field.
 - **Forms can send data early.** An employer's page may store typed values or uploads before Submit. Use `run --no-form` when nothing may reach it.
