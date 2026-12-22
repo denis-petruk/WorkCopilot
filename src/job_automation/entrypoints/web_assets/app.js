@@ -110,7 +110,9 @@ const views = {
       el("option", { value: "resume" }, "Résumé"));
     const feedback = el("textarea", { rows: 3 });
     nodes.push(
-      el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" }))),
+      el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" })),
+        button("Skip this job", () => send(d.id, { action: "skip" }), "quiet")),
+      el("p", { className: "hint" }, "A skipped job is not offered again."),
       el("label", {}, "Or ask for changes to", kind), el("label", {}, "What should change?", feedback),
       button("Ask for changes", () => {
         if (!feedback.value.trim()) return feedback.focus();

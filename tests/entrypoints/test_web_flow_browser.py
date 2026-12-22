@@ -84,6 +84,7 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         assert title in tab.locator("#decision").inner_text()
         assert run.search == ("Developer", "CA")
         shoot("review")
+        assert tab.get_by_role("button", name="Skip this job").is_visible()
         tab.get_by_role("button", name="Approve both").click()
 
         heading("A question for you")
