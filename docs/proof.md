@@ -1,29 +1,35 @@
 # Proof of a full run
 
-Run on 2026-12-22, live NVIDIA Build model, one invented person (Toronto, two-page PDF résumé). Web run at commit `95f53aa`. Greenhouse was a local stand-in with four invented postings; a network proxy blocked every other site.
+Run on 2026-12-22 at commit `66b9a1f`: the real `web` command driven in Chrome, the live NVIDIA model, one invented person. Greenhouse was a local stand-in with invented postings; a proxy blocked other sites.
 
-[Video](images/flow.webm) · [profile](images/web-profile.png) · [review](images/web-review.png) · [question](images/web-question.png) · [filled form](images/web-form.png) · [handoff](images/web-handoff.png) · [finished](images/web-finished.png)
+[Video](images/flow.webm) (sped up) · [screenshots](images). The 2x screenshots come from a second pass over the same data (5 more requests, 0 identifiers, nothing submitted); form and finished views are 1x from the recorded run.
 
-| Check | Result |
+| Step | Result |
 | --- | --- |
-| Web page: key, upload, confirm, Start, review, questions, Submit, "Nothing left" | Pass, after fixes |
-| Person clicks Submit in Chrome; app records it | Pass (2.4 s, 2.5 s) |
-| Stop, then Start again | Pass |
-| Second run after restart | Pass: nothing sent, no model calls |
-| Senior and US-only postings left out | Pass |
-| Salary, attestation, office question answered by the person only | Pass |
-| Identifiers in 120 model request bodies (name, email, phone, address, links) | 0 found |
-| Terminal `auto`: asks, stops on Ctrl-C | Pass, after fixes |
-| Written documents, invented postings (judged at `95f53aa`) | **Partly fails:** one posting got the master résumé and no letter; a summary read like a letter; a rewrite returned the same letter |
-| Written documents, three real postings (`--no-form`, read only; judged at `95f53aa`) | **Fails:** one letter repeated its whole text; two claimed unsupported experience; project lines duplicated and cut off; skills dropped; two weak fits scored full coverage |
+| Lines shown before sending; one kept line released | Pass: nothing sent first |
+| Review and approve documents | Pass, no warnings |
+| Salary, legal, office, certification questions | Answered by the person only |
+| Stop at handoff, Start | Pass |
+| Person clicks Submit; app notices | Pass, twice (2.4 s, 2.5 s) |
+| Not submitted, then offered again | Pass |
+| Reposted job | Pass: asks first |
+| Senior and US-only postings | Left out |
+| One more Start | Nothing left, 0 model requests |
+| Name, contact details, address, links in 28 requests | 0 found (city is sent in job lines) |
+| Word from a withheld line in any request | Not found |
+| Released line in requests | 1, as intended |
+| No browser offer to save the key | **Fail** (W-5) |
 
-Final web run: 3 minutes 17 seconds, 24 model requests (two HTTP 502, retried), 37,110 prompt and 6,254 completion tokens. Real postings: 294 boards read, 47 requests.
+Run time 8 min 37 s with the person's steps; 28 model requests, all HTTP 200; 51,282 prompt and 8,184 completion tokens; 184 s of model time.
 
-Found and fixed: Start did not work from the page; radio and checkbox answers were never applied, so such forms never reached Submit; addresses on "Crescent" or "Place" streets were not redacted; terminal `auto` failed on an unconfirmed profile and hung after Ctrl-C.
+## Failures and limits
 
-The documents were judged at `95f53aa`, before later writing fixes. Those fixes have not been judged live.
-
-Not tested: a real employer's form, a live CAPTCHA, a system keychain, the macOS and Windows launchers.
+- A first recording hit a test-driver bug and was restarted (6 requests, 0 identifiers).
+- The driver's time limit cut one script; the app waited and another carried on.
+- Fixed after rehearsals: a certification answered by the person never reached the form; the email was cut off. The key-prompt fix did not work.
+- Open ([known issues](known-issues.md)): notice period typed as `0`; "CA" for Canada; documents re-approved after Stop; a progress line cut.
+- The city box offered no suggestions; the person typed it.
+- Not tested: a real employer's form, a CAPTCHA, a system keychain, the desktop launchers. Not rerun here: terminal `auto`, real postings, an older profile.
 
 ## Repeat it
 
@@ -31,9 +37,9 @@ Offline, no model or site calls:
 
 ```bash
 uv sync --locked --extra test --extra browser
-.venv/bin/python -m pytest -q tests/integration/test_web_auto_run.py \
+.venv/bin/python -m pytest -q tests/integration/test_web_auto_run.py tests/integration/test_auto_run.py \
   tests/entrypoints/test_web_flow_browser.py tests/unit/forms/test_radio_groups.py \
   tests/entrypoints/test_terminal_ctrl_c.py
 ```
 
-Live: `python -m job_automation web` with your own key. The stand-in site and proxy used here are not in the repository.
+Live: `python -m job_automation web` with your own key. The stand-in site is not in the repository.

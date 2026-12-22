@@ -87,6 +87,11 @@ Not worked on in v1, because the provider is paused or the feature is frozen. Ke
 | R2-F10 | P2 | Resume a run after a crash during site registration on a form | Registration is not repeated | Unverified; registration may be repeated (sign-in flows are frozen for v1.0) | open | — |
 | P-1 | P2 | `load` a multi-page résumé on the Groq free tier | The profile is saved | The tier allows 8,000 tokens per minute; the third section call gets HTTP 429, reported as `resume:transport`, and a rerun hits the same limit | open (Groq paused) | — |
 | P-2 | P2 | `load` a résumé on local Ollama `qwen3.5:9b` | Education and credentials are extracted | The profile section returns none; NVIDIA returns both on the same résumé | open (Ollama paused) | — |
+| W-1 | P2 | Forms | A form asks "What is your notice period?" as free text | The notice period in words the employer can read | `0` is typed: the profile's starting value, shown to the owner as "0 = can start now" | open | — |
+| W-2 | P3 | Web | A reposted job is met again | The place is named | "in CA": a country code, which reads like California | open | — |
+| W-3 | P3 | Web | Press Stop at the handoff, then Start | Approved documents are not asked about again | The same résumé and letter are shown for approval again | open | — |
+| W-4 | P3 | Web | Read the progress list | Whole lines | The list scrolls and cuts its last visible line in half | open | — |
+| W-5 | P2 | Web | Save the model key on the page | Chrome does not offer to store it | "Save password?" appears with the masked key, although the box is a masked text field (`f3c9d58` did not help) | open | — |
 
 ## Planned blocker policy
 
