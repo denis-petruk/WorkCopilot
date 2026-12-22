@@ -6,6 +6,8 @@ This module is the pure skill domain. It imports nothing from
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Set
+from graphlib import CycleError, TopologicalSorter
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -87,6 +89,11 @@ class SkillRelation(ClosedModel):
             raise SkillCatalogInvariantError("skill_relation:self_loop")
         return self
 
+    @property
+    def edge(self) -> tuple[str, str, str]:
+        """What makes two relations the same one, whoever proposed them."""
+        return self.source_skill_id, self.target_skill_id, self.relation_type
+
 
 def _undirected_components(nodes: set[str], edges: list[tuple[str, str]]) -> dict[str, str]:
     parent = {node: node for node in nodes}
@@ -104,32 +111,14 @@ def _undirected_components(nodes: set[str], edges: list[tuple[str, str]]) -> dic
     return {node: find(node) for node in nodes}
 
 
-def _has_cycle(nodes: set[str], edges: list[tuple[str, str]]) -> bool:
-    adjacency: dict[str, set[str]] = {node: set() for node in nodes}
+def _require_acyclic(edges: list[tuple[str, str]]) -> None:
+    graph: TopologicalSorter[str] = TopologicalSorter()
     for source, target in edges:
-        adjacency[source].add(target)
-    state: dict[str, int] = dict.fromkeys(nodes, 0)
-    for root in sorted(nodes):
-        if state[root]:
-            continue
-        stack: list[tuple[str, bool]] = [(root, False)]
-        while stack:
-            node, leaving = stack.pop()
-            if leaving:
-                state[node] = 2
-                continue
-            if state[node] == 1:
-                return True
-            if state[node] == 2:
-                continue
-            state[node] = 1
-            stack.append((node, True))
-            for target in adjacency[node]:
-                if state[target] == 1:
-                    return True
-                if state[target] == 0:
-                    stack.append((target, False))
-    return False
+        graph.add(target, source)
+    try:
+        graph.prepare()
+    except CycleError:
+        raise SkillCatalogInvariantError("skill_catalog:cycle_detected") from None
 
 
 class SkillCatalog(ClosedModel):
@@ -143,31 +132,8 @@ class SkillCatalog(ClosedModel):
 
     @model_validator(mode="after")
     def _valid_catalog(self) -> Self:
-        ids: set[str] = set()
-        normalized_names: dict[str, str] = {}
-        for skill in self.skills:
-            if skill.skill_id in ids:
-                raise SkillCatalogInvariantError("skill_catalog:duplicate_skill_id")
-            ids.add(skill.skill_id)
-            for name in (skill.canonical_name, *skill.aliases):
-                key = normalize_skill_name(name)
-                owner = normalized_names.setdefault(key, skill.skill_id)
-                if owner != skill.skill_id:
-                    raise SkillCatalogInvariantError("skill_catalog:duplicate_name")
-                self._by_name[key] = skill
-        edges: list[tuple[str, str]] = []
-        seen: set[tuple[str, str, str]] = set()
-        for relation in self.relations:
-            if relation.source_skill_id not in ids or relation.target_skill_id not in ids:
-                raise SkillCatalogInvariantError("skill_catalog:unknown_relation_endpoint")
-            edge_key = (relation.source_skill_id, relation.target_skill_id, relation.relation_type)
-            if edge_key in seen:
-                raise SkillCatalogInvariantError("skill_catalog:duplicate_relation")
-            seen.add(edge_key)
-            if relation.relation_type in ("equivalent_to", "implies"):
-                edges.append((relation.source_skill_id, relation.target_skill_id))
-        if _has_cycle(ids, edges):
-            raise SkillCatalogInvariantError("skill_catalog:cycle_detected")
+        ids = self._index_names()
+        self._check_relations(ids)
         equivalent = [
             (relation.source_skill_id, relation.target_skill_id)
             for relation in self.relations
@@ -181,13 +147,40 @@ class SkillCatalog(ClosedModel):
                 if source == target:
                     raise SkillCatalogInvariantError("skill_catalog:cycle_detected")
                 implied.append((source, target))
-        if _has_cycle(set(component_of.values()), implied):
-            raise SkillCatalogInvariantError("skill_catalog:cycle_detected")
+        _require_acyclic(implied)
         self._components = {
             skill_id: frozenset(node for node, root in component_of.items() if root == root_id)
             for skill_id, root_id in component_of.items()
         }
         return self
+
+    def _index_names(self) -> set[str]:
+        """Every skill id; each name or alias may belong to one skill only."""
+        ids: set[str] = set()
+        owners: dict[str, str] = {}
+        for skill in self.skills:
+            if skill.skill_id in ids:
+                raise SkillCatalogInvariantError("skill_catalog:duplicate_skill_id")
+            ids.add(skill.skill_id)
+            for name in (skill.canonical_name, *skill.aliases):
+                key = normalize_skill_name(name)
+                if owners.setdefault(key, skill.skill_id) != skill.skill_id:
+                    raise SkillCatalogInvariantError("skill_catalog:duplicate_name")
+                self._by_name[key] = skill
+        return ids
+
+    def _check_relations(self, ids: set[str]) -> None:
+        edges: list[tuple[str, str]] = []
+        seen: set[tuple[str, str, str]] = set()
+        for relation in self.relations:
+            if relation.source_skill_id not in ids or relation.target_skill_id not in ids:
+                raise SkillCatalogInvariantError("skill_catalog:unknown_relation_endpoint")
+            if relation.edge in seen:
+                raise SkillCatalogInvariantError("skill_catalog:duplicate_relation")
+            seen.add(relation.edge)
+            if relation.relation_type in ("equivalent_to", "implies"):
+                edges.append((relation.source_skill_id, relation.target_skill_id))
+        _require_acyclic(edges)
 
     def resolve_canonical(self, name: str) -> CanonicalSkill | None:
         return self._by_name.get(normalize_skill_name(name))
@@ -195,21 +188,40 @@ class SkillCatalog(ClosedModel):
     def equivalent_component(self, skill_id: str) -> frozenset[str]:
         return self._components.get(skill_id, frozenset({skill_id}))
 
+    def names_of(self, skill_ids: Iterable[str]) -> set[str]:
+        """Normalised canonical names and aliases of the given skills."""
+        wanted = set(skill_ids)
+        return {
+            normalize_skill_name(name)
+            for skill in self.skills
+            if skill.skill_id in wanted
+            for name in (skill.canonical_name, *skill.aliases)
+        }
+
+    def implies_step(self, skill_ids: Set[str], *, upward: bool) -> set[str]:
+        """The skills one ``implies`` link above (broader) or below (narrower) the given ones."""
+        found: set[str] = set()
+        for relation in self.relations:
+            if relation.relation_type == "implies":
+                near, far = relation.source_skill_id, relation.target_skill_id
+                if not upward:
+                    near, far = far, near
+                if near in skill_ids:
+                    found |= self.equivalent_component(far)
+        return found
+
+    def implies_closure(self, skill_id: str, *, upward: bool) -> frozenset[str]:
+        """The skill's equivalents and everything an ``implies`` path reaches from them."""
+        seen: set[str] = set()
+        frontier = set(self.equivalent_component(skill_id))
+        while frontier:
+            seen |= frontier
+            frontier = self.implies_step(frontier, upward=upward) - seen
+        return frozenset(seen)
+
     def implying_descendants(self, skill_id: str) -> frozenset[str]:
         """Return skill IDs whose ``implies`` path reaches ``skill_id`` (children only)."""
-        start = set(self.equivalent_component(skill_id))
-        found: set[str] = set()
-        frontier = set(start)
-        while frontier:
-            next_frontier: set[str] = set()
-            for node in frontier:
-                for relation in self.relations:
-                    if relation.relation_type == "implies" and relation.target_skill_id == node:
-                        child = self.equivalent_component(relation.source_skill_id)
-                        next_frontier |= set(child) - start - found
-            found |= next_frontier
-            frontier = next_frontier
-        return frozenset(found)
+        return self.implies_closure(skill_id, upward=False) - self.equivalent_component(skill_id)
 
     def related_neighbors(self, skill_id: str) -> frozenset[str]:
         component = self.equivalent_component(skill_id)

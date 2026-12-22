@@ -94,15 +94,14 @@ def seed_upgrade_rows(
         id_map[wanted.skill_id] = base.skill_id
         if match is None or len(aliases) != len(base.aliases):
             changed.append(base.model_copy(update={"aliases": tuple(aliases)}))
-    known = {(r.source_skill_id, r.target_skill_id, r.relation_type) for r in existing.relations}
+    known = {relation.edge for relation in existing.relations}
     relations: list[SkillRelation] = []
     for relation in seed.relations:
         source, target = id_map.get(relation.source_skill_id), id_map.get(relation.target_skill_id)
         if source is None or target is None or source == target:
             continue
-        edge = (source, target, relation.relation_type)
-        if edge in known:
-            continue
-        known.add(edge)
-        relations.append(relation.model_copy(update={"source_skill_id": source, "target_skill_id": target}))
+        moved = relation.model_copy(update={"source_skill_id": source, "target_skill_id": target})
+        if moved.edge not in known:
+            known.add(moved.edge)
+            relations.append(moved)
     return tuple(changed), tuple(relations)

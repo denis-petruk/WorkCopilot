@@ -45,26 +45,57 @@ class SkillQualificationResult(BaseModel):
 def _matched_intervals(
     candidate: Candidate, skills: Sequence[CandidateSkill]
 ) -> list[tuple[PartialDate, PartialDate]]:
+    """The distinct date ranges of the positions that used any of the skills."""
     positions: dict[str, Position] = {
         position.position_id: position for employer in candidate.employment for position in employer.positions
     }
-    position_ids = sorted({ref for skill in skills for ref in skill.position_ids})
-    intervals: list[tuple[PartialDate, PartialDate]] = []
-    for position_id in position_ids:
-        position = positions.get(position_id)
-        if position is None:
+    intervals: dict[tuple[str, str], tuple[PartialDate, PartialDate]] = {}
+    for position_id in _refs(skills, "position_ids"):
+        if (position := positions.get(position_id)) is None:
             continue
         start = parse_partial_date(position.start_date)
         end = PartialDate(kind="ongoing") if position.is_current else parse_partial_date(position.end_date)
-        intervals.append((start, end))
-    unique: list[tuple[PartialDate, PartialDate]] = []
-    seen: set[tuple[str, str]] = set()
-    for interval in intervals:
-        key = interval[0].normalized_key(), interval[1].normalized_key()
-        if key not in seen:
-            seen.add(key)
-            unique.append(interval)
-    return unique
+        intervals.setdefault((start.normalized_key(), end.normalized_key()), (start, end))
+    return list(intervals.values())
+
+
+def _refs(skills: Sequence[CandidateSkill], field: str) -> tuple[str, ...]:
+    return tuple(sorted({ref for skill in skills for ref in getattr(skill, field)}))
+
+
+_Named = list[tuple[CandidateSkill, str]]
+
+
+def _matching_skills(
+    mapped: Sequence[tuple[CandidateSkill, str | None, str]],
+    catalog: SkillCatalog,
+    target_id: str | None,
+    normalized: str,
+) -> tuple[_Named, _Named]:
+    """(direct, inherited) evidence for the requested skill."""
+    if target_id is None:  # not in the catalog: only the same words count
+        direct = [
+            (skill, name) for skill, skill_id, name in mapped
+            if skill_id is None and normalize_skill_name(skill.name) == normalized
+        ]
+        return direct, []
+    component = catalog.equivalent_component(target_id)
+    direct = [(skill, name) for skill, skill_id, name in mapped if skill_id in component]
+    descendants = catalog.implying_descendants(target_id)
+    return direct, [(skill, name) for skill, skill_id, name in mapped if skill_id in descendants]
+
+
+def _experience(
+    candidate: Candidate, matched: Sequence[CandidateSkill], *, direct: bool, reference_date: date
+) -> tuple[ExperienceBounds, bool]:
+    """Months of experience with the matched skills, and whether some of it is undated."""
+    if intervals := _matched_intervals(candidate, matched):
+        bounds = calculate_experience_bounds(intervals, reference_date=reference_date)
+        return bounds, bounds.has_unknown
+    other_evidence = any(_refs(matched, field) for field in ("education_ids", "credential_ids", "project_ids"))
+    if direct and other_evidence:  # learned outside a job, so no job months
+        return ExperienceBounds(0, 0, False, False), False
+    return ExperienceBounds(None, None, has_unknown=True, has_coarse_year_only=False), True
 
 
 def resolve_skill_qualification(
@@ -78,6 +109,7 @@ def resolve_skill_qualification(
     if not normalized:
         raise SkillCatalogInvariantError("skill_resolver:blank_requested_skill")
     canonical = catalog.resolve_canonical(requested_skill)
+    canonical_name = canonical.canonical_name if canonical else None
     target_id = canonical.skill_id if canonical else None
     mapped: list[tuple[CandidateSkill, str | None, str]] = []
     for skill in candidate.skills:
@@ -85,47 +117,24 @@ def resolve_skill_qualification(
         mapped.append(
             (skill, resolved.skill_id if resolved else None, resolved.canonical_name if resolved else skill.name)
         )
-    if target_id is not None:
-        component = catalog.equivalent_component(target_id)
-        direct = [(skill, name) for skill, skill_id, name in mapped if skill_id in component]
-        descendants = catalog.implying_descendants(target_id)
-        inherited = [(skill, name) for skill, skill_id, name in mapped if skill_id in descendants]
-    else:
-        direct = [
-            (skill, name) for skill, skill_id, name in mapped
-            if skill_id is None and normalize_skill_name(skill.name) == normalized
-        ]
-        inherited = []
+    direct, inherited = _matching_skills(mapped, catalog, target_id, normalized)
     matched = [skill for skill, _ in (*direct, *inherited)]
-    intervals = _matched_intervals(candidate, matched)
-    position_ids = tuple(sorted({ref for skill in matched for ref in skill.position_ids}))
-    project_ids = tuple(sorted({ref for skill in matched for ref in skill.project_ids}))
-    education_ids = tuple(sorted({ref for skill in matched for ref in skill.education_ids}))
-    credential_ids = tuple(sorted({ref for skill in matched for ref in skill.credential_ids}))
-    inherited_from = tuple(sorted({name for _, name in inherited}))
-    direct_ids = tuple(sorted({skill.candidate_skill_id for skill, _ in direct}))
 
-    if direct or inherited:
-        status: SkillQualificationStatus = "confirmed_direct" if direct else "confirmed_inherited"
-        if intervals:
-            bounds = calculate_experience_bounds(intervals, reference_date=reference_date)
-            experience, unknown_years = bounds, bounds.has_unknown
-        elif direct and (education_ids or credential_ids or project_ids):
-            experience, unknown_years = ExperienceBounds(0, 0, False, False), False
-        else:
-            experience = ExperienceBounds(None, None, has_unknown=True, has_coarse_year_only=False)
-            unknown_years = True
+    if matched:
+        experience, unknown_years = _experience(
+            candidate, matched, direct=bool(direct), reference_date=reference_date
+        )
         return SkillQualificationResult(
             requested_skill=requested_skill,
-            canonical_skill_name=canonical.canonical_name if canonical else None,
-            status=status,
+            canonical_skill_name=canonical_name,
+            status="confirmed_direct" if direct else "confirmed_inherited",
             experience=experience,
-            direct_skill_ids=direct_ids,
-            supporting_position_ids=position_ids,
-            supporting_project_ids=project_ids,
-            supporting_education_ids=education_ids,
-            supporting_credential_ids=credential_ids,
-            inherited_from=inherited_from,
+            direct_skill_ids=tuple(sorted({skill.candidate_skill_id for skill, _ in direct})),
+            supporting_position_ids=_refs(matched, "position_ids"),
+            supporting_project_ids=_refs(matched, "project_ids"),
+            supporting_education_ids=_refs(matched, "education_ids"),
+            supporting_credential_ids=_refs(matched, "credential_ids"),
+            inherited_from=tuple(sorted({name for _, name in inherited})),
             unknown_years=unknown_years,
         )
 
@@ -135,7 +144,7 @@ def resolve_skill_qualification(
     )
     return SkillQualificationResult(
         requested_skill=requested_skill,
-        canonical_skill_name=canonical.canonical_name if canonical else None,
+        canonical_skill_name=canonical_name,
         status="transferable_only" if transferable else "missing",
         experience=ExperienceBounds(0, 0, False, False),
         transferable_skills=transferable,
@@ -214,22 +223,7 @@ def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:
     canonical = catalog.resolve_canonical(name)
     if canonical is None:
         return frozenset({normalized}) if normalized else frozenset()
-    by_id = {skill.skill_id: skill for skill in catalog.skills}
-    seen: set[str] = set()
-    frontier = set(catalog.equivalent_component(canonical.skill_id))
-    while frontier:
-        seen |= frontier
-        nxt: set[str] = set()
-        for relation in catalog.relations:
-            if relation.relation_type == "implies" and relation.source_skill_id in seen:
-                nxt |= catalog.equivalent_component(relation.target_skill_id)
-        frontier = nxt - seen
-    names = {normalized}
-    for skill_id in seen:
-        skill = by_id.get(skill_id)
-        if skill is not None:
-            names.add(normalize_skill_name(skill.canonical_name))
-            names.update(normalize_skill_name(alias) for alias in skill.aliases)
+    names = {normalized, *catalog.names_of(catalog.implies_closure(canonical.skill_id, upward=True))}
     names.discard("")
     return frozenset(names)
 
@@ -250,29 +244,14 @@ def expand_terms(catalog: SkillCatalog, terms: Sequence[str], owned: Sequence[st
 def skill_kin(catalog: SkillCatalog, terms: Iterable[str]) -> dict[str, frozenset[str]]:
     """Per known term: itself, alias/canonical names of its equivalent component, implies ancestors and
     direct implies children. ``related_to`` never contributes; unknown terms are omitted."""
-    by_id = {skill.skill_id: skill for skill in catalog.skills}
-
-    def names_of(skill_ids: Iterable[str]) -> set[str]:
-        found: set[str] = set()
-        for skill_id in skill_ids:
-            skill = by_id.get(skill_id)
-            if skill is not None:
-                found.add(normalize_skill_name(skill.canonical_name))
-                found.update(normalize_skill_name(alias) for alias in skill.aliases)
-        return found
-
     out: dict[str, frozenset[str]] = {}
     for term in terms:
         key = normalize_skill_name(term)
         canonical = catalog.resolve_canonical(term)
         if not key or canonical is None or key in out:
             continue
-        component = set(catalog.equivalent_component(canonical.skill_id))
-        child_ids: set[str] = set()
-        for relation in catalog.relations:
-            if relation.relation_type == "implies" and relation.target_skill_id in component:
-                child_ids |= catalog.equivalent_component(relation.source_skill_id)
-        kin = {key, *skill_closure(catalog, term), *names_of(child_ids)}
+        children = catalog.implies_step(catalog.equivalent_component(canonical.skill_id), upward=False)
+        kin = {key, *skill_closure(catalog, term), *catalog.names_of(children)}
         kin.discard("")
         out[key] = frozenset(kin)
     return out
