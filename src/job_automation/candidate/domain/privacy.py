@@ -538,16 +538,33 @@ class _ContactScrubber:
             index = self._line(index)
         return "".join(self.processed)
 
+    def _blank_line(self) -> None:
+        if self.contacts or self.in_address_block or self.in_contact_heading:
+            self.in_header = False
+        self.in_address_block = False
+        self.in_contact_heading = False
+
+    def _enter_heading(self, body: str, label: str, inline: str) -> tuple[str, str]:
+        """Note which section starts; return the text after the heading and what goes before it."""
+        self.in_address_block = False
+        self.in_contact_heading = label.lower() in _CONTACT_HEADINGS
+        if not self.in_contact_heading:
+            self.in_header = False
+        return inline, body[: len(body) - len(inline)] if body.endswith(inline) else f"{label}: "
+
+    def _count_header_line(self, body: str) -> bool:
+        """True while the line may still belong to the contact header."""
+        if self.in_header:
+            self.header_nonempty_lines += 1
+        return self.in_header and self.header_nonempty_lines <= 8 and (len(self.lines) > 1 or _is_split(body))
+
     def _line(self, index: int) -> int:
         """Scrub the line at ``index``, with the next one when they belong together; return where to go on."""
         line = self.lines[index]
         ending = _line_ending(line)
         body = _body(line)
         if not body.strip():
-            if self.contacts or self.in_address_block or self.in_contact_heading:
-                self.in_header = False
-            self.in_address_block = False
-            self.in_contact_heading = False
+            self._blank_line()
             self.processed.append(line)
             return index + 1
         if not _strip_markers(body):
@@ -557,21 +574,12 @@ class _ContactScrubber:
         target, prefix = body, ""
         heading = resume_heading(body)
         if heading is not None:
-            self.in_address_block = False
-            self.in_contact_heading = heading["label"].lower() in _CONTACT_HEADINGS
-            if not self.in_contact_heading:
-                self.in_header = False
-            target = heading["inline"]
+            target, prefix = self._enter_heading(body, heading["label"], heading["inline"])
             if not _strip_markers(target):
                 self.processed.append(line)
                 return index + 1
-            prefix = body[: len(body) - len(target)] if body.endswith(target) else f"{heading['label']}: "
 
-        if self.in_header:
-            self.header_nonempty_lines += 1
-        in_header_line = (
-            self.in_header and self.header_nonempty_lines <= 8 and (len(self.lines) > 1 or _is_split(body))
-        )
+        in_header_line = self._count_header_line(body)
         has_hard_pii = PLACEHOLDER_HARD_PII in body
         candidates, trailing_had_hard = _probe_candidates(self._scrub_email_phone(target))
         if candidates and (

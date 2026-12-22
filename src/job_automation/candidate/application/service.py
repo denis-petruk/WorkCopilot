@@ -137,6 +137,18 @@ def _send_review(candidate: Candidate | None, held: WithheldIdentity, *, stale: 
     return SendReviewRequiredError(shown, held.withheld, links, replaced)
 
 
+def _carried_over(
+    candidate: Candidate | None, review: IntakeReviewState | None, held: WithheldIdentity, *, stale: bool
+) -> tuple[Candidate | None, IntakeReviewState | None]:
+    """The stored rows the newly approved text still supports. From here on, nothing reads the whole résumé."""
+    if candidate is None:
+        return None, review
+    if stale:  # it may hold lines the owner has just kept back
+        candidate, review = candidate.without_resume_content(), None
+    pruned = candidate.supported_by("\n".join((held.approved, *held.links)), held.withheld)
+    return (pruned, None) if pruned != candidate else (candidate, review)
+
+
 def _merge_extracted(
     candidate: Candidate | None,
     review: IntakeReviewState | None,
@@ -286,43 +298,31 @@ class CandidateIntakeService:
         with self._artifacts.import_lock() as acquired:
             if not acquired:
                 raise PersistenceError("artifact:import_in_progress")
-            state = self._at_revision(expected_revision)
-            candidate, review = state if state is not None else (None, None)
+            candidate, review = self._at_revision(expected_revision) or (None, None)
             held_artifact = candidate.master_artifact_id if candidate is not None else None
             same_document = (
                 held_artifact is not None and self._repository.get_artifact_sha256(held_artifact) == document.sha256
             )
             stale = candidate is not None and candidate.needs_resume_review
-            unchanged = same_document and not owner_name and not stale
-            if unchanged and candidate is not None and review is not None and not review.has_pending_items:
-                return candidate, review
+            if same_document and not owner_name and not stale:
+                if candidate is not None and review is not None and not review.has_pending_items:
+                    return candidate, review  # nothing to read again
             if len(document.text) > self._max_extract_chars:
                 raise LLMContextOverflow("resume:character_limit")
             back = _hold_back(
                 document.text, candidate, owner_name=owner_name, private_lines=private_lines,
                 released_lines=released_lines,
             )
-            candidate, held = back.candidate, back.held
             if private_lines is None:
-                raise _send_review(candidate, held, stale=stale)
+                raise _send_review(back.candidate, back.held, stale=stale)
 
-            if stale and candidate is not None:  # it may hold lines the owner has just kept back
-                candidate, review = candidate.without_resume_content(), None
-            if candidate is not None:  # rows are only kept when the newly approved text still supports them
-                # From here on, nothing reads the whole résumé.
-                pruned = candidate.supported_by("\n".join((held.approved, *held.links)), held.withheld)
-                if pruned != candidate:
-                    candidate, review = pruned, None
-
+            candidate, review = _carried_over(back.candidate, review, back.held, stale=stale)
             now = self._clock()
             pending = None if same_document else self._reserve(document, len(raw_bytes), now)
             try:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
-                with known_identifiers(held.identifiers):
-                    extracted = restore_links(await self._extractor.extract(held.text), held)
-                names = self._skill_names()
-                merged = _merge_extracted(candidate, review, extracted, names, back)
+                merged, names = await self._extract_and_merge(candidate, review, back)
                 final, review = _finalize(merged, names, back, now, owner_named=bool(owner_name))
                 saved = self._repository.commit_intake_result(
                     candidate=final,
@@ -337,6 +337,15 @@ class CandidateIntakeService:
                 raise
 
             return saved, review.model_copy(update={"base_revision": saved.revision})
+
+    async def _extract_and_merge(
+        self, candidate: Candidate | None, review: IntakeReviewState | None, back: _HeldBack
+    ) -> tuple[MergeResult, SkillNames]:
+        """The one model call: only the held-back text is sent."""
+        with known_identifiers(back.held.identifiers):
+            extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
+        names = self._skill_names()
+        return _merge_extracted(candidate, review, extracted, names, back), names
 
     def _reserve(self, document: DecodedDocument, byte_size: int, now: datetime) -> PendingArtifact:
         artifact_id = f"art-{uuid4().hex}"

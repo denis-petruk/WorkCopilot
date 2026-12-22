@@ -250,6 +250,11 @@ def _pruned_ambiguity(
     return MergeAmbiguity.model_validate(updated.model_dump(exclude_unset=True))
 
 
+def _is_one_value(model: BaseModel, prefix: str) -> bool:
+    """A date or an entry's location is replaced whole; other nested models are merged field by field."""
+    return isinstance(model, PartialDate) or (isinstance(model, Location) and ":" in prefix)
+
+
 class _Editor:
     """Manage stable paths while an edit or re-extraction is assembled."""
 
@@ -372,18 +377,12 @@ class _Editor:
             value: object = getattr(new, field)
             if key in self.cleared or value is None or value == "" or _is_unknown_date(value):
                 continue
-            if (
-                isinstance(previous, BaseModel)
-                and isinstance(value, BaseModel)
-                and not isinstance(value, PartialDate)
-                and not (isinstance(value, Location) and ":" in prefix)
-            ):
+            if isinstance(previous, BaseModel) and isinstance(value, BaseModel) and not _is_one_value(value, prefix):
                 value = self.merge_model(previous, value, key)
             if value == previous:
                 continue
             if value == [] and previous:
-                if key in self.confirmed or any(path.startswith(key + ":") for path in self.confirmed):
-                    self.notices.add(key)
+                self._note_kept(key)
                 continue
             if key in self.confirmed and previous is not None:
                 self._record_conflict(key, previous, value, row_id)
@@ -391,6 +390,11 @@ class _Editor:
             updates[field] = value
         updates = self._reconcile_current(old, prefix, updates, row_id)
         return _revalidated(old, updates, "candidate:invalid_merge") if updates else old
+
+    def _note_kept(self, key: str) -> None:
+        """An emptied list is ignored; say so when the owner had confirmed something in it."""
+        if key in self.confirmed or any(path.startswith(key + ":") for path in self.confirmed):
+            self.notices.add(key)
 
     def _record_conflict(
         self, key: str, previous: object, value: object, row_id: str | None,
@@ -485,7 +489,7 @@ class _Editor:
         self.key_occurrences[occurrence_key] = occurrence + 1
         if len(matches) > 1 or possible or claimed:
             suffix = (str(occurrence),) if occurrence else ()
-            ambiguity_id = stable_id("ambiguity", kind, parent_id or "", *key, *suffix)
+            ambiguity_id = stable_id("ambiguity", *occurrence_key, *suffix)
             targets = [entity_id(item) for item in (matches or possible)]
             resolved = self._ambiguous(ambiguity_id, kind, parent_id, targets, row, incoming)
             self.reconciled_ids[incoming_id] = resolved
@@ -899,28 +903,18 @@ def _link_skills(editor: _Editor, ambiguity: MergeAmbiguity, target_id: str) -> 
             editor.put("skill", None, skill.model_copy(update={field: _union(getattr(skill, field), (target_id,))}))
 
 
-def apply_human_review_patch(
-    candidate: Candidate,
-    review: IntakeReviewState,
-    patch: ReviewPatchCommand,
-    *,
-    now: datetime,
-) -> tuple[Candidate, IntakeReviewState]:
-    if candidate.candidate_id != patch.candidate_id or candidate.revision != patch.expected_revision:
-        raise StaleRevisionError("candidate:stale_review_patch")
+def _acknowledged_gaps(review: IntakeReviewState, patch: ReviewPatchCommand) -> set[str]:
+    """The gaps this patch accepts; a missing required fact cannot be waved through."""
     acknowledged = set(patch.acknowledge_gap_ids)
     if acknowledged - {gap.gap_id for gap in review.gaps}:
         raise CandidateInvariantError("review:unknown_gap_id")
     if any(gap.reason == "required_fact_missing" for gap in review.gaps if gap.gap_id in acknowledged):
         raise CandidateInvariantError("review:cannot_acknowledge_required_gap")
-    editor = _Editor(candidate, review)
-    _apply_edits(editor, patch)
-    for resolution in patch.conflict_resolutions:
-        _resolve_conflict(editor, resolution, now)
-    for choice in patch.ambiguity_resolutions:
-        _resolve_ambiguity(editor, choice, now)
+    return acknowledged
 
-    result = editor.finish()
+
+def _reviewed_gaps(review: IntakeReviewState, result: Candidate, acknowledged: set[str]) -> tuple[IntakeGap, ...]:
+    """The gaps of the edited profile, keeping the earlier ones about entries that still exist."""
     live_ids = {entity_id(row) for _, _, row in result.entities()}
     preserved = tuple(
         gap
@@ -932,12 +926,32 @@ def apply_human_review_patch(
             or gap.field_key.split(".", maxsplit=1)[0].split(":", maxsplit=1)[1] in live_ids
         )
     )
-    gaps = tuple(
+    return tuple(
         gap for gap in compute_intake_gaps(result, extra_gaps=preserved) if gap.gap_id not in acknowledged
     )
+
+
+def apply_human_review_patch(
+    candidate: Candidate,
+    review: IntakeReviewState,
+    patch: ReviewPatchCommand,
+    *,
+    now: datetime,
+) -> tuple[Candidate, IntakeReviewState]:
+    if candidate.candidate_id != patch.candidate_id or candidate.revision != patch.expected_revision:
+        raise StaleRevisionError("candidate:stale_review_patch")
+    acknowledged = _acknowledged_gaps(review, patch)
+    editor = _Editor(candidate, review)
+    _apply_edits(editor, patch)
+    for resolution in patch.conflict_resolutions:
+        _resolve_conflict(editor, resolution, now)
+    for choice in patch.ambiguity_resolutions:
+        _resolve_ambiguity(editor, choice, now)
+
+    result = editor.finish()
     updated = review.model_copy(
         update={
-            "gaps": gaps,
+            "gaps": _reviewed_gaps(review, result, acknowledged),
             "conflicts": tuple(editor.conflicts.values()),
             "ambiguities": tuple(editor.ambiguities.values()),
         }
