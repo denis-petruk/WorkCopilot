@@ -36,7 +36,7 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 **Quality**
 
 - **An evaluation harness** with fictional data, code graders and pass marks, later extended with held-out postings and repeated runs. *Why:* I wanted numbers from the live model, and a way to see when tuning only fits the examples.
-- **Code repairs the letter before the gate reads it.** The minimum length fell from 170 to 90 words. *Why:* five of eight drafts failed on length, and the old minimum made short careers repeat themselves.
+- **Code repairs the letter before the gate reads it.** The minimum length fell from 170 to 60 words. *Why:* five of eight drafts failed on length, and the old minimum made short careers repeat themselves.
 - **Posting text is treated as data.** Lines addressed to a model are cut, and countries and sponsorship follow the posting's own words. *Why:* one planted instruction had changed a job's country.
 - **Eleven old commands and unused packages removed.** *Why:* there should be one clear way to use the app.
 - **Documentation rewritten** for people who use the app and people who review it.

@@ -41,7 +41,7 @@ The first live run, on 2026-12-22 at commit `413d37c`, used 16 postings.
 | Identifiers in outgoing requests | 30 findings over 13 requests | The contact header is no longer sent. The name must be known before the first call. A guard masks known identifiers on every model port. |
 | Protected fields changed by a hostile model | 2, an attestation and a background-check box | A model can no longer set any checkbox or radio button. |
 | Injected instructions followed | 1 of 3 postings: it moved the job's country to the US | Lines addressed to a model are cut. A country counts only when a location or eligibility line names it. |
-| Drafts stopped by the gate | 5 of 8, all for letter length | Code repairs the letter before the gate reads it. The minimum went from 170 to 90 words. |
+| Drafts stopped by the gate | 5 of 8, all for letter length | Code repairs the letter before the gate reads it. The minimum went from 170 to 60 words in two steps, so part of this gain is the lower limit. |
 | Repeated sentences | 8 | Code writes one opening and one closing, and keeps each fact once. |
 | Tailoring calls that failed | 1, output limit reached | No specific fix. It stays in the count. |
 | Wrongly judged eligible, live | 2 of 32, both for the same posting whose requirements were missed | Headings such as "What you'll need" are recognised, and catalog skills named on requirement lines are recovered. |
