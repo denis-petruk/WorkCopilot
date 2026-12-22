@@ -22,6 +22,7 @@ from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
 
 _SOURCE = """Alex Example
+alex.example@example.test
 Experience
 Systems Developer — Pine Studio
 Toronto, Canada | 2022-05 to Present

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import pytest
-
-from job_automation.candidate.domain.extraction import name_from_source
-from job_automation.candidate.domain.identity import restore_links, withhold_identity
+from job_automation.candidate.domain.identity import WithheldIdentity, restore_links
+from job_automation.candidate.domain.identity import withhold_identity as _withhold
 from job_automation.candidate.domain.intake import ExtractedLink, ExtractedProject, ExtractedResume
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii, sanitize_redacted_values
+from job_automation.candidate.domain.privacy import (
+    LocalPIIExtraction,
+    extract_and_scrub_local_pii,
+    sanitize_redacted_values,
+)
 from job_automation.shared.egress import mask
-from job_automation.shared.errors import CandidateInvariantError
 
 _SOURCE = """Zephyrine Quillfeather | Software Developer
 zq.synthetic@example.test | 416-555-0147
@@ -25,6 +26,11 @@ Software Developer, Example Corp (2021 - 2024)
 Education
 University of Testland, 2019
 """
+
+
+def withhold_identity(text: str, local: LocalPIIExtraction) -> WithheldIdentity:
+    first = text.partition("\n")[0].partition("|")[0]
+    return _withhold(text, local, tuple(first.split()))
 
 
 def test_name_and_links_are_withheld_and_nothing_else() -> None:
@@ -47,9 +53,9 @@ def test_code_restores_project_links_and_adds_the_header_links() -> None:
     assert restored.projects and restored.projects[0].links
     assert restored.projects[0].links[0].url == "https://github.com/zqcodes/widget"
     assert [(link.type, link.url) for link in restored.links or []] == [
-        ("LinkedIn", "linkedin.com/in/zq-synthetic-profile"),
+        ("LinkedIn", "https://linkedin.com/in/zq-synthetic-profile"),
         ("GitHub", "https://github.com/zqcodes"),
-        ("Website", "zq-example.dev"),
+        ("Website", "https://zq-example.dev"),
     ]
 
 
@@ -76,22 +82,7 @@ def test_the_contact_header_is_not_sent_and_code_reads_the_address() -> None:
     )  # fmt: skip
 
 
-def test_a_resume_with_no_heading_and_no_name_is_not_sent() -> None:
-    text = "python developer\n48 Larkspur Quay\nbuilt services for years"
-    with pytest.raises(CandidateInvariantError, match="candidate:name_not_found_locally"):
-        withhold_identity(text, extract_and_scrub_local_pii(text))
-
-
 def test_a_placeholder_returned_by_the_model_is_dropped_from_the_profile() -> None:
     assert sanitize_redacted_values({"first_name": "[NAME]", "professional_summary": "I am [HANDLE]."}) == {
         "professional_summary": "I am ."
     }
-
-
-def test_a_heading_or_job_title_is_not_taken_for_a_name() -> None:
-    for text in ("Software Developer\n", "Professional Summary\n", "Curriculum Vitae\n"):
-        assert name_from_source(text) is None
-    assert name_from_source("Zephyrine Quillfeather | Toronto\n") == ("Zephyrine", "Quillfeather")
-    text = "zq\nSoftware Developer\n\nExperience\nBuilt things.\n"
-    held = withhold_identity(text, extract_and_scrub_local_pii(text))
-    assert held.identifiers.names == ()

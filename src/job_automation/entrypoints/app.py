@@ -40,7 +40,7 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.infrastructure.tracing.trace_sink import read_recent_traces
 from job_automation.jobs.domain.sites import FormSiteConfigError, parse_form_sites
-from job_automation.shared.errors import CandidateNotReadyError, DomainError
+from job_automation.shared.errors import CandidateNotReadyError, DomainError, OwnerNameRequiredError
 from job_automation.shared.llm import LLMError, LLMPort
 
 _STATE_FILE = "app_state.json"
@@ -122,6 +122,16 @@ def format_profile_summary(candidate: Candidate | None) -> str:
         f"  Experience: {roles} role(s), {len(candidate.projects)} project(s), {len(candidate.education)} education",
         f"  Skills ({len(candidate.skills)}): {top_skills}{extra_skills}",
     ]
+    where = info.location
+    missing = [
+        label for label, value in (
+            ("first name", info.first_name), ("last name", info.last_name),
+            ("street address", where and where.street), ("postal code", where and where.postal_code),
+            ("profile link", candidate.links), ("phone", info.phone_number), ("email", info.email),
+        ) if not value
+    ]  # fmt: skip
+    if missing:
+        lines.append(f"  Missing:    {', '.join(missing)} (add with the `review` command)")
     return "\n".join(lines)
 
 
@@ -130,6 +140,8 @@ def load_resume(
     resume_path: Path,
     *,
     llm_port: LLMPort | None = None,
+    owner_name: str | None = None,
+    ask: Callable[[str], str] | None = None,
 ) -> Candidate:
     """Decode and save a résumé. An incomplete role recovery is saved for review, not for a run.
 
@@ -142,12 +154,14 @@ def load_resume(
         container = build_intake_container(settings, llm_port=llm_port, counters=counters)
         current = container.service.get_active_state()
         expected = current[0].revision if current is not None else None
-        candidate, review = asyncio.run(
-            container.service.ingest_and_extract_resume(
-                raw_bytes=raw,
-                filename=resume_path.name,
-                expected_revision=expected,
-            )
+        candidate, review = _intake.with_owner_name(
+            lambda name: asyncio.run(
+                container.service.ingest_and_extract_resume(
+                    raw_bytes=raw, filename=resume_path.name, expected_revision=expected, owner_name=name,
+                )
+            ),
+            owner_name,
+            ask,
         )
         if review.role_evidence_requires_review:
             raise CandidateNotReadyError(ROLE_EVIDENCE_REVIEW_CODE)
@@ -182,7 +196,7 @@ def _start_location(candidate: Candidate) -> str:
     return "CA"  # Search scope only. Never a claim of work authorization.
 
 
-def _start_pdf(settings: AppSettings, path: Path) -> int:
+def _start_pdf(settings: AppSettings, path: Path, owner_name: str | None = None) -> int:
     """Load one PDF and pass its search to the normal bounded run, never to a submission command."""
     try:
         settings = settings.for_public_start()
@@ -193,9 +207,9 @@ def _start_pdf(settings: AppSettings, path: Path) -> int:
         if path.suffix.lower() != ".pdf" or not path.is_file():
             print("start:pdf_required", file=sys.stderr)
             return 2
-        candidate = load_resume(settings, path)
+        candidate = load_resume(settings, path, owner_name=owner_name, ask=_terminal_ask())
     except (DomainError, LLMError, OSError, ValueError) as exc:
-        print(_load_error_code(exc), file=sys.stderr)
+        _report_load_error(exc)
         return 1
     settings.pin_candidate(candidate.candidate_id, candidate.revision)
     title = settings.run_title.strip() or _start_title(candidate)
@@ -218,6 +232,16 @@ def _start_pdf(settings: AppSettings, path: Path) -> int:
     else:
         print("Filling a Greenhouse form may send fields and files to the employer. Only you can click Submit.")
     return _job_search.run(build_parser().parse_args(run), start_settings=settings)
+
+
+def _terminal_ask() -> Callable[[str], str] | None:
+    return _ask if sys.stdin.isatty() else None
+
+
+def _report_load_error(exc: Exception) -> None:
+    print(_load_error_code(exc), file=sys.stderr)
+    if isinstance(exc, OwnerNameRequiredError):
+        print('Nothing was sent to a model. Pass --name "Your Full Name" as written in the résumé.', file=sys.stderr)
 
 
 def _load_error_code(exc: Exception) -> str:
@@ -481,7 +505,7 @@ def run_terminal_app(
                     print(f"File not found: {path}")
                     continue
                 print(f"Extracting {path.name}...")
-                loaded = load_resume(cfg, path)
+                loaded = load_resume(cfg, path, ask=_ask)
                 print("\nLoaded and ready to use:")
                 print(format_profile_summary(loaded))
                 if _ask("\nEdit contact or work authorization now? [y/N]: ", reader).lower() in ("y", "yes"):
@@ -557,12 +581,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_provider_flag(app_cmd)
     load = actions.add_parser("load", allow_abbrev=False, help="Load a résumé file and show the profile summary.")
     load.add_argument("resume_file")
+    load.add_argument("--name", help=_intake.OWNER_NAME_HELP)
     _add_provider_flag(load)
     start = actions.add_parser(
         "start", allow_abbrev=False,
         help="Load a PDF and prepare one Greenhouse application. Filling may share data before manual Submit.",
     )
     start.add_argument("resume_file")
+    start.add_argument("--name", help=_intake.OWNER_NAME_HELP)
     _add_provider_flag(start)
 
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
@@ -593,7 +619,7 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
             print("start:offline_unsupported", file=sys.stderr)
             return 2
         try:
-            return _start_pdf(_settings_with_provider(provider), _clean_path(args.resume_file))
+            return _start_pdf(_settings_with_provider(provider), _clean_path(args.resume_file), args.name)
         except (OSError, RuntimeError, ValueError):
             print("start:invalid_input", file=sys.stderr)
             return 2
@@ -610,9 +636,9 @@ def main(argv: Sequence[str] | None = None, *, ports: _job_search.CliPorts | Non
             print(f"File not found: {path}", file=sys.stderr)
             return 1
         try:
-            candidate = load_resume(settings, path)
+            candidate = load_resume(settings, path, owner_name=args.name, ask=_terminal_ask())
         except (DomainError, LLMError) as exc:
-            print(_load_error_code(exc), file=sys.stderr)
+            _report_load_error(exc)
             return 1
         print("Loaded and ready:")
         print(format_profile_summary(candidate))
