@@ -63,6 +63,7 @@ _ARRANGEMENT: Final = re.compile(
 )
 _FIRST_PERSON: Final = re.compile(r"^I(?: have|['’]ve| also)? (?!am\b|will\b|can\b|would\b|bring\b)(?=\w)")
 _PAST: Final = re.compile(r"^(?:[A-Z][a-z]+ed|Built|Grew|Wrote|Ran|Led|Cut|Made|Set|Took|Drove|Won|Taught)\b")
+_DATED: Final = re.compile(r"^(?P<name>.*?)\s*\(\d{4}(?:-\d{2}){0,2}\)$")  # a finished, not "expected", credential
 
 
 _BOAST: Final = re.compile(r"\bproven\b|\btrack record\b", re.IGNORECASE)
@@ -98,6 +99,8 @@ def assemble_letter(
             if not raw or _APPLYING.search(raw) or _INVITING.search(raw):
                 continue
             sentence = trim_unsupported_tail(_TAIL.sub("", raw), grounding.allowed)
+            if _PAST.match(sentence):  # résumé-bullet voice
+                sentence = f"I {sentence[0].lower()}{sentence[1:]}"
             claims, rejected = sentence_flags(sentence, grounding)
             flags.extend(claims)
             if rejected or any(p.search(sentence) for p in _UNWANTED):
@@ -117,7 +120,7 @@ def assemble_letter(
     opening = f"I am applying for the {title} role at {company}."
     closing = f"I would welcome a conversation about how this experience could be useful at {company}."
     room = len(opening.split()) + len(closing.split())
-    body = _without_puffery(body, LETTER_WORDS[0] - room)
+    body = _without_puffery(body, _BODY_FLOOR)
     extra: list[str] = []
     for position in evidence.positions:
         for highlight in position.highlights:
@@ -159,15 +162,25 @@ def _other_facts(
     # A word of the candidate's own job title ("Marketing") reads oddly listed as a skill.
     written = stems(" ".join((*(s for p in body for s in p), *(p.title for p in evidence.positions))))
     other = [skill for skill in evidence.skills if not stems(skill) <= written][:4]
-    if len(other) > 1:
-        yield f"My other skills include {', '.join(other[:-1])} and {other[-1]}."
+    if other:
+        listed = " and ".join(filter(None, (", ".join(other[:-1]), other[-1])))
+        yield f"My other skills include {listed}."
+    for row in evidence.education:
+        if (done := _DATED.match(row)) and "expected" not in row:
+            name = done["name"]
+            yield f"My education includes {'an' if name[0] in 'AEIOU' else 'a'} {name}."
 
 
 def _without_puffery(body: list[list[str]], floor: int) -> list[list[str]]:
-    """Drop "This experience shows ..." sentences while the rest still reaches the floor."""
-    lean = [[s for s in p if not _PUFFERY.match(s) or any(c.isdigit() for c in s)] for p in body]
-    lean = [p for p in lean if p]
-    return lean if _words(lean) >= max(floor, _BODY_FLOOR) else body
+    """Drop "This experience shows ..." sentences, shortest first, while the rest is still a letter."""
+    empty = sorted(
+        (s for p in body for s in p if _PUFFERY.match(s) and not any(c.isdigit() for c in s)), key=len
+    )  # fmt: skip
+    for sentence in empty:
+        lean = [kept for p in body if (kept := [s for s in p if s != sentence])]
+        if _words(lean) >= floor:
+            body = lean
+    return body
 
 
 def _three(body: list[list[str]]) -> list[list[str]]:

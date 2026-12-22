@@ -282,3 +282,27 @@ def test_maintaining_something_is_not_designing_it() -> None:
     )
     assert "ownership_mismatch" in check("I designed REST endpoints.", kind="letter", grounding=grounding)
     assert "ownership_mismatch" not in check("I maintained REST endpoints.", kind="letter", grounding=grounding)
+
+
+def test_bullet_voice_is_put_back_into_first_person() -> None:
+    text, _ = _letter(BODY.replace("I built a", "Built a").replace("I moved", "Moved"))
+    assert "I built a retrieval assistant" in text and "I moved services" in text
+
+
+def test_filler_goes_one_sentence_at_a_time_and_education_completes_a_thin_letter() -> None:
+    facts = FACTS.model_copy(update={
+        "positions": (FACTS.positions[0].model_copy(update={"highlights": HIGHLIGHTS[:2]}),),
+        "education": ("Bachelor of Arts, Communications, Cedar Coast College (2022-05)",),
+    })  # fmt: skip
+    grounding = Grounding(
+        allowed=facts.full_text(), terms=frozenset(), exempt=("Harbor Labs", "Engineer"), expected=(),
+        company="Harbor Labs",
+    )  # fmt: skip
+    body = (
+        "I built a retrieval assistant with Python and FastAPI that 30 support staff use every working day. I moved "
+        "services to Docker on AWS and cut deploy time from 40 to 8 minutes for the team.\n\n"
+        "My background includes careful work. These experiences have prepared me."
+    )
+    text, _ = assemble_letter(body, grounding, facts, title="Engineer")
+    assert "My education includes a Bachelor of Arts, Communications, Cedar Coast College." in text
+    assert "These experiences" not in text
