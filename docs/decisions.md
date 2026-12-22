@@ -42,7 +42,7 @@ One hidden browser remains in the code: a read-only page reader in `infrastructu
 
 ## 6. Split the posting, keep its exact words
 
-**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. Results are cached by text and prompt version.
+**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
 **Why:** Most of a posting is not about requirements, and a model can invent one.
 **Rejected:** Sending the raw page, and one call per section.
 **Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.
