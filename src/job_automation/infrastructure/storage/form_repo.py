@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -26,17 +27,28 @@ def _slug(scope: str) -> str:
     return hashlib.sha256(normalize_label(scope).encode()).hexdigest()[:32]
 
 
+@dataclass
+class _OneTime:
+    """Attestation and consent answers for the form that is open: memory only, never written."""
+
+    posting: str = ""
+    answers: dict[tuple[str, str], str] = field(default_factory=dict)
+
+
+# The form stage and the question step each build a repository, so they share this by data folder.
+_ONE_TIME: dict[Path, _OneTime] = {}
+
+
 class FileFormRepository(FileDocumentRepository):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._once: dict[tuple[str, str], str] = {}  # attestations and consent: memory only, one posting
-        self._posting = ""
+        self._once = _ONE_TIME.setdefault(Path(self._root).resolve(), _OneTime())
 
     def begin_posting(self, job_id: str) -> None:
         """Forget the attestation and consent answers when another posting's form is opened."""
-        if job_id != self._posting:
-            self._once.clear()
-            self._posting = job_id
+        if job_id != self._once.posting:
+            self._once.answers.clear()
+            self._once.posting = job_id
 
     def _file(self, folder: str, name: str) -> Path:
         if not _SAFE.fullmatch(name):
@@ -95,13 +107,13 @@ class FileFormRepository(FileDocumentRepository):
     def answer(self, scope: str, label: str) -> str | None:
         """A human answer saved for this employer scope and question label."""
         if is_one_time(label):
-            return self._once.get((_slug(scope), normalize_label(label[:QUESTION_CUT])))
+            return self._once.answers.get((_slug(scope), normalize_label(label[:QUESTION_CUT])))
         row = self._read(self._file("answers", _slug(scope)))
         return None if row is None else row.get(normalize_label(label))
 
     def save_answer(self, scope: str, label: str, value: str) -> None:
         if is_one_time(label):
-            self._once[(_slug(scope), normalize_label(label[:QUESTION_CUT]))] = value
+            self._once.answers[(_slug(scope), normalize_label(label[:QUESTION_CUT]))] = value
             return
         path = self._file("answers", _slug(scope))
         self._update(

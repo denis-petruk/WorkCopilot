@@ -35,6 +35,7 @@ from tests.support.sample_data import make_pair, sample_tailor_case
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
 _REF = '<label for="ref">Who referred you to us?</label><input id="ref" type="text" required>'
+_CERTIFY = '<label for="ok">I certify that the information is true.</label><input id="ok" type="checkbox" required>'
 
 
 @dataclass
@@ -463,3 +464,17 @@ def test_terminal_handoff_never_assumes_a_submit(
     answers = iter(typed)
     monkeypatch.setattr(_job_search, "_ask", lambda _: next(answers))
     assert asyncio.run(_auto.TerminalPrompts().handoff("job", lambda: seen)) == result
+
+
+def test_a_certification_answered_by_the_owner_is_ticked_and_handed_over(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = _rig(monkeypatch, tmp_path, jobs=2, extra=_CERTIFY)
+    question = "I certify that the information is true. — choose one: yes / no"
+    rig.owner.answers = {question: "yes"}
+
+    assert rig.run() == 0
+
+    assert rig.owner.questions == [question, question]  # asked for each application, never carried over
+    assert rig.owner.handoffs == 2
+    assert [o for o in rig.outcomes() if o[0] == "applied"] == [("applied", "OWNER_SUBMITTED")] * 2
