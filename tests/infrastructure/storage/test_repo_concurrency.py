@@ -44,18 +44,13 @@ def test_artifact_store_accepts_symlinked_root(tmp_path: Path) -> None:
     assert (real / "artifacts").is_dir()
 
 
-def test_set_setting_two_threads_keep_both_keys(tmp_path: Path) -> None:
+def test_two_writers_keep_both_settings_and_both_answers(tmp_path: Path) -> None:
     repo = FileFormRepository(tmp_path)
-    for _ in range(20):
+    for n in range(20):
         _race(lambda: repo.set_final_review(False), lambda: repo.set_document_review(False))
         assert (repo.final_review(), repo.document_review()) == (False, False)
         repo.set_final_review(True)
         repo.set_document_review(True)
-
-
-def test_save_answer_concurrent(tmp_path: Path) -> None:
-    repo = FileFormRepository(tmp_path)
-    for n in range(10):
         one, two = f"Q one {n}", f"Q two {n}"
         _race(lambda: repo.save_answer("acme", one, "A"), lambda: repo.save_answer("acme", two, "B"))  # noqa: B023
         assert repo.answer("acme", one) == "A" and repo.answer("acme", two) == "B"

@@ -22,6 +22,7 @@ from tests.support.forms_rig import _KNOWN, _form, _Rig
 from tests.support.html_page import HtmlPage
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.sample_data import make_pair
+from tests.unit.jobs.builders import tailored
 
 
 @pytest.mark.parametrize("review", [True, False], ids=["final-review", "auto-submit"])
@@ -43,9 +44,7 @@ def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved:
         return (value if isinstance(value, str) else json.dumps(value)).encode()
 
     async def tailor(job: Job) -> TailoredPosting:
-        pair = make_pair(job.job_id)
-        files = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
-        return TailoredPosting(files, (), (), "passed", (), 0, pair=pair)
+        return tailored(make_pair(job.job_id))
 
     def pause(payload: InterruptPayload) -> ResumeValue:
         assert payload["kind"] == "doc_review"

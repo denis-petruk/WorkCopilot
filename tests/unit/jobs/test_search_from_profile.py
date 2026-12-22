@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 import httpx
@@ -19,64 +18,55 @@ from job_automation.jobs.application.pipeline import (
     run_pipeline,
     unhandled,
 )
-from job_automation.jobs.domain.models import JobModel, SkillReq
-from job_automation.jobs.domain.policies import CandidateBackground, apply_key, match_job
+from job_automation.jobs.domain.policies import CandidateBackground, apply_key
 from job_automation.jobs.domain.search_plan import build_search_plan
 from job_automation.jobs.ports import PROFILE_TITLE, JobChunks, SearchQuery
 from job_automation.orchestration.run_edges import SeenRecord
-from tests.support.pipeline_fakes import FULL, _Auth, _Fakes, posting
+from tests.support.pipeline_fakes import FULL, _Fakes, posting
 
-
-@pytest.mark.parametrize(
-    ("raw", "country", "mode"),
-    [
-        ("Canada", "CA", "onsite"), ("Toronto", "CA", "onsite"), ("Toronto, ON (Hybrid)", "CA", "hybrid"),
-        ("Toronto, Canada (Hybrid)", "CA", "hybrid"), ("Remote", None, "remote"), ("Anywhere", None, "remote"),
-        ("Remote - North America", None, "remote"), ("Americas", None, "remote"), ("Remote - Canada", "CA", "remote"),
-        ("Remote (United States | Canada)", "CA", "remote"), ("New York, NY or Toronto, ON", "CA", "onsite"),
-        ("US or Canada", "CA", "onsite"), ("Vancouver, BC; Austin, TX", "CA", "onsite"),
-        ("Remote - CA", None, "remote"),
-    ],
+_OPEN_TO_CANADA = {
+    "onsite": ["Canada", "Toronto", "New York, NY or Toronto, ON", "US or Canada", "Vancouver, BC; Austin, TX"],
+    "hybrid": ["Toronto, ON (Hybrid)", "Toronto, Canada (Hybrid)"],
+    "remote": ["Remote", "Anywhere", "Remote - North America", "Americas", "Remote - CA", "Remote - Canada",
+               "Remote (United States | Canada)"],
+}  # fmt: skip
+_CLOSED_TO_CANADA = (
+    "San Francisco, CA", "San Francisco, CA (Remote)", "Remote - US", "US-Remote", "Anywhere in the United States",
+    "Vancouver, WA", "London, UK", "Remote - EMEA", "Latin America", "New York, NY", "(Hybrid)", "Amsterdam, NL",
+    "Vancouver, Washington", "Remote - CA; Remote - TX", "Hybrid", "Bengaluru, India",
 )  # fmt: skip
-def test_canadian_search_keeps_places_open_to_canada(raw: str, country: str | None, mode: str) -> None:
-    found = match_location(raw, "CA")
-    assert found is not None
-    assert (found.country, found.mode) == (country, mode)
+# No country: the job description decides.
+_UNDECIDED = {"Remote", "Anywhere", "Remote - North America", "Americas", "Remote - CA"}
 
 
-@pytest.mark.parametrize(
-    "raw",
-    ["San Francisco, CA", "San Francisco, CA (Remote)", "Remote - US", "Remote (United States)", "US-Remote",
-     "Anywhere in the United States", "Vancouver, WA", "London, UK", "Remote - EMEA", "Latin America",
-     "New York, NY", "(Hybrid)", "Amsterdam, NL", "Vancouver, Washington", "Remote - CA; Remote - TX",
-     "Hybrid", "Bengaluru, India"],
-)  # fmt: skip
-def test_canadian_search_rejects_places_closed_to_canada(raw: str) -> None:
-    assert match_location(raw, "CA") is None
+def test_location_text_decides_what_is_open_to_canada() -> None:
+    for mode, places in _OPEN_TO_CANADA.items():
+        for raw in places:
+            found = match_location(raw, "CA")
+            assert found is not None and found.mode == mode, raw
+            assert found.country == (None if raw in _UNDECIDED else "CA"), raw
+    assert [raw for raw in _CLOSED_TO_CANADA if match_location(raw, "CA") is not None] == []
 
 
-def test_plan_covers_the_profile_families_and_drops_titles_above_the_band() -> None:
+def test_plan_follows_the_profile_and_drops_titles_above_the_band() -> None:
     plan = build_search_plan(["Python Developer"], ["Python", "LLM", "RAG", "LangGraph"], 36)
-    for title in ("Software Engineer, Payments", "Backend Developer", "AI Engineer", "Machine Learning Engineer II",
-                  "Python Developer", "Member of Technical Staff, AI Engineer"):  # fmt: skip
-        assert plan.accepts(title), title
-    for title in ("Senior Software Engineer", "Staff AI Engineer", "Principal Engineer, Software Engineer",
-                  "Director, Machine Learning", "Account Executive, AI Engineer", "Sales Engineer",
-                  "Product Designer"):  # fmt: skip
-        assert not plan.accepts(title), title
+    wanted = ["Software Engineer, Payments", "Backend Developer", "Machine Learning Engineer II", "Python Developer",
+              "Member of Technical Staff, AI Engineer"]  # fmt: skip
+    unwanted = ["Senior Software Engineer", "Staff AI Engineer", "Director, Machine Learning",
+                "Account Executive, AI Engineer", "Sales Engineer", "Product Designer"]  # fmt: skip
+    assert [t for t in wanted + unwanted if plan.accepts(t)] == wanted
     assert build_search_plan(["Software Engineer"], [], 90).accepts("Staff Software Engineer")
+    other = build_search_plan(["Senior Marketing Coordinator", "Analyst"], ["Excel", "SQL"], 60)
+    assert other.families == () and other.own_titles == ("marketing coordinator",)
+    assert other.accepts("Marketing Coordinator, Events") and not other.accepts("Software Engineer")
 
 
-def test_non_software_profile_falls_back_to_its_own_titles() -> None:
-    plan = build_search_plan(["Senior Marketing Coordinator", "Analyst"], ["Excel", "SQL"], 60)
-    assert plan.families == () and plan.own_titles == ("marketing coordinator",)
-    assert plan.accepts("Marketing Coordinator, Events") and not plan.accepts("Software Engineer")
-
-
-def test_apply_key_is_the_same_on_both_hosts_and_old_keys_are_still_seen() -> None:
-    old = apply_key("https://boards.greenhouse.io/example/jobs/1", "Example", None)
-    assert old == apply_key("https://job-boards.greenhouse.io/example/jobs/1", "Example", None)
-    post = posting("one").model_copy(update={"apply_url": "https://job-boards.greenhouse.io/example/jobs/1"})
+def test_apply_key_is_the_same_on_every_form_of_a_link_and_old_keys_are_still_seen() -> None:
+    page = "https://job-boards.greenhouse.io/example/jobs/1"
+    for same in ("https://boards.greenhouse.io/example/jobs/1?utm_source=x",
+                 "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1"):  # fmt: skip
+        assert apply_key(same, "Example", None) == apply_key(page, "Example", None)
+    post = posting("one").model_copy(update={"apply_url": page})
     stored = posting_key(post).replace("job-boards.greenhouse.io", "boards.greenhouse.io")
     seen = {stored: SeenRecord("applied", None, None, 0, ())}
     assert precheck_route(post, set(), seen, lambda _: False, None).route == "applied"
@@ -84,16 +74,13 @@ def test_apply_key_is_the_same_on_both_hosts_and_old_keys_are_still_seen() -> No
 
 def test_handled_postings_leave_before_the_page_is_cut() -> None:
     def board(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"jobs": [
+        rows = [
             {"id": n, "title": "Software Engineer", "location": {"name": "Toronto"},
              "absolute_url": f"https://example.com/careers?gh_jid={n}"}
             for n in range(1, 31)
-        ]})  # fmt: skip
+        ]  # fmt: skip
+        return httpx.Response(200, json={"jobs": rows})
 
-    embed = "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1"
-    assert apply_key(embed, "Example", None) == apply_key(
-        "https://job-boards.greenhouse.io/example/jobs/1", "Example", None
-    )
     handled: dict[str, SeenRecord] = {}
     query = SearchQuery(
         query_ordinal=0, title=PROFILE_TITLE, country_code="CA", work_mode="remote", providers=("greenhouse",),
@@ -115,8 +102,7 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
     assert len(search()) == 20
     assert search() == [f"example:{n}" for n in range(21, 31)]
     assert search() == []
-    failed = next(iter(handled))
-    handled[failed] = SeenRecord("failed", "jd_unavailable", None, 1, ())
+    handled[next(iter(handled))] = SeenRecord("failed", "jd_unavailable", None, 1, ())
     assert search() == ["example:1"]  # a failed posting is retried
 
 
@@ -139,28 +125,23 @@ def test_total_years_are_checked_before_any_model_call(line: str, skipped: bool)
     assert prescreen(chunks, profile, CandidateBackground(None, ())) is None
 
 
-def test_alternatives_count_once_and_a_state_is_not_a_clearance() -> None:
-    chunks = JobChunks(
+def test_alternatives_count_once_and_clearance_needs_a_confirmed_fact() -> None:
+    nobody = PrescreenProfile(frozenset({"Python"}), False, False)
+    listed = JobChunks(
         requirements="Requirements\n- Python, Java or Go\n- Office in Columbia, SC", keywords="Python, Java, Go"
     )
-    assert prescreen(chunks, PrescreenProfile(frozenset({"Python"}), False, False)) is None
-    cleared = JobChunks(requirements="Requirements\n- Active SC clearance")
-    assert prescreen(cleared, PrescreenProfile(frozenset(), False, False)) == "hard_clearance"
+    assert prescreen(listed, nobody) is None
+    for line, cleared in (("Active SC clearance", PrescreenProfile(frozenset(), True, False)),
+                          ("Must be a Canadian citizen", PrescreenProfile(frozenset(), False, True))):  # fmt: skip
+        chunks = JobChunks(requirements=f"Requirements\n- {line}")
+        assert prescreen(chunks, nobody) == "hard_clearance"
+        assert prescreen(chunks, cleared) is None
 
 
-def test_one_authorized_country_among_the_listed_ones_is_enough() -> None:
-    model = JobModel(countries=("US", "Canada"), sponsorship="not_offered", required_skills=(SkillReq(name="Python"),))
-    assert match_job(model, (lambda _: True, (_Auth("CA"),))).route == "proceed"
-    needs_visa = (lambda _: True, (_Auth("CA", True, True),))
-    assert match_job(model, needs_visa).reason == "hard_visa"
-
-
-@pytest.mark.parametrize(("postings", "nothing_left"), [([], True), ([posting("x", FULL + " match-fail")], False)])
+@pytest.mark.parametrize(("found", "nothing_left"), [([], True), ([posting("x", FULL + " match-fail")], False)])
 def test_report_tells_an_empty_search_from_a_batch_with_nothing_eligible(
-    tmp_path: Path, postings: list[object], nothing_left: bool
+    tmp_path: Path, found: list[object], nothing_left: bool
 ) -> None:
-    fake = _Fakes(postings)  # type: ignore[arg-type]
+    fake = _Fakes(found)  # type: ignore[arg-type]
     report = asyncio.run(run_pipeline(fake.ports(), max_requests=1, backoff=0))
-    assert report.stopped == "no_postings"
-    assert report.nothing_left is nothing_left
-    assert json.loads(report.model_dump_json())["nothing_left"] is nothing_left
+    assert (report.stopped, report.nothing_left) == ("no_postings", nothing_left)

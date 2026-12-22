@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -99,37 +100,36 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
 def test_different_runtime_settings_miss_same_input(tmp_path: Path) -> None:
     settings = AppSettings(app_data_root=tmp_path / "app", llm_provider="ollama")  # Ollama knobs key the cache
     digest = job_model_input_digest(JobChunks(requirements="Experience with Python."))
-    original = bootstrap.build_pipeline_ports(settings, title="Software Engineer", location="CA")
-    assert original.cache is not None
-    try:
-        original.cache.put(digest, original.prompt_version, JobModel(title="cached"))
-        for changes in (
-            {"model_extract": "another-model"},
-            {"llm_num_ctx": settings.llm_num_ctx + 1024},
-            {"job_extraction_max_tokens": settings.job_extraction_max_tokens + 100},
-            {"ollama_reasoning": not settings.ollama_reasoning},
-        ):
-            changed = bootstrap.build_pipeline_ports(
-                settings.model_copy(update=changes), title="Software Engineer", location="CA"
-            )
-            try:
-                assert changed.cache is not None
-                assert changed.cache.get(digest, changed.prompt_version) is None
-            finally:
-                changed.close()
-        assert original.cache.get(digest, original.prompt_version) is not None
-    finally:
-        original.close()
+
+    def cached(update: Mapping[str, object], store: JobModel | None = None) -> JobModel | None:
+        ports = bootstrap.build_pipeline_ports(
+            settings.model_copy(update=update), title="Software Engineer", location="CA"
+        )
+        try:
+            assert ports.cache is not None
+            if store:
+                ports.cache.put(digest, ports.prompt_version, store)
+            return ports.cache.get(digest, ports.prompt_version)
+        finally:
+            ports.close()
+
+    assert cached({}, JobModel(title="cached")) is not None
+    for changes in (
+        {"model_extract": "another-model"},
+        {"llm_num_ctx": settings.llm_num_ctx + 1024},
+        {"job_extraction_max_tokens": settings.job_extraction_max_tokens + 100},
+        {"ollama_reasoning": not settings.ollama_reasoning},
+    ):
+        assert cached(changes) is None, changes
+    assert cached({}) is not None
 
 
 def test_distinct_evidence_cannot_share_a_digest() -> None:
     base = JobChunks(requirements="Experience with Python.", about_company="Our company operates in Canada.")
-    payloads = [
-        base,
-        base.model_copy(update={"requirements": "Experience with SQL."}),
-        base.model_copy(update={"about_company": "Our company operates in the United States."}),
-        base.model_copy(update={"unlabeled": "Sponsorship is not offered."}),
-        base.model_copy(update={"responsibilities": "Build Python services."}),
-        base.model_copy(update={"keywords": "Python, SQL"}),
-    ]
+    changes = {
+        "requirements": "Experience with SQL.", "about_company": "Our company operates in the United States.",
+        "unlabeled": "Sponsorship is not offered.", "responsibilities": "Build Python services.",
+        "keywords": "Python, SQL",
+    }  # fmt: skip
+    payloads = [base, *(base.model_copy(update={key: value}) for key, value in changes.items())]
     assert len({job_model_input_digest(chunks) for chunks in payloads}) == len(payloads)

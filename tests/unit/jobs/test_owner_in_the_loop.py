@@ -12,18 +12,19 @@ from typing import Any, Literal, cast
 import pytest
 
 from job_automation.forms.application.service import FillStep, FormCursor
+from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import PipelinePorts, TailoredPosting, resume_pipeline, run_pipeline
 from job_automation.jobs.domain.models import Job, JobModel
 from job_automation.jobs.ports import JobChunks, JobModelExtractor, ResolvePort
+from job_automation.orchestration.run_context import ScratchSession
 from job_automation.orchestration.run_edges import QuestionItem
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.shared.llm_trace import TracePublisher
-from job_automation.tailoring.domain.documents import DocumentPair
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.sample_data import make_pair
+from tests.unit.jobs.builders import database, tailored
 
 
 class _Forms:
@@ -59,43 +60,22 @@ class _Resolver:
         return [QuestionItem(id=selected[0], scope="Example", label="Why us?", choices=[])]
 
 
-class _Session:
-    def __init__(self) -> None:
-        self.scratches: dict[str, Any] = {}
-        self.pages: dict[str, object] = {}
+class _Session(ScratchSession):
+    """The in-memory session plus placeholder pages: these fake forms never drive a browser."""
 
-    def page(self, key: str) -> Any:
-        return self.pages.get(key)
-
-    def open_page(self, key: str, url: str) -> Any:
-        return self.pages.setdefault(key, object())
-
-    def scratch(self, key: str) -> Any:
-        return self.scratches.get(key)
-
-    def keep(self, key: str, scratch: Any) -> None:
-        self.scratches[key] = scratch
-
-    def close(self) -> None:
-        pass
-
-
-def _tailored(pair: DocumentPair) -> TailoredPosting:
-    files = {"resume.txt": pair.resume.text, "letter.txt": pair.letter.text}
-    return TailoredPosting(files, (), (), "passed", (), 0, pair=pair)
+    def open_page(self, job_key: str, url: str) -> Any:
+        return self.page(job_key) or self._pages.setdefault(job_key, cast(PagePort, object()))
 
 
 def _ports(tmp_path: Path, names: list[str], *, ask: bool = False) -> tuple[PipelinePorts, _Forms]:
-    database = SQLiteDatabase(tmp_path / "application.db")
-    database.apply_migrations()
     fake, forms = _Fakes([posting(name) for name in names]), _Forms(ask)
 
     async def tailor(job: Job) -> TailoredPosting:
-        return _tailored(make_pair(job.job_id))
+        return tailored(make_pair(job.job_id))
 
     ports = replace(
         fake.ports(), tailor=tailor, session=_Session(), form_steps=forms, record=None,
-        outcomes=SQLiteOutcomeStore(database, lambda key: False), owner_submits=True, no_submit=True,
+        outcomes=SQLiteOutcomeStore(database(tmp_path), lambda key: False), owner_submits=True, no_submit=True,
         run_max_postings=len(names),
     )
     return ports, forms
@@ -107,34 +87,26 @@ def _run(ports: PipelinePorts) -> Any:
 
 @pytest.mark.parametrize(
     ("answer", "outcome", "reason"),
-    [("submitted", "applied", "OWNER_SUBMITTED"), ("not_submitted", "parked", "NOT_SUBMITTED")],
-)
-def test_the_owner_click_is_recorded(tmp_path: Path, answer: str, outcome: str, reason: str) -> None:
+    [("submitted", "applied", "OWNER_SUBMITTED"), ("not_submitted", "parked", "NOT_SUBMITTED"),
+     ("skip", "skipped", "OWNER_SKIPPED")],
+)  # fmt: skip
+def test_what_the_owner_did_is_recorded(tmp_path: Path, answer: str, outcome: str, reason: str) -> None:
     ports, _ = _ports(tmp_path, ["a"])
     store = ports.outcomes
     assert store is not None
     seen_before_the_click: list[str | None] = []
 
     def handoff() -> str:
+        assert answer != "skip", "no form for a skip"
         seen_before_the_click.extend(record.reason for record in store.latest().values())
         return answer
 
-    ports = replace(ports, interrupts=lambda payload: "approve", on_form_ready=handoff)
-    _run(ports)
+    review: Literal["approve", "skip"] = "skip" if answer == "skip" else "approve"
+    _run(replace(ports, interrupts=lambda payload: review, on_form_ready=handoff))
     (record,) = store.latest().values()
     assert (record.outcome, record.reason) == (outcome, reason)
-    assert seen_before_the_click == ["SUBMIT_UNCONFIRMED"]  # a crash during the click never re-offers it
-
-
-def test_skip_at_the_review_is_recorded_and_opens_no_form(tmp_path: Path) -> None:
-    ports, _ = _ports(tmp_path, ["a"])
-    ports = replace(
-        ports, interrupts=lambda payload: "skip", on_form_ready=lambda: pytest.fail("no form for a skip")
-    )
-    _run(ports)
-    assert ports.outcomes is not None
-    (record,) = ports.outcomes.latest().values()
-    assert (record.outcome, record.reason) == ("skipped", "OWNER_SKIPPED")
+    # a crash during the click never re-offers it
+    assert seen_before_the_click == ([] if answer == "skip" else ["SUBMIT_UNCONFIRMED"])
 
 
 def test_twenty_parked_postings_are_asked_about_and_finished_without_graph_limit(tmp_path: Path) -> None:
@@ -182,7 +154,7 @@ def test_resumed_report_keeps_the_postings_settled_before_the_pause(tmp_path: Pa
 
     async def tailor(job: Job) -> TailoredPosting:
         stored[job.job_id] = make_pair(job.job_id)
-        return _tailored(stored[job.job_id])
+        return tailored(stored[job.job_id])
 
     ports = replace(
         ports, checkpointer=saver, write=write, read=lambda key, name: files.get((key, name)), tailor=tailor,
