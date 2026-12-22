@@ -42,7 +42,7 @@ from job_automation.entrypoints.bootstrap import (
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary, did_from_run_args
 from job_automation.forms.application.service import FormError
-from job_automation.forms.domain.fill import GENERAL
+from job_automation.forms.domain.fill import GENERAL, question_text
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.secrets.credentials import KeyringStore
@@ -167,7 +167,7 @@ def flag_text(code: str) -> str:
 def plain_reason(code: str) -> str:
     """Why a posting is waiting, in words."""
     if code.startswith("MISSING:"):
-        return f"waiting for your answer: {code.partition(':')[2]}"
+        return f"waiting for your answer: {question_text(code.partition(':')[2])}"
     if "CAPTCHA" in code:
         return "a CAPTCHA was not completed"
     if "SUBMIT_UNCONFIRMED" in code:
