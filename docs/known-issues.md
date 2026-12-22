@@ -1,6 +1,6 @@
 # Known issues
 
-Open defects of the job applier, and defects fixed in code whose live check is still pending. A row is removed once a live run confirms its fix. Last checked against the code on 2026-12-19. The **Ticket** column names the v1 ticket that owns the row (see the roadmap in the README): a plain ticket id fixes it; *45j (confirms)* means the fix is already in code and the live evaluation in 45j confirms or reopens it; *post-v1* rows stay open after v1.
+Open defects of WorkCopilot, and defects fixed in code whose live check is still pending. A row is removed once a live run confirms its fix. Last checked against the code on 2026-12-19. The **Ticket** column names the v1 ticket that owns the row (see the [roadmap](roadmap.md)): a plain ticket id fixes it; *45j (confirms)* means the fix is already in code and the live evaluation in 45j confirms or reopens it; *post-v1* rows stay open after v1.
 
 ## How a row is added and closed
 

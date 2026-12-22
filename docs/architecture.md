@@ -1,164 +1,176 @@
-# System Architecture
+# Architecture
 
-Think of `job_automation` as a **modular monolith built with Hexagonal Architecture (Ports and Adapters)**. If you are new to the codebase, this guide explains how the packages fit together, why the boundaries are strict, and where to make changes safely.
+WorkCopilot is one local Python program. The package is called `job_automation`. Business rules sit in the middle and know nothing about SQL, HTTP, Chrome or models. Two LangGraph graphs run the work: one for a whole run, one for the open questions on a form.
 
----
-
-## The Core Idea: Keep Business Logic Boring and Pure
-
-Most bugs in LLM-backed automation happen when business rules, database queries, prompts, and browser selectors get tangled together in the same function. Once they are mixed, you cannot test matching logic without a live inference service or Chrome.
-
-We prevent that by splitting the codebase into four concentric layers:
-
-1. **Domain (`<context>/domain/`)**: Pure Python and Pydantic models, validation rules, scoring, grounding, and field policies. **Zero** SQLite, HTTP, LangChain, LangGraph, Patchright, JobSpy, or filesystem imports.
-2. **Application (`<context>/application/` & `ports.py`)**: Use-case services that coordinate workflows. They talk to the outside world *only* through narrow `Protocol` interfaces defined in `ports.py` (like `LLMPort`, `PagePort`, `MailPort`, `CredentialStore`).
-3. **Orchestration (`orchestration/`)**: LangGraph state graphs that manage durable pauses/resumes (`run_graph.py`) and the bounded browser tool loop (`form_graph.py`). Even here, routing decisions live in pure stdlib/DTO functions (`run_edges.py`).
-4. **Infrastructure (`infrastructure/`) & Entrypoints (`entrypoints/`)**: Concrete adapters (SQLite, model transport, Patchright, Greenhouse HTTP, MCP/IMAP mail, OS Keychain, ReportLab PDF writer, JSONL traces) wired together in one place: `entrypoints/bootstrap.py`.
-
-These boundaries let tests exercise business rules without running a live model or an employer site. Import boundaries are enforced automatically by `tests/architecture/test_import_boundaries.py` and `tests/architecture/test_langgraph_boundary.py`.
-
----
-
-## High-Level System View
-
-v1 runs on NVIDIA Build only; the Ollama and Groq adapters are paused (kept, frozen). See [model data policy](security.md#2-hard-pii-and-model-data) for what reaches NVIDIA.
+## Layers
 
 ```mermaid
-flowchart LR
-    U["User"] --> APP["Terminal App & CLI<br/>(entrypoints/app.py)"]
-    APP --> RUN["Run Pipeline & LangGraph<br/>(jobs/application/pipeline.py → orchestration/run_graph.py)"]
-    RUN --> DB[("SQLite application.db<br/>& run-state.db")]
-    RUN --> FS["Private Files<br/>(tailored PDFs, traces, locks)"]
-    RUN --> DIARY["Run Diary<br/>(anonymized Markdown, docs/run-diary/)"]
-    RUN --> KC["OS Keychain<br/>(KeyringStore)"]
-    RUN --> LLM["LLMPort<br/>(NVIDIA Build; Ollama and Groq paused)"]
-    RUN --> JS["Job Boards<br/>(Greenhouse API)"]
-    RUN --> BR["Chrome via Patchright<br/>(infrastructure/browser/)"]
-    RUN --> MAIL["Email Verification<br/>(MCP Mail → IMAP, frozen for v1)"]
+flowchart TB
+    E["entrypoints: terminal, local web page, wiring in bootstrap.py"]
+    O["orchestration: run_graph, run_edges, form_graph"]
+    I["infrastructure: NVIDIA, SQLite, Chrome, Greenhouse, PDF, traces"]
+    A["application services and ports.py"]
+    D["domain: rules in plain Python and Pydantic"]
+    E --> O
+    E --> I
+    O --> A
+    I -->|"implements ports"| A
+    A --> D
 ```
 
----
+- **Domain** holds the rules: matching, field policy, the document gate, letter repair. It has no I/O.
+- **Application** services coordinate the rules. They reach the outside only through `Protocol` classes in each package's `ports.py`.
+- **Infrastructure** implements those protocols.
+- **Entrypoints** start the program. `bootstrap.py` is the only place that connects concrete adapters, so the whole object graph is readable in one file.
 
-## The v1 Loop (target, tickets 45a–45m)
+`tests/architecture/` scans imports and fails the build when a rule is broken. LangGraph may be imported in three files only: `run_graph.py`, `form_graph.py` and `bootstrap.py`. Browser automation is Patchright, never Playwright.
 
-Today a `run` is one LangGraph graph over a bounded set of postings. v1 wraps small runs of that graph in an outer supervisor loop, so one command can work through every matching Greenhouse posting without the run state, the checkpoint database or memory growing with it. Boxes marked *planned* do not exist yet.
+| Package | Owns |
+| --- | --- |
+| `candidate` | The confirmed profile, reading a résumé, removing personal data |
+| `skills` | A catalog of skills and how they relate, and how much experience the profile proves |
+| `jobs` | The search plan, duplicates, eligibility and ranking |
+| `tailoring` | Choosing evidence, repairing the draft, the document gate |
+| `forms` | Which field may be answered by whom, filling, the submission gate |
+| `resolve` | Postings set aside and the questions that would free them |
+| `shared` | Model interfaces, the egress guard, retries, errors, trace schema |
+
+## The automatic loop
+
+`auto` and the web page call `run_auto` in `entrypoints/_auto.py`. It repeats small runs of the run graph, so memory and state do not grow with the number of postings.
 
 ```mermaid
 flowchart TD
-    START["python -m job_automation (planned 45k)"] --> PROF{"Confirmed profile?"}
-    PROF -- no --> LOAD["load résumé + one inline confirm"]
-    LOAD --> PLAN
-    PROF -- yes --> PLAN["Search plan from profile, 0 model calls"]
-    PLAN --> LIST["Board catalog, list without content"]
-    LIST --> GATE["Cheap gates: location, title family, seniority, handled, clearance, years, skills (age: planned)"]
-    GATE --> EMPTY{"Anything left?"}
-    EMPTY -- no --> DONE["Summary, exit"]
-    EMPTY -- yes --> CYCLE["One small graph cycle: extract, match, tailor (planned 45d, 45e)"]
-    CYCLE --> FILL["Fill form; ask inline for missing answers (planned 45g); hand over the tab for unfillable fields (planned 45h)"]
-    FILL --> WAIT["Submit by mode chosen at run start: wait for your click, or one gated click (planned 45f)"]
-    WAIT --> RECORD["Record applied / skipped / parked"]
-    RECORD --> GATE
+    S["Start"] --> W["Ask for missing work authorization"]
+    W --> L["Search the boards, 0 model calls"]
+    L --> Q{"Unhandled posting left?"}
+    Q -->|no| X["Summary and exit, or wait with --watch"]
+    Q -->|yes| R["One graph run, at most 5 postings"]
+    R --> P{"Service unavailable?"}
+    P -->|yes| Z["Pause 5, 15, then 30 minutes"]
+    Z --> L
+    P -->|no| C{"Daily limit, stop or no progress?"}
+    C -->|yes| X
+    C -->|no| L
 ```
 
-Rules the loop keeps: one posting at a time; a failure of one posting parks that posting only; a provider failure (429, outage, authentication) pauses the loop with backoff instead of failing postings; every outcome, including a form left at `NO_SUBMIT`, is recorded so a posting is never picked twice; `Ctrl-C` finishes recording the current posting before exiting.
+The loop talks to the person through one protocol, `OwnerPrompts`, with five methods: `review`, `ask`, `pause`, `select` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
 
----
+## The run graph
 
-## Package Map: Where Everything Lives
+`orchestration/run_graph.py` has 13 nodes. Orange nodes make model calls and green nodes stop for the person.
 
-```text
-src/job_automation/
-├── __main__.py              # `python -m job_automation` entry shim
-├── entrypoints/
-│   ├── app.py               # Single CLI argparse tree + interactive terminal menu
-│   ├── _intake.py           # Intake & profile CLI command handlers
-│   ├── _job_search.py       # Search, tailor, and run command handlers
-│   ├── _run_driver.py       # Live run session & interactive interrupt driver
-│   ├── bootstrap.py         # The ONLY composition root wiring concrete adapters
-│   ├── run_diary.py         # Anonymized Markdown run diary (did / expected / actual + issue entries)
-│   └── config.py            # Validated AppSettings (.env + JOB_AGENT_* overrides)
-├── candidate/               # Candidate aggregate, PII scrubbing, merge, v1→v3 migration
-├── skills/                  # Canonical skill catalog (cycle-free DAG) & pure experience resolver
-├── jobs/                    # JobPreferences, OD-25 dedupe, site classifier, matching & W3 ranking
-├── tailoring/               # Evidence ranking, fact-grounded writer brief, document gate, résumé renderer
-├── forms/                   # Form field policy, 3-level matrix, SecretVault, SubmissionGate, FormService
-├── resolve/                 # Parked-posting resolution & end-of-run gap recommendations
-├── orchestration/
-│   ├── run_graph.py         # Durable LangGraph state graph for `run` (SqliteSaver + interrupts)
-│   ├── run_edges.py         # Pure Python conditional edge routing (zero LangGraph/LLM imports)
-│   └── form_graph.py        # Ephemeral bounded LangGraph ToolNode loop for Auth + Form
-├── infrastructure/
-│   ├── llm/                 # Model transports, token budget helper, versioned prompts
-│   ├── storage/             # SQLite WAL repositories, forward migrations (0001–0007), atomic file repos
-│   ├── documents/           # PDF/DOCX/TXT/MD decoder (strips PDF bullet glyphs locally, no candidate-layer import) & deterministic 1-page ReportLab PDF writer
-│   ├── browser/             # Patchright JD reader & windowed Chrome form controller
-│   ├── search/              # Greenhouse JSON, description sanitizing and employer text fetch
-│   ├── mail/                # MCP mail adapter + IMAP fallback (frozen for v1: Greenhouse needs no sign-in)
-│   ├── secrets/             # OS Keychain credential adapter (single `job-automation` service)
-│   ├── locking/             # Cross-process advisory locks (SerializedLLMPort, AsyncSearchLease)
-│   ├── tracing/             # User-only (0600) JSONL trace sink & TracingLLMPort
-│   └── plain_text.py        # Untrusted HTML/markup sanitizer
-└── shared/                  # Typed errors, IDs, model interfaces and trace schema
+```mermaid
+flowchart TD
+    START([START]) --> fetch_page
+    fetch_page --> score_posting
+    fetch_page --> resolve
+    fetch_page --> report
+    score_posting -->|"next posting"| score_posting
+    score_posting -->|"none passed"| fetch_page
+    score_posting --> rank
+    score_posting --> report
+    rank --> tailor
+    tailor --> doc_review
+    tailor -->|"parked by the gate"| record
+    tailor -->|"no interactive form step"| form
+    tailor --> report
+    doc_review -->|"rewrite, limited"| doc_review
+    doc_review -->|"approved"| form_fill
+    doc_review -->|"skipped or cancelled"| record
+    form --> record
+    form --> report
+    form_fill -->|"challenge"| captcha
+    form_fill -->|"complete"| final_review
+    form_fill -->|"final review off"| submit
+    form_fill -->|"parked"| record
+    form_fill -->|"missing answer"| resolve
+    captcha -->|"solved"| form_fill
+    captcha -->|"timed out"| record
+    final_review --> submit
+    final_review -->|"changes"| form_fill
+    final_review -->|"handed to the person"| record
+    submit --> record
+    record -->|"next posting"| tailor
+    record --> fetch_page
+    record --> resolve
+    record --> report
+    resolve --> doc_review
+    resolve --> form_fill
+    resolve --> report
+    report --> END([END])
+    classDef model fill:#fdebd0,stroke:#a05a00,color:#111
+    classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
+    class score_posting,tailor,form_fill model
+    class doc_review,captcha,final_review,resolve person
 ```
 
-### Extension points
+**The submit node is not reachable as a click from any command.** The form stage is always wired with `no_submit=True`. `final_review` then hands the open form to the person and never asks for permission to click, and `submit` returns the same hand-off before it reserves or clicks anything. The older click path is still in the code behind a once-only ledger. `auto` adds one more stop: its form port raises an error if `submit` is called.
 
-`GreenhouseAdapter` in `infrastructure/search/` implements `JobSearchPort`. It lists boards from the stored catalog (or a debug board list) without content, with bounded concurrency and retries, classifies each location (`location.py`) and matches titles against the profile's search plan (`jobs/domain/search_plan.py`) or one explicit phrase. Before cutting the batch it drops postings that history has already settled (`unhandled`, by `precheck_route`), with failed ones last; an empty result sets `RunReport.nothing_left`. An employer-domain link is replaced by Greenhouse's embed form URL and never followed. `describe` downloads one posting's description only at the job-description step and reports `SearchStats`. Use the same boundary for future providers. An application URL filter does not control which provider returns postings.
+**State.** `RunState` in `run_edges.py` carries keys, counters, document hashes and the last decision. Postings, documents and page objects stay outside it. The form cursor stores page numbers and a phase, not field values.
 
-Browser implementations supply `PagePort`. A future accessibility driver must keep the same privacy, human verification and submission boundaries. No driver is a fallback for denied access.
+**Routing.** Every edge is a pure function in `run_edges.py`, without LangGraph or model imports. An unknown value goes to `record` or `report`, never to `submit`.
 
-### Bounded Context Responsibilities
+**Interrupts.** `doc_review`, `captcha`, `final_review` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
-| Context | What it owns | Key rule to remember |
-| --- | --- | --- |
-| **`candidate`** | `Candidate` aggregate (`PersonalInfo`, `ApplicationProfile`, work history, projects, education, credentials), local PII scrubbing, merge, and `v1 → v2 → v3` payload upgrades. | Never overwrites the master résumé; uses optimistic locking (`revision`) so stale updates fail safely. |
-| **`skills`** | Industry-neutral `SkillCatalog`, alias normalization, validated directed relations (`equivalent_to`, `implies`, `related_to`), and the pure qualification/experience resolver (`skills/domain/resolver.py`). | `related_to` never grants ownership; inherited skills prove presence, never invented years. Zero DB or LLM calls inside the resolver. |
-| **`jobs`** | `JobPreferences`, posting normalization, cross-provider deduplication (`apply_key` / employer + requisition ID), ATS host classification (`sites.py`), matching (`match_job`), and batch ranking (`rank`). | Permanent `applied`/`skipped` history filters postings *before* spending any LLM calls. |
-| **`tailoring`** | Selecting and scoring candidate evidence, building the compact writer brief, grounding résumé bullets against confirmed facts, running the document gate, and rendering structured text + 1-page PDFs. | The model writes only summary, bullets, and cover letter prose; Python renders all headers, employers, titles, dates, and contacts. |
-| **`forms`** | Deterministic pre-filling, 3-level field classification, opaque `SecretVault` handles (`cred_N`, `otp_N`), `FormToolbox`, `AccountService`, and the fail-closed `SubmissionGate`. | Neither `FormToolbox` nor any model ever gets a submit tool or raw secret values. |
-| **`resolve`** | Listing parked postings, batching missing questions by scope (employer vs. country), resuming selected postings, and ranking shared skill gaps for end-of-run recommendations. | Answers immediately update their exact scope and never leak across unrelated employers. |
+**Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` keeps no checkpoint between rounds: recorded outcomes already stop a posting from being offered twice.
 
----
+A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. If the program crashes at that moment, the posting is not offered again.
 
-## How LLM Context Shaping Works (`chunk_jd`)
+### Why a graph and not an agent choosing the next step
 
-If you look at `infrastructure/llm/job_inference.py`, you might wonder why we wrote a deterministic section chunker (`chunk_jd`) instead of handing a raw job description to inference.
+The order of the work is known, so a model has nothing useful to decide there. A graph gives me pauses that can wait for a person, resumable state and routes I can test one by one. It also keeps untrusted text away from control: a job posting can influence a sentence in a draft, not which step comes next. The cost is more code and a state version to maintain.
 
-Raw job postings create four problems regardless of provider:
+## The form graph
 
-1. **Most of a posting is noise.** Company history, perks, salary disclaimers, and equal-opportunity paragraphs often make up 60–70% of the text and dilute attention away from actual requirements.
-2. **Hard context windows.** Input and output consume the endpoint's finite context. Leave room for structured JSON output and use bounded inputs.
-3. **Weak middle-of-document recall.** Long unstructured text can cause models to miss skills buried mid-page or confuse nice-to-have items with hard requirements.
-4. **Prompt injection surface.** Job descriptions come from untrusted third parties and can contain tag-like or instruction-like strings.
+Form layouts vary too much for fixed rules alone, so this is the one place where a model chooses tools. `orchestration/form_graph.py` runs only for required, non-legal fields that are still empty.
 
-### What `chunk_jd` Does (0 LLM Calls)
+```mermaid
+flowchart LR
+    START([START]) --> model
+    model -->|"tool calls"| tools
+    model -->|"empty answer, try again"| model
+    model -->|"finished or limit reached"| END([END])
+    tools -->|"continue"| model
+    tools -->|"finished or limit reached"| END
+```
 
-1. Splits the posting along heading lines into six predictable keys: `about_company`, `responsibilities`, `requirements`, `skills`, `keywords`, and `unlabeled`.
-2. Drops non-requirement sections (benefits, perks, salary, how-to-apply, culture, EEO) and excludes fixed Workday/ATS metadata footers (`Job Family Group`, `Time Type`, closing any open `requirements` section).
-3. Routes headingless lines with requirement signals (years of experience, required/preferred cues, visa/sponsorship, degree, clearance, or 2+ catalog skills) directly into `requirements`, capping remaining `unlabeled` text at 1,500 characters on a clean line break.
-4. Computes `keywords`: catalog skill names matched anywhere in the posting, giving the model reliable deterministic anchors.
-5. Keeps every line verbatim so downstream grounding (`evidence_lines`) can verify every extracted requirement against real source text.
-6. Escapes any `<untrusted_job_chunks>` tags in the text and puts the fixed system rules + few-shot example first so repeated requests share a stable prefix without assuming provider-side caching.
+- Limits: 8 model calls, 12 tool steps, 3 empty answers. A posting may spend at most 10 model calls on its form.
+- It has 11 tools. None submits, and Python checks each one before it touches the page.
+- Page text returns to the model inside `<untrusted_dom>` marks.
+- It has no checkpointer, so page text and tool results are never written to disk.
 
-### Inference Boundary
+## A model request on its way out
 
-- **Explicit input and output budgets:** Bound requests before dispatch. Oversized prompts fail rather than truncating silently.
-- **Structured responses:** `HttpChatLLMAdapter` sends strict `json_schema` payloads with automatic `json_object` fallback on 400 errors; every provider response is validated with Pydantic and deterministic grounding.
-- **Local orchestration:** Keep model calls behind `LLMPort`; the project does not need a model to rank jobs, render PDFs, gate legal or personal fields, or approve the final submission.
-- **Metadata-only tracing:** Every call logs model, prompt version, token counts, latency, and error code to user-only JSONL traces—never raw prompts or personal data.
+Services depend on `LLMPort` for structured answers and `LLMToolPort` for tool calls. `bootstrap.py` wraps the adapter in a fixed order.
 
----
+```mermaid
+flowchart LR
+    S["Service"] --> T["Trace: counts and timings only"]
+    T --> R["Retry: waits out rate limits"]
+    R --> C["Count calls"]
+    C --> L["Lock: one request at a time"]
+    L --> G["EgressGuard: masks identifiers"]
+    G --> H["HTTP adapter"]
+    H --> N["NVIDIA Build"]
+```
 
-## Hexagonal Layers and DDD Rules
+The order matters. Retry sits outside the lock, so a waiting request does not block others. The guard sits next to the adapter, so every attempt passes through it. Answers are checked against a Pydantic schema before any rule reads them.
 
-Keep these practical conventions in mind whenever you write or review code here:
+Work is kept small as well. A résumé takes at most five model calls. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
 
-- **Runtime and layout:** Python 3.13 inside `.venv`. `src/job_automation/` root holds only `__init__.py` and `__main__.py`. There is one CLI parser in `entrypoints/app.py`, one composition root in `entrypoints/bootstrap.py`, and one settings model in `entrypoints/config.py`.
-- **Strict import direction:** `domain/` imports no `application`, `infrastructure`, `entrypoints`, `sqlite3`, `langchain*`, `langgraph`, or browser libraries. `langgraph` is imported *only* by `orchestration/run_graph.py`, `orchestration/form_graph.py`, and `entrypoints/bootstrap.py`. `orchestration/run_edges.py` uses stdlib and `jobs.application` DTOs only.
-- **Composition without magic:** Concrete adapters are constructed in `entrypoints/bootstrap.py` and passed via constructors. No generic `BaseRepository`, no service locator, no DI container framework, and no catch-all `utils.py`.
-- **LangChain / LangGraph + lean HTTP adapters:** Use `HttpChatLLMAdapter` over `httpx` for NVIDIA Build (the paused Groq path shares it; paused local Ollama uses `ChatOllama`), and LangGraph (`StateGraph`, `ToolNode`, `SqliteSaver`, `interrupt`) for durable orchestration.
-- **Least code, root-cause fixes:** Reuse stdlib or installed dependencies before adding new abstractions. Keep functions readable and low-complexity; avoid speculative options or unused wrappers.
-- **Strict typing & clean lint:** Annotate every function. `ruff check src tests` (120-char line length) and strict `mypy --no-incremental src tests` (with the Pydantic plugin) must pass with zero warnings. Avoid bare `Any`; input DTOs use `extra="forbid", strict=True`; patch semantics check `model_fields_set` instead of truthiness (`x or current`).
-- **Typed, value-free errors:** Never swallow exceptions silently, and never catch `asyncio.CancelledError`. Translate third-party library errors (browser, HTTP, model SDK) into typed `DomainError`, `LLMError`, or `PageError` carrying sanitized reason codes—never raw vendor text that might echo typed form values or personal data.
-- **Short database transactions:** One SQLite database in WAL mode with `foreign_keys=ON`, parameterized `?` queries, forward-only numbered migrations, and `revision` compare-and-swap updates. Never hold an open DB transaction across an LLM call, browser wait, or human pause.
-- **Bounded loops & idempotent side effects:** Process one active posting at a time, cap every retry/revision loop, and reserve side effects (such as final submit attempts) before executing them so resuming never duplicates an action.
+## Where the main steps live
+
+| Step | Code |
+| --- | --- |
+| Remove contact details from a résumé | `candidate/domain/identity.py`, `candidate/domain/privacy.py` |
+| Build the search from the profile | `jobs/domain/search_plan.py` |
+| List boards and fetch descriptions | `infrastructure/search/greenhouse.py` |
+| Split a posting and read its requirements | `infrastructure/llm/job_inference.py` |
+| Decide eligibility and rank | `jobs/domain/policies.py` |
+| Repair and check documents | `tailoring/domain/repair.py`, `tailoring/domain/documents.py` |
+| Decide who may answer a field | `forms/domain/fill.py`, `forms/domain/profile_answers.py` |
+| Mask outgoing requests | `shared/egress.py` |
+| Serve the local page | `entrypoints/web.py`, `entrypoints/_web_run.py`, `entrypoints/_web_owner.py` |
+
+Everything personal lives in a private data folder outside the repository: SQLite in WAL mode, the PDFs, the Chrome profile and the traces. See [security](security.md).
