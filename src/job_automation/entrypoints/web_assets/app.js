@@ -235,11 +235,8 @@ $("saved-details").addEventListener("toggle", () => {
   if ($("saved-details").open) act(async () => showAnswers(await call("/api/answers")));
 });
 
-// A password field makes Chrome offer to save the key; a masked text field does not.
-if (CSS.supports("-webkit-text-security", "disc")) {
-  $("key").type = "text";
-  $("key").classList.add("secret");
-}
+// The key box is a masked text field: Chrome offers to save anything that was ever a password field.
+if (!CSS.supports("-webkit-text-security", "disc")) $("key").type = "password";
 
 function authRow(row = { country: "", authorized: "yes", sponsorship: "unknown" }) {
   const select = (name, label, options) => {

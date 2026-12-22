@@ -36,3 +36,10 @@ def test_a_full_email_address_is_visible_in_the_profile_form() -> None:
         ))  # fmt: skip
 
     assert _run(scenario, page_html.replace("</head>", style + "</head>")) <= 0
+
+
+def test_the_key_box_is_never_a_password_field() -> None:
+    """Chrome offers to save whatever was typed into a field that was ever a password field."""
+    page = (_ASSETS / "index.html").read_text(encoding="utf-8")
+    box = page[page.index('<input id="key"') :].split(">", 1)[0]
+    assert 'type="text"' in box and 'class="secret"' in box
