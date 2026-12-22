@@ -76,9 +76,17 @@ from job_automation.jobs.application.pipeline import (
     GREENHOUSE_CANDIDATE_LIMIT,
     PipelinePorts,
     PrescreenProfile,
+    posting_key,
     unhandled,
 )
-from job_automation.jobs.domain.models import DegreeLevel, JobFingerprint, JobSourceKey, ProviderPosting, SkipReason
+from job_automation.jobs.domain.models import (
+    DegreeLevel,
+    JobFingerprint,
+    JobPostingFacts,
+    JobSourceKey,
+    ProviderPosting,
+    SkipReason,
+)
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
     AuthorizationFact,
@@ -722,6 +730,44 @@ def _earlier_reader(database: SQLiteDatabase, output: Path) -> Callable[[str, st
         return path.read_bytes()
 
     return read
+
+
+def place_of(facts: JobPostingFacts) -> str:
+    """The posting's stated place in one line; remote countries when it names none."""
+    at = facts.location
+    parts = [p for p in (at.city, at.region, at.country_code) if p] if at is not None else []
+    return ", ".join(parts) or ", ".join(facts.remote_country_codes)
+
+
+def build_posting_history(database: SQLiteDatabase, output: Path) -> Callable[[str], Mapping[str, str]]:
+    """What a recorded posting was (company, title, link, place, text), read from the run folders holding it."""
+
+    def facts(identity: str) -> Mapping[str, str]:
+        with database.transaction(write=False) as connection:
+            rows = connection.execute(
+                "SELECT run_id, artifact_dir FROM posting_outcomes WHERE posting_key = ? AND artifact_dir IS NOT NULL "
+                "ORDER BY id DESC",
+                (identity,),
+            ).fetchall()
+        for row in rows:
+            run, folder = str(row["run_id"]), str(row["artifact_dir"])
+            if Path(run).name != run or Path(folder).name != folder:
+                continue
+            try:
+                found = json.loads((output / run / folder / "jd.json").read_text(encoding="utf-8"))
+                result = {name: str(found.get(name, "")) for name in ("company", "title", "text")}
+                for page in sorted((output / run).glob("batch-*.json")):
+                    for item in json.loads(page.read_text(encoding="utf-8")):
+                        posting = ProviderPosting.model_validate_json(json.dumps(item))
+                        if posting_key(posting) == identity:
+                            url = posting.apply_url or posting.alias.url
+                            return {**result, "url": url, "location": place_of(posting.facts)}
+            except (OSError, ValueError, AttributeError):
+                continue
+            return {**result, "url": "", "location": ""}
+        return {}
+
+    return facts
 
 
 def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None]:

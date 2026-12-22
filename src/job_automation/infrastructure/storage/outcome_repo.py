@@ -27,6 +27,7 @@ def _stamp(row: sqlite3.Row) -> VersionStamp | None:
     return VersionStamp(extractor=values[0], matcher=values[1], catalog_rev=values[2], profile_rev=values[3])
 
 
+REOPENED = "reopened"  # a ``failed`` row the owner wrote: the posting is offered again
 _ATTEMPTS = "attempts="  # a failed row's detail carries its attempt count (the UNIQUE rule keeps one row per run)
 
 
@@ -150,10 +151,10 @@ class SQLiteOutcomeStore:
         ]
 
     def _from_rows(self, key: str, rows: list[sqlite3.Row]) -> SeenRecord:
-        retries = sum(  # a board outage while fetching the description never uses up the posting's retries
+        retries = sum(  # neither a board outage nor the owner reopening the posting uses up its retries
             _attempts(row["detail"])
             for row in rows
-            if row["outcome"] == "failed" and row["reason"] != "jd_unavailable"
+            if row["outcome"] == "failed" and row["reason"] not in ("jd_unavailable", REOPENED)
         )
         applied_rows = [row for row in rows if row["outcome"] == "applied"]
         if applied_rows or self._applied_identity(key):

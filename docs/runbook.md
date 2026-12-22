@@ -11,6 +11,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Key:** pasted once and stored in the OS keychain. Without a keychain it lasts until you quit. A key in `.env` or the shell is used as it is.
 - **Facts:** upload a PDF with your full name, correct what was read, and confirm. Salary is not stored; it is asked when a form needs it.
 - **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
+- **Set aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Offer it again**. A job that may have been submitted also has **I did submit it**.
 - **Quit:** press Ctrl-C in the launcher window or close it. A link from an earlier start no longer works.
 
 ## Before You Start (Preflight Checklist)
@@ -35,7 +36,11 @@ It stops for four things only:
 1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. If tailoring still fails its checks, you get your unchanged master résumé, rendered by code and flagged `fallback_master_resume`; a letter that failed is left out, never invented.
 2. **Questions only you can answer:** work authorization and sponsorship for the search country (asked before scoring; yes or no), and required form fields the profile cannot fill (asked after the round's postings; the form is then filled again). Press Enter to leave one blank; it is not asked again in that run and nothing is assumed.
 3. **A CAPTCHA:** solve it in the open Chrome window, then confirm in the terminal.
-4. **Submit:** you click it in Chrome, then press Enter. The posting is recorded as `applied` (`OWNER_SUBMITTED`) only when a confirmation page appears or you say you submitted; otherwise it is kept aside (`NOT_SUBMITTED`). A posting handed to you is marked before you can click, so a crash never offers it twice. No code path clicks Submit.
+4. **Submit:** you click it in Chrome, then press Enter. The posting is recorded as `applied` (`OWNER_SUBMITTED`) only when a confirmation page appears or you say you submitted; if you answer that you did not, it is kept aside (`NOT_SUBMITTED`). A posting handed to you is marked before you can click (`SUBMIT_UNCONFIRMED`), and no later error or crash changes that into something retried. No code path clicks Submit.
+
+Stopping is not an answer. If you stop or the run fails at the Submit step, the next `auto` asks "Did you submit your application for X at Y?": yes records it `applied`, no offers the form again, Enter leaves it. A run stopped at a CAPTCHA offers that job again.
+
+A job that matches an earlier application (same company, title and location, near-identical description) under a new posting id is not reviewed until you answer "Apply again?" with yes; anything else skips it.
 
 It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, default 10 submitted applications), after three rounds that settle nothing, when you quit a review, or on `Ctrl-C`. When the model service or every job board is rate limiting or down, each request is retried after 5, 15 and 45 seconds (or the `Retry-After` it sends, up to 120); then the run pauses 5, 15 and 30 minutes before giving up. Nothing is counted against a posting during an outage. Boards that could not be read are counted in the round's summary.
 
@@ -162,7 +167,8 @@ A posting is **parked** whenever the app needs human input before moving forward
 - A parked application is **never** submitted automatically.
 - At the end of a `run` (and during `run --resume`), the built-in `resolve` step lists parked postings from the current and previous runs.
 - From that prompt, you can pick which postings to supply answers for and finish, leave others parked for later, or close one permanently (`x<n>`).
-- `auto` does not show that list: it reopens, once per session, the parked postings that wait only for an answer, and closes none.
+- `auto` does not show that list: it reopens, once per session, the parked postings that wait only for an answer, and closes none. The web page's **Set aside** list shows them and can offer one again.
+- Choosing to finish a `NOT_SUBMITTED` posting first asks whether you already submitted it; yes records it `applied`.
 
 ---
 

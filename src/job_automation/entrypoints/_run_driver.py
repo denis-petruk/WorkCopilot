@@ -94,10 +94,31 @@ class TerminalInterruptHandler:
         select: Callable[[list[Any]], Awaitable[Any]] | None = None,
         ask: Callable[[Any], Awaitable[str]] | None = None,
         save_answer: Callable[[Any, str], None] | None = None,
+        mark_submitted: Callable[[str], None] | None = None,
     ) -> None:
+        self._mark_submitted = mark_submitted
         self._pause, self._final, self._review, self._box = pause, final_review, review, box
         self._session = session
         self._select, self._ask, self._save = select, ask, save_answer
+
+    def _confirm_unsent(self, parked: list[Any], select: Callable[[list[Any]], Awaitable[Any]]) -> Any:
+        """Before a form handed over and not submitted is reopened, ask again: the click may have happened."""
+        decision = asyncio.run(_wait(select(list(parked))))
+        if self._ask is None or self._mark_submitted is None or not isinstance(decision, dict):
+            return decision
+        finish = list(decision.get("finish", []))
+        for entry in parked:
+            key = entry["job_key"]
+            if key not in finish or "NOT_SUBMITTED" not in entry["reasons"]:
+                continue
+            label = f"Did you already submit your application to {entry['employer']}?"
+            question = {"id": f"submitted|{key}", "scope": "profile", "label": label, "choices": ["yes", "no"]}
+            answer = asyncio.run(_wait(self._ask(question))).strip().casefold()
+            if answer not in ("n", "no"):
+                finish.remove(key)  # "yes" is recorded; no clear answer leaves it as it is
+            if answer in ("y", "yes"):
+                self._mark_submitted(key)
+        return {**decision, "finish": finish}
 
     def __call__(self, payload: InterruptPayload) -> ResumeValue:
         """Runs in the graph's thread (R1): each prompt is its own `asyncio.run`; Ctrl-C propagates (paused)."""
@@ -120,7 +141,7 @@ class TerminalInterruptHandler:
                 self._box.revise_kind = decision.kind
                 return "revise"
             if kind == "resolve_select" and self._select is not None:
-                return cast(ResumeValue, asyncio.run(_wait(self._select(list(data["parked"])))))
+                return cast(ResumeValue, self._confirm_unsent(data["parked"], self._select))
             if kind == "resolve_ask" and self._ask is not None and self._save is not None:
                 answered: list[str] = []
                 for question in data["questions"]:
