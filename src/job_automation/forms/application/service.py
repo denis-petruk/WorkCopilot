@@ -23,8 +23,10 @@ from job_automation.forms.domain.fill import (
     hard_pii_category,
     invented_contact,
     is_non_legal_model_target,
+    is_user_only,
     open_label,
     route_page,
+    saved_answer,
     stored_value,
 )
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
@@ -186,13 +188,30 @@ class FormService:
         return found
 
     def _known(
-        self, candidate: Candidate, job: Job, field: FormField, fields: Sequence[FormField]
+        self, candidate: Candidate, job: Job, field: FormField, fields: Sequence[FormField],
+        posting: PostingContext | None = None,
     ) -> str | None:
-        """Confirmed facts first, then a human answer saved for this employer that still fits the field."""
+        """Confirmed facts first, then a saved human answer that still fits the field."""
         value = expected(candidate, field)
+        if value is None and field.group:
+            value = self._legal_radio(candidate, field, fields, posting or self._posting_context(job))
         if value is None and self.answers is not None:
-            value = stored_value(field, self.answers(job.posting.company, open_label(field, fields)))
+            value = stored_value(field, saved_answer(self.answers, job.posting.company, open_label(field, fields)))
         return value
+
+    def _legal_radio(
+        self, candidate: Candidate, field: FormField, fields: Sequence[FormField], posting: PostingContext
+    ) -> str | None:
+        """Work authorization or sponsorship asked as radio buttons: tick the one the confirmed facts support."""
+        question, _, option = field.label.rpartition(" — ")
+        if not question or is_user_only(question):
+            return None
+        if classify_question(question) not in ("sponsorship", "work_authorization"):
+            return None
+        options = [f.label.rpartition(" — ")[2] for f in fields if f.group == field.group]
+        asked = FormField(id=field.id, label=question, kind="select", options=tuple(options))
+        found = resolve_field(asked, self._facts(candidate), posting)
+        return "true" if found is not None and found.value == option else None
 
     @staticmethod
     def _posting_context(job: Job) -> PostingContext:
@@ -224,7 +243,10 @@ class FormService:
     ) -> tuple[PageSnapshot, dict[str, str | None], dict[str, Resolution], dict[str, str], set[str], int]:
         """Fill deterministic profile/resolved answers on the current page with zero model calls."""
         snapshot = await page.snapshot()
-        wanted = {f.id: self._known(candidate, job, f, snapshot.fields) for f in snapshot.fields if f.kind != "file"}
+        wanted = {
+            f.id: self._known(candidate, job, f, snapshot.fields, posting)
+            for f in snapshot.fields if f.kind != "file"
+        }  # fmt: skip
         for field in snapshot.fields:
             if wanted.get(field.id) is not None and field.value != wanted[field.id]:
                 await _fill(page, field, str(wanted[field.id]))

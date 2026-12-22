@@ -18,6 +18,7 @@ from job_automation.forms.domain.fill import (
     is_non_legal_model_target,
     is_person_name,
     is_sensitive,
+    saved_answer,
     stored_value,
 )
 from job_automation.forms.domain.page import (
@@ -198,7 +199,8 @@ class FormToolbox(FormToolToolboxPort):
             return "protected_field"
         if expected(self._candidate, field) is not None or is_person_name(field.label):
             return "profile_owned"
-        if self._answers is not None and stored_value(field, self._answers(self._company, field.label)) is not None:
+        answers = self._answers
+        if answers is not None and stored_value(field, saved_answer(answers, self._company, field.label)) is not None:
             return "profile_owned"
         res = resolve_field(field, self._facts, self._posting)
         if res is not None and (

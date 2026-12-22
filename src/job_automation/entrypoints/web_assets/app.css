@@ -30,6 +30,7 @@ input, select, textarea { display: block; width: 100%; font: inherit; font-weigh
   background: var(--bg); border: 1px solid var(--soft); border-radius: 6px; padding: 0.45rem 0.6rem; }
 input[type="checkbox"], input[type="radio"] { display: inline; width: auto; margin-right: 0.4rem; }
 .hint { color: var(--soft); font-size: 0.9rem; margin: 0.25rem 0; }
+.secret { -webkit-text-security: disc; }
 .row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .row > input { flex: 1; min-width: 12rem; width: auto; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 0.9rem; align-items: end; }

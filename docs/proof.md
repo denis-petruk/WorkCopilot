@@ -14,12 +14,14 @@ Run on 2026-12-22, live NVIDIA Build model, one invented person (Toronto, two-pa
 | Salary, attestation, office question answered by the person only | Pass |
 | Identifiers in 120 model request bodies (name, email, phone, address, links) | 0 found |
 | Terminal `auto`: asks, stops on Ctrl-C | Pass, after fixes |
-| Written documents, invented postings | **Partly fails:** one posting got the master résumé and no letter; a summary read like a letter; a rewrite returned the same letter |
-| Written documents, three real postings (`--no-form`, read only) | **Fails:** one letter repeated its whole text; two claimed unsupported experience; project lines duplicated and cut off; skills dropped; two weak fits scored full coverage |
+| Written documents, invented postings (judged at `95f53aa`) | **Partly fails:** one posting got the master résumé and no letter; a summary read like a letter; a rewrite returned the same letter |
+| Written documents, three real postings (`--no-form`, read only; judged at `95f53aa`) | **Fails:** one letter repeated its whole text; two claimed unsupported experience; project lines duplicated and cut off; skills dropped; two weak fits scored full coverage |
 
 Final web run: 3 minutes 17 seconds, 24 model requests (two HTTP 502, retried), 37,110 prompt and 6,254 completion tokens. Real postings: 294 boards read, 47 requests.
 
 Found and fixed: Start did not work from the page; radio and checkbox answers were never applied, so such forms never reached Submit; addresses on "Crescent" or "Place" streets were not redacted; terminal `auto` failed on an unconfirmed profile and hung after Ctrl-C.
+
+The documents were judged at `95f53aa`, before later writing fixes. Those fixes have not been judged live.
 
 Not tested: a real employer's form, a live CAPTCHA, a system keychain, the macOS and Windows launchers.
 

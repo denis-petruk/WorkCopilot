@@ -15,6 +15,8 @@ import pytest
 from patchright.sync_api import sync_playwright as start_runtime
 
 from job_automation.entrypoints import _web_owner, app
+from job_automation.forms.domain.fill import GENERAL
+from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from tests.support.offline_chrome import OFFLINE_ARGS
 from tests.support.web_rig import HOSTILE, KEY, PDF_HEADERS, ScriptedRun, SyntheticExtract, resume_pdf, serving
 
@@ -56,6 +58,8 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
 
         tab.goto(running.server.url)
         assert "token" not in tab.url
+        key_box = tab.get_by_label("NVIDIA Build key")  # masked, but not a password field Chrome offers to save
+        assert key_box.evaluate("e => [e.type, getComputedStyle(e).webkitTextSecurity]") == ["text", "disc"]
         tab.get_by_label("NVIDIA Build key").fill(KEY)
         tab.get_by_role("button", name="Save key").click()
         tab.get_by_text("Key saved in your keychain.").wait_for()
@@ -114,6 +118,17 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         heading("Unfinished applications")
         tab.get_by_role("button", name="Continue").click()
         tab.get_by_text("The search is finished.").wait_for()
+        FileFormRepository(Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])).save_answer(
+            GENERAL, "what is your notice period? *", "two weeks"
+        )
+        tab.get_by_text("Saved answers").click()
+        tab.get_by_text("Used for every employer that asks this.").wait_for()
+        box = tab.get_by_label("what is your notice period?")
+        assert box.input_value() == "two weeks"
+        box.fill("one month")
+        tab.get_by_role("button", name="Save change").click()
+        tab.get_by_text("Changed.").wait_for()
+        shoot("answers")
         assert tab.title() == "WorkCopilot"
         tab.locator("#progress").scroll_into_view_if_needed()
         shoot("progress")

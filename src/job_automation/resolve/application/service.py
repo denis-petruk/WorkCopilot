@@ -16,11 +16,14 @@ from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.application.service import FormError, FormService
 from job_automation.forms.domain.fill import (
+    GENERAL,
+    answer_scope,
     choices_of,
     country_codes,
     is_country_question,
     is_one_time,
     legal_question,
+    legal_value,
 )
 from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.policies import normalize_label
@@ -53,6 +56,15 @@ def _missing_fact(label: str, entries: Sequence[WorkAuthorization]) -> tuple[str
     return (named[0], sponsorship) if _country_question(entry, country.name, sponsorship) is not None else None
 
 
+def _code_answers(label: str, entries: Sequence[WorkAuthorization]) -> bool:
+    """A plain question that the confirmed facts answer: the form is filled by code and nobody is asked."""
+    named = country_codes(label)
+    entry = next((e for e in entries if named == [e.country_code]), None)
+    if entry is None or " — choose one: " in label:  # choices the facts may not be able to pick between
+        return False
+    return legal_value(label, entry.authorized, entry.requires_sponsorship) is not None
+
+
 def _plan_labels(
     company: str, labels: Sequence[str], entries: Sequence[WorkAuthorization]
 ) -> tuple[list[tuple[str, str]], dict[str, bool]]:
@@ -61,6 +73,8 @@ def _plan_labels(
     employer: list[tuple[str, str]] = []
     countries: dict[str, bool] = {}
     for label in labels:
+        if is_country_question(label) and _code_answers(label, entries):
+            continue
         fact = _missing_fact(label, entries) if is_country_question(label) else None
         if fact is not None:
             countries[fact[0]] = countries.get(fact[0], False) or fact[1]
@@ -101,6 +115,11 @@ class ResolveService:
             raise FormError("forms:no_candidate")
         return candidate.application_profile
 
+    def _scope(self, company: str, label: str) -> str:
+        """A shared answer that is already saved did not fit this form, so this one stays with the employer."""
+        scope = answer_scope(company, label)
+        return company if scope == GENERAL and self.repo.answer(GENERAL, label) is not None else scope
+
     def _ask_country(self, code: str, ask: Callable[[Question], str], sponsorship: bool = False) -> None:
         """Ask only the missing country facts and save each answer to the profile as soon as it is given."""
         profile = self._profile()
@@ -129,10 +148,11 @@ class ResolveService:
         employer, countries = _plan_labels(item.job.posting.company, labels, entries)
         for company, label in employer:
             posting = item.job.job_id if is_one_time(label) else ""
-            if (key := (company, normalize_label(label), posting)) not in self._asked:
+            scope = self._scope(company, label)
+            if (key := (scope, normalize_label(label), posting)) not in self._asked:
                 self._asked.add(key)
-                if value := ask(Question(company, label)).strip():
-                    self.repo.save_answer(company, label, value)
+                if value := ask(Question(scope, label)).strip():
+                    self.repo.save_answer(scope, label, value)
         return countries
 
     def pending(self, parked: Sequence[ParkedRecord]) -> Sequence[ParkedItem]:
@@ -175,7 +195,7 @@ class ResolveService:
             for code, sponsorship in named.items():
                 countries[code] = countries.get(code, False) or sponsorship
             for scope, label in employer:
-                add(scope, label, item.job.job_id if is_one_time(label) else "")
+                add(self._scope(scope, label), label, item.job.job_id if is_one_time(label) else "")
         for code in sorted(countries):
             if (country := pycountry.countries.get(alpha_2=code)) is None:
                 continue

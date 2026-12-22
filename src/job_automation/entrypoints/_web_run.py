@@ -15,6 +15,7 @@ from typing import Any, cast
 from job_automation.entrypoints import _job_search
 from job_automation.entrypoints._prompts import AutoRun, HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
+from job_automation.forms.domain.fill import question_text
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.ports import ReviewCancelled
 from job_automation.tailoring.application.service import Decision
@@ -130,7 +131,7 @@ class WebPrompts:
         flags = [
             {
                 "document": "Résumé" if document is pair.resume else "Cover letter",
-                "text": _job_search.FLAG_HINTS.get(code, code),
+                "text": _job_search.flag_text(code),
                 "serious": bool(hard_flags((code,))),
             }
             for document in (pair.resume, pair.letter)
@@ -176,14 +177,15 @@ class WebPrompts:
                 "close": [e["job_key"] for e in items if e["job_key"] in close - finish],
             }
 
-        data = {"kind": "select", "parked": items}
+        shown = [{**e, "reasons": [_job_search.plain_reason(r) for r in e["reasons"]]} for e in items]
+        data = {"kind": "select", "parked": shown}
         return cast(
             "dict[str, list[str]]", await self._wait(data, parse, lambda: {"finish": [], "close": []})
         )
 
     async def ask(self, question: Any) -> str:
         data = {
-            "kind": "ask", "label": str(question["label"]),
+            "kind": "ask", "label": question_text(str(question["label"])),
             "scope": str(question.get("scope", "")), "choices": list(question.get("choices") or ()),
         }
 

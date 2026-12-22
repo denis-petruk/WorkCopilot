@@ -425,6 +425,11 @@ def _build_mail_port(settings: AppSettings, keys: KeyringStore) -> MailPort:
     return FallbackMailPort(mcp, imap)
 
 
+def build_answer_store(settings: AppSettings) -> FileFormRepository:
+    """The owner's saved form answers: local files, never part of a model request."""
+    return FileFormRepository(settings.app_data_root)
+
+
 def build_forms_container(
     settings: AppSettings,
     database: SQLiteDatabase,

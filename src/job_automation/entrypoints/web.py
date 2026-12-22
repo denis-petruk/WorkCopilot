@@ -172,6 +172,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(_web_owner.profile())
             if url.path == "/api/set-aside":
                 return self._json(_set_aside_jobs())
+            if url.path == "/api/answers":
+                return self._json(_web_owner.saved_answers())
             parts = url.path.split("/")
             if len(parts) == 4 and parts[1] == "files" and (data := self.server.run.prompts.file(parts[2], parts[3])):
                 return self._send(200, data, "application/pdf", csp=_PDF_CSP)
@@ -247,6 +249,9 @@ class _Handler(BaseHTTPRequestHandler):
                 raise NotAllowed("Stop the search first.")
             _set_aside.act(AppSettings(), str(data["id"]), str(data["action"]))
             return self._json(_set_aside_jobs())
+        elif path == "/api/answers":
+            _web_owner.change_answer(data)
+            return self._json(_web_owner.saved_answers())
         elif path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":

@@ -42,6 +42,7 @@ from job_automation.entrypoints.bootstrap import (
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary, did_from_run_args
 from job_automation.forms.application.service import FormError
+from job_automation.forms.domain.fill import GENERAL
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.secrets.credentials import KeyringStore
@@ -133,55 +134,78 @@ def _ask(prompt: str) -> str:
 
 
 FLAG_HINTS: Final[Mapping[str, str]] = {
-    "unsupported_number": "a number is not in your profile or the stored facts",
-    "unsupported_tech": "a tool or technology is not in your profile or the stored facts",
-    "status_mismatch": "a credential is described with a status that differs from your profile",
-    "letter_shape": "the cover letter is missing four paragraphs or the company name in the opening and closing",
-    "bullet_dropped": (
-        "a resume bullet was dropped because it cited no valid fact or added an unsupported tool or number"
-    ),
-    "position_fallback": "a position used its top profile fact instead of a written bullet",
-    "unsupported_employer": "an employer named in the document is not in your profile",
-    "resume_over_one_page": "the résumé does not fit on one page",
-    "letter_length": "the cover letter is outside the expected length",
-    "banned_phrase": "the document uses a phrase on the banned list",
-    "project_attribution": "a project is credited to an employer it was not done for",
-    "date_mismatch": "a date in the document does not match the dates in your profile",
-    "gap_admission": "the document admits a gap in your experience",
-    "letter_resume_mismatch": "the cover letter names a tool or detail the résumé does not include",
-    "commute_unconfirmed": "the cover letter claims a work arrangement (e.g. hybrid) the posting does not state",
+    "unsupported_number": "A number here is not in your profile. Check it.",
+    "unsupported_tech": "A tool or technology here is not in your profile. Check it.",
+    "status_mismatch": "A qualification is described as finished or expected differently from your profile.",
+    "ownership_mismatch": "It may say you built something that you only used or connected.",
+    "unsupported_summary": "The summary claims something that is not in your profile.",
+    "placeholder_in_output": "A blank such as [Name] was left in the text.",
+    "letter_shape": "The letter is not laid out as usual: the company may be missing from the opening or closing.",
+    "bullet_dropped": "One line about your work was left out because it could not be checked against your profile.",
+    "position_fallback": "One job shows a line straight from your profile instead of a rewritten one.",
+    "unsupported_employer": "It names an employer that is not in your profile.",
+    "resume_over_one_page": "The résumé is longer than one page.",
+    "letter_length": "The cover letter is too short or too long.",
+    "banned_phrase": "It uses a worn-out phrase you may want removed.",
+    "project_attribution": "A personal project is described as work done for an employer.",
+    "date_mismatch": "A date does not match your profile.",
+    "gap_admission": "The text apologises for experience you do not have.",
+    "letter_resume_mismatch": "The letter mentions something the résumé does not.",
+    "commute_unconfirmed": "The letter talks about office or remote work in a way the posting does not.",
     "fallback_master_resume": (
-        "tailoring failed its checks: this is your master resume from your confirmed profile, written by code"
+        "The tailored résumé did not pass the checks, so this is your full résumé from your confirmed profile."
     ),
-    "fallback_no_letter": "no cover letter passed the checks, so none will be attached",
+    "fallback_no_letter": "No cover letter passed the checks, so none will be attached.",
 }
+_OTHER_FLAG: Final = "Something here needs your check."
+
+
+def flag_text(code: str) -> str:
+    return FLAG_HINTS.get(code, _OTHER_FLAG)
+
+
+def plain_reason(code: str) -> str:
+    """Why a posting is waiting, in words."""
+    if code.startswith("MISSING:"):
+        return f"waiting for your answer: {code.partition(':')[2]}"
+    if "CAPTCHA" in code:
+        return "a CAPTCHA was not completed"
+    if "SUBMIT_UNCONFIRMED" in code:
+        return "it may already be submitted: check your email before trying again"
+    return "the form could not be completed"
+
+
+def scope_note(scope: str) -> str:
+    """Where an answer is saved, told to the owner when it is asked."""
+    if scope == "profile":
+        return "kept in your profile"
+    return "used for every employer that asks this" if scope == GENERAL else f"saved for {scope} only"
 
 
 def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
     """One display line per flag on either document; flags never block approval."""
-    lines: list[str] = []
-    for label, document in (("resume", pair.resume), ("letter", pair.letter)):
-        for code in document.flags:
-            hint = FLAG_HINTS.get(code)
-            lines.append(f"  ! {label}: {code} - {hint}" if hint else f"  ! {label}: {code}")
-    return tuple(lines)
+    return tuple(
+        f"  ! {label}: {flag_text(code)}"
+        for label, document in (("résumé", pair.resume), ("cover letter", pair.letter))
+        for code in document.flags
+    )
 
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
     """Show both documents and pause the run until the user decides."""
-    print(f"\n=== RESUME (r{pair.resume.revision}) flags={list(pair.resume.flags)} ===\n{pair.resume.text}")
-    print(f"\n=== LETTER (r{pair.letter.revision}) flags={list(pair.letter.flags)} ===\n{pair.letter.text}\n")
+    print(f"\n=== RESUME (r{pair.resume.revision}) ===\n{pair.resume.text}")
+    print(f"\n=== LETTER (r{pair.letter.revision}) ===\n{pair.letter.text}\n")
     warnings = review_warnings(pair)
     for line in warnings:
         print(line)
     if warnings:
         print()
     while True:
-        choice = _ask("[a]pprove, change [r]esume, change [l]etter: ").strip().lower()[:1]
+        choice = _ask("[a]pprove, rewrite [r]ésumé, rewrite [l]etter: ").strip().lower()[:1]
         if choice == "a":
             return Decision("approve")
-        if choice in ("r", "l"):
-            return Decision("revise", "resume" if choice == "r" else "letter", _ask("What should change? ").strip())
+        if choice in ("r", "l"):  # the writer reads no typed text, so none is asked for
+            return Decision("revise", "resume" if choice == "r" else "letter")
 
 
 async def _terminal_pause(reason: str, *, user: str) -> bool:
@@ -207,7 +231,7 @@ async def _terminal_resolve_select(parked: list[Any]) -> dict[str, list[str]]:
     print("\n=== PARKED POSTINGS ===")
     for number, entry in enumerate(parked, 1):
         suffix = "" if entry["resumable"] else " (cannot be resumed; close only)"
-        print(f"{number}. {entry['employer']}: {', '.join(entry['reasons'])}{suffix}")
+        print(f"{number}. {entry['employer']}: {'; '.join(map(plain_reason, entry['reasons']))}{suffix}")
     raw = _ask("Numbers to finish, x<n> to close for good (others stay parked; q cancels): ").strip().lower()
     if raw == "q":
         raise ReviewCancelled
@@ -221,7 +245,7 @@ async def _terminal_resolve_select(parked: list[Any]) -> dict[str, list[str]]:
 
 async def _terminal_resolve_ask(question: Any) -> str:
     """One open question; a blank answer leaves it unanswered."""
-    return _ask(f"{question['label']} ")
+    return _ask(f"{question['label']} ({scope_note(str(question['scope']))}) ")
 
 
 def _manual_handoff() -> None:

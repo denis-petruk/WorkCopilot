@@ -11,6 +11,9 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 - **Key:** pasted once and stored in the OS keychain. Without a keychain it lasts until you quit. A key in `.env` or the shell is used as it is.
 - **Facts:** upload a PDF with your full name, correct what was read, and confirm. Salary is not stored; it is asked when a form needs it.
 - **Decisions:** the page shows one at a time. **Stop** releases whatever is waiting.
+- **Review:** approve both documents, rewrite the résumé or the letter, or skip the job. Typed change requests are not read, so none is asked for.
+- **Choice questions:** options the form offers (lists, radio buttons, tick boxes) are shown as buttons. Work authorization and sponsorship are filled from your confirmed facts only when the question is worded in a known way; anything else is asked.
+- **Saved answers:** salary expectation, notice period, how you heard and willingness to relocate are asked once and used for every employer, unless the question names one. Legal questions stay with their employer; attestations and consent are asked every time and never saved. Change or clear an answer under **Saved answers**.
 - **Set aside:** while no search runs, the page lists the jobs left alone (skipped, closed, parked), why, and **Offer it again**. A job that may have been submitted also has **I did submit it**.
 - **Quit:** press Ctrl-C in the launcher window or close it. Each link works once: your browser stays signed in, and a link from an earlier start no longer works.
 

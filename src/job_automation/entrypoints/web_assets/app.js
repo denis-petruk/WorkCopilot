@@ -157,9 +157,11 @@ const views = {
     const input = d.choices.length
       ? el("select", {}, el("option", { value: "" }, "Choose"), ...d.choices.map((c) => el("option", {}, c)))
       : el("input", {});
+    const saved = d.scope === "profile" ? "It is kept in your profile."
+      : d.scope === "any employer" ? "It is used for every employer that asks this; change it under Saved answers."
+        : `It is saved for ${d.scope} only; change it under Saved answers.`;
     const form = el("form", { onsubmit: (event) => { event.preventDefault(); send(d.id, { answer: input.value }); } },
-      el("label", {}, d.label, input), el("p", { className: "hint" },
-        `Only you can answer this${d.scope && d.scope !== "profile" ? ` (asked by ${d.scope})` : ""}.`),
+      el("label", {}, d.label, input), el("p", { className: "hint" }, `Only you can answer this. ${saved}`),
       el("div", { className: "buttons" }, el("button", {}, "Save answer"),
         button("Leave unanswered", () => send(d.id, { answer: "" }), "quiet")));
     return ["A question for you", [form]];
@@ -211,6 +213,33 @@ function renderDecision(decision) {
   if (window.Notification && Notification.permission === "granted") {
     new Notification("WorkCopilot needs you", { body: title, tag: "workcopilot" });
   }
+}
+
+function showAnswers(data) {
+  const rows = data.answers.map((answer) => {
+    const text = answer.label.split(" — choose one: ")[0].replace(/[ *]+$/, "");
+    const input = el("input", { value: answer.value });
+    const scope = answer.scope === "any employer" ? "Used for every employer that asks this."
+      : `Used for ${answer.scope} only.`;
+    const save = () => act(async () => {
+      showAnswers(await call("/api/answers", { scope: answer.scope, label: answer.label, value: input.value }));
+      $("saved-state").textContent = input.value.trim() ? "Changed." : "Removed.";
+    });
+    return el("div", {}, el("label", {}, text, input), el("p", { className: "hint" }, scope),
+      button("Save change", save, "quiet"));
+  });
+  $("answers").replaceChildren(...(rows.length ? rows : [el("p", {}, "Nothing saved yet.")]));
+}
+
+$("saved-details").addEventListener("toggle", () => {
+  $("saved-state").textContent = "";
+  if ($("saved-details").open) act(async () => showAnswers(await call("/api/answers")));
+});
+
+// A password field makes Chrome offer to save the key; a masked text field does not.
+if (CSS.supports("-webkit-text-security", "disc")) {
+  $("key").type = "text";
+  $("key").classList.add("secret");
 }
 
 function authRow(row = { country: "", authorized: "yes", sponsorship: "unknown" }) {

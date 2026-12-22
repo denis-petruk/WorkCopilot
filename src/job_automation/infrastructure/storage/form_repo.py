@@ -19,6 +19,7 @@ from job_automation.jobs.domain.policies import normalize_label
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 
 _SAFE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_SCOPE = "_scope"  # the file name is a hash, so the file says whose answers it holds
 
 
 def _slug(scope: str) -> str:
@@ -103,7 +104,25 @@ class FileFormRepository(FileDocumentRepository):
             self._once[(_slug(scope), normalize_label(label[:QUESTION_CUT]))] = value
             return
         path = self._file("answers", _slug(scope))
-        self._update(path, lambda row: row.__setitem__(normalize_label(label), value), unreadable="forms:unreadable")
+        self._update(
+            path, lambda row: row.update({_SCOPE: scope, normalize_label(label): value}),
+            unreadable="forms:unreadable",
+        )  # fmt: skip
+
+    def forget_answer(self, scope: str, label: str) -> None:
+        def change(row: dict[str, object]) -> None:
+            row.pop(normalize_label(label), None)
+
+        self._update(self._file("answers", _slug(scope)), change, unreadable="forms:unreadable")
+
+    def saved_answers(self) -> list[tuple[str, str, str]]:
+        """Every saved answer as (scope, question, answer), for the owner to check and change."""
+        found: list[tuple[str, str, str]] = []
+        for path in (self._root / "answers").glob("*.json"):
+            row = self._read(path) or {}
+            if scope := str(row.get(_SCOPE, "")):
+                found.extend((scope, label, str(value)) for label, value in row.items() if label != _SCOPE)
+        return sorted(found)
 
     def account(self, site: str) -> tuple[str, str] | None:
         row = self._read(self._file("accounts", site))

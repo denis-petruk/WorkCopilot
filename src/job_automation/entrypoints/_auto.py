@@ -27,6 +27,7 @@ from job_automation.entrypoints.bootstrap import (
 from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
 from job_automation.entrypoints.run_diary import Did, build_run_diary
 from job_automation.forms.application.service import FillStep, FormCursor, SubmitStep
+from job_automation.forms.domain.fill import question_text
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
@@ -66,13 +67,19 @@ class _Owner:
     stop: threading.Event
     cancelled: bool = False
     asked: set[str] = field(default_factory=set)  # a question is asked once per session
+    said: set[tuple[str, str]] = field(default_factory=set)  # progress lines already shown this round
     attempted: set[str] = field(default_factory=set)  # parked postings already reopened this session
     remaining: Callable[[], int] = lambda: PER_CYCLE  # applications left under today's cap
     repeat_of: Callable[[Job], Mapping[str, str] | None] = lambda job: None  # an earlier application to it
     job: Job | None = None
 
-    def say(self, kind: Any, text: str) -> None:
+    def say(self, kind: Any, text: str, *, once: bool = False) -> None:
         job = self.job
+        if once:
+            key = ("" if job is None else job.job_id, text)
+            if key in self.said:
+                return
+            self.said.add(key)
         about = {} if job is None else {
             "job_key": job.job_id, "company": job.posting.company, "title": job.posting.title, "url": job.apply_page,
         }  # fmt: skip
@@ -88,7 +95,7 @@ class _Owner:
         if not await self._apply_again():
             self.say("skipped", "Skipped: you applied to this job before.")
             return Decision("skip")
-        self.say("documents", "Review the résumé and cover letter.")
+        self.say("documents", "Review the résumé and cover letter.", once=True)
         try:
             decision = await self.prompts.review(pair)
         except (ReviewCancelled, EOFError):
@@ -158,7 +165,7 @@ class _Owner:
         if question["id"] in self.asked or self.halted:
             return ""
         self.asked.add(question["id"])
-        self.say("waiting", f"A question only you can answer: {question['label']}")
+        self.say("waiting", f"A question only you can answer: {question_text(question['label'])}")
         try:
             for _ in range(3):
                 answer = str(await self.prompts.ask(question)).strip()
@@ -208,7 +215,7 @@ class _FormSteps:
         letter_path: str | None = None, recheck: bool = False, resume_context: str | None = None,
     ) -> FillStep:  # fmt: skip
         self.owner.job = job
-        self.owner.say("form", f"Filling the form for {job.posting.title} at {job.posting.company}.")
+        self.owner.say("form", f"Filling the form for {job.posting.title} at {job.posting.company}.", once=True)
         outages = llm_retry.give_ups()
         step = await self.inner.fill(
             page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
@@ -218,7 +225,8 @@ class _FormSteps:
             if llm_retry.give_ups() != outages:
                 raise LLMUnavailable("forms:model_unavailable")  # the form service parks on any model error
             if any(reason.startswith("MISSING:") for reason in step.reasons):
-                self.owner.say("waiting", "This form needs answers only you can give; they are asked after the others.")
+                note = "This form needs answers only you can give; they are asked after the others."
+                self.owner.say("waiting", note, once=True)
         return step
 
     async def submit(self, page: PagePort, cursor: FormCursor) -> SubmitStep:
@@ -379,6 +387,7 @@ def run_auto(
             if remaining() <= 0:
                 return finished(f"Today's limit of {settings.daily_application_cap} applications is reached.")
             cycle += 1
+            owner.said.clear()
             owner.say("searching", f"Round {cycle}: searching the job boards.")
             before = _settled(store)
             try:
@@ -480,7 +489,8 @@ class TerminalPrompts:
 
     async def ask(self, question: Any) -> str:
         hint = "yes/no, " if list(question.get("choices") or ()) == ["yes", "no"] else ""
-        return _job_search._ask(f"{question['label']} ({hint}Enter to leave blank): ")
+        note = _job_search.scope_note(str(question["scope"]))
+        return _job_search._ask(f"{question['label']} ({hint}{note}; Enter to leave blank): ")
 
     async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
         print("\nReview the form in the browser window and click Submit there yourself.")

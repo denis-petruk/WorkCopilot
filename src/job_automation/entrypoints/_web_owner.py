@@ -31,7 +31,7 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.entrypoints import _intake, app
 from job_automation.entrypoints._web_run import NotAllowed, plain_error
-from job_automation.entrypoints.bootstrap import build_intake_container
+from job_automation.entrypoints.bootstrap import build_answer_store, build_intake_container
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
@@ -101,6 +101,23 @@ def _state() -> tuple[Candidate, IntakeReviewState | None] | None:
 def status() -> dict[str, bool]:
     found = _state()
     return {"loaded": found is not None, "ready": found is not None and found[0].intake_status == "ready"}
+
+
+def saved_answers() -> dict[str, Any]:
+    rows = build_answer_store(AppSettings()).saved_answers()
+    return {"answers": [{"scope": scope, "label": label, "value": value} for scope, label, value in rows]}
+
+
+def change_answer(data: dict[str, Any]) -> None:
+    """Replace or, when left blank, remove one answer that is already saved."""
+    store = build_answer_store(AppSettings())
+    scope, label, value = str(data["scope"]), str(data["label"]), str(data["value"]).strip()[:4000]
+    if store.answer(scope, label) is None:
+        raise NotAllowed("That answer is no longer saved. Reload the page.")
+    if value:
+        store.save_answer(scope, label, value)
+    else:
+        store.forget_answer(scope, label)
 
 
 def upload(data: bytes, owner_name: str, private_lines: list[str] | None = None) -> dict[str, list[str]] | None:

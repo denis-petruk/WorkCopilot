@@ -11,7 +11,8 @@ import pytest
 from job_automation.entrypoints import _web_owner, web
 from tests.support.web_rig import KEY, PDF_HEADERS, MemoryKeys, Page, ScriptedRun, serving
 
-_ROUTES = [("GET", "/"), ("GET", "/app.js"), ("GET", "/api/state"), ("GET", "/api/profile"), ("POST", "/api/stop")]
+_ROUTES = [("GET", "/"), ("GET", "/app.js"), ("GET", "/api/state"), ("GET", "/api/profile"), ("POST", "/api/stop"),
+           ("GET", "/api/answers"), ("POST", "/api/answers")]
 
 
 @pytest.fixture

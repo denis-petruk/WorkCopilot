@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -269,6 +269,52 @@ def expected(candidate: Candidate, field: FormField) -> str | None:
     if value is None and _EEO.search(normalize_label(field.label)):
         return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
     return None if value is None else _choose(field, value)
+
+
+GENERAL = "any employer"  # the scope of an answer reused wherever the same question is asked
+_HEARD = re.compile(r"\b(how|where) did you (first )?(hear|find|learn)\b")
+_RELOCATE = re.compile(r"\brelocat")
+_EXPECTED_PAY = re.compile(
+    r"\b(salary|compensation|pay|wage|rate) (expectations?|requirements?)\b|"
+    r"\b(expected|desired|target|current|minimum)\b[^.?]{0,30}\b(salary|compensation|pay|wage|rate)\b|"
+    r"^(salary|compensation)\W*$"
+)
+
+
+_NOT_SHARED = re.compile(  # legal wording: one employer's answer is never given to another
+    r"\b(legal\w*|laws?|lawful\w*|permit|agree\w*|consent\w*|certif\w*|acknowledg\w*|attest\w*|accept|declare|"
+    r"privacy|gdpr|non.?compete|non.?solicit\w*|restrictive covenant)\b"
+)
+
+
+def answer_scope(company: str, label: str) -> str:
+    """Who one saved answer is for: every employer for a general question, else this one only."""
+    text = normalize_label(label)
+    words = [w for w in re.sub(r"[^\w\s]", " ", company.casefold()).split() if w != "the" and len(w) > 2]
+    if words and re.search(rf"\b{re.escape(words[0])}\b", text):
+        return company
+    legal = (_NOT_SHARED, _CONSENT, _ATTESTATION, _PERSONAL, _HARD, _EEO, _IMMIGRATION)
+    if is_one_time(label) or is_country_question(label) or any(p.search(text) for p in legal):
+        return company
+    if _NOTICE.search(text) or _HEARD.search(text) or _EXPECTED_PAY.search(text):
+        return GENERAL
+    if _RELOCATE.search(text) and not re.search(r"\b(this|our)\b", text):
+        return GENERAL
+    return company
+
+
+def saved_answer(lookup: Callable[[str, str], str | None], company: str, label: str) -> str | None:
+    """The owner's answer for this employer, else the shared one when the question is a general one."""
+    found = lookup(company, label)
+    if found is None and answer_scope(company, label) == GENERAL:
+        found = lookup(GENERAL, label)
+    return found
+
+
+def question_text(label: str) -> str:
+    """The question as the form words it, without the choice list and the required mark."""
+    head, found, _ = label.rpartition(_CHOOSE)
+    return (head if found else label).rstrip(" *")
 
 
 def choices_of(label: str) -> list[str]:

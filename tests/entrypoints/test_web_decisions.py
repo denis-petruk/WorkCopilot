@@ -39,7 +39,7 @@ def test_every_decision_round_trips(page: Page, run: ScriptedRun) -> None:
     review = page.decision("review")
     assert review["files"] == ["letter.pdf", "resume.pdf"] and review["company"] == "Example Robotics"
     assert review["flags"] == [{
-        "document": "Résumé", "text": "a number is not in your profile or the stored facts", "serious": False,
+        "document": "Résumé", "text": "A number here is not in your profile. Check it.", "serious": False,
     }]  # fmt: skip
     status, headers, pdf = page.request("GET", f"/files/{review['id']}/resume.pdf")
     assert status == 200 and pdf.startswith(b"%PDF-") and headers["Content-Type"] == "application/pdf"
