@@ -26,6 +26,7 @@ _REASONS = {
     "config:nvidia_api_key_required": "The NVIDIA key is missing. Add it in step 1.",
     "run:no_candidate": "No résumé is loaded yet.",
     "run:unconfirmed_candidate": "Confirm your profile in step 2 first.",
+    "candidate:resume_review_required": "Upload your résumé again in step 2: this version checks what is sent.",
     "candidate:role_review_required": "Some roles on the résumé need your check in step 2.",
     "run:already_active": "Another run is already using this data. Close it and try again.",
 }

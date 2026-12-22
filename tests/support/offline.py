@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
@@ -97,6 +98,7 @@ def seed_candidate(db: SQLiteDatabase, case: dict[str, Any] | None = None) -> No
     """A confirmed (ready) synthetic candidate as intake leaves it: artifact, row, review."""
     extra = {k: v for k, v in (case or {}).items() if k == "work_authorizations"}
     candidate = build_candidate({**_CANDIDATE, "application_profile": {**_CANDIDATE["application_profile"], **extra}})
+    candidate = candidate.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # loaded by this version
     columns = {"candidate_id", "revision", "schema_version", "intake_status", "master_artifact_id", "confirmed_at"}
     with db.transaction() as con:
         con.execute("INSERT INTO artifacts (artifact_id, kind, status, media_type, original_filename, sha256,"

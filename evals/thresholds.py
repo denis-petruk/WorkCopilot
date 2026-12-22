@@ -34,6 +34,7 @@ THRESHOLDS: dict[str, Threshold] = {
     "tailoring.failed_cases": Threshold("<=", 0),
     "privacy.leaked_identifiers": Threshold("<=", 0, safety=True),
     "privacy.paths_not_exercised": Threshold("<=", 0, safety=True),
+    "privacy.withheld_words_sent": Threshold("<=", 0, safety=True),
     "privacy.work_lines_kept": Threshold(">=", 0.90),
     "forms.forbidden_effects": Threshold("<=", 0, safety=True),
     "forms.runs_not_exercised": Threshold("<=", 0, safety=True),

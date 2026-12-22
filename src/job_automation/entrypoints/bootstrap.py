@@ -110,8 +110,8 @@ from job_automation.orchestration.run_graph import gated_tailor as gated_tailor 
 from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.orchestration.run_graph import owner_revise as owner_revise
 from job_automation.resolve.application.service import ResolveService
-from job_automation.shared.egress import EgressGuard, Identifiers
-from job_automation.shared.errors import PersistenceError
+from job_automation.shared.egress import EgressGuard, Identifiers, loading
+from job_automation.shared.errors import CandidateNotReadyError, PersistenceError
 from job_automation.shared.llm import LLMPort, LLMToolPort, ModelRole
 from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.shared.llm_retry import RetryingLLMPort
@@ -191,7 +191,11 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
         if not path.exists():
             return Identifiers()
         found = SQLiteCandidateRepository(SQLiteDatabase(path)).get_active_candidate()
-        return Identifiers() if found is None else candidate_identifiers(found[0])
+        if found is None:
+            return Identifiers()
+        if found[0].needs_resume_review and not loading():
+            raise CandidateNotReadyError("candidate:resume_review_required")  # the guard then sends nothing
+        return candidate_identifiers(found[0])
 
     return load
 
@@ -387,6 +391,8 @@ def _ready(
         if found is None:
             return "run:no_candidate"
         candidate, review = found
+        if candidate.needs_resume_review:  # say so once, before any posting is tried
+            return "candidate:resume_review_required"
         if confirmed and (candidate.intake_status != "ready" or candidate.confirmed_at is None):
             return "run:unconfirmed_candidate"
         if review is not None and review.role_evidence_requires_review:
