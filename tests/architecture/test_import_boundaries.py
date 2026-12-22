@@ -162,7 +162,7 @@ def test_every_context_has_its_layers_and_the_root_stays_empty() -> None:
         assert (SOURCE / context / "ports.py").is_file(), context
         assert (SOURCE / context / "domain" / "__init__.py").is_file(), context
     assert {path.name for path in SOURCE.glob("*.py")} == {"__init__.py", "__main__.py"}
-    assert (SOURCE / _EDGES).is_file() and (SOURCE / "orchestration" / "form_graph.py").is_file()
+    assert all((SOURCE / file).is_file() for file in (_EDGES, *_LANGGRAPH_ALLOWED))
 
 
 def test_each_table_is_owned_by_its_migration() -> None:
