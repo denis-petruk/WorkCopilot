@@ -25,6 +25,7 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
     shots = os.environ.get("WORKCOPILOT_SCREENSHOTS")
     title = "Python Developer" if shots else HOSTILE  # pictures show ordinary data; the check run is hostile
     run = ScriptedRun(title)
+    run.rewrites_once = True
 
     with serving(monkeypatch, run) as running, start_runtime() as runtime:
         browser = runtime.chromium.launch(channel="chrome")
@@ -87,7 +88,10 @@ def test_a_person_can_go_from_setup_to_handoff(monkeypatch: pytest.MonkeyPatch, 
         assert tab.get_by_role("button", name="Skip this job").is_visible()
         # the writer never reads typed text, so the page offers no box that would be ignored
         assert tab.locator("#decision textarea").count() == 0
-        assert tab.get_by_role("button", name="Rewrite the cover letter").is_visible()
+        unchanged = tab.get_by_text("The rewrite came out the same")
+        assert unchanged.count() == 0
+        tab.get_by_role("button", name="Rewrite the cover letter").click()
+        unchanged.wait_for()  # the fake writer returns the same letter, as a rejected rewrite does
         tab.get_by_role("button", name="Approve both").click()
 
         heading("A question for you")

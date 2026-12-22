@@ -92,6 +92,8 @@ function send(id, value) {
   });
 }
 
+let rewritten = null; // what was on screen when a rewrite was asked for
+
 const views = {
   review(d) {
     const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Check both before they are used.")];
@@ -106,7 +108,15 @@ const views = {
       }
       nodes.push(el("pre", { tabIndex: 0 }, d[name].replace(/^#+ /gm, "")));
     }
-    const rewrite = (kind) => () => send(d.id, { action: "revise", kind });
+    const rewrite = (kind) => () => {
+      rewritten = { job: `${d.title}|${d.company}`, kind, text: d[kind] };
+      send(d.id, { action: "revise", kind });
+    };
+    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === d[rewritten.kind]) {
+      nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is still the earlier "
+        + "version. Approve it, or skip this job."));
+    }
+    rewritten = null;
     nodes.push(
       el("div", { className: "buttons" }, button("Approve both", () => send(d.id, { action: "approve" })),
         button("Rewrite the résumé", rewrite("resume"), "quiet"),

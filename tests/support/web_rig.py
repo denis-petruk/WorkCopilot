@@ -88,6 +88,7 @@ class ScriptedRun:
         self.answers: dict[str, Any] = {}
         self.search: tuple[str, str] = ("", "")
         self.submitted = threading.Event()
+        self.rewrites_once = False
 
     def __call__(
         self, settings: object, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event,
@@ -102,6 +103,8 @@ class ScriptedRun:
                 url="https://jobs.example.test/j1",
             ))  # fmt: skip
             self.answers["review"] = await prompts.review(pair())
+            if self.answers["review"].action == "revise" and self.rewrites_once:
+                await prompts.review(pair())  # the same documents again
             self.answers["ask"] = await prompts.ask(
                 {"id": "q", "scope": "Example Robotics", "label": "What salary do you expect?", "choices": []}
             )
