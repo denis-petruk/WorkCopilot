@@ -56,13 +56,28 @@ _CODE_WORDS = re.compile(r"(?<![\w.])(?:U\.S\.A?\.?|USA?|UK|CAN)(?![\w])")
 
 
 @dataclass(frozen=True, slots=True)
+class _Part:
+    """What one comma-separated part of a place names."""
+
+    text: str
+    countries: frozenset[str] = frozenset()
+    wide: frozenset[str] = frozenset()
+    elsewhere: bool = False
+    ca_code: bool = False
+    province: bool = False
+    state: bool = False
+    ca_city: bool = False
+    other_city: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Segment:
     """One place a posting names. ``countries`` empty with ``wide`` set means open beyond one country."""
 
     countries: frozenset[str]
     wide: frozenset[str]  # "global", "north_america", "americas"
     ca_ambiguous: bool  # a lone "CA"
-    tokens: tuple[str, ...]  # the named parts, in order, for a city search
+    parts: tuple[_Part, ...]  # in order, for a city search
     in_state: bool = False  # names a US state
 
 
@@ -134,21 +149,6 @@ def _is_us_namesake(token: str, following: str) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _Part:
-    """What one comma-separated part of a place names."""
-
-    text: str
-    countries: frozenset[str] = frozenset()
-    wide: frozenset[str] = frozenset()
-    elsewhere: bool = False
-    ca_code: bool = False
-    province: bool = False
-    state: bool = False
-    ca_city: bool = False
-    other_city: bool = False
-
-
 def _part(token: str, following: str) -> _Part | None:
     """None when the part is nothing but mode words."""
     cleaned = _MODE_WORDS.sub(" ", token.casefold())
@@ -204,8 +204,7 @@ def _segment(raw: str) -> Segment:
     elif any(part.elsewhere for part in parts) and not wide:
         countries.add("ZZ")  # a named region that no home country here belongs to
     return Segment(
-        frozenset(countries), frozenset(wide), ambiguous,
-        tuple(part.text for part in parts), any(part.state for part in parts),
+        frozenset(countries), frozenset(wide), ambiguous, tuple(parts), any(part.state for part in parts),
     )
 
 
@@ -222,7 +221,7 @@ def parse_location(raw: str) -> Location:
         if not part.strip():
             continue
         segment = _segment(part)
-        if not segment.tokens and not segment.wide:  # nothing but mode words
+        if not segment.parts and not segment.wide:  # nothing but mode words
             if not re.search(r"\bremote\b", part, re.I):
                 continue
             segment = Segment(frozenset(), frozenset({"global"}), False, ())
@@ -246,25 +245,34 @@ def _covers(segment: Segment, mode: Mode, home: str) -> bool:
     return segment.ca_ambiguous and mode == "remote" and home == "CA"
 
 
+def _names_city(segment: Segment, city: str, home: str, region: str) -> bool:
+    """Whether a part is this city and nothing puts it elsewhere. The next part decides when it is a region;
+    otherwise the city must be a known one of ``home`` or the segment must name ``home``."""
+    for part, after in zip(segment.parts, (*segment.parts[1:], _Part("")), strict=False):
+        if normalize_label(part.text) != normalize_label(city):
+            continue
+        if region_code(home, after.text):
+            if region_matches(home, region, after.text):
+                return True
+        elif after.countries - {home} or (after.state and home != "US") or (after.province and home != "CA"):
+            continue  # "London, UK", "Vancouver, WA"
+        elif (home == "CA" and part.ca_city) or any(home in other.countries for other in segment.parts):
+            return True
+    return False
+
+
 def match_location(raw: str, country: str, city: str | None = None, region: str | None = None) -> Match | None:
     """Whether a search for ``country`` (or for one city in it) should keep a posting located at ``raw``.
 
     A country search keeps onsite and hybrid places in that country and remote open to it, including a
-    region that contains it. A city search keeps only that city, onsite or hybrid.
+    region that contains it. A city search keeps only a posting that names that city, in any work mode.
     """
     home = country.upper()
     found = parse_location(raw)
     if city:
-        if found.mode == "remote" or not region:
+        if not region or not any(_names_city(segment, city, home, region) for segment in found.segments):
             return None
-        for segment in found.segments:
-            if segment.countries - {home}:
-                continue
-            for first, second in zip(segment.tokens, segment.tokens[1:], strict=False):
-                if normalize_label(first) == normalize_label(city) and region_code(home, second):
-                    if region_matches(home, region, second):
-                        return Match(found.mode, home, city, second.upper())
-        return None
+        return Match(found.mode, home, city, region_code(home, region) or region.upper())
     for segment in found.segments:
         if home in segment.countries:
             return Match(found.mode, home)

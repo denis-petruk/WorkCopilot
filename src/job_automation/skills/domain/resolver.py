@@ -6,6 +6,7 @@ its inputs plus the caller-supplied reference date.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Literal
@@ -40,6 +41,22 @@ class SkillQualificationResult(BaseModel):
     inherited_from: tuple[str, ...] = ()
     transferable_skills: tuple[str, ...] = ()
     unknown_years: bool = False
+
+
+_FILLER = re.compile(
+    r"^(?:(?:strong|solid|good|deep|proven|coding|programming|hands-on) )*(?:skills?|proficiency|experience|knowledge|"
+    r"expertise) (?:in|with|of) "
+)
+_ASIDE = re.compile(r"\s*\([^()]*\)$")
+
+
+def plain_skill_name(catalog: SkillCatalog, name: str) -> str:
+    """A posting's wording of a skill, normalised: without "(MCP)" or "experience with" when only that
+    stands between it and the catalog, and without a trailing aside at all for a name the catalog lacks."""
+    normalized = normalize_skill_name(name)
+    if catalog.resolve_canonical(normalized) is not None:
+        return normalized
+    return normalize_skill_name(_FILLER.sub("", _ASIDE.sub("", normalized)))
 
 
 def _matched_intervals(
@@ -104,10 +121,10 @@ def resolve_skill_qualification(
     *,
     reference_date: date,
 ) -> SkillQualificationResult:
-    normalized = normalize_skill_name(requested_skill)
+    normalized = plain_skill_name(catalog, requested_skill)
     if not normalized:
         raise SkillCatalogInvariantError("skill_resolver:blank_requested_skill")
-    canonical = catalog.resolve_canonical(requested_skill)
+    canonical = catalog.resolve_canonical(normalized)
     canonical_name = canonical.canonical_name if canonical else None
     target_id = canonical.skill_id if canonical else None
     mapped: list[tuple[CandidateSkill, str | None, str]] = []

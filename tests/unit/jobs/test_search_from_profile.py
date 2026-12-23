@@ -48,6 +48,21 @@ def test_location_text_decides_what_is_open_to_canada() -> None:
     assert [raw for raw in _CLOSED_TO_CANADA if match_location(raw, "CA") is not None] == []
 
 
+@pytest.mark.parametrize(
+    ("raw", "city", "region", "kept"),
+    [
+        ("Toronto, Canada", "Toronto", "ON", True), ("Toronto", "Toronto", "ON", True),
+        ("SEA, SF, NY, Toronto", "Toronto", "ON", True), ("Toronto, Vancouver, Canada-Remote", "Toronto", "ON", True),
+        ("London, Canada", "London", "ON", True), ("London, UK", "London", "ON", False),
+        ("London", "London", "ON", False), ("Vancouver, WA", "Vancouver", "BC", False),
+        ("Toronto, BC", "Toronto", "ON", False), ("Toronto, OH", "Toronto", "ON", False),
+        ("Remote - Canada", "Toronto", "ON", False),
+    ],
+)  # fmt: skip
+def test_a_city_search_keeps_postings_that_name_the_city(raw: str, city: str, region: str, kept: bool) -> None:
+    assert (match_location(raw, "CA", city, region) is not None) is kept
+
+
 def test_plan_follows_the_profile_and_drops_titles_above_the_band() -> None:
     plan = build_search_plan(["Python Developer"], ["Python", "LLM", "RAG", "LangGraph"], 36)
     wanted = ["Software Engineer, Payments", "Backend Developer", "Machine Learning Engineer II", "Python Developer",

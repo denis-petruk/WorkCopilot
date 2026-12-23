@@ -114,6 +114,7 @@ from job_automation.skills.domain.resolver import (
     skill_kin,
     total_experience_months,
 )
+from job_automation.skills.domain.seed import offer_catalog
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import TAILORING_VERSION, DocumentPair
 
@@ -307,7 +308,7 @@ def _candidate_evidence(
         if found is None:
             return (lambda _: False), ()
         candidate, _ = found
-        catalog = skills.catalog()
+        catalog = offer_catalog(skills.catalog())
         held = [
             normalize_label(value)
             for value in (
@@ -368,7 +369,7 @@ def _prescreen_profile(
         if found is None:
             return PrescreenProfile(frozenset(), False, False)
         candidate, _ = found
-        catalog = skills.catalog()
+        catalog = offer_catalog(skills.catalog())
         owned = frozenset(
             n.casefold()
             for n in names

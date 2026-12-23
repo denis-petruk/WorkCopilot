@@ -90,8 +90,7 @@ def test_required_skills_after_duties_stay_required(heading: str) -> None:
     )
     chunks = chunk_jd(jd, ["Python", "SQL", "Rust"])
     assert "Python" not in chunks.responsibilities and "Compensation" not in chunks.requirements
-    assert prescreen(chunks, PrescreenProfile(frozenset({"Python"}), False, False)) == "skills_below_60"
-    assert prescreen(chunks, PrescreenProfile(frozenset({"Python", "SQL"}), False, False)) is None
+    assert prescreen(chunks, PrescreenProfile(frozenset({"Python"}), False, False)) is None  # half: the model reads
     model = Recorded([{"required_skills": [{"name": "Python"}, {"name": "SQL"}], "min_years": 4}])
     result = asyncio.run(LLMJobModelExtractor(model).extract(chunks))
     assert "- 4+ years of experience in product teams." in result.requirements

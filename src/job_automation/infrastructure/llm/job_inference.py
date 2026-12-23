@@ -261,6 +261,14 @@ def _record_footer_dropped(chunks: JobChunks, count: int) -> None:
     weakref.finalize(chunks, _FOOTER_DROPPED.pop, key, None)
 
 
+# Company text about its own hiring, which names tools and skills the job does not ask for.
+_HIRING_NOTE: Final[re.Pattern[str]] = re.compile(
+    r"\bour (?:recruit(?:ing|ment)|hiring|interview(?:ing)?) (?:process|privacy)|\bour talent acquisition\b"
+    r"|\btalent acquisition (?:team|partner)\b|\brecruit(?:ing|ment) privacy\b|\bhiring decisions\b",
+    re.IGNORECASE,
+)
+
+
 def is_metadata_footer(line: str) -> bool:
     """True for fixed Workday/ATS metadata footer keys (Job Family Group, Time Type)."""
     return _METADATA_FOOTER.match(line) is not None
@@ -348,7 +356,7 @@ def _sections(text: str, skill_names: Sequence[str]) -> tuple[dict[str, list[str
     footer_dropped = 0
     for raw in escaped(text).splitlines():
         line = raw.strip()
-        if not line:
+        if not line or _HIRING_NOTE.search(line):
             continue
         if is_metadata_footer(line):
             footer_dropped += 1
@@ -372,7 +380,8 @@ def chunk_jd(text: str, skill_names: Sequence[str]) -> JobChunks:
     """Split a JD into the six fixed keys by its headings; lines are kept verbatim, nothing is invented."""
     text = without_instructions(text)
     sections, footer_dropped = _sections(text, skill_names)
-    keywords = sorted(name for name in skill_names if supports_name(text, name))
+    asked = "\n".join(line for line in text.splitlines() if not _HIRING_NOTE.search(line))
+    keywords = sorted(name for name in skill_names if supports_name(asked, name))
     chunks = {name: "\n".join(lines) for name, lines in sections.items()}
     if len(unlabeled := chunks.get("unlabeled", "")) > _UNLABELED_CHARS:
         chunks["unlabeled"] = unlabeled[: max(unlabeled.rfind("\n", 0, _UNLABELED_CHARS + 1), 0)]

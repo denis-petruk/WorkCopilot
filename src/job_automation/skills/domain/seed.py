@@ -19,7 +19,7 @@ def _slug(name: str) -> str:
     return "sk-" + re.sub(r"[^a-z0-9]+", "-", name.casefold().replace("+", "p").replace("#", "sharp")).strip("-")
 
 
-def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, ...]]:
+def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, ...], tuple[tuple[str, str], ...]]:
     """Parse ``catalog.txt``; ``SkillCatalog`` validates the result."""
     skills: list[CanonicalSkill] = []
     links: list[tuple[str, str]] = []
@@ -40,8 +40,13 @@ def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, .
         links.extend((skills[-1].skill_id, link.strip()) for link in relations.split(",") if link.strip())
     ids = {skill.canonical_name: skill.skill_id for skill in skills}
     rows: dict[tuple[str, str, str], SkillRelation] = {}
+    offers: list[tuple[str, str]] = []
     pairs: set[frozenset[str]] = set()
     for source, link in links:
+        if link.startswith("^"):  # by name: a stored catalog may use other ids
+            names = {skill.skill_id: skill.canonical_name for skill in skills}
+            offers.append((names[source], link[1:]))
+            continue
         kind: SkillRelationType = "implies" if link.startswith(">") else "related_to"
         target = ids.get(link[1:])
         if target is None:
@@ -53,14 +58,33 @@ def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, .
         rows[source, target, kind] = SkillRelation(
             source_skill_id=source, target_skill_id=target, relation_type=kind, source="seed"
         )
-    return tuple(skills), tuple(rows.values())
+    return tuple(skills), tuple(rows.values()), tuple(offers)
 
 
-SEED_SKILLS, SEED_RELATIONS = _load(files(__package__).joinpath("catalog.txt").read_text(encoding="utf-8"))
+SEED_SKILLS, SEED_RELATIONS, _OFFERS = _load(files(__package__).joinpath("catalog.txt").read_text(encoding="utf-8"))
 
 
 def build_seed_catalog() -> SkillCatalog:
     return SkillCatalog(skills=SEED_SKILLS, relations=SEED_RELATIONS)
+
+
+def offer_catalog(catalog: SkillCatalog) -> SkillCatalog:
+    """``catalog`` plus the "^" links, for choosing which jobs to offer. Claims must use ``catalog`` itself."""
+    known = {relation.edge for relation in catalog.relations}
+    added: list[SkillRelation] = []
+    for held, asked in _OFFERS:
+        source, target = catalog.resolve_canonical(held), catalog.resolve_canonical(asked)
+        if source is not None and target is not None and source.skill_id != target.skill_id:
+            link = SkillRelation(
+                source_skill_id=source.skill_id, target_skill_id=target.skill_id, relation_type="implies",
+                source="seed",
+            )  # fmt: skip
+            if link.edge not in known:
+                added.append(link)
+    try:
+        return SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *added))
+    except SkillCatalogInvariantError:  # a stored relation runs the other way
+        return catalog
 
 
 def seed_upgrade_rows(

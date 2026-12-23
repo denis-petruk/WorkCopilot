@@ -47,10 +47,10 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 7. Hard limits first, then coverage
 
-**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group, and a skill counts once however it is spelled; ways of working (code review, design, human in the loop) are not counted. Countries are the ones the model reads plus the one the board's location names and any the description heads a pay range with. Before the model, a pre-screen on catalog names drops only a clear mismatch (under a third of three or more skills), because that word list is noisier than the model's reading. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
-**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A required line that names no listed skill is reported as "could not check" and never counts as covered.
+**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A held skill also answers the general skill it is an instance of (PyTorch answers machine learning, never the reverse): `>` links hold everywhere, `^` links only decide which jobs are offered and are never given to the résumé, the letter or the truth check. A required line that names no listed skill is reported as "could not check" and never counts as covered.
 
 ## 8. Every bullet cites a fact
 

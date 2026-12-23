@@ -24,6 +24,7 @@ from job_automation.jobs.domain.models import (
     MatchResult,
     PostingAsks,
     ProviderPosting,
+    SkillReq,
     SkipReason,
 )
 from job_automation.jobs.domain.policies import (
@@ -36,14 +37,13 @@ from job_automation.jobs.domain.policies import (
     RankScheme,
     country_code,
     former_fingerprints,
-    has_alternatives,
     identity_fingerprint,
-    inherit_country,
-    naming,
     overall_years_short,
+    posting_countries,
     rank_key,
     requirement_groups,
     shortest,
+    skill_identity,
     stating_or_range,
     supports_name,
 )
@@ -69,7 +69,6 @@ from job_automation.orchestration.run_edges import (
     stamp_differs,
 )
 from job_automation.shared.ids import stable_id
-from job_automation.skills.domain.models import normalize_skill_name
 
 if TYPE_CHECKING:
     from job_automation.tailoring.domain.documents import DocumentPair
@@ -453,20 +452,22 @@ def _required_section(lines: Sequence[str]) -> Sequence[str]:
 
 
 def _owns_too_few(required: Sequence[str], section: Sequence[str], skills: frozenset[str]) -> bool:
-    have = {normalize_skill_name(s) for s in skills}
-    units: dict[str, bool] = {}
-    for name in required:
-        line = shortest(section, naming(name)) or ""
-        unit = line if has_alternatives(line) else name
-        units[unit] = units.get(unit, False) or normalize_skill_name(name) in have
-    return bool(units) and sum(units.values()) / len(units) < 0.6
+    """A clear mismatch: under a third of three or more required skills, counted as ``match_job`` counts them.
+
+    The keyword list is noisier than the model's reading, so this leaves the 60% rule to ``match_job``.
+    """
+    have = {skill_identity(s) for s in skills}
+    model = JobModel(required_skills=tuple(SkillReq(name=n) for n in required), requirements=tuple(section))
+    groups = requirement_groups(model)
+    held = sum(any(skill_identity(t.name) in have for t in group.terms) for group in groups)
+    return len(groups) >= 3 and held * 3 < len(groups)
 
 
 def prescreen(
     chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
 ) -> SkipReason | None:
-    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or an owned
-    share of the required skills below 60% (skills offered as alternatives count once)."""
+    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or a clear
+    skill mismatch."""
     if _lacks_clearance(chunks, profile):
         return "hard_clearance"
     names = [n.strip() for n in chunks.keywords.split(",") if n.strip()]
@@ -478,13 +479,13 @@ def prescreen(
     return "skills_below_60" if _owns_too_few(required, section, profile.skills) else None
 
 
-def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
+def with_posting_facts(model: JobModel, facts: JobPostingFacts, jd_text: str) -> JobModel:
     posting_country = facts.location.country_code if facts.location and facts.location.country_code else ""
     return model.model_copy(
         update={
             "title": facts.title,
             "company": facts.company,
-            "countries": inherit_country(model.countries, posting_country),
+            "countries": posting_countries(model.countries, posting_country, jd_text),
         }
     )
 

@@ -246,7 +246,7 @@ class PostingNodes:
             model = cached
         if reason is None and model is not None:
             had_countries = bool(model.countries)
-            model = with_posting_facts(model, facts)
+            model = with_posting_facts(model, facts, jd)
             if not had_countries and model.countries and ports.trace is not None:  # a row without personal data
                 try:
                     ports.trace({

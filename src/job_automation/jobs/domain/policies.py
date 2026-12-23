@@ -33,8 +33,10 @@ from job_automation.jobs.domain.models import (
     YearsReason,
 )
 from job_automation.skills.domain.mentions import mention_pattern
+from job_automation.skills.domain.resolver import plain_skill_name
+from job_automation.skills.domain.seed import build_seed_catalog
 
-MATCHER_VERSION: Final[str] = "matcher-v8"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v9"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -791,33 +793,55 @@ def cue(field: str) -> Callable[[str], bool]:
     return lambda line: CUES[field].search(line) is not None
 
 
-_ALTERNATIVES = re.compile(r"\b(?:or|one of|any of|such as)\b|\be\.g\.", re.IGNORECASE)
+_ALTERNATIVES = re.compile(r"\b(?:or|one of|any of|at least one|such as)\b|\be\.g\.", re.IGNORECASE)
+_SEED: Final = build_seed_catalog()
+# Ways of working that postings list beside skills; no profile states them, so they are not counted.
+_NOT_SKILLS: Final = frozenset({"code review", "design", "human-in-the-loop"})
+
+
+def skill_identity(name: str) -> str:
+    """One key for every spelling of a skill: alias, plural, or with an aside such as "(MCP)"."""
+    plain = plain_skill_name(_SEED, name)
+    found = _SEED.resolve_canonical(plain)
+    return normalize_label(found.canonical_name) if found else plain.removesuffix("s")
+
+
+def _naming_any(names: Sequence[str]) -> Callable[[str], bool]:
+    return lambda line: any(supports_name(line, name) for name in names)
 
 
 def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
-    """The extracted skills as requirement groups; shared by the run and search paths.
+    """The extracted skills as requirement groups; shared by the prescreen, run and search paths.
 
-    Skill evidence is the shortest requirement line naming the skill, else the shortest duty line; skills
-    of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B") form one
-    ``any_of`` group.
+    Each skill counts once however it is spelled, and as required when listed both ways; ways of working
+    are left out. Skill evidence is the shortest requirement line naming the skill, else the shortest duty
+    line; skills of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B")
+    form one ``any_of`` group.
     """
-    lists: tuple[tuple[Literal["required", "preferred"], tuple[tuple[str, float | None], ...]], ...] = (
-        ("required", tuple((skill.name, skill.min_years) for skill in model.required_skills)),
-        ("preferred", tuple((name, None) for name in model.preferred_skills)),
+    listed: dict[str, tuple[Literal["required", "preferred"], list[str], list[float]]] = {}
+    items: tuple[tuple[Literal["required", "preferred"], str, float | None], ...] = (
+        *(("required", skill.name, skill.min_years) for skill in model.required_skills),
+        *(("preferred", name, None) for name in model.preferred_skills),
     )
+    for importance, name, years in items:
+        if (key := skill_identity(name)) in _NOT_SKILLS:
+            continue
+        _, names, asked = listed.setdefault(key, (importance, [], []))
+        names.append(name)
+        asked.extend(() if years is None else (years,))
     grouped: dict[tuple[str, str], list[ProfessionalTerm]] = {}
-    for importance, items in lists:
-        for name, years in items:
-            line = shortest(model.requirements, naming(name)) or shortest(model.duties, naming(name))
-            quote = (line or name)[:500]
-            term = ProfessionalTerm(
-                kind="skill",
-                name=name,
-                minimum_years=None if years is None else Decimal(str(years)),
-                evidence=JobEvidence(quote=quote),
-            )
-            alternatives = line is not None and _ALTERNATIVES.search(line) is not None
-            grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{name}"), []).append(term)
+    for importance, names, asked in listed.values():
+        stated = _naming_any(names)
+        line = shortest(model.requirements, stated) or shortest(model.duties, stated)
+        quote = (line or names[0])[:500]
+        term = ProfessionalTerm(
+            kind="skill",
+            name=names[0],
+            minimum_years=Decimal(str(max(asked))) if asked else None,
+            evidence=JobEvidence(quote=quote),
+        )
+        alternatives = line is not None and _ALTERNATIVES.search(line) is not None
+        grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{names[0]}"), []).append(term)
     return tuple(
         ProfessionalGroup(
             importance="required" if key[0] == "required" else "preferred",
@@ -962,14 +986,13 @@ def overall_years_short(lines: Sequence[str], background: CandidateBackground | 
     return None
 
 
-def has_alternatives(line: str) -> bool:
-    """Whether a requirement line offers a choice between the skills it names."""
-    return _ALTERNATIVES.search(line) is not None
-
-
-def inherit_country(countries: tuple[str, ...], posting_country: str) -> tuple[str, ...]:
-    """Fill countries from posting_country only when prose extraction left countries empty (D11)."""
-    if countries:
-        return countries
-    code = posting_country.strip().upper()
-    return (code,) if len(code) == 2 and code.isalpha() else ()
+def posting_countries(countries: Sequence[str], board_country: str, text: str) -> tuple[str, ...]:
+    """Every country the posting is open in: the model's, the one the board's location names, and each one
+    the description heads a pay range with ("Canada Base Pay Range"). A model often reads only one."""
+    paid = (
+        code for code, words in _COUNTRY_WORDS.items()
+        if re.search(rf"^\W*(?:{words})\b[^\n]{{0,60}}\b(?:salary|pay|compensation)\b[^\n]{{0,20}}\brange", text,
+                     re.IGNORECASE | re.MULTILINE)
+    )  # fmt: skip
+    codes = (country_code(c) for c in (*countries, board_country, *paid))
+    return tuple(dict.fromkeys(c for c in codes if len(c) == 2 and c.isalpha()))
