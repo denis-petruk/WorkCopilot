@@ -80,6 +80,7 @@ Not worked on in v1, because the provider is paused or the feature is frozen. Ke
 | W-4 | P3 | Web | Read the progress list | Whole lines | The list scrolls and cuts its last visible line in half | fixed in code, live check pending | The list no longer scrolls inside a box, and each job shows once |
 | W-5 | P2 | Web | Save the model key on the page | Chrome does not offer to store it | "Save password?" appears with the masked key, although the box is a masked text field (`f3c9d58` did not help) | open | — |
 | F-1 | P1 | Writing | `load` a résumé with jobs that state no location | No location is stored or printed | The model answered "Remote" and the tailored résumé printed it beside the employer | fixed in code, live check pending | Every extracted value is checked against its own entry's lines |
+| F-2 | P0 | Writing | `load` a five-page résumé with a project link | The profile holds every job, project, school, certificate and listed skill | `load` stopped with `resume:invalid_structure`; an answer held 1 of 3 projects; skill categories were stored as skills | fixed, confirmed live on 2026-12-23 | Three runs each of one masked real and two invented résumés read every job, project, school, certificate and skill line |
 
 ## Steps the app does not take
 
