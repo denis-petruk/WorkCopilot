@@ -15,6 +15,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
+    chunk_jd,
     job_model_input_digest,
 )
 from job_automation.jobs.application.pipeline import PipelinePorts, posting_key, run_pipeline
@@ -27,6 +28,7 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
 )
 from job_automation.jobs.ports import JobChunks, SearchQuery
+from job_automation.shared.llm_trace import TracePublisher
 from tests.support.pipeline_fakes import _Auth, _Fakes
 from tests.support.sample_data import Recorded
 
@@ -129,3 +131,16 @@ def test_distinct_evidence_cannot_share_a_digest() -> None:
     }  # fmt: skip
     payloads = [base, *(base.model_copy(update={key: value}) for key, value in changes.items())]
     assert len({job_model_input_digest(chunks) for chunks in payloads}) == len(payloads)
+
+
+def test_the_extraction_trace_row_counts_what_was_read_and_holds_no_posting_text() -> None:
+    rows: list[dict[str, object]] = []
+    model = Recorded([{"required_skills": [{"name": "Python"}]}])
+    extractor = LLMJobModelExtractor(model, trace_publisher=TracePublisher(rows.append), model_name="m")
+
+    asyncio.run(extractor.extract(chunk_jd("Requirements\n- Python for zephyr pipelines\n", ())))
+
+    (row,) = rows
+    counts = row["trace_meta"]
+    assert isinstance(counts, dict) and counts["requirements_n"] == 1
+    assert row["workflow"] == "job_search" and "zephyr" not in json.dumps(row)

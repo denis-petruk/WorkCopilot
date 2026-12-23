@@ -13,7 +13,14 @@ from pydantic import BaseModel
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock, SerializedLLMPort
 from job_automation.shared.errors import PersistenceError
 from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMPriority, LLMRequest, LLMResult, LLMTimeout, UsageSnapshot
+from job_automation.shared.llm import (
+    LLMMessage,
+    LLMPriority,
+    LLMRequest,
+    LLMResult,
+    LLMTimeout,
+    UsageSnapshot,
+)
 
 _CHILD = (
     "import sys; from pathlib import Path\n"
@@ -39,7 +46,8 @@ class _Port:
 
 def _request(timeout_s: float = 1.0) -> LLMRequest:
     return LLMRequest(
-        request_id=RequestId("req-1"), prompt="p", schema_name="JobRequirements", model_role="MODEL_EXTRACT",
+        request_id=RequestId("req-1"), messages=(LLMMessage(role="user", content="p"),), model_role="MODEL_EXTRACT",
+        schema_name="JobRequirements",
         priority=LLMPriority.APPLICATION, max_tokens=10, timeout_s=timeout_s,
     )
 

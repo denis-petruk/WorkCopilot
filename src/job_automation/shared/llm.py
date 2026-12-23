@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from typing import Literal, Protocol, TypeVar, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from job_automation.shared.errors import DomainError
 from job_automation.shared.ids import RequestId
@@ -37,17 +37,11 @@ class LLMMessage(BaseModel):
 
 
 class UsageSnapshot(BaseModel):
-    """Run-local provider usage telemetry."""
+    """Token use of one model call."""
+
     calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    cached_prompt_tokens: int = 0
-    prompt_eval_duration_ms: float = 0.0
-    cached_tokens_available: bool = False
-    fresh_prompt_tokens: int | None = None
-    reported_cache_hit_ratio: float | None = None
-    prompt_eval_duration_available: bool = False
-    inference_duration_ms: float | None = None
 
 
 class LLMRequest(BaseModel):
@@ -56,7 +50,6 @@ class LLMRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: RequestId
-    prompt: str = ""
     messages: tuple[LLMMessage, ...] = ()
     cache_key: str | None = None
     schema_name: str
@@ -70,18 +63,6 @@ class LLMRequest(BaseModel):
     trace_meta: dict[str, int] = Field(default_factory=dict)  # int-only counts forwarded to traces; no PII
     # post-result hook for trace counts; never part of cache_key, request_id or any dump
     result_meta: Callable[[object], Mapping[str, int]] | None = Field(default=None, exclude=True)
-
-    @model_validator(mode="after")
-    def _ensure_prompt_from_messages(self) -> LLMRequest:
-        if not self.prompt and self.messages:
-            self.prompt = "\n\n".join(msg.content for msg in self.messages if msg.content)
-        return self
-
-    def resolved_messages(self) -> tuple[LLMMessage, ...]:
-        """Return structured messages, falling back to a single user prompt."""
-        if self.messages:
-            return self.messages
-        return (LLMMessage(role="user", content=self.prompt, cacheable=False),)
 
 
 M = TypeVar("M", bound=BaseModel)
@@ -182,7 +163,6 @@ class LLMToolResponse:
     tool_calls: tuple[ToolCallItem, ...]
     input_tokens: int = 0
     output_tokens: int = 0
-    reasoning_tokens: int = 0
 
 
 @runtime_checkable
@@ -227,10 +207,6 @@ class LLMSchemaError(LLMError):
         self.section = section  # the résumé section whose extraction failed (``Experience``, ``full``), if any
 
     raw_text: str | None = None
-
-
-class LLMCancelled(LLMError):
-    """Inference request was cancelled."""
 
 
 class LLMUnsupportedCapability(LLMError):

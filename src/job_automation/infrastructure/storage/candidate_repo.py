@@ -47,19 +47,6 @@ def _payload(row: sqlite3.Row) -> dict[str, object]:
     return {key: value for key, value in cast(dict[str, object], payload).items() if key not in _RETIRED_KEYS}
 
 
-def _review_payload(row: sqlite3.Row | None) -> dict[str, object] | None:
-    if row is None:
-        return None
-    try:
-        return {
-            "base_revision": row["base_revision"],
-            "upfront_facts_reviewed": bool(row["upfront_facts_reviewed"]),
-            "gaps": json.loads(row["gaps_json"]),
-        }
-    except (TypeError, ValueError):
-        raise PersistenceError("candidate:invalid_persisted_review") from None
-
-
 def _require_known_schema(version: object) -> None:
     if isinstance(version, bool) or version != _SCHEMA:
         raise SchemaVersionMismatchError("candidate:unsupported_schema_version")
@@ -67,26 +54,27 @@ def _require_known_schema(version: object) -> None:
 
 def _load_state(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[Candidate, IntakeReviewState | None]:
     _require_known_schema(row["schema_version"])
-    review_row = connection.execute(
+    stored = connection.execute(
         "SELECT * FROM intake_reviews WHERE candidate_id = ?", (row["candidate_id"],)
     ).fetchone()
-    if review_row is not None and (
-        review_row["base_revision"] != row["revision"] or review_row["artifact_id"] != row["master_artifact_id"]
+    if stored is not None and (
+        stored["base_revision"] != row["revision"] or stored["artifact_id"] != row["master_artifact_id"]
     ):
         raise PersistenceError("candidate:persisted_review_mismatch")
-    payload: dict[str, object] = {
-        **_payload(row),
-        **{column: row[column] for column in _CANDIDATE_COLUMNS},
-    }
     try:
-        candidate = Candidate.model_validate(payload)
-        stored = _review_payload(review_row)
-        review = None if stored is None else IntakeReviewState.model_validate(stored)
-        if review is not None:
-            validate_review_state(candidate, review)
-        return candidate, review
+        columns = {column: row[column] for column in _CANDIDATE_COLUMNS}
+        candidate = Candidate.model_validate({**_payload(row), **columns})
+        if stored is None:
+            return candidate, None
+        review = IntakeReviewState.model_validate({
+            "base_revision": stored["base_revision"],
+            "upfront_facts_reviewed": bool(stored["upfront_facts_reviewed"]),
+            "gaps": json.loads(stored["gaps_json"]),
+        })
+        validate_review_state(candidate, review)
     except (CandidateInvariantError, ValidationError, ValueError, TypeError):
         raise PersistenceError("candidate:invalid_persisted_payload") from None
+    return candidate, review
 
 
 def _active_row(connection: sqlite3.Connection) -> sqlite3.Row | None:

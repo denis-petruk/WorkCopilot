@@ -25,6 +25,7 @@ from job_automation.shared.llm import (
     LLMSchemaError,
     LLMTimeout,
     LLMToolRequest,
+    LLMUnavailable,
     LLMUnsupportedCapability,
     ModelRole,
     ToolCallItem,
@@ -93,7 +94,7 @@ def test_the_adapter_parses_structured_output_and_usage(tmp_path: Path) -> None:
         captured["body"] = json.loads(req.content)
         return _completion(
             '```json\n{"company": "Acme Corp", "title": "Software Engineer"}\n```',
-            usage={"prompt_tokens": 120, "completion_tokens": 24, "prompt_tokens_details": {"cached_tokens": 60}},
+            usage={"prompt_tokens": 120, "completion_tokens": 24},
         )
 
     adapter = _adapter(tmp_path, handler)
@@ -110,24 +111,8 @@ def test_the_adapter_parses_structured_output_and_usage(tmp_path: Path) -> None:
     assert result.parsed.title == "Software Engineer"
     assert result.usage.prompt_tokens == 120
     assert result.usage.completion_tokens == 24
-    assert result.usage.cached_prompt_tokens == 60
-    assert result.usage.reported_cache_hit_ratio == 0.5
-
-
-def test_the_adapter_falls_back_from_strict_json_schema_on_400(tmp_path: Path) -> None:
-    bodies: list[dict[str, Any]] = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(req.content))
-        if bodies[-1]["response_format"]["type"] == "json_schema":
-            return _failure(400, "response_format json_schema unsupported")
-        return _completion(_SAMPLE)
-
-    result = asyncio.run(_adapter(tmp_path, handler).invoke(_request(), _SampleOut))
-    assert [b["response_format"]["type"] for b in bodies] == ["json_schema", "json_object"]
-    assert result.parsed == _SampleOut(company="A", title="B")
     # A reasoning model otherwise spends the whole output budget on reasoning.
-    assert [b.get("chat_template_kwargs") for b in bodies] == [{"enable_thinking": False}] * 2
+    assert captured["body"]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
@@ -155,11 +140,7 @@ def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
                         }
                     }
                 ],
-                "usage": {
-                    "prompt_tokens": 50,
-                    "completion_tokens": 18,
-                    "completion_tokens_details": {"reasoning_tokens": 4},
-                },
+                "usage": {"prompt_tokens": 50, "completion_tokens": 18},
             },
         )
 
@@ -196,7 +177,6 @@ def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
     assert response.tool_calls[0].arguments == {"selector": "#email", "value": "a@example.com"}
     assert response.input_tokens == 50
     assert response.output_tokens == 18
-    assert response.reasoning_tokens == 4
 
 
 def _timeout(_: httpx.Request) -> httpx.Response:
@@ -259,31 +239,34 @@ def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("role", "status", "asked"),
+    ("role", "status", "model", "error"),
     [
-        ("MODEL_EXTRACT", 200, ["base/model"]),
-        ("MODEL_WRITER", 200, ["strong/writer"]),
-        ("MODEL_WRITER", 404, ["strong/writer", "base/model"]),
-        ("MODEL_WRITER", 503, ["strong/writer", "base/model"]),
+        ("MODEL_EXTRACT", 200, "base/model", None),
+        ("MODEL_WRITER", 200, "strong/writer", None),
+        ("MODEL_EXTRACT", 400, "base/model", LLMError),  # a refused response format is not asked another way
+        ("MODEL_WRITER", 404, "strong/writer", LLMUnsupportedCapability),  # no other model answers for it
+        ("MODEL_WRITER", 503, "strong/writer", LLMUnavailable),
     ],
 )
-def test_each_role_has_its_model_and_falls_back_when_it_is_unavailable(
-    tmp_path: Path, role: Any, status: int, asked: list[str]
+def test_each_role_asks_its_own_model_once(
+    tmp_path: Path, role: Any, status: int, model: str, error: type[LLMError] | None
 ) -> None:
     seen: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content)["model"])
-        if seen[-1] == "strong/writer" and status != 200:
-            return httpx.Response(status, json={"detail": "unavailable"})
-        content = json.dumps({"company": "Acme", "title": "Dev"})
-        choice = {"message": {"content": content}, "finish_reason": "stop"}
+        if status != 200:
+            return _failure(status, "response_format unsupported")
+        choice = {"message": {"content": _SAMPLE}, "finish_reason": "stop"}
         return httpx.Response(200, json={"choices": [choice]})
 
     settings = _settings(tmp_path, nvidia_model="base/model", nvidia_writer_model="strong/writer")
     adapter = NvidiaLLMAdapter(settings, role, async_transport=httpx.MockTransport(answer))
+    request = _request().model_copy(update={"model_role": role})
 
-    result = asyncio.run(adapter.invoke(_request().model_copy(update={"model_role": role}), _SampleOut))
-
-    assert seen == asked and result.model_name == asked[-1]
-    assert settings.effective_model_name(role) == asked[0]
+    if error is None:
+        assert asyncio.run(adapter.invoke(request, _SampleOut)).model_name == model
+    else:
+        with pytest.raises(error):
+            asyncio.run(adapter.invoke(request, _SampleOut))
+    assert seen == [model] and settings.effective_model_name(role) == model
