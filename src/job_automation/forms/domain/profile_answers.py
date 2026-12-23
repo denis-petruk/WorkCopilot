@@ -107,7 +107,9 @@ _WORK_RIGHT = re.compile(r"authori[sz]|eligib|entitled|can (?:legally )?work|any
 def _true_option(option: str, asks_sponsorship: bool, entry: WorkAuthorization) -> str | None:
     """The option, unless its words say more than the two answers do."""
     text = option.casefold()
-    other = _WORK_RIGHT.search(text) if asks_sponsorship else re.search("sponsor", text)
+    other = re.search("sponsor", text)
+    if asks_sponsorship:  # "Yes, I need it for work authorization" says nothing more
+        other = None if entry.requires_sponsorship else _WORK_RIGHT.search(text)
     free = entry.authorized and entry.requires_sponsorship is False  # may work here and needs nobody for it
     return None if _MORE.search(text) or (other and not free) else option
 
@@ -132,9 +134,8 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
     ):  # "I will not require ..." reads as a negative here while meaning yes
         return None
     option = _pick(field.options, "affirmative" if answer else "negative")
-    if option is None or entry is None:
-        return None
-    return _true_option(option, legal_question(field.label) == "sponsorship", entry)
+    asks_sponsorship = legal_question(field.label) == "sponsorship"
+    return _true_option(option, asks_sponsorship, entry) if option and entry else None
 
 
 def _country(field: FormField, value: str | None) -> str | None:

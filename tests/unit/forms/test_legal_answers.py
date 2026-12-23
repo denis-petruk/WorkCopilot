@@ -62,6 +62,8 @@ _CASES = [
     ("Are you currently eligible to work in the country(s) where the job is posted?", AUTH),
     ("Do you have the right to work in the country for which you are applying?", AUTH),
     ("Are you legally authorized to work in the country you are applying to?", AUTH),
+    ("Are you authorized to work in the country in which you are applying for a position?", AUTH),
+    ("Do you have the legal right to work in the country where you are applying to work?", AUTH),
     ("Are you authorized to work in the stated location of this role?", AUTH),
     ("Will you now or in the future require sponsorship to work in the country where you are applying?", SPONSOR),
     ("Do you now, or will you in the future, require sponsorship for employment authorization in order to legally "
@@ -302,6 +304,7 @@ async def test_a_page_of_legal_questions_is_filled_from_confirmed_facts_only(
         ("Do you now, or will you in the future, require immigration sponsorship to work for Example Corp in Canada?",
          "No", "Yes"),
         ("Will you now or in the future require sponsorship to work at Example Corp Canada?", "No", "Yes"),
+        ("Will you now or in the future require visa sponsorship for employment at Example Corp?", "No", "Yes"),
         ("Will you require Example Corp's sponsorship to continue or extend your work authorization status?",
          "No", "Yes"),
         ("Will you require Example Corp’s sponsorship to work in Canada?", "No", "Yes"),
@@ -349,6 +352,8 @@ def test_an_option_that_promises_the_other_fact_needs_both_answers() -> None:
     field = FormField(id="f", label="Will you require sponsorship?", kind="select", options=options)
     posting = PostingContext("X", "CA", "Greenhouse")
     assert confirmed_answer(field, _candidate(False), posting) == options[1]
+    needs = field.model_copy(update={"options": ("Yes, I require sponsorship for work authorization", options[1])})
+    assert confirmed_answer(needs, _candidate(True), posting) == needs.options[0]
     unauthorized = _candidate(False)
     entries = [_authorization("CA", False, False)]
     profile = unauthorized.application_profile.model_copy(update={"work_authorizations": entries})

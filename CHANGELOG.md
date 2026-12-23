@@ -7,6 +7,7 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **Correcting your name on the check screen hides the lines again** before anything is sent. *Why:* the résumé went out hidden with the name code had guessed.
 - **An unclear header asks for the name** instead of guessing, and a "Candidate:" label counts. *Why:* 15 of 108 test résumés got a wrong name without a question.
 - **Short street forms, bracketed emails, ID, card and bank numbers, birth dates, personal sites and lookalike characters are recognised.** *Why:* a review with invented résumés sent them. Forms from countries the rules do not know still get through, so read the list.
+- **A line about health, religion, family, ethnicity or a criminal record cannot be ticked to be sent.** *Why:* no job application needs it from here.
 - **Every line that stays is listed,** and "Security clearance portal" no longer hides the lines after it. *Why:* they vanished without a word.
 
 ## 2026-12-23: two questions, then two stops per job

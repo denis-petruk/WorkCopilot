@@ -306,10 +306,10 @@ def _hides_what_follows(label_text: str, matches: list[re.Match[str]]) -> bool:
 
 
 BULLET = re.compile(r"^\s*[•▪◦‣*\-–\x7f]\s+")
-_THING = re.compile(  # what software is, soon after the label; anything else after it may be about the person
-    r"(?:[ \t]+[a-z-]+){0,2}[ \t]+(?:APIs?|apps?|applications?|calculators?|check(?:er|s)?|dashboards?|databases?|"
-    r"feeds?|forms?|formats?|generators?|integrations?|library|modules?|pages?|parsers?|pipelines?|platforms?|portals?|"
-    r"readers?|scanners?|search(?:es)?|schedul\w+|services?|software|systems?|tools?|validat\w+|waves?|workflows?)\b|"
+SOFTWARE = re.compile(  # what software is, soon after the label; anything else after it may be about the person
+    r"(?:['’]s)?(?:[ \t]+[a-z-]+){0,2}[ \t]+(?:APIs?|apps?|applications?|calculators?|check(?:er|s)?|dashboards?|"
+    r"databases?|feeds?|forms?|formats?|generators?|integrations?|library|modules?|pages?|parsers?|pipelines?|platforms?|"
+    r"portals?|readers?|scanners?|search(?:es)?|schedul\w+|services?|software|systems?|tools?|validat\w+|waves?|workflows?)\b|"
     r"(?<=born)[ \t]+(?:from|out[ \t]of)\b",
     re.IGNORECASE,
 )
@@ -318,7 +318,7 @@ _THING = re.compile(  # what software is, soon after the label; anything else af
 def _is_work(line: str, label_text: str) -> bool:
     """A bullet about a thing named after a private label: "SIN wave generator", "Security clearance portal"."""
     return bool(BULLET.match(line)) and not re.search(r"\d{5}|\d[\d ./-]{6,}\d", label_text) and all(
-        _THING.match(label_text, found.end()) for found in _PRIVATE_LABEL.finditer(label_text)
+        SOFTWARE.match(label_text, found.end()) for found in _PRIVATE_LABEL.finditer(label_text)
     )
 
 

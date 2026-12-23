@@ -46,6 +46,10 @@ def test_code_restores_project_links_and_adds_the_header_links() -> None:
     token = next(t for t, url in held.urls if url.endswith("/widget"))
     assert token in held.text
     model = ExtractedResume(projects=[ExtractedProject(name="Widget", links=[ExtractedLink(type="repo", url=token)])])
+    bare = ExtractedResume(projects=[ExtractedProject(
+        name="Widget", links=[ExtractedLink(type="repo", url=token.strip("[]"))],
+    )])  # fmt: skip
+    assert restore_links(bare, held).projects == restore_links(model, held).projects
     restored = restore_links(model, held)
     assert restored.projects and restored.projects[0].links
     assert restored.projects[0].links[0].url == "https://github.com/zqcodes/widget"

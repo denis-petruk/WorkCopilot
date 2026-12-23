@@ -13,6 +13,7 @@ import pytest
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints._owner import Owner, Ticked
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.egress import mask
@@ -108,6 +109,21 @@ def test_an_uncertain_name_is_the_third_question(monkeypatch: pytest.MonkeyPatch
         page.decision("review")
     assert model.sent and not any("quillfeather" in text.casefold() for text in model.sent)
     assert _saved().personal_info.last_name == "Quillfeather"
+
+
+def test_the_name_question_never_flashes_while_the_name_is_still_being_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    with serving(monkeypatch, ScriptedRun(), SyntheticExtract()) as page:
+        page.post("/api/key", {"key": KEY})
+        read = Owner._ingest
+
+        async def polled(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
+            seen.append(page.state()["step"])  # what the page's own polling gets at this moment
+            return await read(data, name, ticked)
+
+        monkeypatch.setattr(Owner, "_ingest", staticmethod(polled))
+        assert page.post("/api/resume", resume_pdf())["step"] == "check"
+    assert seen == ["resume"]
 
 
 def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:

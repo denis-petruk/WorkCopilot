@@ -165,9 +165,13 @@ def test_every_line_a_private_label_removes_is_listed_and_can_be_released() -> N
 @pytest.mark.parametrize(
     ("line", "may_go"),
     [
-        ("Children's hospital scheduling app", True), ("Citizen portal in Vue 3", True), ("Married, one child", True),
+        ("Children's hospital scheduling app", True), ("Citizen portal in Vue 3", True), ("Married, one child", False),
         ("Bell ringing", True), ("Verity's garden", False), ("COLDSTREAM", False), ("SSN 000-12-3456", False),
         ("Call 416-555-0142", False), ("DOB 14 March 1991", False), ("", False),
+        ("Religion: Testic", False), ("Ethnicity: Testic", False), ("Blood group B", False), ("HIV negative", False),
+        ("No criminal record", False), ("Convicted in 2011", False), ("Семейное положение: женат", False),
+        ("Familienstand: ledig", False), ("Supervisor: Petra Ulvang", False), ("Dr. Oona Whitlam", False),
+        ("Nurse, Children's Hospital of Testville (2015 - 2019)", True), ("Salary survey", True),
     ],
 )  # fmt: skip
 def test_only_a_line_without_contacts_identifiers_or_the_name_can_be_released(line: str, may_go: bool) -> None:

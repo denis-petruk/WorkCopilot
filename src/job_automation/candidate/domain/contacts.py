@@ -40,13 +40,9 @@ def _strings(value: object) -> list[str]:
     return [value] if isinstance(value, str) else []
 
 
-def unplaced_lines(text: str, candidate: Candidate) -> tuple[str, ...]:
-    """Résumé lines that are in no part of ``candidate``. Shown quietly on the page, never asked about.
-
-    A line is placed when most of its longer words and all of its years are somewhere in the profile, so a job the
-    reading left out is listed even when its neighbours were read.
-    """
-    placed = set(re.findall(r"\w+", " ".join(_strings(candidate.model_dump())).casefold()))
+def missed_lines(text: str, data: object) -> tuple[str, ...]:
+    """Lines of ``text`` that are in no value of ``data``, a profile or a reading of one."""
+    placed = set(re.findall(r"\w+", " ".join(_strings(data)).casefold())) | {"present"}
     missed = []
     for line in (raw.strip() for raw in text.splitlines()):
         if not line or resume_heading(line):
@@ -56,3 +52,12 @@ def unplaced_lines(text: str, candidate: Candidate) -> tuple[str, ...]:
         if (words and 2 * sum(w in placed for w in words) < len(words)) or any(y not in placed for y in years):
             missed.append(line)
     return tuple(missed)
+
+
+def unplaced_lines(text: str, candidate: Candidate) -> tuple[str, ...]:
+    """Résumé lines that are in no part of ``candidate``. Shown quietly on the page, never asked about.
+
+    A line is placed when most of its longer words and all of its years are somewhere in the profile, so a job the
+    reading left out is listed even when its neighbours were read.
+    """
+    return missed_lines(text, candidate.model_dump())

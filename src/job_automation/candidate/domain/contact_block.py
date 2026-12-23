@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import astuple, dataclass, replace
 
-from job_automation.candidate.domain.privacy import BULLET, HEADING_KEYS, redact_hard_pii, resume_heading
+from job_automation.candidate.domain.privacy import BULLET, HEADING_KEYS, SOFTWARE, redact_hard_pii, resume_heading
 from job_automation.shared.egress import EMAIL, GOVERNMENT_ID, PHONE, Identifiers, blank_references, mask, phone_spans
 
 
@@ -150,24 +150,30 @@ _LABEL = re.compile(
     r"\s*[:\-–]\s*[+(]?\d|^\W*(?:city|province|country|postal code|zip(?: code)?)\s*:",
     re.IGNORECASE,
 )
-# Personal attributes, in English, French, German, Spanish, Portuguese and Russian.
+# Health, religion, family status, ethnicity and criminal record, in the languages above: never sent.
+_SENSITIVE = re.compile(
+    r"\b(?:married|marital|divorced|widow\w*|spouse|wife|husband|children|kids|daughters?|family status|"
+    r"religio\w+|christian|muslim|hindu\w*|jewish|catholic|protestant|buddhis\w+|sikh|disabilit\w+|disabled|pregnan\w+|"
+    r"maternity|paternity|medical (?:condition|history)|health (?:condition|status)|blood (?:type|group)|hiv|diabet\w+|"
+    r"epilep\w+|ethnic\w*|(?:race|gender|sex|caste)\s*:|convict(?:ed|ions?)|felon\w*|criminal (?:record|history)|"
+    r"marié\w*|célibataire|divorcé\w*|enfants?|handicap\w*|état de santé|situation familiale|casier judiciaire|"
+    r"ledig|verheiratet|geschieden|kinder|konfession|behinder\w+|gesundheitszustand|familienstand|vorstrafe\w*|"
+    r"casad[oa]|solter[oa]|divorciad[oa]|hijos?|religión|discapacidad|estado civil|estado de salud|etnia|"
+    r"antecedentes (?:penales|criminais)|solteir[oa]|filhos?|religião|deficiência|estado de saúde|"
+    r"женат|замужем|холост\w*|разведен\w*|дети|детей|религи\w+|инвалид\w*|здоровь\w*|семейное положение|"
+    r"национальност\w*|судимост\w*)(?!\w)",
+    re.IGNORECASE,
+)
+# Other personal wording, which the owner may release.
 _ATTRIBUTE = re.compile(
-    r"\b(?:born|birth\w*|dob|age\s*:|years old|married|marital|divorced|widow\w*|spouse|wife|husband|children|kids|"
-    r"daughters?|family status|religio\w+|christian|muslim|hindu\w*|jewish|catholic|protestant|buddhis\w+|sikh|"
-    r"disabilit\w+|disabled|pregnan\w+|maternity|paternity|medical (?:condition|history)|health (?:condition|status)|"
-    r"blood (?:type|group)|(?:trade|labou?r) union|union member\w*|member of [^,]{0,30}union|citizen\w*|nationality|"
-    r"passport(?!\.js)|visa (?:status|type|sponsorship)|work (?:visa|permit)|permanent residen\w+|salary\s*:|"
-    r"(?:expected|current|desired) salary|salary (?:expectations?|requirements?|[^,]{0,15}\d)|"
-    r"(?:expected|current) (?:ctc|compensation)|"
-    r"né\(?e?\)? (?:le|à|en)|naissance|marié\w*|célibataire|divorcé\w*|enfants?|handicap\w*|syndicat\w*|nationalité|"
-    r"salaire|rémunération|état de santé|situation familiale|"
-    r"geboren|geburts\w*|ledig|verheiratet|geschieden|kinder|konfession|behinder\w+|gewerkschaft\w*|"
-    r"staatsangehörigkeit|gehalts?\w*|gesundheitszustand|familienstand|"
-    r"nacimiento|nacid[oa]|casad[oa]|solter[oa]|divorciad[oa]|hijos?|religión|discapacidad|sindica\w+|nacionalidad|"
-    r"salario|sueldo|estado civil|estado de salud|"
-    r"nascimento|nascid[oa]|solteir[oa]|filhos?|religião|deficiência|nacionalidade|salário|estado de saúde|"
-    r"рожд[её]\w*|женат|замужем|холост\w*|разведен\w*|дети|детей|религи\w+|инвалид\w*|профсоюз\w*|гражданств\w*|"
-    r"зарплат\w*|оклад|здоровь\w*|семейное положение)(?!\w)",
+    r"\b(?:born|birth\w*|dob|age\s*:|years old|(?:trade|labou?r) union|union member\w*|member of [^,]{0,30}union|"
+    r"citizen\w*|nationality|passport(?!\.js)|visa (?:status|type|sponsorship)|work (?:visa|permit)|"
+    r"permanent residen\w+|salary\s*:|(?:expected|current|desired) salary|"
+    r"salary (?:expectations?|requirements?|[^,]{0,15}\d)|(?:expected|current) (?:ctc|compensation)|"
+    r"né\(?e?\)? (?:le|à|en)|naissance|syndicat\w*|nationalité|salaire|rémunération|"
+    r"geboren|geburts\w*|gewerkschaft\w*|staatsangehörigkeit|gehalts?\w*|"
+    r"nacimiento|nacid[oa]|sindica\w+|nacionalidad|salario|sueldo|nascimento|nascid[oa]|nacionalidade|salário|"
+    r"рожд[её]\w*|профсоюз\w*|гражданств\w*|зарплат\w*|оклад)(?!\w)",
     re.IGNORECASE,
 )
 _OTHER_PERSON = re.compile(  # a label, then a name: "Supervisor: Petra Ulvang"
@@ -300,8 +306,8 @@ def _personal(line: str, words: frozenset[str]) -> bool:
         return True
     short = len(line.split()) <= 6
     if BULLET.match(line):
-        return short and bool(_ATTRIBUTE.search(line))
-    if _ATTRIBUTE.search(line):
+        return short and bool(_ATTRIBUTE.search(line) or _SENSITIVE.search(line))
+    if _ATTRIBUTE.search(line) or _SENSITIVE.search(line):
         return True
     if _prose(line):
         return False
@@ -383,10 +389,16 @@ class _Name:
         return bool(self.family) and self.given in folded and self.family in folded
 
 
+def _sensitive(line: str) -> bool:
+    """About health, religion, family, ethnicity or a criminal record; not a job or software named after one."""
+    job = ROLE.search(line) and _DATES.search(line)
+    return not job and any(not SOFTWARE.match(line, found.end()) for found in _SENSITIVE.finditer(line))
+
+
 def _never_sent(line: str, name: _Name) -> bool:
-    """The owner cannot release this line: it holds a contact, an identifier or somebody's name."""
+    """The owner cannot release this line: it holds a contact, an identifier, somebody's name or a sensitive fact."""
     return (
-        _identifying(line, name.parts) or bool(_REFEREE.search(line) or _OTHER_PERSON.search(line))
+        _identifying(line, name.parts) or _sensitive(line) or bool(_REFEREE.search(line) or _OTHER_PERSON.search(line))
         or redact_hard_pii(line)[0].strip() != line.strip()
         or mask(line, Identifiers(names=tuple(name.words)))[0] != line
     )  # fmt: skip
@@ -454,8 +466,7 @@ def _read(lines: list[str], name: _Name) -> list[_Verdict]:
 
 
 def _sendable(lines: list[str], verdicts: list[_Verdict]) -> tuple[list[bool], list[bool]]:
-    """Which lines may go, and which never can. A short unclear line touching a personal line belongs to the same
-    block ("Lesser Wapping")."""
+    """Which lines may go, and which never can. A short unclear line beside a personal one shares its fate."""
     sendable, fixed = [verdict.sendable for verdict in verdicts], [verdict.fixed for verdict in verdicts]
     for start in (i for i, verdict in enumerate(verdicts) if verdict.seed):
         for step in (-1, 1):

@@ -75,7 +75,7 @@ _SPONSOR_FORM = re.compile(
     r"| (?:for|in|within) <c>)?"
     r"(?: to (?:obtain|maintain|keep|retain|continue|extend)(?: or (?:continue|extend))? (?:your )?"
     r"(?:work authori[sz]ation|employment eligibility)(?: status)?(?: (?:in|within) <c>)?)?"
-    r"(?: (?:for|from) (?:us|<us>|our company|this (?:role|position|job|company)))?"
+    r"(?: (?:for|from|at|with) (?:us|<us>|our company|this (?:role|position|job|company)))?"
 )
 _SPONSOR_HEADING = re.compile(rf"(?:visa )?sponsorship requirements?(?: for employment)?{_AT}")  # options state it
 _WITHOUT_FORM = re.compile(
@@ -94,7 +94,8 @@ _EXAMPLES = re.compile(
 _JOB = r"(?:this|the) (?:job|role|position)(?: posting)?"
 _THE_COUNTRY = re.compile(  # the posting's own country, however the form says it
     rf"\bthe (?:city/)?country(?:\(s\))? (?:(?:in which|where|that) {_JOB} is (?:located|based|posted)|"
-    rf"(?:in which|for which|where) you are applying|you are applying (?:to|for)|(?:of|listed for) {_JOB})(?!\w)|"
+    r"(?:in which|for which|where) you are applying(?: for a (?:job|position|role)| to work)?|"
+    rf"you are applying (?:to|for)|(?:of|listed for) {_JOB})(?!\w)|"
     rf"\bthe (?:stated )?location (?:(?:of|posted for|associated with) {_JOB})(?!\w)|\bthis (?:country|location)\b"
 )
 HOME_COUNTRY = re.compile(r"\byour (?:current )?country of residence\b", re.IGNORECASE)
@@ -138,8 +139,7 @@ def is_sensitive(label: str) -> bool:
 
 def without_employer(label: str, employer: str) -> str:
     """The question with the employer's name as "<us>": a name may hold a country ("Example Canada") or any word."""
-    if not (name := re.escape(employer.strip())):
-        return label
+    name = re.escape(employer.strip()) or r"(?!)"  # no name matches nothing
     text = re.sub(rf"(?<!\w){name}['’]s?(?= sponsorship)", "employer", label)
     return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
 

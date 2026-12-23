@@ -115,7 +115,7 @@ The order matters. The guard sits next to the adapter, so every attempt passes t
 
 A résumé reading is then checked against the résumé (`candidate/domain/grounding.py`). Each value must be supported by the lines of its own entry, else it is left empty. A place and an employment type must be in the entry's header lines, so a duty that mentions remote work or the next entry's city is not borrowed. Other spellings of a stated value pass: accents, case, line wraps, "ON" for Ontario, "BSc" for Bachelor, "Jan 2024" for 2024-01. Prose may reword a few words but not add a number. The check compares words, so it cannot tell that two stated words were joined into a false claim.
 
-Work is kept small as well. A résumé takes one model call per part, each repeated at most once. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
+Work is kept small as well. A résumé takes one model call per part, side by side, plus at most one retry: for a broken answer, or one request for each entry the answer left out. Category skill lines are read by code. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
 
 ## Where the main steps live
 
