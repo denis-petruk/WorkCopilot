@@ -132,7 +132,8 @@ _SNAPSHOT = """() => {
   const textInput = el => !['hidden', 'submit', 'button', 'password', 'file', 'checkbox', 'radio'].includes(el.type);
   const hasVisiblePw = inputs.some(el => el.type === 'password' && isVisible(el));
   const hasVisibleCode = inputs.some(el => textInput(el) && isVisible(el) && (el.autocomplete === 'one-time-code'
-    || /\\b(verification code|login code|one[- ]time|otp|passcode|security code|code|token)\\b/.test(elMeta(el))));
+    || /\\b(verification code|login code|one[- ]time|otp|passcode|security code|code|token)\\b/
+      .test(elMeta(el).replace(/\\b(postal|zip|post|area|country)([ /-]+(zip|post))? ?code\\b/g, ''))));
   const bodyText = clean(document.body ? document.body.innerText : '').slice(0, 1500);
   const authCue = new RegExp(
     '\\\\b(sign in|log in|login|create (?:an? )?account|register|sign up|'
@@ -275,16 +276,17 @@ def _greenhouse_destination(url: str) -> tuple[str, str] | None:
         return None
     if parts.scheme != "https" or not _GREENHOUSE_HOST.fullmatch(parts.netloc):
         return None
-    if parts.netloc == "job-boards.greenhouse.io" and parts.path == "/embed/job_app":
+    host = re.sub(r"^boards", "job-boards", parts.netloc)  # the old address leads to the new one
+    if host == "job-boards.greenhouse.io" and parts.path == "/embed/job_app":
         # the form of a board with its own careers site: the board and posting live in the query
         query = parse_qs(parts.query)
         board, token = query.get("for", []), query.get("token", [])
         if len(board) != 1 or len(token) != 1 or not _GREENHOUSE_EMBED.fullmatch(f"{board[0]}/{token[0]}"):
             return None
-        return parts.netloc, f"{parts.path}?for={board[0]}&token={token[0]}"
+        return host, f"{parts.path}?for={board[0]}&token={token[0]}"
     if not _GREENHOUSE_JOB_PATH.fullmatch(parts.path):
         return None
-    return parts.netloc, parts.path
+    return host, parts.path
 
 
 def _is_final(raw: dict[str, Any]) -> bool:

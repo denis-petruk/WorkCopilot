@@ -159,6 +159,8 @@ _APPLICATION = '<label for="fn">First name</label><input id="fn">'
     [
         (_APPLICATION + "<button>Submit application</button>", False),
         (_APPLICATION + '<input type="password" style="display:none"><button>Submit application</button>', False),
+        (_APPLICATION + '<label for="z">Postal/Zip Code*</label><input id="z">', False),
+        ('<label for="c">Security code</label><input id="c"><button>Go</button>', True),
         ('<input type="email"><input type="password"><button>Go</button>', True),
         ('<input type="email"><button>Sign in</button>', True),
         ('<p>Enter the code</p><input autocomplete="one-time-code">', True),
@@ -236,6 +238,22 @@ def test_greenhouse_destination_must_keep_selected_origin_and_posting() -> None:
                     await operation()
                 assert error.value.code == "unexpected_destination"
             assert await tab.locator("#em").input_value() == ""
+
+    _run(scenario)
+
+
+def test_the_old_greenhouse_address_may_lead_to_the_new_one_for_the_same_posting() -> None:
+    old, new = "https://boards.greenhouse.io/test-board/jobs/123", "https://job-boards.greenhouse.io/test-board/jobs/"
+
+    async def scenario(tab: Any, _: ChromePage) -> None:
+        for number in ("123", "456"):
+            await tab.route(new + number, lambda route: route.fulfill(body="<input id='em'>", content_type="text/html"))
+        page = ChromePage(tab, expected_greenhouse_url=old)
+        await tab.goto(new + "123")
+        assert len((await page.snapshot()).fields) == 1
+        await tab.goto(new + "456")
+        with pytest.raises(PageError, match="unexpected_destination"):
+            await page.snapshot()
 
     _run(scenario)
 
