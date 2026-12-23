@@ -19,7 +19,6 @@ from job_automation.tailoring.domain.documents import (
     TAILORING_VERSION,
     Document,
     DocumentPair,
-    GateOutcome,
     GateResult,
     ResumeParts,
     TailoringError,
@@ -82,8 +81,7 @@ class TailoringService:
 
     def outdated(self, pair: DocumentPair) -> bool:
         """Written before the owner last checked the résumé: it may hold lines kept back since, so no model sees it."""
-        basis = self._profile().review_stamp
-        return pair.resume.basis != basis or pair.letter.basis != basis
+        return {pair.resume.basis, pair.letter.basis} != {self._profile().review_stamp}
 
     def _prepare(self, job: Job) -> _Work:
         profile = self._profile()
@@ -141,7 +139,7 @@ class TailoringService:
         stored = self.repository.latest(job.job_id)
         if stored is not None and stored[1] == work.digest and not self.outdated(stored[0]):
             if not NO_PDF & set(stored[0].resume.flags) and not self.unprintable(job, stored[0]):
-                return self._result(stored[0], 0, None)
+                return GateResult(stored[0], 0, None)
         draft = await self.port.draft(work.request)
         raw: dict[str, object] = {"draft": draft.model_dump(mode="json")}
         number = 1 + (max(stored[0].resume.revision, stored[0].letter.revision) if stored is not None else 0)
@@ -162,13 +160,7 @@ class TailoringService:
         if reason := self.unprintable(job, pair):
             pair = pair.model_copy(update={"resume": resume.model_copy(update={"flags": (*resume.flags, reason)})})
         self.repository.save(job.job_id, (pair.resume, pair.letter), work.digest)
-        return self._result(pair, rewrites, raw)
-
-    @staticmethod
-    def _result(pair: DocumentPair, rewrites: int, raw: dict[str, object] | None) -> GateResult:
-        failed = hard_flags((*pair.resume.flags, *pair.letter.flags))
-        outcome: GateOutcome = "parked" if failed else "revised" if rewrites else "passed"
-        return GateResult(pair, outcome, rewrites, raw)
+        return GateResult(pair, rewrites, raw)
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:
         """The owner's rewrite: one call for one document. An answer that fails the check changes nothing."""
