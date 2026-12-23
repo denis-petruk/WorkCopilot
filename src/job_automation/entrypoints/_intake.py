@@ -597,8 +597,8 @@ _ACTIONS: dict[str, Callable[[argparse.Namespace, IntakeContainer, AppSettings],
 def run(args: argparse.Namespace) -> int:
     if args.action == "profile":
         args = argparse.Namespace(action="upfront", input_file=None, json_stdin=False, expected_revision=None)
+    settings = AppSettings()  # outside the try: a setting that no longer works is named by `main`
     try:
-        settings = AppSettings()
         container: IntakeContainer = build_intake_container(settings)
         command = _ACTIONS.get(args.action)  # `status` only prints
         if command is not None and (status := command(args, container, settings)) is not None:

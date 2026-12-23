@@ -629,6 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _web_command(args: argparse.Namespace) -> int:
     from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
 
+    AppSettings()  # before the page opens: `main` names a setting that no longer works
     return web.serve(args.port, open_browser=not args.no_browser)
 
 

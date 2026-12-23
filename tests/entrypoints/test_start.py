@@ -135,15 +135,16 @@ def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.Mo
     assert seen == [None]  # no --greenhouse-board flag: the run resolves the catalog itself
 
 
-@pytest.mark.parametrize("command", [["load"], ["start"]])
+@pytest.mark.parametrize("command", ["load", "start", "catalog-list", "run", "web", "traces", "auto"])
 def test_a_provider_left_in_env_from_an_earlier_version_gives_one_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: list[str], capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = _load(monkeypatch, tmp_path, Candidate(candidate_id="test"))
     monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")
     monkeypatch.setenv("JOB_AGENT_MAIL_HOST", "mail.example.test")
     monkeypatch.setattr(app, "load_resume", _block)
-    assert app.main([*command, str(path)]) == 2
+    argv = [command, str(path)] if command in ("load", "start") else [command]
+    assert app.main(argv) == 2
     (line,) = capsys.readouterr().err.strip().splitlines()
     assert line.startswith("config:nvidia_only:")
 

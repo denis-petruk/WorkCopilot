@@ -527,8 +527,8 @@ def _run_command(args: argparse.Namespace, settings: AppSettings) -> int:
 
 def run(args: argparse.Namespace, *, start_settings: AppSettings | None = None) -> int:
     """The `run` and `extract` commands."""
+    settings = start_settings or AppSettings()  # outside the try: `main` names a setting that no longer works
     try:
-        settings = start_settings or AppSettings()
         return _extract(args, settings) if args.action == "extract" else _run_command(args, settings)
     except DomainError as error:
         print(f"run: {type(error).__name__}", file=sys.stderr)
