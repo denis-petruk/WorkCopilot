@@ -139,7 +139,7 @@ def test_a_country_the_posting_states_is_not_lost_to_the_model(
     board: str | None, text: str, countries: tuple[str, ...]
 ) -> None:
     facts = JobPostingFacts(
-        title="Developer", company="Saltmarsh Goods", work_mode="remote", remote_country_codes=(),
+        title="Developer", company="Saltmarsh Goods", remote_country_codes=(),
         location=JobLocation(country_code=board) if board else None,
     )  # fmt: skip
     assert with_posting_facts(_model().model_copy(update={"countries": ("US",)}), facts, text).countries == countries

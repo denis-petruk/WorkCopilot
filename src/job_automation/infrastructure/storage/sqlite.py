@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import stat
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,17 +23,15 @@ _MIGRATIONS = (
 )
 
 
-def private_directory(path: Path, *, exist_ok: bool = True) -> None:
-    """Create a directory owned by the current user without following symlinks; ``exist_ok=False`` is exclusive."""
+def private_directory(path: Path) -> None:
+    """Create a directory owned by the current user without following symlinks."""
     try:
         if path.absolute() != path.resolve():
             raise PathTraversalError("storage:unsafe_directory")
-        path.mkdir(mode=0o700, parents=True, exist_ok=exist_ok)
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise PathTraversalError("storage:unsafe_directory")
-    except FileExistsError:
-        raise
     except (OSError, RuntimeError, ValueError):
         raise PathTraversalError("storage:invalid_directory") from None
 
@@ -45,6 +44,22 @@ def require_private_file(info: os.stat_result) -> None:
         or info.st_mode & 0o077
     ):
         raise PathTraversalError("storage:unsafe_private_file")
+
+
+def write_private(path: Path, raw: bytes) -> None:
+    """User-only (0600) atomic write; a symlink at the target path is refused."""
+    if path.is_symlink():
+        raise OSError("write:symlink_refused")
+    fd, tmp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(raw)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 class SQLiteDatabase:

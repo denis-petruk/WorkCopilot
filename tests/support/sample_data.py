@@ -84,7 +84,6 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
             company=spec["company"],
             remote_country_codes=(),
             location=JobLocation(country_code="CA", region="Ontario", city="Toronto"),
-            work_mode=spec.get("work_mode", "onsite"),
         ),
         asks=asks,
         description=JobDescription(text=spec["description"]),

@@ -24,4 +24,4 @@ from job_automation.jobs.domain.sites import form_site
     ],
 )
 def test_form_site_label(url: str | None, label: str) -> None:
-    assert form_site(url).label() == label
+    assert form_site(url) == label

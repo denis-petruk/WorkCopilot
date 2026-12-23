@@ -7,7 +7,7 @@ from typing import Literal
 from job_automation.candidate.domain.privacy import has_identifier_value, scrub_pii
 from job_automation.infrastructure.plain_text import CONTROL_CHARS, plain_text
 
-DescriptionIssue = Literal["missing", "oversize", "incomplete", "needs_human"]
+DescriptionIssue = Literal["missing", "oversize", "needs_human"]
 _MIN_RAW_DESCRIPTION_BYTES = 524_288
 
 

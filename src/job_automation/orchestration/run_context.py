@@ -89,7 +89,7 @@ class RunContext:
             matched=len(match.matched) if match else 0, missing=len(match.missing) if match else 0,
             flags=(*pair.resume.flags, *pair.letter.flags) if pair else (),
             documents=tuple(sorted(documents.files)) if documents else (),
-            form_site=form_site(self.found[key].apply_url).label(),
+            form_site=form_site(self.found[key].apply_url),
         ))  # fmt: skip
 
     def failed(self, exc: BaseException, key: str) -> None:

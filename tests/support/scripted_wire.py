@@ -41,7 +41,10 @@ def install(
     """Answer model calls with ``model`` and public board requests with the rows ``board`` returns."""
 
     async def get(self: object, request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"jobs": board(request)})
+        rows, number = board(request), request.url.path.rpartition("/")[2]
+        if number == "jobs":  # a listing comes without the posting texts
+            return httpx.Response(200, json={"jobs": [{k: v for k, v in r.items() if k != "content"} for r in rows]})
+        return httpx.Response(200, json=next(row for row in rows if str(row["id"]) == number))
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", get)
     transport = httpx.MockTransport(model)

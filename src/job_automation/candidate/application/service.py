@@ -24,6 +24,8 @@ from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
 from job_automation.shared.llm import LLMContextOverflow
 
+_MAX_CHARS = 20_000  # of résumé text
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -128,14 +130,12 @@ class CandidateIntakeService:
         decoder: DocumentDecoderPort,
         extractor: ResumeExtractionPort,
         repository: CandidateRepository,
-        max_extract_chars: int = 20_000,
         clock: Callable[[], datetime] = utc_now,
         skill_names: Callable[[], SkillNames] = PlainSkillNames,
     ) -> None:
         self._decoder = decoder
         self._extractor = extractor
         self._repository = repository
-        self._max_extract_chars = max_extract_chars
         self._clock = clock
         self._skill_names = skill_names
 
@@ -156,7 +156,7 @@ class CandidateIntakeService:
         (empty when nothing more is personal). ``released_lines`` are withheld lines the owner lets go.
         The file itself is never stored."""
         text = self._decoder.decode(raw_bytes, filename=filename)
-        if len(text) > self._max_extract_chars:
+        if len(text) > _MAX_CHARS:
             raise LLMContextOverflow("resume:character_limit")
         stored = self.active_candidate()
         back = _hold_back(

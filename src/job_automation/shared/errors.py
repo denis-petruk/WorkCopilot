@@ -101,7 +101,7 @@ class ExtractionInvalid(DomainError):
         self.code, self.raw = code, raw
 
 
-def source_frames(tb: TracebackType | None, limit: int = 5) -> tuple[tuple[str, int, str], ...]:
+def source_frames(tb: TracebackType | None, limit: int) -> tuple[tuple[str, int, str], ...]:
     """Package-relative ``(src path, line, function)`` frames, innermost last; no locals, messages or other paths."""
     frames: list[tuple[str, int, str]] = []
     for frame in traceback.extract_tb(tb):

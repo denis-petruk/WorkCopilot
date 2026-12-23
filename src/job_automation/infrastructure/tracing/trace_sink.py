@@ -10,7 +10,7 @@ from pathlib import Path
 
 from job_automation.infrastructure.storage.sqlite import private_directory, require_private_file
 from job_automation.shared.errors import PersistenceError
-from job_automation.shared.llm_trace import TracePublisher, TracingLLMPort, run_trace_fields
+from job_automation.shared.llm_trace import run_trace_fields
 
 
 def append_private(
@@ -18,11 +18,9 @@ def append_private(
     name: str,
     data: bytes,
     lock: threading.Lock,
-    *,
-    required: bool = False,
     header: bytes = b"",
 ) -> None:
-    """Append to a private regular file without following symlinks; failures propagate only when ``required``.
+    """Append to a private regular file without following symlinks; a failure never reaches the caller.
 
     ``header`` is written first, through the same descriptor, when the file is empty.
     """
@@ -40,8 +38,7 @@ def append_private(
             finally:
                 os.close(fd)
     except (OSError, PersistenceError):
-        if required:
-            raise
+        pass
 
 
 class JsonlTraceSink:
@@ -56,14 +53,3 @@ class JsonlTraceSink:
         row = {"ts": now.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), **record, **run_trace_fields()}
         line = (json.dumps(row, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         append_private(self._dir, f"{now:%Y-%m-%d}.jsonl", line, self._lock)
-
-
-def build_trace_sink(app_data_root: Path) -> JsonlTraceSink:
-    return JsonlTraceSink(app_data_root)
-
-
-def build_trace_publisher(app_data_root: Path) -> TracePublisher:
-    return TracePublisher(JsonlTraceSink(app_data_root))
-
-
-__all__ = ["JsonlTraceSink", "TracingLLMPort", "append_private", "build_trace_publisher", "build_trace_sink"]

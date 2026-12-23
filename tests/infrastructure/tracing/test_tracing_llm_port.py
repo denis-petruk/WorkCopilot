@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from job_automation.infrastructure.tracing.trace_sink import build_trace_sink
+from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.shared.llm_trace import run_trace
 from tests.support.traces import read_recent_traces
 
 
 def test_rows_are_appended_to_a_private_file_with_the_run_ids(tmp_path: Path) -> None:
     root = tmp_path / "data"
-    sink = build_trace_sink(root)
+    sink = JsonlTraceSink(root)
     sink({"event": "call.completed"})
     with run_trace("match", "run-1"):
         sink({"event": "call.failed"})
@@ -25,7 +25,7 @@ def test_rows_are_appended_to_a_private_file_with_the_run_ids(tmp_path: Path) ->
 
 def test_a_linked_trace_file_is_not_written_through(tmp_path: Path) -> None:
     root = tmp_path / "data"
-    sink = build_trace_sink(root)
+    sink = JsonlTraceSink(root)
     sink({"event": "one"})
     (path,) = (root / "traces").iterdir()
     target = tmp_path / "elsewhere"

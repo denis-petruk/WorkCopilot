@@ -6,16 +6,15 @@ Pure: no LangGraph, no model adapter, no I/O. An edge reads the state and names 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, Literal, NamedTuple, TypedDict
+from typing import Final, Literal, TypedDict
 
-from job_automation.jobs.domain.models import SkipReason
 from job_automation.jobs.domain.policies import PostingPrint
 
 GRAPH_VERSION: Final[int] = 7
 MAX_REWRITES: Final[int] = 3  # rewrites the owner can ask for per job
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, and nobody knows whether it went
 
-Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"] | SkipReason
+Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"]
 
 
 @dataclass(frozen=True)
@@ -53,11 +52,6 @@ def is_reevaluable(reason: str | None) -> bool:
 def stamp_differs(old: VersionStamp | None, new: VersionStamp | None) -> bool:
     """Recorded stamp differs from current or is missing (legacy); unknown current versions never differ."""
     return new is not None and old != new
-
-
-class PrecheckResult(NamedTuple):
-    route: Route
-    original_reason: str | None  # the recorded reason, for ``duplicate`` and ``parked``
 
 
 def maybe_sent(seen: SeenRecord) -> bool:

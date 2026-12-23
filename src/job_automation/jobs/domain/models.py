@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
@@ -72,10 +71,7 @@ class JobPostingFacts(DomainModel):
     company: Label = Field(min_length=1)
     location: JobLocation | None = None
     place: Label | None = None  # where the board says the job is, in its own words
-    work_mode: Literal["onsite", "hybrid", "remote"] | None = None
     remote_country_codes: tuple[str, ...]
-    posted_on: date | None = None
-    compensation: dict[str, object] | None = None  # read from earlier releases only
 
     @field_validator("remote_country_codes")
     @classmethod
@@ -98,21 +94,13 @@ class JobDescription(DomainModel):
 class ProviderPosting(DomainModel):
     alias: JobAlias
     facts: JobPostingFacts
-    description: str | None = None
-    description_issue: Literal["missing", "oversize", "incomplete", "needs_human", "deferred"] | None = None
     apply_url: str | None = None
     requisition_id: str | None = None
 
     @model_validator(mode="after")
-    def validate_description(self) -> Self:
+    def validate_apply_url(self) -> Self:
         if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
             raise ValueError("invalid_greenhouse_apply_url")
-        if (self.description is None) == (self.description_issue is None):
-            raise ValueError("invalid_description_state")
-        if self.description is not None and (
-            not self.description.strip() or len(self.description.encode("utf-8")) > 131072
-        ):
-            raise ValueError("invalid_description")
         return self
 
 
@@ -196,9 +184,6 @@ class Job(DomainModel):
 DegreeLevel = Literal["diploma", "bachelor", "master", "doctorate"]
 
 SkipReason = Literal[
-    "duplicate",
-    "applied",
-    "jd_unreachable",
     "jd_blocked",
     "jd_not_found",
     "jd_unavailable",
@@ -210,8 +195,6 @@ SkipReason = Literal[
     "hard_degree",
     "skills_below_60",
     "no_required_skills",
-    "outranked",
-    "site_filtered",
 ]
 
 
@@ -275,7 +258,6 @@ class MatchResult(DomainModel):
     detail: str = ""
 
 
-Route = Literal["drop", "close", "advance", "park"]
 class JobChunks(DomainModel):
     about_company: str = ""
     responsibilities: str = ""

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from pathlib import Path
 
-from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.infrastructure.storage.sqlite import private_directory, write_private
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 
@@ -22,22 +20,6 @@ class FileDocumentRepository:
     def __init__(self, app_data_root: Path) -> None:
         self._root = app_data_root.absolute()
         private_directory(self._root)
-
-    def _write(self, path: Path, payload: object) -> None:
-        temp: str | None = None
-        try:
-            descriptor, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                json.dump(payload, output)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp, path)
-            temp = None
-        except OSError:
-            raise PersistenceError("documents:write_failed") from None
-        finally:
-            if temp is not None:
-                Path(temp).unlink(missing_ok=True)
 
     def _folder(self, job_id: str) -> Path:
         if not _SAFE.fullmatch(job_id):
@@ -75,4 +57,7 @@ class FileDocumentRepository:
         for doc in docs:
             row = {"revision": doc.revision, "text": doc.text, "flags": list(doc.flags), "sha256": doc.sha256,
                    "evidence_sha256": evidence_sha256, "basis": doc.basis}  # fmt: skip
-            self._write(folder / f"{doc.kind}-{doc.revision}.json", row)
+            try:
+                write_private(folder / f"{doc.kind}-{doc.revision}.json", json.dumps(row).encode())
+            except OSError:
+                raise PersistenceError("documents:write_failed") from None

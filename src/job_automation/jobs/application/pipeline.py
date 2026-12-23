@@ -35,7 +35,7 @@ from job_automation.jobs.domain.policies import (
 )
 from job_automation.jobs.ports import JobChunks
 from job_automation.orchestration.run_edges import (
-    PrecheckResult,
+    Route,
     SeenRecord,
     VersionStamp,
     is_reevaluable,
@@ -73,7 +73,7 @@ def unhandled(
     fresh: list[ProviderPosting] = []
     retries: list[ProviderPosting] = []
     for posting in postings:
-        route = precheck_route(posting, batch_seen, seen, applied, versions).route
+        route = precheck_route(posting, batch_seen, seen, applied, versions)
         if route in ("proceed", "reevaluate"):
             fresh.append(posting)
         elif route == "retry":
@@ -87,27 +87,27 @@ def precheck_route(
     seen: Mapping[str, SeenRecord],
     applied: Callable[[ProviderPosting], bool],
     versions: VersionStamp | None,
-) -> PrecheckResult:
+) -> Route:
     """Route one posting from its recorded outcome (D16, D17): applied, parked, retry, reevaluate, duplicate."""
     key = posting_key(posting)
     record = next((seen[k] for k in (key, *former_keys(posting)) if k in seen), None)
     if record is not None:
         if record.outcome == "applied":
-            return PrecheckResult("applied", None)
+            return "applied"
         if record.outcome == "parked":
-            return PrecheckResult("parked", record.reason)  # D8: the original park reason stays visible
+            return "parked"
         if record.outcome == "failed":
-            return PrecheckResult("retry", None)
+            return "retry"
         if not (
             record.outcome == "skipped" and is_reevaluable(record.reason) and stamp_differs(record.stamp, versions)
         ):
-            return PrecheckResult("duplicate", record.reason)
+            return "duplicate"
     if key in batch_seen:
-        return PrecheckResult("duplicate", None)
+        return "duplicate"
     batch_seen.add(key)
     if applied(posting):
-        return PrecheckResult("applied", None)
-    return PrecheckResult("proceed" if record is None else "reevaluate", None)
+        return "applied"
+    return "proceed" if record is None else "reevaluate"
 
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))

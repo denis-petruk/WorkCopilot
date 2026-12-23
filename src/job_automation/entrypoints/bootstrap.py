@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -46,8 +44,13 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.job_repo import applied_before
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
-from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_publisher, build_trace_sink
+from job_automation.infrastructure.storage.sqlite import (
+    SQLiteDatabase,
+    SQLiteJobModelCache,
+    private_directory,
+    write_private,
+)
+from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import (
     GREENHOUSE_CANDIDATE_LIMIT,
     PrescreenProfile,
@@ -55,7 +58,7 @@ from job_automation.jobs.application.pipeline import (
     posting_key,
     unhandled,
 )
-from job_automation.jobs.domain.models import DegreeLevel, Job, ProviderPosting
+from job_automation.jobs.domain.models import DegreeLevel, DomainModel, Job, JobPostingFacts, ProviderPosting
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
     CandidateBackground,
@@ -73,6 +76,7 @@ from job_automation.shared.egress import EgressGuard, Identifiers, loading
 from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_retry import RetryingLLMPort
+from job_automation.shared.llm_trace import TracePublisher, TracingLLMPort
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.domain.models import SkillCatalog
 from job_automation.skills.domain.resolver import (
@@ -124,7 +128,7 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
 
 def _guarded(settings: AppSettings, port: LLMPort) -> EgressGuard:
     """Every model port goes through this: nothing that identifies the candidate leaves in a request."""
-    record = build_trace_sink(settings.app_data_root) if settings.trace_enabled else None
+    record = JsonlTraceSink(settings.app_data_root) if settings.trace_enabled else None
     return EgressGuard(port, _known_identifiers(settings), record=record)
 
 
@@ -140,14 +144,14 @@ def model_port(
         port = RetryingLLMPort(port)
     if traced_as is None or not settings.trace_enabled:
         return port
-    sink = build_trace_sink(settings.app_data_root)
+    sink = JsonlTraceSink(settings.app_data_root)
     return TracingLLMPort(port, sink, workflow=traced_as, role=role, model=settings.effective_model_name(role))
 
 
 def _extraction_options(settings: AppSettings) -> dict[str, Any]:
     return {
         "context_limit": settings.llm_num_ctx, "timeout_s": settings.llm_timeout_s,
-        "trace_publisher": build_trace_publisher(settings.app_data_root) if settings.trace_enabled else None,
+        "trace_publisher": TracePublisher(JsonlTraceSink(settings.app_data_root)) if settings.trace_enabled else None,
         "model_name": settings.effective_model_name("MODEL_EXTRACT"),
     }  # fmt: skip
 
@@ -365,31 +369,20 @@ async def search_boards(adapter: GreenhouseAdapter, query: SearchQuery) -> tuple
     return result.postings
 
 
-def _write_private(path: Path, raw: bytes) -> None:
-    """User-only (0600) atomic write; a symlink at the target path is refused."""
-    if path.is_symlink():
-        raise OSError("write:symlink_refused")
-    fd, tmp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as output:
-            output.write(raw)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-
-
 def _run_folder(root: Path) -> Callable[[str, str, object], Path]:
     """Saves the files of one run under ``output/<run id>``."""
     def save(key: str, name: str, data: object) -> Path:
         private_directory(root / key)
         text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
-        _write_private(root / key / name, text.encode() if isinstance(text, str) else text)
+        write_private(root / key / name, text.encode() if isinstance(text, str) else text)
         return root / key / name
 
     return save
+
+
+def _known(row: Mapping[str, Any], model: type[DomainModel]) -> dict[str, Any]:
+    """The fields this version still has."""
+    return {name: value for name, value in row.items() if name in model.model_fields}
 
 
 def _older_print(database: SQLiteDatabase, output: Path) -> Callable[[str], PostingPrint | None]:
@@ -408,7 +401,9 @@ def _older_print(database: SQLiteDatabase, output: Path) -> Callable[[str], Post
                 place = ""
                 for page in sorted((output / run).glob("batch-*.json")):
                     for row in json.loads(page.read_text(encoding="utf-8")):
-                        posting = ProviderPosting.model_validate_json(json.dumps(row))
+                        posting = ProviderPosting.model_validate_json(json.dumps(
+                            {**_known(row, ProviderPosting), "facts": _known(row["facts"], JobPostingFacts)}
+                        ))  # fmt: skip
                         if posting_key(posting) == identity:
                             place = place_of(posting.facts)
                 return posting_print(facts["company"], facts["title"], place, facts["text"])
@@ -499,7 +494,7 @@ def open_run(
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     output = settings.app_data_root / "output"
     save = _run_folder(output / run_id)
-    trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else lambda row: None
+    trace = JsonlTraceSink(settings.app_data_root) if settings.trace_enabled else lambda row: None
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
         """The form filled in, and the one list of what the owner looks at before Submit."""

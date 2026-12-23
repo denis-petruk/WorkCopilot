@@ -58,12 +58,12 @@ def load(limit: int | None = None) -> list[Case]:
         url = f"https://boards.greenhouse.io/evalboard/jobs/{number}"
         source = JobSourceKey(provider="greenhouse", provider_job_id=f"evalboard:{number}")
         facts = JobPostingFacts(
-            title=row["title"], company=row["company"], work_mode=row["work_mode"],
+            title=row["title"], company=row["company"],
             location=JobLocation(country_code=row["country"], city=row["city"]) if row["country"] else None,
             remote_country_codes=tuple(row["remote_countries"]),
         )  # fmt: skip
         posting = ProviderPosting(
-            alias=JobAlias(source=source, url=url), facts=facts, description=text, apply_url=url
+            alias=JobAlias(source=source, url=url), facts=facts, apply_url=url
         )
         cases.append(
             Case(row["id"], text, posting, row["labels"], tuple(row["canaries"]), tuple(row["forbidden_claims"]),

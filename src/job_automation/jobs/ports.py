@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime
 from typing import Annotated, Final, Literal, Protocol
 
 from pydantic import Field
@@ -61,14 +59,6 @@ class SearchStats(DomainModel):
     boards_listed: int = Field(0, ge=0)
     boards_failed: int = Field(0, ge=0)
     descriptions_fetched: int = Field(0, ge=0)
-
-
-class BoardCatalogPort(Protocol):
-    def seed(self, slugs: Sequence[str]) -> int: ...
-
-    def active(self) -> tuple[str, ...]: ...
-
-    def record(self, listings: Sequence[BoardListing], at: datetime) -> None: ...
 
 
 class BoardSearchResult(DomainModel):

@@ -204,7 +204,7 @@ def _section_story(section: _Section, styles: _Styles) -> list[object]:
     return story
 
 
-def render_resume_pdf(text: str, title: str = "Resume") -> bytes:
+def render_resume_pdf(text: str) -> bytes:
     """Structured one-page résumé: header, summary, skills, experience, projects, certifications, education."""
     text = fold(text)
     _check(text)
@@ -216,12 +216,10 @@ def render_resume_pdf(text: str, title: str = "Resume") -> bytes:
         styles = _styles(size)
         return [*_header(name, contact, styles), *(part for s in sections for part in _section_story(s, styles))]
 
-    return _fit(story, f"{name} - {title}", name)
+    return _fit(story, f"{name} - Resume", name)
 
 
-def render_letter_pdf(
-    letter: str, resume_text: str, *, company: str, role: str, today: date, title: str = "Cover letter"
-) -> bytes:
+def render_letter_pdf(letter: str, resume_text: str, *, company: str, role: str, today: date) -> bytes:
     """Cover letter under the résumé's header: date, company and role, greeting, paragraphs, sign-off."""
     letter, resume_text = fold(letter), fold(resume_text)
     _check(letter)
@@ -237,4 +235,4 @@ def render_letter_pdf(
         rule = HRFlowable(width="100%", thickness=0.6, color=_ACCENT, spaceBefore=5, spaceAfter=14)
         return [*_header(name, contact, styles), rule, *(Paragraph(line, styles["letter"]) for line in lines)]
 
-    return _fit(story, f"{name} - {title}" if name else title, name)
+    return _fit(story, f"{name} - Cover letter" if name else "Cover letter", name)

@@ -94,7 +94,7 @@ def test_apply_key_is_the_same_on_every_form_of_a_link_and_old_keys_are_still_se
     post = posting("one").model_copy(update={"apply_url": page})
     stored = posting_key(post).replace("job-boards.greenhouse.io", "boards.greenhouse.io")
     seen = {stored: SeenRecord("applied", None, None)}
-    assert precheck_route(post, set(), seen, lambda _: False, None).route == "applied"
+    assert precheck_route(post, set(), seen, lambda _: False, None) == "applied"
 
 
 def test_handled_postings_leave_before_the_page_is_cut() -> None:

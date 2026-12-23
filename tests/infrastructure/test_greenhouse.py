@@ -27,7 +27,6 @@ def _job(number: int, location: str = "Remote - Canada", **changes: object) -> d
         "company_name": "Example Inc.",
         "absolute_url": f"https://job-boards.greenhouse.io/example/jobs/{number}?utm_source=ignore",
         "location": {"name": location},
-        "content": "&lt;p&gt;Build tools.&lt;/p&gt;&lt;script&gt;ignored&lt;/script&gt; hr@example.com",
         **changes,
     }
 
@@ -78,10 +77,7 @@ def test_board_filters_and_never_follows_external_urls() -> None:
     assert a.apply_url == a.alias.url
     assert a.alias.source.provider == "greenhouse" and posting_key(a) != posting_key(b)
     assert a.facts.company == "Example Inc." and a.facts.remote_country_codes == ("CA",)
-    assert a.description and "Build tools." in a.description
-    assert not any(s in a.description for s in ("<p>", "ignored", "hr@example.com"))
-    assert asyncio.run(adapter.describe(a)) == a.description and len(requests) == 1  # inline content: no detail GET
-    assert tailoring_job(a, a.description, JobModel()).apply_page == a.alias.url  # the form opens on Greenhouse
+    assert tailoring_job(a, "Build tools.", JobModel()).apply_page == a.alias.url  # the form opens on Greenhouse
     toronto = found[3]
     # a country search: the form still has to know that the office is in Toronto
     assert tailoring_job(toronto, "Build tools.", JobModel()).posting.place == "Toronto, Ontario, Canada"
@@ -154,9 +150,7 @@ def test_an_empty_search_is_not_the_same_as_boards_that_failed(
 
 
 def _listed(number: int, board: str, title: str = "Senior Software Engineer") -> dict[str, object]:
-    row = _job(number, absolute_url=f"https://job-boards.greenhouse.io/{board}/jobs/{number}", title=title)
-    del row["content"]
-    return row
+    return _job(number, absolute_url=f"https://job-boards.greenhouse.io/{board}/jobs/{number}", title=title)
 
 
 def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteBoardCatalog:
@@ -166,7 +160,7 @@ def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, 
 
 
 class _Boards:
-    """300 synthetic boards; every 25th lists one title+location survivor and one filtered row, no content."""
+    """300 synthetic boards; every 25th lists one title+location survivor and one filtered row."""
 
     def __init__(self, count: int = 300) -> None:
         self.slugs = tuple(f"board{n:03d}" for n in range(count))
@@ -177,7 +171,8 @@ class _Boards:
         parts = request.url.path.split("/")  # "", v1, boards, slug, jobs[, id]
         if len(parts) == 6:
             self.details.append(str(request.url))
-            return httpx.Response(200, json={"id": int(parts[5]), "content": "&lt;p&gt;Build tools.&lt;/p&gt;"})
+            content = "&lt;p&gt;Build tools.&lt;/p&gt;&lt;script&gt;ignored&lt;/script&gt; hr@example.com"
+            return httpx.Response(200, json={"id": int(parts[5]), "content": content})
         self.listings.append(str(request.url))
         index = self.slugs.index(parts[3])
         rows = [_listed(index * 10 + 1, parts[3]), _listed(index * 10 + 2, parts[3], title="Designer")]
@@ -205,8 +200,8 @@ def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_a
     assert len(boards.listings) == 300 and len(set(boards.listings)) == 300 and peak == 4
     assert not any("content" in url or "?" in url for url in boards.listings)
     assert boards.details == [] and len(result.postings) == 12
-    assert all(p.description is None and p.description_issue == "deferred" for p in result.postings)
-    assert asyncio.run(adapter.describe(result.postings[0])) == "Build tools."
+    text = asyncio.run(adapter.describe(result.postings[0]))
+    assert "Build tools." in text and not any(s in text for s in ("<p>", "ignored", "hr@example.com"))
     assert boards.details == ["https://boards-api.greenhouse.io/v1/boards/board000/jobs/1"]
     assert adapter.stats().model_dump() == {"boards_listed": 300, "boards_failed": 0, "descriptions_fetched": 1}
     assert {p.facts.title for p in _search(adapter, greenhouse_board="*", title="Designer").postings} == {"Designer"}

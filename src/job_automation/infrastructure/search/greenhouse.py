@@ -9,13 +9,12 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from itertools import zip_longest
-from typing import Literal
 
 import httpx
 
 from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.search.location import match_location
-from job_automation.infrastructure.storage.board_catalog import BOARD_SLUG, shipped_boards
+from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog, shipped_boards
 from job_automation.jobs.domain.models import (
     JobAlias,
     JobLocation,
@@ -29,7 +28,6 @@ from job_automation.jobs.domain.search_plan import SearchPlan
 from job_automation.jobs.ports import (
     CATALOG_BOARDS,
     PROFILE_TITLE,
-    BoardCatalogPort,
     BoardListing,
     BoardSearchResult,
     CoverageStatus,
@@ -45,7 +43,6 @@ _MAX_REQUEST_S = 30.0
 _BACKOFF_S = 2.0  # wait before the one retry when Retry-After is not a number of seconds
 _MAX_WAIT_S = 10.0
 _LISTED: frozenset[CoverageStatus] = frozenset({"exhausted_supported_search", "coverage_unknown"})
-_Issue = Literal["missing", "oversize", "incomplete", "needs_human", "deferred"]
 
 
 Listings = dict[str, tuple[BoardListing, tuple[object, ...]]]
@@ -69,11 +66,6 @@ def _title_wanted(title: str, query: SearchQuery, plan: SearchPlan | None) -> bo
     aliases = {"software engineer", "software developer"}
     pattern = r"software (?:engineer|developer)" if term in aliases else re.escape(term)
     return term == "*" or re.search(r"(?<!\w)" + pattern + r"(?!\w)", normalize_label(title)) is not None
-
-
-def _described(content: object) -> tuple[str | None, _Issue | None]:
-    raw = html.unescape(content) if isinstance(content, str) else None
-    return sanitize_description(raw, max_bytes=_MAX_DESCRIPTION_BYTES)
 
 
 def _posting(
@@ -102,21 +94,17 @@ def _posting(
         source=JobSourceKey(provider="greenhouse", provider_job_id=f"{board}:{number}"),
         url=url,
     )
-    description: str | None = None
-    issue: _Issue | None = "deferred"  # a listing without content: describe() fetches it for survivors only
-    if "content" in row:
-        description, issue = _described(row["content"])
     return ProviderPosting(
         alias=alias,
         facts=JobPostingFacts(
-            title=title, company=company, work_mode=where.mode,
+            title=title, company=company,
             place=sanitize_description(place, max_bytes=256)[0] or None,
             # no country for a region-wide posting: the job description decides, never the query
             location=JobLocation(country_code=where.country, city=where.city, region=where.region)
             if where.country else None,
             remote_country_codes=(query.country_code,) if where.mode == "remote" else (),
         ),
-        description=description, description_issue=issue, apply_url=alias.url,
+        apply_url=alias.url,
     )
 
 
@@ -140,7 +128,7 @@ class GreenhouseAdapter:
 
     def __init__(
         self, *, page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
-        concurrency: int = 8, catalog: BoardCatalogPort | None = None,
+        concurrency: int = 8, catalog: SQLiteBoardCatalog | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         plan: SearchPlan | None = None,
         unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
@@ -246,18 +234,7 @@ class GreenhouseAdapter:
 
     async def describe(self, posting: ProviderPosting) -> str | SkipReason:
         """The full post for one survivor, from ``{board}:{id}`` (never a response URL); a skip reason otherwise."""
-        if posting.description is not None:
-            return posting.description
-        if posting.description_issue in ("needs_human", "oversize"):
-            return "jd_blocked"
         board, _, number = posting.alias.source.provider_job_id.rpartition(":")
-        if (
-            posting.description_issue != "deferred"
-            or posting.alias.source.provider != "greenhouse"
-            or not BOARD_SLUG.fullmatch(board)
-            or not re.fullmatch(r"[1-9][0-9]{0,18}", number)
-        ):
-            return "jd_not_found"
         try:
             async with self._client() as client:
                 payload = json.loads(await self._get(client, f"{_API}/{board}/jobs/{number}", _MAX_DETAIL_BYTES))
@@ -273,8 +250,9 @@ class GreenhouseAdapter:
         except (ValueError, RecursionError):
             return "jd_not_found"
         content = payload.get("content") if isinstance(payload, dict) else None
-        text, issue = _described(content)
+        raw = html.unescape(content) if isinstance(content, str) else None
+        text, issue = sanitize_description(raw, max_bytes=_MAX_DESCRIPTION_BYTES)
         if text is None:
-            return "jd_blocked" if issue in ("needs_human", "oversize") else "jd_not_found"
+            return "jd_not_found" if issue == "missing" else "jd_blocked"
         self._fetched += 1
         return text
