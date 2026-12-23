@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from textwrap import shorten
 from typing import Any
@@ -43,25 +44,24 @@ from job_automation.infrastructure.search.location import within_reach
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
+from job_automation.infrastructure.storage.job_repo import applied_before
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
 from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_publisher, build_trace_sink
 from job_automation.jobs.application.pipeline import (
     GREENHOUSE_CANDIDATE_LIMIT,
     PrescreenProfile,
+    former_keys,
     posting_key,
     unhandled,
 )
-from job_automation.jobs.domain.models import DegreeLevel, Job, JobFingerprint, JobSourceKey, ProviderPosting
+from job_automation.jobs.domain.models import DegreeLevel, Job, ProviderPosting
 from job_automation.jobs.domain.policies import (
     MATCHER_VERSION,
     CandidateBackground,
     PostingPrint,
     Qualification,
     degree_level,
-    former_fingerprints,
-    identity_fingerprint,
     normalize_label,
     place_of,
     posting_print,
@@ -433,33 +433,14 @@ def _older_print(database: SQLiteDatabase, output: Path) -> Callable[[str], Post
     return found
 
 
-class _AppliedBefore:
-    """Applications the job table of an older version recorded as sent."""
-
-    def __init__(self, database: SQLiteDatabase) -> None:
-        self._jobs = SQLiteJobRepository(database)
-
-    def _any(self, sources: Sequence[JobSourceKey], prints: Sequence[JobFingerprint]) -> bool:
-        found = self._jobs.identity_candidates(tuple(sources), tuple(prints))
-        return any(job.terminal is not None and job.terminal.status == "APPLIED" for job in found)
-
-    def posting(self, posting: ProviderPosting) -> bool:
-        fingerprint = identity_fingerprint(posting)
-        prints = (fingerprint, *former_fingerprints(posting)) if fingerprint else ()
-        return self._any((posting.alias.source,), prints)
-
-    def key(self, key: str) -> bool:
-        try:
-            if key.startswith("{"):
-                return self._any((), (JobFingerprint.model_validate_json(key),))
-            provider, _, job_id = key.partition(":")
-            return self._any((JobSourceKey.model_validate({"provider": provider, "provider_job_id": job_id}),), ())
-        except ValueError:
-            return False
+def _applied_before(database: SQLiteDatabase, posting: ProviderPosting) -> bool:
+    source = posting.alias.source
+    board = f"{source.provider}:{source.provider_job_id}"
+    return applied_before(database, board, posting_key(posting), *former_keys(posting))
 
 
 def build_outcome_store(database: SQLiteDatabase) -> SQLiteOutcomeStore:
-    return SQLiteOutcomeStore(database, applied_identity=_AppliedBefore(database).key)
+    return SQLiteOutcomeStore(database, applied_identity=lambda key: applied_before(database, key))
 
 
 @asynccontextmanager
@@ -523,7 +504,7 @@ def open_run(
     names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     versions = _version_stamp(names, active)
     query = search_query(title, location or search_country(active), settings.greenhouse_boards or CATALOG_BOARDS)
-    outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
+    outcomes, applied = build_outcome_store(database), partial(_applied_before, database)
     adapter = GreenhouseAdapter(
         plan=(plan or resume_search_plan(active)) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(near_home(found, active, location), outcomes.latest(), applied, versions),

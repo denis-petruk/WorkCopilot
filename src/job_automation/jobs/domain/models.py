@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
@@ -93,17 +92,7 @@ class JobFingerprint(DomainModel):
 
 
 class JobDescription(DomainModel):
-    source: JobSourceKey
     text: str = Field(min_length=1)
-    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    sanitizer_version: Literal[1]
-
-    @model_validator(mode="after")
-    def validate_text(self) -> Self:
-        encoded = self.text.encode("utf-8")
-        if len(encoded) > 131072 or hashlib.sha256(encoded).hexdigest() != self.sha256:
-            raise ValueError("invalid_description")
-        return self
 
 
 class ProviderPosting(DomainModel):
@@ -127,62 +116,28 @@ class ProviderPosting(DomainModel):
         return self
 
 
-class JobEvidence(DomainModel):
-    quote: str = Field(min_length=1, max_length=500)
-
-
-class AdministrativeRequirement(DomainModel):
-    kind: Literal["work_authorization", "sponsorship", "degree", "license", "other"]
-    value: str = Field(min_length=1)
-    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    importance: Literal["required", "preferred"]
-    evidence: JobEvidence
-
-
 class ProfessionalTerm(DomainModel):
     kind: Literal["skill", "role_experience", "domain_experience"]
     name: str = Field(min_length=1)
     minimum_years: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
-    evidence: JobEvidence
 
 
 class ProfessionalGroup(DomainModel):
     importance: Literal["required", "preferred"]
-    operator: Literal["all_of", "any_of"]
-    terms: tuple[ProfessionalTerm, ...] = Field(min_length=1)
-    evidence: JobEvidence
+    terms: tuple[ProfessionalTerm, ...] = Field(min_length=1)  # any one of them is enough
 
 
 class ExperienceRequirement(DomainModel):
-    kind: Literal["general", "role", "domain"]
     subject: str | None = None
-    minimum_years: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
-    importance: Literal["required", "preferred"]
-    evidence: JobEvidence
 
 
 class JobRequirements(DomainModel):
-    schema_version: Literal[1]
-    coverage: Literal["requirements_found", "none_stated"]
-    administrative: tuple[AdministrativeRequirement, ...]
     professional: tuple[ProfessionalGroup, ...]
-    experience: tuple[ExperienceRequirement, ...]
+    experience: tuple[ExperienceRequirement, ...] = ()
 
 
 class JobRequirementsSnapshot(DomainModel):
-    source: JobSourceKey
-    description_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    sanitizer_version: Literal[1]
-    prompt_version: str = Field(min_length=1)
-    model_contract: str = Field(min_length=1)
     requirements: JobRequirements
-
-
-class TerminalJobRecord(DomainModel):
-    status: Literal["APPLIED", "SKIPPED"]
-    source: JobSourceKey
-    fingerprint: JobFingerprint | None = None
-    recorded_at: datetime
 
 
 NonSkillKind = Literal[
@@ -221,16 +176,13 @@ def employer_apply_url(key: str | None) -> str | None:
 
 
 class Job(DomainModel):
-    schema_version: Literal[1]
     job_id: str = Field(min_length=1)
-    revision: int = Field(gt=0)
     canonical_source: JobSourceKey
     aliases: tuple[JobAlias, ...] = Field(min_length=1)
     fingerprint: JobFingerprint | None = None
     posting: JobPostingFacts
     description: JobDescription | None = None
     requirements: JobRequirementsSnapshot | None = None
-    terminal: TerminalJobRecord | None = None
     asks: PostingAsks = Field(default_factory=PostingAsks, exclude=True)
 
     @property
@@ -240,25 +192,6 @@ class Job(DomainModel):
             return next(alias.url for alias in self.aliases if alias.source == self.canonical_source)
         key = self.fingerprint.company if self.fingerprint and self.fingerprint.title == "apply-key" else ""
         return employer_apply_url(key) or self.aliases[0].url
-
-    @model_validator(mode="after")
-    def validate_ownership(self) -> Self:
-        keys = [alias.source for alias in self.aliases]
-        if len(keys) != len(set(keys)) or self.canonical_source not in keys:
-            raise ValueError("invalid_alias_ownership")
-        for item in (self.description, self.requirements, self.terminal):
-            if item is not None and item.source not in keys:
-                raise ValueError("invalid_source_ownership")
-        if self.requirements and (
-            not self.description
-            or (
-                self.requirements.source != self.description.source
-                or self.requirements.description_sha256 != self.description.sha256
-                or self.requirements.sanitizer_version != self.description.sanitizer_version
-            )
-        ):
-            raise ValueError("invalid_requirements_provenance")
-        return self
 
 
 DegreeLevel = Literal["diploma", "bachelor", "master", "doctorate"]

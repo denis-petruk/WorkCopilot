@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
-from typing import Literal, TypeGuard, get_args
+from typing import TypeGuard, get_args
 
 from job_automation.jobs.domain.models import (
-    AdministrativeRequirement,
-    ExperienceRequirement,
     Job,
     JobDescription,
-    JobEvidence,
     JobModel,
     JobPostingFacts,
     JobRequirements,
@@ -29,16 +24,13 @@ from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
     REQUIREMENT_HEADING,
     CandidateBackground,
-    country_code,
     former_fingerprints,
     identity_fingerprint,
     overall_years_short,
     posting_countries,
     rank_key,
     requirement_groups,
-    shortest,
     skill_identity,
-    stating_or_range,
     supports_name,
 )
 from job_automation.jobs.ports import JobChunks
@@ -212,59 +204,9 @@ def with_posting_facts(model: JobModel, facts: JobPostingFacts, jd_text: str) ->
     )
 
 
-def _required(
-    kind: Literal["work_authorization", "sponsorship", "degree", "license"],
-    value: str,
-    quote: str | None = None,
-    country: str | None = None,
-) -> AdministrativeRequirement:
-    return AdministrativeRequirement(
-        kind=kind, value=value, country_code=country, importance="required",
-        evidence=JobEvidence(quote=quote or value),
-    )
-
-
-def model_requirements(model: JobModel) -> JobRequirements:
-    """The extracted skills as requirement groups (``requirement_groups``) plus the administrative requirements."""
-    groups = requirement_groups(model)
-    administrative: list[AdministrativeRequirement] = []
-    for raw in model.countries:
-        code = country_code(raw)
-        if len(code) != 2 or not code.isalpha():
-            continue
-        administrative.append(_required("work_authorization", f"work authorization in {code}", country=code))
-        if model.sponsorship == "not_offered":
-            administrative.append(_required("sponsorship", f"no visa sponsorship in {code}", country=code))
-    if degree := (model.degree or "").strip()[:500]:
-        administrative.append(_required("degree", degree))
-    if model.clearance_required:
-        administrative.append(_required("license", "security clearance", "security clearance required"))
-    experience: tuple[ExperienceRequirement, ...] = ()
-    if (years := model.min_years) is not None:
-        quote = shortest(model.requirements, stating_or_range(years)) or f"{years:g}+ years of experience"
-        experience = (
-            ExperienceRequirement(
-                kind="general", minimum_years=Decimal(str(years)), importance="required",
-                evidence=JobEvidence(quote=quote[:500]),
-            ),
-        )
-    return JobRequirements(
-        schema_version=1,
-        coverage="requirements_found" if groups or administrative or experience else "none_stated",
-        administrative=tuple(administrative),
-        professional=groups,
-        experience=experience,
-    )
-
-
 def tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
     """The pipeline posting as a tailoring input: JD text plus the extracted skills as requirements."""
     source = posting.alias.source
-    encoded = jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")
-    description = JobDescription(
-        source=source, text=encoded, sha256=hashlib.sha256(encoded.encode()).hexdigest(), sanitizer_version=1
-    )
-    requirements = model_requirements(model)
     asks = PostingAsks(
         requirement_lines=model.requirements,
         duties=model.duties,
@@ -274,22 +216,13 @@ def tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Jo
     )
     return Job(
         asks=asks,
-        schema_version=1,
         job_id=stable_id("pipeline-job", posting_key(posting)),
-        revision=1,
         canonical_source=source,
         aliases=(posting.alias,),
         fingerprint=identity_fingerprint(posting),  # S35-04: keeps the employer apply URL, so the form opens there
         posting=posting.facts,
-        description=description,
-        requirements=JobRequirementsSnapshot(
-            source=source,
-            description_sha256=description.sha256,
-            sanitizer_version=1,
-            prompt_version="pipeline-job-model",
-            model_contract="pipeline",
-            requirements=requirements,
-        ),
+        description=JobDescription(text=jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")),
+        requirements=JobRequirementsSnapshot(requirements=JobRequirements(professional=requirement_groups(model))),
     )
 
 

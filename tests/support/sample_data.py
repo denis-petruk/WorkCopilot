@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,6 +22,8 @@ from job_automation.jobs.domain.models import (
     JobSourceKey,
     NonSkillRequirement,
     PostingAsks,
+    ProfessionalGroup,
+    ProfessionalTerm,
 )
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.tailoring.domain.documents import Document, DocumentPair
@@ -65,23 +66,8 @@ def build_candidate(data: dict[str, Any]) -> Candidate:
 def build_job(job_id: str, spec: dict[str, Any]) -> Job:
     """A stored-shape ``Job`` with cached requirements built from plain term lists."""
     source = JobSourceKey(provider="indeed", provider_job_id=job_id)
-    text = spec["description"]
-    terms = [
-        {"kind": "skill", "name": name, "minimum_years": None, "evidence": {"quote": name}} for name in spec["terms"]
-    ]
-    group = {"importance": "required", "operator": "all_of", "terms": terms, "evidence": {"quote": spec["terms"][0]}}
-    requirements = JobRequirements.model_validate_json(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "coverage": "requirements_found",
-                "administrative": [],
-                "professional": [group],
-                "experience": [],
-            }
-        )
-    )
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    terms = tuple(ProfessionalTerm(kind="skill", name=name) for name in spec["terms"])
+    group = ProfessionalGroup(importance="required", terms=terms)
     asks = PostingAsks(
         requirement_lines=tuple(spec.get("requirement_lines", ())),
         duties=tuple(spec.get("duties", ())),
@@ -90,9 +76,7 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
         min_years=spec.get("min_years"),
     )
     return Job(
-        schema_version=1,
         job_id=job_id,
-        revision=1,
         canonical_source=source,
         aliases=(JobAlias(source=source, url=f"https://www.indeed.com/viewjob?jk={job_id}"),),
         posting=JobPostingFacts(
@@ -103,15 +87,8 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
             work_mode=spec.get("work_mode", "onsite"),
         ),
         asks=asks,
-        description=JobDescription(source=source, text=text, sha256=digest, sanitizer_version=1),
-        requirements=JobRequirementsSnapshot(
-            source=source,
-            description_sha256=digest,
-            sanitizer_version=1,
-            prompt_version="test",
-            model_contract="test",
-            requirements=requirements,
-        ),
+        description=JobDescription(text=spec["description"]),
+        requirements=JobRequirementsSnapshot(requirements=JobRequirements(professional=(group,))),
     )
 
 

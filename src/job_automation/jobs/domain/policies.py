@@ -19,7 +19,6 @@ from job_automation.jobs.domain.models import (
     DegreeStatus,
     GroupMark,
     JobChunks,
-    JobEvidence,
     JobFingerprint,
     JobLocation,
     JobModel,
@@ -739,7 +738,7 @@ def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
     Each skill counts once however it is spelled, and as required when listed both ways; ways of working
     are left out. Skill evidence is the shortest requirement line naming the skill, else the shortest duty
     line; skills of one importance that share a line with an alternatives cue ("A, B or C", "such as A, B")
-    form one ``any_of`` group.
+    form one group, met by any of them.
     """
     listed: dict[str, tuple[Literal["required", "preferred"], list[str], list[float]]] = {}
     items: tuple[tuple[Literal["required", "preferred"], str, float | None], ...] = (
@@ -756,21 +755,18 @@ def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
     for importance, names, asked in listed.values():
         stated = _naming_any(names)
         line = shortest(model.requirements, stated) or shortest(model.duties, stated)
-        quote = (line or names[0])[:500]
         term = ProfessionalTerm(
             kind="skill",
             name=names[0],
             minimum_years=Decimal(str(max(asked))) if asked else None,
-            evidence=JobEvidence(quote=quote),
         )
         alternatives = line is not None and _ALTERNATIVES.search(line) is not None
-        grouped.setdefault((importance, quote if alternatives else f"{len(grouped)}:{names[0]}"), []).append(term)
+        shared = line if line and alternatives else f"{len(grouped)}:{names[0]}"
+        grouped.setdefault((importance, shared), []).append(term)
     return tuple(
         ProfessionalGroup(
             importance="required" if key[0] == "required" else "preferred",
-            operator="any_of" if len(terms) > 1 else "all_of",
             terms=tuple(terms),
-            evidence=terms[0].evidence,
         )
         for key, terms in grouped.items()
     )
