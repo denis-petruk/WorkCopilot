@@ -15,8 +15,8 @@ What is left before I call v1 done. The areas match the ones in [known issues](k
 
 ## Later, if v1 earns it
 
-- **A fully local mode.** The Ollama and Groq adapters are frozen, not deleted. The local model I tried dropped education and credentials when it read a résumé.
-- **Sign-in and email codes.** The code exists and is frozen, because public Greenhouse forms need no account.
+- **A fully local mode.** I removed the Ollama adapter. The local model I tried dropped education and credentials when it read a résumé.
+- **Sign-in and email codes.** I removed them: public Greenhouse forms need no account.
 - **Other job sites**, such as Lever, Ashby and Workday.
 
 ## Not planned

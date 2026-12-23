@@ -58,7 +58,7 @@ The loop talks to the person through one protocol, `OwnerPrompts`, with five met
 
 ## The run graph
 
-`orchestration/run_graph.py` assembles 13 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its checkpoint. Orange nodes make model calls and green nodes stop for the person.
+`orchestration/run_graph.py` assembles 12 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its checkpoint. Orange nodes make model calls and green nodes stop for the person.
 
 ```mermaid
 flowchart TD
@@ -82,13 +82,11 @@ flowchart TD
     form --> report
     form_fill -->|"challenge"| captcha
     form_fill -->|"complete"| final_review
-    form_fill -->|"final review off"| submit
     form_fill -->|"parked"| record
     form_fill -->|"missing answer"| resolve
     captcha -->|"solved"| form_fill
     captcha -->|"timed out"| record
     final_review -->|"handed to the person"| record
-    submit --> record
     record -->|"next posting"| tailor
     record --> fetch_page
     record --> resolve
@@ -100,14 +98,14 @@ flowchart TD
     classDef model fill:#fdebd0,stroke:#a05a00,color:#111
     classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
     class score_posting,tailor,form_fill model
-    class doc_review,captcha,final_review,submit,resolve person
+    class doc_review,captcha,final_review,resolve person
 ```
 
-**No node can click Submit.** `final_review` and `submit` only hand the open form to the person, and the form port the graph calls has no submit step. Both node names are kept so saved checkpoints still resume.
+**No node can click Submit.** `final_review` only hands the open form to the person, and neither the form service nor the page adapter has a submit step. `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a page control.
 
 **State.** `RunState` in `run_edges.py` carries keys, counters, document hashes and the last decision. Postings, documents and page objects stay outside it. The form cursor stores page numbers and a phase, not field values.
 
-**Routing.** Every edge is a pure function in `run_edges.py`, without LangGraph or model imports. An unknown value goes to `record` or `report`, never to `submit`.
+**Routing.** Every edge is a pure function in `run_edges.py`, without LangGraph or model imports. An unknown value goes to `record` or `report`.
 
 **Interrupts.** `doc_review`, `captcha` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
