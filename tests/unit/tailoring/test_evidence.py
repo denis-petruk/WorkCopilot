@@ -120,11 +120,11 @@ def test_a_short_profile_prints_every_skill() -> None:
 
 
 def test_a_long_profile_prints_what_is_asked_then_what_its_work_shows() -> None:
-    names = (*(f"Inhouse Tool {n}" for n in range(180)), "Shown Widget", "Linux")
+    names = (*(f"Lathe {n}" for n in range(180)), "Shown Widget", "Linux")
     job = candidates()["software"]["employment"][0]
     work = [job | {"positions": [job["positions"][0] | {"highlights": ["Ran the Shown Widget for 3 teams"]}]}]
     printed = _printed_skills(names, "Linux", employment=work, projects=[])
-    assert printed[:2] == ["Linux", "Shown Widget"] and 10 < len(printed) <= 30
+    assert printed[:2] == ["Linux", "Shown Widget"] and len(printed) == 30
 
 
 def test_a_skill_is_a_name_and_is_said_once() -> None:

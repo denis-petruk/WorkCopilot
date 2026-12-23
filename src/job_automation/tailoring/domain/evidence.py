@@ -33,7 +33,7 @@ _T = TypeVar("_T")
 _MAX_POSITIONS: Final = 4
 _MAX_HIGHLIGHTS: Final = 8  # facts offered per position; the résumé prints at most four
 _MAX_PROJECTS: Final = 2
-_MAX_SKILLS, _MAX_SKILL_LINES = 30, 5
+_MAX_SKILLS, _SKILL_LINES = 30, 5
 _MAX_COURSEWORK: Final = 6
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
@@ -243,10 +243,10 @@ def _skill_lines(candidate: Candidate, wanted: frozenset[str], asked: Iterable[s
             order[name] = (rank, name.islower() and name not in known)  # tools before notions
     groups = {skill.name: _skill_group(skill) for skill in skills}
     lines: dict[str, str] = {}
-    for name in sorted(order, key=lambda name: order[name])[:_MAX_SKILLS]:
-        group = groups[name]
-        longer = {**lines, group: f"{lines[group]}, {name}" if group in lines else f"{group}: {name}"}
-        if sum(map(printed_lines, longer.values())) <= _MAX_SKILL_LINES:
+    for name in sorted(order, key=lambda name: order[name]):
+        longer = {**lines, (g := groups[name]): f"{lines[g]}, {name}" if g in lines else f"{g}: {name}"}
+        count = ", ".join(longer.values()).count(", ") + 1
+        if sum(map(printed_lines, longer.values())) <= _SKILL_LINES and count <= _MAX_SKILLS:
             lines = longer
     return tuple(lines[group] for group in _SKILL_GROUPS if group in lines)
 
