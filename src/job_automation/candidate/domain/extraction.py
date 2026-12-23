@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from typing import cast
+from functools import partial
+from typing import TypeVar, cast
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -17,8 +18,16 @@ from job_automation.candidate.domain.dates import (
     parse_education_end_date,
     parse_partial_date,
 )
-from job_automation.candidate.domain.grounding import ground, stated_lines
-from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
+from job_automation.candidate.domain.grounding import ground, rows_of, stated_lines
+from job_automation.candidate.domain.intake import (
+    ExtractedCredential,
+    ExtractedEducation,
+    ExtractedExperience,
+    ExtractedLink,
+    ExtractedProject,
+    ExtractedResume,
+    without_invalid,
+)
 from job_automation.candidate.domain.models import (
     Candidate,
     Link,
@@ -44,17 +53,12 @@ _NON_SKILL_PATTERNS = (
     re.compile(r"[A-Z]{2,}s"),  # DTOs
 )
 _PLAIN_NAMES = PlainSkillNames()
+_Entry = TypeVar("_Entry", ExtractedExperience, ExtractedProject, ExtractedEducation, ExtractedCredential)
 _ENTRIES = ("experience", "projects", "education", "credentials", "skills", "languages")
 _REMOTE = re.compile(
     r"^(?:fully |100% )?(?:remote(?:$|\s*[,(/|—–-])|work from home$|wfh$)|[ (/-]remote\)?$", re.IGNORECASE
 )
 _WORKPLACE = re.compile(r"\(\s*(?:hybrid|on-?site)\s*\)|\s*[|·/—–-]\s*(?:hybrid|on-?site)\b", re.IGNORECASE)
-
-
-def _rows(data: Mapping[str, object], field: str) -> list[dict[str, object]]:
-    value = data.get(field)
-    items = cast(list[object], value) if isinstance(value, list) else []
-    return [cast(dict[str, object], item) for item in items if isinstance(item, dict)]
 
 
 def _text(value: object) -> str | None:
@@ -133,7 +137,7 @@ def _supported_links(value: object, source_text: str) -> list[dict[str, str]]:
         for parsed in [urlparse(url if "://" in url else f"https://{url}")]
     }
     kept = []
-    for link in _rows({"links": value}, "links"):
+    for link in rows_of({"links": value}, "links"):
         url = trim_url_punctuation(str(link.get("url", "")).strip())
         url = url if "://" in url else f"https://{url}"
         parsed = urlparse(url)
@@ -146,12 +150,10 @@ def checked_extraction(payload: ExtractedResume, *, source_text: str, names: Ski
     """The model's answer with every unsupported value emptied, and the entries that lost their identity gone."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
     stated = "\n".join(stated_lines(source_text))  # planned and study lines support nothing
-    stated_entries = sum(len(_rows(data, field)) for field in _ENTRIES)
+    stated_entries = sum(len(rows_of(data, field)) for field in _ENTRIES)
     ground(data, stated, names)
-    for row in (r for r in _rows(data, "projects") if "links" in r):
-        row["links"] = _supported_links(row.get("links"), source_text)
-    if "links" in data:
-        data["links"] = _supported_links(data["links"], source_text)
+    for row in (r for r in (*rows_of(data, "projects"), data) if "links" in r):
+        row["links"] = _supported_links(row["links"], source_text)
     checked = without_invalid(data)  # an entry that lost its name, employer or school goes with it
     if stated_entries and not any(getattr(checked, field) for field in _ENTRIES):
         raise CandidateInvariantError("candidate:invalid_extracted_field")
@@ -176,6 +178,82 @@ def _personal_info(payload: ExtractedResume, local: LocalPIIExtraction) -> dict[
     return personal
 
 
+class _SkillBook:
+    """One row per skill, linked to every entry that shows it."""
+
+    def __init__(self, names: SkillNames, make_id: Callable[[str], str]) -> None:
+        self.names, self.make_id = names, make_id
+        self.rows: dict[str, dict[str, object]] = {}
+
+    def add(self, name: str, category: str | None = None) -> dict[str, object] | None:
+        if not is_skill_name(name, names=self.names):
+            return None
+        row = self.rows.setdefault(
+            self.names.key(name),
+            {"candidate_skill_id": self.make_id("csk"), "name": strip_control_glyphs(name).strip()},
+        )
+        if category:
+            row.setdefault("source_category", category)
+        return row
+
+    def link(self, listed: list[str] | None, relation: str, entry_id: str) -> None:
+        for name in listed or []:
+            if (row := self.add(name)) is not None:
+                linked = cast(list[str], row.setdefault(relation, []))
+                if entry_id not in linked:
+                    linked.append(entry_id)
+
+
+def _linked_rows(
+    kind: str, prefix: str, entries: list[_Entry] | None, row: Callable[[_Entry], dict[str, object]], *,
+    make_id: Callable[[str], str], skills: _SkillBook,
+) -> list[dict[str, object]]:
+    """One profile row per entry, with an id that the entry's skills point back to."""
+    rows: list[dict[str, object]] = []
+    for entry in entries or []:
+        entry_id = make_id(prefix)
+        rows.append({f"{kind}_id": entry_id, **row(entry)})
+        skills.link(entry.skills, f"{kind}_ids", entry_id)
+    return rows
+
+
+def _position(role: ExtractedExperience) -> dict[str, object]:
+    start, end, ongoing, _ = _dates(role.model_dump())
+    kind, highlights = role.employment_type, list(role.highlights or [])
+    if kind is not None and is_prose_employment_type(kind):
+        highlights.append(kind.strip())
+        kind = None
+    return {
+        "title": role.title, "employment_type": kind, "location": normalize_position_location(role.location),
+        "start_date": start, "end_date": None if ongoing else end, "is_current": ongoing, "highlights": highlights,
+    }  # fmt: skip
+
+
+def _links(links: list[ExtractedLink] | None, make_id: Callable[[str], str]) -> list[Link]:
+    return [Link(link_id=make_id("lnk"), type=link.type, url=link.url) for link in links or []]
+
+
+def _project(project: ExtractedProject, make_id: Callable[[str], str]) -> dict[str, object]:
+    return {
+        "name": project.name, "description": project.description, "highlights": project.highlights or [],
+        "tech_stack": ", ".join(project.skills or []) or None, "links": _links(project.links, make_id),
+    }  # fmt: skip
+
+
+def _school(school: ExtractedEducation) -> dict[str, object]:
+    start, end, _, status = _dates(school.model_dump())
+    return {
+        "institution": school.institution, "program": school.program, "credential": school.credential,
+        "location": school.location, "start_date": start, "end_date": end,
+        "end_date_status": None if end is None else status or school.end_date_status or "completed",
+        "coursework": school.coursework or [],
+    }  # fmt: skip
+
+
+def _credential(held: ExtractedCredential) -> dict[str, object]:
+    return {**held.model_dump(include={"name", "issuer", "description"}), "date": _iso(_parsed(held.date))}
+
+
 def map_extracted_resume(
     payload: ExtractedResume,
     local: LocalPIIExtraction | None = None,
@@ -185,88 +263,27 @@ def map_extracted_resume(
     names: SkillNames = _PLAIN_NAMES,
 ) -> Candidate:
     make_id = id_factory or (lambda prefix: f"{prefix}-{uuid4().hex}")
-    skills: dict[str, dict[str, object]] = {}
-
-    def skill(name: str, relation: str | None = None, row_id: str = "", category: str | None = None) -> None:
-        if not is_skill_name(name, names=names):
-            return
-        row = skills.setdefault(
-            names.key(name),
-            {"candidate_skill_id": make_id("csk"), "name": strip_control_glyphs(name).strip()},
-        )
-        if category:
-            row.setdefault("source_category", category)
-        if relation:
-            linked = cast(list[str], row.setdefault(relation, []))
-            if row_id not in linked:
-                linked.append(row_id)
-
+    skills = _SkillBook(names, make_id)
     for listed in payload.skills or []:
-        skill(listed.name, category=listed.source_category)
-
-    employers: dict[str, dict[str, object]] = {}
-    for role in payload.experience or []:
-        position_id = make_id("pos")
-        start, end, ongoing, _ = _dates(role.model_dump())
-        kind, highlights = role.employment_type, list(role.highlights or [])
-        if kind is not None and is_prose_employment_type(kind):
-            highlights.append(kind.strip())
-            kind = None
+        skills.add(listed.name, listed.source_category)
+    link = partial(_linked_rows, make_id=make_id, skills=skills)
+    positions = link("position", "pos", payload.experience, _position)
+    projects = link("project", "proj", payload.projects, partial(_project, make_id=make_id))
+    education = link("education", "edu", payload.education, _school)
+    credentials = link("credential", "cred", payload.credentials, _credential)
+    employers: dict[str, dict[str, object]] = {}  # positions grouped under the employer they name
+    for role, position in zip(payload.experience or [], positions, strict=True):
         employer = employers.setdefault(
             match_text(role.company), {"employment_id": make_id("emp"), "company": role.company, "positions": []}
         )
-        cast(list[object], employer["positions"]).append({
-            "position_id": position_id, "title": role.title, "employment_type": kind,
-            "location": normalize_position_location(role.location), "start_date": start,
-            "end_date": None if ongoing else end, "is_current": ongoing, "highlights": highlights,
-        })  # fmt: skip
-        for name in role.skills or []:
-            skill(name, "position_ids", position_id)
-
-    projects: list[dict[str, object]] = []
-    for project in payload.projects or []:
-        project_id = make_id("proj")
-        links = [
-            Link(link_id=make_id("lnk"), type=link.type, url=link.url) for link in project.links or []
-        ]
-        projects.append({
-            "project_id": project_id, "name": project.name, "description": project.description,
-            "highlights": project.highlights or [], "tech_stack": ", ".join(project.skills or []) or None,
-            "links": links,
-        })  # fmt: skip
-        for name in project.skills or []:
-            skill(name, "project_ids", project_id)
-
-    education: list[dict[str, object]] = []
-    for school in payload.education or []:
-        education_id = make_id("edu")
-        start, end, _, status = _dates(school.model_dump())
-        education.append({
-            "education_id": education_id, "institution": school.institution, "program": school.program,
-            "credential": school.credential, "location": school.location, "start_date": start, "end_date": end,
-            "end_date_status": None if end is None else status or school.end_date_status or "completed",
-            "coursework": school.coursework or [],
-        })  # fmt: skip
-        for name in school.skills or []:
-            skill(name, "education_ids", education_id)
-
-    credentials: list[dict[str, object]] = []
-    for held in payload.credentials or []:
-        credential_id = make_id("cred")
-        credentials.append({
-            "credential_id": credential_id, "name": held.name, "issuer": held.issuer,
-            "date": _iso(_parsed(held.date)), "description": held.description,
-        })  # fmt: skip
-        for name in held.skills or []:
-            skill(name, "credential_ids", credential_id)
-
+        cast(list[object], employer["positions"]).append(position)
     data: dict[str, object] = {
         "candidate_id": candidate_id or make_id("cand"),
         "personal_info": _personal_info(payload, local or LocalPIIExtraction()),
         "professional_summary": payload.professional_summary,
         "employment": list(employers.values()),
         "projects": projects,
-        "skills": list(skills.values()),
+        "skills": list(skills.rows.values()),
         "education": education,
         "credentials": credentials,
         "languages": [
@@ -274,9 +291,7 @@ def map_extracted_resume(
             for row in payload.languages or []
         ],
         "interests": [value.strip() for value in payload.interests or [] if value.strip()],
-        "links": [
-            Link(link_id=make_id("lnk"), type=link.type, url=link.url) for link in payload.links or []
-        ],
+        "links": _links(payload.links, make_id),
     }  # fmt: skip
     try:
         return Candidate.model_validate(data)

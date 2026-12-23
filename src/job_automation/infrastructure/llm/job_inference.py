@@ -365,6 +365,48 @@ def preferred_block_lines(lines: Sequence[str]) -> frozenset[str]:
     return frozenset(block)
 
 
+def _requirement_lines(
+    base: JobModel, chunks: JobChunks, extra: Sequence[str], duties: Sequence[str]
+) -> tuple[str, ...]:
+    """Qualification lines of the posting, each once, without the duties."""
+    qualifications = _chunk_lines(chunks, "requirements", "skills")
+    first = base.model_copy(
+        update={"requirements": (*(q for q in qualifications if len(q) <= _QUALIFICATION_MAX_CHARS), *extra)}
+    )
+    seen = {_norm(line) for line in duties}
+    lines: list[str] = []
+    for line in evidence_lines(first, chunks.model_copy(update={"responsibilities": ""})).requirements:
+        if (key := _norm(line)) not in seen:
+            seen.add(key)
+            lines.append(line)
+    return tuple(lines)
+
+
+def _only_on(skill: str, lines: Sequence[str], soft: set[str]) -> bool:
+    named = [line for line in lines if supports_name(line, skill)]
+    return bool(named) and all(_norm(line) in soft for line in named)
+
+
+def _skills(chunks: JobChunks, base: JobModel, stated: Sequence[str], soft: set[str]) -> dict[str, object]:
+    """A skill on a required line is required whatever the answer says; one only on duty or preferred lines is not."""
+    firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
+    have = [skill.name for skill in base.required_skills]
+    missed = catalog_recall([name for name in chunks.keywords.split(", ") if name], firm, have)
+    everywhere = _chunk_lines(chunks, "requirements", "skills", "unlabeled", "responsibilities")
+    required: list[SkillReq] = []
+    demoted: list[str] = []
+    for skill in (*base.required_skills, *(SkillReq(name=name) for name in missed)):
+        if not is_skill_name(skill.name):
+            continue
+        if _only_on(skill.name, everywhere, soft):
+            demoted.append(skill.name)
+        else:
+            required.append(skill)
+    promoted = {name.casefold() for name in missed}
+    preferred = (n for n in base.preferred_skills if n.casefold() not in promoted and is_skill_name(n))
+    return {"required_skills": tuple(required), "preferred_skills": tuple(dict.fromkeys((*preferred, *demoted)))}
+
+
 def _processed(chunks: JobChunks, parsed: JobModelExtraction) -> JobModel | None:
     """The model's answer checked against the posting; ``None`` when nothing in it came from the posting."""
     unlabeled = tuple(line.strip() for line in chunks.unlabeled.splitlines() if line.strip())
@@ -387,53 +429,20 @@ def _processed(chunks: JobChunks, parsed: JobModelExtraction) -> JobModel | None
         line for line, total in zip(stated_duties, accumulate(map(len, stated_duties)), strict=True)
         if total <= _DUTY_MAX_CHARS
     )[:_DUTY_MAX_LINES]  # fmt: skip
-
-    qualifications = _chunk_lines(chunks, "requirements", "skills")
-    first = base.model_copy(
-        update={"requirements": (*(q for q in qualifications if len(q) <= _QUALIFICATION_MAX_CHARS), *extra)}
-    )
-    seen = {_norm(line) for line in duties}
-    lines: list[str] = []
-    for line in evidence_lines(first, chunks.model_copy(update={"responsibilities": ""})).requirements:
-        if (key := _norm(line)) not in seen:
-            seen.add(key)
-            lines.append(line)
-
+    lines = _requirement_lines(base, chunks, extra, duties)
     block = preferred_block_lines(chunks.requirements.splitlines() + chunks.unlabeled.splitlines())
     optional = {_norm(line) for line in (*verified(parsed.preferred_lines), *block)}
     stated = [line for line in _chunk_lines(chunks, "requirements") if _norm(line) not in optional]
     asked_for = {_norm(line) for line in stated}
-    # The posting's required lines decide, not one answer: a skill named there is required even when this
-    # sample left it out or filed it as preferred.
-    firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
-    have = [skill.name for skill in base.required_skills]
-    missed = catalog_recall([name for name in chunks.keywords.split(", ") if name], firm, have)
-    promoted = {name.casefold() for name in missed}
-
-    # A skill named only on duty or preferred lines is not required (D7).
-    soft = optional | {_norm(line) for line in duties}
-    everywhere = _chunk_lines(chunks, "requirements", "skills", "unlabeled", "responsibilities")
-    required: list[SkillReq] = []
-    demoted: list[str] = []
-    for skill in (*base.required_skills, *(SkillReq(name=name) for name in missed)):
-        if not is_skill_name(skill.name):
-            continue
-        named = [line for line in everywhere if supports_name(line, skill.name)]
-        if named and all(_norm(line) in soft for line in named):
-            demoted.append(skill.name)
-        else:
-            required.append(skill)
-    preferred = (n for n in base.preferred_skills if n.casefold() not in promoted and is_skill_name(n))
     return base.model_copy(
         update={
             "sponsorship": verify_sponsorship(base.sponsorship, text),
             "countries": stated_countries(base.countries, text),
-            "requirements": tuple(lines),
+            "requirements": lines,
             "stated_lines": tuple(line for line in lines if _norm(line) in asked_for),
             "duties": duties,
             "non_skill_requirements": non_skill,
-            "required_skills": tuple(required),
-            "preferred_skills": tuple(dict.fromkeys((*preferred, *demoted))),
+            **_skills(chunks, base, stated, optional | {_norm(line) for line in duties}),
         }
     )
 

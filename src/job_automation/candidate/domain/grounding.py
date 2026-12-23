@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -228,6 +228,18 @@ def _mentions(lines: list[_Line], key: str) -> list[int]:
     return [i for i in single if not lines[i].bullet] or single
 
 
+def _title_pairs(lines: list[_Line], first: list[int], second: list[int], others: set[int]) -> set[tuple[int, int]]:
+    """(title line, employer line) side by side, else the employer above with no heading or other entry between."""
+    if near := {(s, p) for s in second for p in first if abs(s - p) <= 2}:
+        return near
+    grouped = set()
+    for start in second:
+        above = [p for p in first if p < start and not any(x.heading for x in lines[p:start])]
+        if above and not others & set(range(above[-1] + 1, start + 1)):
+            grouped.add((start, above[-1]))
+    return grouped
+
+
 def _anchors(
     lines: list[_Line], primary: str, secondary: str, others: set[int], longer: list[str]
 ) -> tuple[set[int], set[int]]:
@@ -238,15 +250,8 @@ def _anchors(
     second = [i for i in second if not any(_Text([lines[i].text]).has(title) for title in longer)] or second
     if both := set(first) & set(second):
         return both, set()
-    if near := {(s, p) for s in second for p in first if abs(s - p) <= 2}:
-        return {s for s, _ in near}, {p for _, p in near}
-    grouped = {
-        (s, above[-1]) for s in second
-        if (above := [p for p in first if p < s and not any(x.heading for x in lines[p:s])])
-        and not others & set(range(above[-1] + 1, s + 1))
-    }  # fmt: skip
-    if grouped:
-        return {s for s, _ in grouped}, {p for _, p in grouped}
+    if pairs := _title_pairs(lines, first, second, others):
+        return {s for s, _ in pairs}, {p for _, p in pairs}
     return set(first or second), set()
 
 
@@ -271,7 +276,7 @@ def _block(lines: list[_Line], start: int, others: set[int]) -> tuple[list[int],
     return header, body
 
 
-def _rows(data: dict[str, object], field: str) -> list[dict[str, object]]:
+def rows_of(data: Mapping[str, object], field: str) -> list[dict[str, object]]:
     value = data.get(field)
     items = cast(list[object], value) if isinstance(value, list) else []
     return [cast(dict[str, object], item) for item in items if isinstance(item, dict)]
@@ -326,8 +331,8 @@ def _section(lines: list[_Line], index: int) -> str | None:
 
 def _as_project(data: dict[str, object], role: dict[str, object]) -> None:
     """A leadership or community entry is never a job: it would count towards years of experience."""
-    data["experience"] = [row for row in _rows(data, "experience") if row is not role]
-    title, projects = str(role.get("title") or ""), _rows(data, "projects")
+    data["experience"] = [row for row in rows_of(data, "experience") if row is not role]
+    title, projects = str(role.get("title") or ""), rows_of(data, "projects")
     if not any(_Text([str(row.get("name") or "")]).has(title) for row in projects):
         dates = " – ".join(str(role[k]) for k in ("start_date", "end_date") if role.get(k))
         about = " · ".join(str(part) for part in (role.get("company"), role.get("location"), dates) if part)
@@ -336,46 +341,43 @@ def _as_project(data: dict[str, object], role: dict[str, object]) -> None:
         }]  # fmt: skip
 
 
-def ground(data: dict[str, object], source_text: str, names: SkillNames) -> None:
-    """Empty every value in ``data`` the résumé does not support."""
-    lines = _lines(source_text)
-    everything = _Text([source_text])
-    entries = [(field, row) for field in _IDENTITY for row in _rows(data, field)]
+def _locate(lines: list[_Line], entries: list[tuple[str, dict[str, object]]]) -> list[tuple[set[int], set[int]]]:
     keys = [
         tuple(str(row.get(name) or "").split(" — ")[0] if name else "" for name in _IDENTITY[field])
         for field, row in entries
     ]
     primaries = [set(_mentions(lines, key[0])) if key[0] else set[int]() for key in keys]
-    anchors = [
-        _anchors(
-            lines, key[0], key[1], set().union(*(p for k, p in zip(keys, primaries, strict=True) if k != key)),
-            [k[1] for k in keys if k[0] == key[0] and set(_words(k[1])) > set(_words(key[1]))] if key[1] else [],
-        )
-        for key in keys
-    ]
-    for (field, row), (starts, employers) in zip(entries, anchors, strict=True):
-        own = starts | employers
-        others = set().union(*(s | e for s, e in anchors)) - own
-        head: set[int] = set()
-        body: set[int] = set()
-        for start in starts:
-            top, whole = _block(lines, start, others)
-            head.update(top)
-            body.update(whole)
-        for above in employers:
-            shared = [above, *(i for i in (above + 1,) if i < len(lines) and not (lines[i].prose or i in others))]
-            head.update(shared)
-            body.update(shared)
-        entry_head, entry = (_Text(lines[i].text for i in sorted(found)) for found in (head, body))
-        _ground_entry(row, entry_head, entry, names)
-        if field == "experience" and starts and _section(lines, min(starts)) == "leadership":
-            _as_project(data, row)
+    anchors = []
+    for key in keys:
+        others = set().union(*(p for k, p in zip(keys, primaries, strict=True) if k != key))
+        longer = [k[1] for k in keys if k[0] == key[0] and set(_words(k[1])) > set(_words(key[1]))] if key[1] else []
+        anchors.append(_anchors(lines, key[0], key[1], others, longer))
+    return anchors
 
+
+def _stretch(lines: list[_Line], starts: set[int], employers: set[int], others: set[int]) -> tuple[_Text, _Text]:
+    head: set[int] = set()
+    body: set[int] = set()
+    for start in starts:
+        top, whole = _block(lines, start, others)
+        head.update(top)
+        body.update(whole)
+    for above in employers:
+        below = above + 1
+        alone = below >= len(lines) or lines[below].prose or below in others
+        shared = [above] if alone else [above, below]
+        head.update(shared)
+        body.update(shared)
+    return _Text(lines[i].text for i in sorted(head)), _Text(lines[i].text for i in sorted(body))
+
+
+def _ground_lists(data: dict[str, object], lines: list[_Line], everything: _Text, names: SkillNames) -> None:
+    """The values that belong to no entry: any line of the résumé may support them."""
     if "skills" in data:
-        data["skills"] = [r for r in _rows(data, "skills") if everything.skill(str(r.get("name") or ""), names)]
-    for row in _rows(data, "skills"):
+        data["skills"] = [r for r in rows_of(data, "skills") if everything.skill(str(r.get("name") or ""), names)]
+    for row in rows_of(data, "skills"):
         _keep(row, "source_category", everything)
-    for row in _rows(data, "languages"):
+    for row in rows_of(data, "languages"):
         _keep(row, "name", everything)
         said = _Text(x.text for x in lines if _Text([x.text]).has(str(row.get("name") or "")))
         _keep(row, "proficiency", said)
@@ -384,3 +386,17 @@ def ground(data: dict[str, object], source_text: str, names: SkillNames) -> None
     country = data.get("location_country")
     if isinstance(country, str) and not everything.names_country(recognize_country_name(country) or country):
         data["location_country"] = None
+
+
+def ground(data: dict[str, object], source_text: str, names: SkillNames) -> None:
+    """Empty every value in ``data`` the résumé does not support."""
+    lines = _lines(source_text)
+    entries = [(field, row) for field in _IDENTITY for row in rows_of(data, field)]
+    anchors = _locate(lines, entries)
+    for (field, row), (starts, employers) in zip(entries, anchors, strict=True):
+        others = set().union(*(s | e for s, e in anchors)) - (starts | employers)
+        head, body = _stretch(lines, starts, employers, others)
+        _ground_entry(row, head, body, names)
+        if field == "experience" and starts and _section(lines, min(starts)) == "leadership":
+            _as_project(data, row)
+    _ground_lists(data, lines, _Text([source_text]), names)

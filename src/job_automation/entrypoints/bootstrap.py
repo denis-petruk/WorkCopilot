@@ -451,6 +451,23 @@ def _cache_version(settings: AppSettings) -> str:
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{hashlib.sha256(json.dumps(options).encode()).hexdigest()}"
 
 
+def _ready_candidate(database: SQLiteDatabase) -> Candidate:
+    active = SQLiteCandidateRepository(database).get_active_candidate()
+    if active is None or active.intake_status != "ready" or active.needs_resume_review:
+        raise CandidateNotReadyError("candidate:not_ready")
+    return active
+
+
+def _version_stamp(skill_names: tuple[str, ...], candidate: Candidate) -> VersionStamp:
+    digest = hashlib.sha256("\n".join(sorted(skill_names)).encode()).hexdigest()
+    return VersionStamp(JOB_MODEL_VERSION, MATCHER_VERSION, digest, str(candidate.revision))
+
+
+def _job_extractor(settings: AppSettings) -> LLMJobModelExtractor:
+    port = model_port(settings, "MODEL_EXTRACT")
+    return LLMJobModelExtractor(port, max_tokens=settings.job_extraction_max_tokens, **_extraction_options(settings))
+
+
 @contextmanager
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
@@ -458,15 +475,10 @@ def open_run(
 ) -> Iterator[RunPorts]:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
-    active = SQLiteCandidateRepository(database).get_active_candidate()
-    if active is None or active.intake_status != "ready" or active.needs_resume_review:
-        raise CandidateNotReadyError("candidate:not_ready")
+    active = _ready_candidate(database)
     catalog = build_seed_catalog()
     names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
-    versions = VersionStamp(
-        JOB_MODEL_VERSION, MATCHER_VERSION,
-        hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest(), str(active.revision),
-    )
+    versions = _version_stamp(names, active)
     query = search_query(title, location or search_country(active), settings.greenhouse_boards or CATALOG_BOARDS)
     outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
     adapter = GreenhouseAdapter(
@@ -499,10 +511,7 @@ def open_run(
             versions=lambda: versions,
             facts=lambda: candidate_facts(active, catalog, names, utc_now().date()),
             chunk=lambda text: chunk_jd(text, names),
-            extractor=LLMJobModelExtractor(
-                model_port(settings, "MODEL_EXTRACT"),
-                max_tokens=settings.job_extraction_max_tokens, **_extraction_options(settings),
-            ),
+            extractor=_job_extractor(settings),
             cache=SQLiteJobModelCache(database),
             cache_key=job_model_input_digest,
             cache_version=_cache_version(settings),
