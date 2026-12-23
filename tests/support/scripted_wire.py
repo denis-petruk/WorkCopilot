@@ -31,15 +31,6 @@ def reply(message: dict[str, Any]) -> httpx.Response:
     return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
 
 
-def draft_open_answer(body: dict[str, Any], done: str = "Done.") -> httpx.Response:
-    """The form tool loop: draft the open answer once, then finish."""
-    if any(m.get("role") == "tool" for m in body["messages"]):
-        return reply({"content": done})
-    arguments = json.dumps({"field_ids": ["why"]})
-    call = {"id": "c1", "type": "function", "function": {"name": "draft_open_response", "arguments": arguments}}
-    return reply({"content": "", "tool_calls": [call]})
-
-
 def install(
     monkeypatch: pytest.MonkeyPatch,
     model: Callable[[httpx.Request], httpx.Response],
@@ -52,6 +43,4 @@ def install(
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", get)
     transport = httpx.MockTransport(model)
-    monkeypatch.setattr(
-        bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=transport, sync_transport=transport)
-    )
+    monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=transport))

@@ -12,7 +12,6 @@ from typing import Any
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormService
 from job_automation.forms.ports import OpenResponseRequest, PagePort
-from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.jobs.domain.models import Job, JobLocation
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, build_job, make_pair, sample_forms_candidate
@@ -81,9 +80,8 @@ class _Rig:
         self.job: Job = build_job(
             "job-0", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
         )
-        self.repo = FileFormRepository(tmp_path / "data")
         self.writer = _Writer(answers or {})
-        self.service = FormService(answers=self.repo.answer, open_writer=self.writer)
+        self.service = FormService(open_writer=self.writer)
 
     def confirm(self, *entries: WorkAuthorization, **profile: Any) -> None:
         """Replace the application profile with these confirmed authorizations."""
