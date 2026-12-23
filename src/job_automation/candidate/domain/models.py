@@ -251,7 +251,7 @@ def entity_id(entity: ResumeEntity) -> str:
 
 
 # Raised when what may be read from a résumé gets stricter: an older profile is reviewed again before a model call.
-SEND_REVIEW_VERSION: Final = 1
+SEND_REVIEW_VERSION: Final = 2
 
 
 class Candidate(CandidateModel):
