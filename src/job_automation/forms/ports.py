@@ -59,6 +59,7 @@ class OpenResponseRequest(BaseModel):
     company: str
     resume_context_redacted: str
     questions: tuple[FormField, ...]
+    hard: bool = True  # something has to be written: the stronger model
 
 
 class FormOpenWriterPort(Protocol):

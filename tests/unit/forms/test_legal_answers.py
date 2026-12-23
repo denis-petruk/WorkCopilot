@@ -395,7 +395,7 @@ _AFFIRM_STYLE = ("He/him/his", "She/her/hers", "They/them/theirs", "My pronouns 
 @pytest.mark.parametrize(("said", "options", "expected"), [
     ("he/him", _AFFIRM_STYLE, "He/him/his"), ("she/her", _AFFIRM_STYLE, "She/her/hers"),
     ("they/them", _AFFIRM_STYLE, "They/them/theirs"), ("decline", _AFFIRM_STYLE, "I prefer not to say"),
-    ("xe/xem", _AFFIRM_STYLE, None), (None, _AFFIRM_STYLE, None),
+    ("xe/xem", _AFFIRM_STYLE, None), (None, _AFFIRM_STYLE, "I prefer not to say"),
     ("he/him", ("He / Him", "She / Her"), "He / Him"), ("xe/xem", (), "xe/xem"), ("decline", (), None),
 ])  # fmt: skip
 def test_pronouns_are_the_owners_words_or_left_empty(

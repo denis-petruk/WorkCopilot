@@ -35,6 +35,7 @@ from job_automation.infrastructure.llm.job_inference import (
     job_model_input_digest,
 )
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
+from job_automation.infrastructure.llm.search_planner import SearchPlanner
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
@@ -181,12 +182,28 @@ def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = 
 def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None) -> FormService:
     writer = FormOpenWriter(
         model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="forms"),
+        light=model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="forms"),
         writer_temperature=settings.writer_temperature,
         max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
     )
     return FormService(open_writer=writer)
+
+
+def build_search_planner(settings: AppSettings) -> SearchPlanner:
+    port = model_port(settings, "MODEL_WRITER", traced_as="search_plan")
+    return SearchPlanner(port, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+
+
+def search_facts(candidate: Candidate) -> tuple[list[str], list[str]]:
+    """What the planner reads, and the held titles. No employer, school, name or contact is in it."""
+    titles = [position.title for employer in candidate.employment for position in employer.positions]
+    months = total_experience_months(candidate, reference_date=utc_now().date())
+    facts = [f"Held: {title}" for title in titles]
+    facts += [f"All work together: {months} months"] if months is not None else []
+    facts += [f"Education: {item.program or item.credential}" for item in candidate.education]
+    return [*facts, "Skills: " + ", ".join(skill.name for skill in candidate.skills)], titles
 
 
 def _printed(pair: DocumentPair, job: Job) -> dict[str, str | bytes]:
@@ -451,7 +468,7 @@ def _cache_version(settings: AppSettings) -> str:
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{hashlib.sha256(json.dumps(options).encode()).hexdigest()}"
 
 
-def _ready_candidate(database: SQLiteDatabase) -> Candidate:
+def ready_candidate(database: SQLiteDatabase) -> Candidate:
     active = SQLiteCandidateRepository(database).get_active_candidate()
     if active is None or active.intake_status != "ready" or active.needs_resume_review:
         raise CandidateNotReadyError("candidate:not_ready")
@@ -471,18 +488,18 @@ def _job_extractor(settings: AppSettings) -> LLMJobModelExtractor:
 @contextmanager
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
-    room: Callable[[], int], diary: RunDiary,
+    room: Callable[[], int], diary: RunDiary, plan: SearchPlan | None = None,
 ) -> Iterator[RunPorts]:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
-    active = _ready_candidate(database)
+    active = ready_candidate(database)
     catalog = build_seed_catalog()
     names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     versions = _version_stamp(names, active)
     query = search_query(title, location or search_country(active), settings.greenhouse_boards or CATALOG_BOARDS)
     outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
     adapter = GreenhouseAdapter(
-        plan=_search_plan(active) if query.title == PROFILE_TITLE else None,
+        plan=(plan or _search_plan(active)) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(found, outcomes.latest(), applied, versions),
         page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database),
     )  # fmt: skip
@@ -493,7 +510,10 @@ def open_run(
     trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else lambda row: None
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
-        return await forms.fill(page, job, pair, active, resume=resume, letter=letter)
+        return await forms.fill(
+            page, job, pair, active, resume=resume, letter=letter,
+            tell=lambda asked, given: say(RunEvent("note", f"The AI answered “{asked}”: {given}")),
+        )  # fmt: skip
 
     def finish(report: RunReport) -> None:
         save("", "report.json", report.model_dump(mode="json"))

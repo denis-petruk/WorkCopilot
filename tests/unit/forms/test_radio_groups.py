@@ -58,7 +58,15 @@ async def test_radios_without_a_confirmed_answer_are_listed_once_each(tmp_path: 
     rig, page = _Rig(tmp_path), _legal("Germany")
     assert await rig.fill(page) == tuple(page.questions.values()) and page.values == {}
     page = _page(office=_QUESTION)
-    assert await rig.fill(page) == (_QUESTION,) and page.values == {} and rig.writer.requests == []
+    assert await rig.fill(page) == (_QUESTION,) and page.values == {}  # the model's answer is no button of it
+
+
+@_sync
+async def test_the_model_picks_one_button_of_a_radio_group(tmp_path: Path) -> None:
+    rig, page = _Rig(tmp_path, answers={"office": "Yes"}), _page(office=_QUESTION)
+    assert await rig.fill(page) == () and page.values == {"office_y": "true"}
+    ((asked,),) = [request.questions for request in rig.writer.requests]
+    assert (asked.label, asked.options) == (_QUESTION, ("Yes", "No"))
 
 
 def test_a_legal_button_the_site_ticked_itself_is_still_the_owners() -> None:

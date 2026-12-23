@@ -35,7 +35,6 @@ from job_automation.entrypoints.bootstrap import (
 )
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import build_run_diary, code_of
-from job_automation.forms.domain.profile_answers import PRONOUNS_DECLINED, option_polarity
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import (
@@ -64,8 +63,6 @@ _PLAIN: Final = {
     "resume:schema_validation": "The AI’s answers about your résumé didn’t make sense twice in a row. Try again.",
 }
 _YES_NO: Final = {"yes": True, "no": False}
-_NOT_SAID: Final = "I’d rather not say"
-_PRONOUNS: Final = ("he/him", "she/her", "they/them", _NOT_SAID)  # suggestions: anything else can be typed
 
 
 class NotAllowed(Exception):
@@ -178,14 +175,6 @@ def _personal_info(typed: dict[str, Any], old: PersonalInfo) -> PersonalInfo:
         })  # fmt: skip
     except (CandidateInvariantError, ValueError):
         raise NotAllowed("Take another look at your email and phone.") from None
-
-
-def _pronouns(typed: str) -> str | None:
-    """The owner's pronouns for forms that ask. Empty is an answer too: the field is then left to them."""
-    said = " ".join(typed.split())
-    if len(said) > 40 or not said.isprintable():
-        raise NotAllowed("That’s too long for pronouns. Write them like they/them.")
-    return PRONOUNS_DECLINED if option_polarity(said) == "decline" else said or None
 
 
 def _authorizations(rows: list[dict[str, str]], old: list[WorkAuthorization]) -> list[WorkAuthorization]:
@@ -316,11 +305,8 @@ class Owner:
         rows.sort(key=lambda row: row["country"].casefold() != country.casefold())  # where they live comes first
         if not rows or rows[0]["country"].casefold() != country.casefold():
             rows.insert(0, {"country": country, "authorized": "", "sponsorship": ""})
-        said = candidate.application_profile.pronouns if candidate else None
-        pronouns = {"key": "pronouns", "label": "Pronouns, if a form asks (optional)", "choices": _PRONOUNS,
-                    "value": _NOT_SAID if said == PRONOUNS_DECLINED else said or ""}
         return {
-            "contacts": [*_contacts(info), pronouns], "work": rows if self.step == "ready" else rows[:1],
+            "contacts": _contacts(info), "work": rows if self.step == "ready" else rows[:1],
             "sent": _rows(draft.sent, draft.sent) if draft else [],
             "kept": _rows(draft.kept, draft.releasable) if draft else [],
             "history": self._history(), "unplaced": list(filter(None, map(_plain, self.unplaced))),
@@ -339,8 +325,8 @@ class Owner:
             ["Skills", [", ".join(skill.name for skill in found.skills)]],
         ]
 
-    def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, dict[str, Any]]:
-        """The contacts and the profile answers as typed, or ``NotAllowed``: checked before anything starts."""
+    def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
+        """The typed details, or ``NotAllowed``: checked before anything starts."""
         old = self.candidate
         info = _personal_info(form["contacts"], old.personal_info if old else PersonalInfo())
         before = confirmed_authorizations(old.application_profile) if old else []
@@ -350,7 +336,7 @@ class Owner:
             raise NotAllowed("Answer both questions for the country you live in.")
         if self.step != "ready":  # this screen asks about one country; the others stay as they were answered
             work += [entry for entry in before if entry.country_code not in codes]
-        return info, {"work_authorizations": work, "pronouns": _pronouns(str(form["contacts"].get("pronouns", "")))}
+        return info, work
 
     def ticked(self, form: dict[str, Any]) -> Ticked:
         private, released = (tuple(map(str, form.get(key, ()))) for key in ("private", "released"))
@@ -366,17 +352,17 @@ class Owner:
             raise NotAllowed("Finish the résumé step first.")
         asyncio.run(self.save(*self.confirmed(form), Ticked()))
 
-    async def save(self, info: PersonalInfo, answers: dict[str, Any], ticked: Ticked) -> None:
+    async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
         stopped = threading.Event()
         try:
-            await in_thread(lambda: asyncio.run(self._save(info, answers, ticked, stopped)))
+            await in_thread(lambda: asyncio.run(self._save(info, work, ticked, stopped)))
         finally:
             stopped.set()
             self.refresh()
 
     async def _save(
-        self, info: PersonalInfo, answers: dict[str, Any], ticked: Ticked, stopped: threading.Event
+        self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked, stopped: threading.Event
     ) -> None:
         settings, draft, service = AppSettings(), self.draft, _service()
         if draft is not None:
@@ -390,7 +376,7 @@ class Owner:
             return  # the owner pressed Stop while it was read: the page still shows the check
         found = service.active_candidate()
         profile = found.application_profile if found is not None else ApplicationProfile()
-        ready = service.confirm(info, profile.model_copy(update=answers))
+        ready = service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
         if draft is not None:
             text = resume_decoder(settings).decode(draft.data, filename="resume.pdf").text
             self.draft, self.unplaced = None, unplaced_lines(text, ready)

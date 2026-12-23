@@ -83,26 +83,6 @@ def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: py
     assert answer.source == "human_confirmed"
 
 
-def test_pronouns_are_optional_can_be_changed_and_never_reach_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    def shown(page: Page) -> str:
-        return next(str(row["value"]) for row in page.details()["contacts"] if row["key"] == "pronouns")
-
-    model = SyntheticExtract()
-    with serving(monkeypatch, ScriptedRun(), model) as page:
-        page.post("/api/key", {"key": KEY})
-        page.post("/api/resume", resume_pdf())
-        assert shown(page) == ""  # never guessed
-        assert "too long" in _refused(page, page.form(pronouns="x" * 41))
-        page.post("/api/begin", page.form(pronouns=" they/them "))
-        page.decision("review")
-        assert _saved().application_profile.pronouns == "they/them"
-        assert model.sent and not any("they/them" in text.casefold() for text in model.sent)
-        _stop(page)
-        for typed, stored in (("I’d rather not say", "decline"), ("", None)):
-            page.post("/api/details", page.form(pronouns=typed))
-            assert _saved().application_profile.pronouns == stored and shown(page) == typed
-
-
 def test_a_second_visit_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as page:
         began(page)

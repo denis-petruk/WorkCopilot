@@ -68,7 +68,7 @@ class _Writer:
 
     def draft(self, request: OpenResponseRequest) -> dict[str, str]:
         self.requests.append(request)
-        return {f.id: self.answers.get(f.id, "Drafted text.") for f in request.questions}
+        return {f.id: self.answers.get(f.group or f.id, "Drafted text.") for f in request.questions}
 
     def seen(self) -> str:
         return "\n".join(r.model_dump_json() for r in self.requests)

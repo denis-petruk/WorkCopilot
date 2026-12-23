@@ -21,6 +21,8 @@ def schema_of(body: dict[str, Any]) -> str:
         return str(fmt["json_schema"]["name"])
     shape = json.loads(body["messages"][0]["content"].split("matching this schema: ", 1)[1])
     props = set(shape["properties"])
+    if "titles" in props:
+        return "SearchIdea"
     if "required_skills" in props:
         return "JobModelExtraction"
     return "_DraftDTO" if "resume" in props else "_LetterDTO" if props == {"letter"} else "form"

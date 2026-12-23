@@ -113,6 +113,17 @@ class SearchPlan:
         return ", ".join((*(name.replace("_", "/") for name in self.families), *self.own_titles))
 
 
+LEVELS: Final = {"intern": 0, "junior": 1, "mid": 2, "senior": 3, "staff": 4}
+
+
+def plan_from_titles(titles: Sequence[str], level: str, positions: Sequence[str]) -> SearchPlan:
+    """The plan for titles a model proposed. A title that would match nearly everything is dropped."""
+    own = tuple(dict.fromkeys(phrase for title in titles if (phrase := _own_phrase(title))))
+    known = [title_words(title) for title in (*positions, *titles)]
+    excluded = tuple(noun for noun in _EXCLUDED if not any(noun in title for title in known))
+    return SearchPlan((), own, LEVELS[level], excluded)
+
+
 def build_search_plan(positions: Sequence[str], skills: Sequence[str], total_months: int | None) -> SearchPlan:
     """Families come from held titles and skill clusters; held titles are always searched themselves."""
     held = [title_words(title) for title in positions]

@@ -56,7 +56,7 @@ async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> No
 @pytest.mark.parametrize("question", [
     "What are your salary expectations?", "I certify this is true.", "Do you consent to us keeping your data?",
     "Are you a citizen?", "Have you ever been refused a visa?", "Do you hold a valid work permit?",
-    "Social security number", "Personal website", "Years of Rust",
+    "Social security number", "Personal website",
 ])  # fmt: skip
 @_sync
 async def test_what_only_the_owner_knows_is_left_empty_listed_and_never_sent(tmp_path: Path, question: str) -> None:

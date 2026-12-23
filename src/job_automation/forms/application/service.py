@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
-from job_automation.forms.domain.fill import may_draft, still_empty, text_refused
+from job_automation.forms.domain.fill import may_ask, needs_thought, question_text, still_empty, text_refused
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
-from job_automation.forms.domain.profile_answers import PostingContext, page_answers
+from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job, JobPostingFacts
 from job_automation.shared.llm import LLMError
@@ -51,8 +52,25 @@ class _Filling:
     posting: PostingContext
     resume_text: str
     files: dict[str, str]  # "resume" / "letter" -> path, removed once uploaded
+    tell: Callable[[str, str], None]  # question, answer: what the model decided, for the owner to check
     wanted: dict[str, str | None] = field(default_factory=dict)  # this page: what was put in each field
     left: set[str] = field(default_factory=set)  # this page: fields that refused their value
+
+
+def _option(button: FormField) -> str:
+    return button.label.rpartition(" — ")[2]
+
+
+def _questions(fields: list[FormField]) -> list[FormField]:
+    """The fields as questions: the buttons of a radio group become one, with their texts as its options."""
+    asked: dict[str, FormField] = {}
+    for item in fields:
+        if not item.group:
+            asked[item.id] = item
+        elif item.group not in asked:
+            offered = tuple(_option(f) for f in fields if f.group == item.group)
+            asked[item.group] = item.model_copy(update={"label": question_text(item), "options": offered})
+    return list(asked.values())
 
 
 def _signature(snap: PageSnapshot) -> tuple[object, ...]:
@@ -64,7 +82,8 @@ class FormService:
     open_writer: FormOpenWriterPort | None = None
 
     async def fill(
-        self, page: PagePort, job: Job, pair: DocumentPair, candidate: Candidate, *, resume: str, letter: str
+        self, page: PagePort, job: Job, pair: DocumentPair, candidate: Candidate, *, resume: str, letter: str,
+        tell: Callable[[str, str], None] = lambda asked, given: None,
     ) -> tuple[str, ...]:
         """Fill page by page and stop where the owner takes over: at Submit, or at the first page that needs them.
 
@@ -77,7 +96,7 @@ class FormService:
         posting = PostingContext(
             job.posting.company, posting_country(job.posting), job.canonical_source.provider.capitalize()
         )
-        run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter})
+        run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
         previous, repeats = None, 0
         for _ in range(MAX_PAGES):
             snap = await self._usable_page(page)
@@ -117,9 +136,13 @@ class FormService:
                 run.wanted[item.id] = answers[item.id]
                 await self._type(run, item, answers[item.id])
             snap = await run.page.snapshot()
-        questions = [f for f in snap.fields if may_draft(f) and run.wanted.get(f.id) is None and f.id not in run.left]
+        ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
+        questions = _questions([
+            f for f in snap.fields
+            if may_ask(f) and run.wanted.get(f.id) is None and f.id not in run.left and f.group not in ticked
+        ])
         if questions and self.open_writer is not None and run.resume_text:
-            await self._draft(run, self.open_writer, questions)
+            await self._ask(run, self.open_writer, questions, snap)
             snap = await run.page.snapshot()
         return snap
 
@@ -150,13 +173,16 @@ class FormService:
             exc.label, exc.kind = item.label, item.kind  # for the run diary, never the value
             raise
 
-    async def _draft(self, run: _Filling, writer: FormOpenWriterPort, questions: list[FormField]) -> None:
-        """One writer call for the page's open questions; what it cannot answer stays empty for the owner."""
+    async def _ask(
+        self, run: _Filling, writer: FormOpenWriterPort, questions: list[FormField], snap: PageSnapshot
+    ) -> None:
+        """One request for everything code left empty; what the model does not know stays empty for the owner."""
         request = OpenResponseRequest(
             posting_title=strip_untrusted_fences(run.job.posting.title),
             company=strip_untrusted_fences(run.job.posting.company),
             resume_context_redacted=strip_untrusted_fences(redact_hard_pii(run.resume_text)[0]),
             questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
+            hard=any(map(needs_thought, questions)),
         )
         try:
             drafts = await in_thread(lambda: writer.draft(request))
@@ -164,6 +190,15 @@ class FormService:
             return
         for question in questions:
             text = drafts.get(question.id, "").strip()
-            if not text_refused(text, run.candidate):
-                run.wanted[question.id] = text
-                await self._type(run, question, text)
+            if question.options:
+                text = match_option(text, question.options) or ""
+            if text_refused(text, run.candidate):
+                continue
+            target, value = question, text
+            if question.group:  # a radio group is one question: its button is ticked
+                target = next(f for f in snap.fields if f.group == question.group and _option(f) == text)
+                value = "true"
+            run.wanted[target.id] = value
+            await self._type(run, target, value)
+            if target.id not in run.left:
+                run.tell(question_text(question), text)

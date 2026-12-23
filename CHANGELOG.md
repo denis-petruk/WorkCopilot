@@ -4,7 +4,9 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 
 ## 2026-12-23: the first real form
 
-- **The page takes your pronouns, if you want to give them,** and fills them in where a form asks. "I'd rather not say" picks that option. *Why:* the first real employer's form required them, the code could already fill them, and the page never asked.
+- **The model plans the search.** It reads titles, months, education and skills, without names or employers, and returns the titles to look for and a level. When a search runs dry it is asked again for wider ones, three times at most. *Why:* fixed title rules missed jobs, and widening them by hand never ends.
+- **One request decides the fields code left empty.** Options go to the light model, anything to write goes to the stronger one, and an answer that is not one of the options is not typed. The page lists every answer the model gave. *Why:* less code than a rule per question. The law, pay, consent, identity, origin and health are still never the model's.
+- **Pronouns are declined where a form offers that.** *Why:* the first real form required them, and nothing should be guessed from a name.
 - **"I didn't send this one" counts at once.** *Why:* the app finished looking at the form first, which takes seconds on a real page. Stop pressed meanwhile lost the answer.
 
 ## 2026-12-23: less than half the code

@@ -288,3 +288,27 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
     assert not rig.run().ok
     # two rounds of three postings, each tried once more: the other six are never sent into the outage
     assert len(rig.wire.requests) <= 12 and rig.outcomes() == []
+
+
+def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig, asked = run_rig(monkeypatch, tmp_path), list[str]()
+
+    def ideas(schema: str, text: str) -> httpx.Response | None:
+        if schema != "SearchIdea":
+            return None
+        asked.append(text)
+        titles = [["Quantum Gardener"], ["Quantum Gardener", "Software Engineer"]][min(len(asked), 2) - 1]
+        return reply({"content": json.dumps({"titles": titles, "years_experience": 3, "level": "mid"})})
+
+    rig.wire.fault = ideas
+    assert rig.run(title="").ok
+    assert len(rig.owner.approvals) == 1 and rig.outcomes()[-1][0] == "applied"
+    assert len(asked) == 3 and "Already searched" not in asked[0]  # the third idea was nothing new, so it ended
+    assert "Already searched: quantum gardener" in asked[1]
+    assert "Looking for: software engineer. Up to mid level" in rig.said()
+    assert not any(secret in text for text in asked for secret in ("Example Corp", "@", "Alex"))
+
+
+def test_without_an_idea_the_titles_come_from_the_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = run_rig(monkeypatch, tmp_path)  # the model's answer to the plan is not one
+    assert rig.run(title="").ok and "Looking for:" not in rig.said()

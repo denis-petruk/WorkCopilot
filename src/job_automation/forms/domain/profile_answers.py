@@ -156,7 +156,7 @@ def _learn_source(field: FormField, posting: PostingContext) -> str | None:
 
 def _pronouns(field: FormField, value: str | None) -> str | None:
     """The one option that starts with them: "he/him" is "He / Him" and "He/him/his"."""
-    if value == PRONOUNS_DECLINED:
+    if value in (None, PRONOUNS_DECLINED):  # nobody is asked and nothing is guessed from a name
         return _pick(field.options, "decline")
     if not value or not field.options:
         return _fit(field, value)

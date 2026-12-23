@@ -30,7 +30,6 @@ OWNER_ONLY = (
     "Do you identify as an Indigenous person?",
     "Êtes-vous légalement autorisé à travailler au Canada ?",
     "Avez-vous besoin d'un parrainage pour travailler au Canada ?",
-    "Pourquoi voulez-vous travailler ici ?",
     "¿Está autorizado para trabajar en España?",
     "Describe su estatus migratorio",
     "Describe your immigration status",
@@ -38,12 +37,7 @@ OWNER_ONLY = (
     "Why would you need a work permit?",
     "Tell us about any health condition we should know of",
     "Why us? Are you at least 18?",
-    "How many years of Python experience do you have?",
-    "What is your current job title?",
-    "Do you have experience with Kubernetes?",
     "Please describe whether you are a citizen",
-    "When can you start?",
-    "Anything else?",
     # clearance
     "Describe any experience you have with security clearances you currently hold",
     "Tell us about your experience with classified work and whether you are security cleared",
@@ -72,6 +66,14 @@ OWNER_ONLY = (
     "Tell us where you grew up and your first language",
     "Why did you move to this country from abroad?",
 )
+FACTS = (  # not to write about, but the model may settle them from the résumé
+    "How many years of Python experience do you have?",
+    "What is your current job title?",
+    "Do you have experience with Kubernetes?",
+    "When can you start?",
+    "Anything else?",
+    "Pourquoi voulez-vous travailler ici ?",
+)
 OPEN = (
     "Why do you want to work here?",
     "Why us?",
@@ -97,7 +99,7 @@ def _candidate() -> Any:
     return build_candidate(sample_forms_candidate())
 
 
-@pytest.mark.parametrize("label", OWNER_ONLY + _FACT_NAMES)
+@pytest.mark.parametrize("label", OWNER_ONLY + FACTS + _FACT_NAMES)
 def test_everything_else_is_the_owners(label: str) -> None:
     assert not is_person_name(label)
     for kind in ("text", "textarea", "select"):
@@ -272,3 +274,28 @@ _HARD_PII = [
 @pytest.mark.parametrize(("label", "category"), _HARD_PII)
 def test_hard_pii_labels(label: str, category: str | None) -> None:
     assert hard_pii_category(label) == category
+
+
+
+@pytest.mark.parametrize(("extra", "hard"), [((), False), ((_WHY,), True)])
+@_sync
+async def test_the_empty_fields_go_out_in_one_request_to_the_model_they_need(
+    tmp_path: Path, extra: tuple[str, ...], hard: bool
+) -> None:
+    rig, told = _Rig(tmp_path, answers={"place": "Yes", "team": "Neither of these"}), list[tuple[str, str]]()
+    page = HtmlPage([_form(
+        *_KNOWN, _select("place", "Can you work from our Toronto office twice a week?", ("Yes", "No"), blank=""),
+        _select("team", "Which team would you like to join?", ("Search", "Ads"), blank=""), *extra, final=True,
+    )])  # fmt: skip
+    pair = make_pair(rig.job.job_id)
+    pair = pair.model_copy(update={
+        "resume": pair.resume.model_copy(update={"text": "Engineer.", "basis": rig.candidate.review_stamp})
+    })  # fmt: skip
+    left = await rig.service.fill(
+        page, rig.job, pair, rig.candidate, resume="resume.pdf", letter="letter.pdf",
+        tell=lambda asked, given: told.append((asked, given)),
+    )
+    assert left == ("Which team would you like to join?",)  # not one of its options: never typed
+    (request,) = rig.writer.requests
+    assert request.hard is hard and len(request.questions) == 2 + len(extra)
+    assert page.values["place"] == "Yes" and ("Can you work from our Toronto office twice a week?", "Yes") in told

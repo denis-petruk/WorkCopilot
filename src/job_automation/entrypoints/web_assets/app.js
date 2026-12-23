@@ -260,17 +260,9 @@ function showLines(data) {
   $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
 }
 
-// A box to type in; some come with suggestions.
-function typedField({ key, value, choices }) {
-  const box = el("input", { name: key, value });
-  if (!choices) return [box];
-  box.setAttribute("list", `${key}-choices`);
-  return [box, el("datalist", { id: `${key}-choices` }, ...choices.map((choice) => el("option", { value: choice })))];
-}
-
 function showDetails(data) {
   $("contacts").replaceChildren(...data.contacts.map((field) =>
-    el("label", {}, field.label, ...typedField(field))));
+    el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
   $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
   $("work").replaceChildren(...data.work.map(workRow));
   for (const id of ["sent-lines", "kept-lines"]) $(id).replaceChildren();  // nothing is ticked for a new résumé

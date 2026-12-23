@@ -325,6 +325,34 @@ def may_draft(field: FormField) -> bool:
     return field.required and field.visible and not field.value.strip() and is_open_question(field)
 
 
+_NEVER_THE_MODEL = re.compile(  # legal status, origin and age in more words, and links it was never shown
+    r"\b(itar|u\.?s\.? person|green card|opt|cpt|h-?1b|refugee|protected person|asylum|permanent resident|"
+    r"migra\w*|autori[sz]\w*|patrocin\w*|parrainage|indigen\w*|aborigin\w*|first nations?|at least \d+|over \d+|"
+    r"felony|arrest\w*|websites?|urls?|links?|portfolio|linkedin|github|twitter)\b"
+)
+
+
+def may_ask(field: FormField) -> bool:
+    """A required empty field the model may decide. The law, pay, consent, identity and private history never."""
+    question = field.model_copy(update={"label": question_text(field)})
+    return (
+        field.required and field.visible and field.kind != "file"
+        and (bool(field.group) or field.kind != "checkbox")  # a lone box to tick is a promise
+        and field.value.strip() in ("", "false")
+        and (field.kind != "select" or bool(field.options))
+        and not is_sensitive(question.label) and hard_pii_category(question.label) is None
+        and not is_person_name(question.label) and not _OWNER_TOPICS.search(normalize_label(question.label))
+        and not _NEVER_THE_MODEL.search(normalize_label(question.label))
+        and not any(c.isalpha() and not c.isascii() for c in question.label.replace("é", "e"))
+        and len(question.label) < QUESTION_CUT
+    )  # fmt: skip
+
+
+def needs_thought(field: FormField) -> bool:
+    """A question to write about, not a fact to pick: worth the stronger model."""
+    return field.kind == "textarea" or is_open_question(field)
+
+
 def text_refused(text: str, candidate: Candidate) -> bool:
     """Drafted text that may not be typed: empty, too long, or naming a contact the candidate does not have."""
     return not text or len(text) > MAX_ANSWER_CHARS or invented_contact(text, candidate)
