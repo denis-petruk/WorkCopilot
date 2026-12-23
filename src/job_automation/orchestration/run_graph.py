@@ -108,8 +108,7 @@ async def run_round(ports: RunPorts) -> RunReport:
         return report("model_unavailable", error_code(exc))
     except (DomainError, ValueError, OSError) as exc:  # the search failed, or an answer could not be stored
         run.failed(exc, "")
-        code = str(exc) if str(exc).startswith("run:") else error_code(exc)
-        return report("error", code)
+        return report("error", error_code(exc))
     except Exception as exc:
         run.failed(exc, "")
         raise

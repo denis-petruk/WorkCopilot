@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from functools import wraps
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, Final, Literal, TypeVar, cast
 
 from job_automation.forms.application.service import FormUnusable
 from job_automation.forms.ports import PageError, PagePort
@@ -20,6 +21,9 @@ from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus,
 from job_automation.orchestration.run_ports import CandidateFacts, Documents, PostingOutcome, RunEvent, RunPorts, Step
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
+
+
+_CODE: Final = re.compile(r"[A-Za-z0-9_]{1,40}(:[A-Za-z0-9_.,-]{1,80}){0,3}")
 
 
 def folder_key(identity: str) -> str:
@@ -110,8 +114,8 @@ class RunContext:
 
 def error_code(exc: BaseException) -> str:
     """The typed code an error carries, else its type: never its free text."""
-    code = getattr(exc, "code", None)
-    return code if isinstance(code, str) else type(exc).__name__
+    code = getattr(exc, "code", None) or str(exc)
+    return code if isinstance(code, str) and _CODE.fullmatch(code) else type(exc).__name__
 
 
 Node = TypeVar("Node", bound=Callable[..., Coroutine[Any, Any, Mapping[str, Any]]])

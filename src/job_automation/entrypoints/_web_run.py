@@ -14,19 +14,11 @@ from job_automation.entrypoints._owner import NotAllowed, plain_error
 from job_automation.entrypoints._search import Ending
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.run_ports import Answer, Documents, RunEvent
-from job_automation.tailoring.domain.documents import hard_flags, preview_lines
+from job_automation.tailoring.domain.documents import preview_lines
 
 _POLL_S: Final = 0.2
 _KEPT_EVENTS: Final = 1000
-_FLAGS: Final[Mapping[str, str]] = {
-    "unsupported_work": "It says something about your work that isn’t in your profile.",
-    "letter_length": "The letter is too short or too long.",
-    "bullet_dropped": "One line about your work was left out because it couldn’t be checked.",
-}
-
-
-def flag_text(code: str) -> str:
-    return _FLAGS.get(code, "Something here needs a look.")
+_LEFT_OUT: Final = "One line about your work was left out because it couldn’t be checked."
 
 
 @dataclass
@@ -85,12 +77,10 @@ class WebPerson:
 
     async def approve(self, job: Job, documents: Documents, *, rewrites_left: int) -> Answer:
         pair = documents.pair
-        flags = [
-            {"document": name, "text": flag_text(code), "serious": bool(hard_flags((code,)))}
-            for name, document in (("Résumé", pair.resume), ("Cover letter", pair.letter)) for code in document.flags
-        ]  # fmt: skip
+        # a document that fails a serious check never gets here: its job was skipped
+        notes = [_LEFT_OUT] if "bullet_dropped" in pair.resume.flags else []
         data = {
-            "kind": "review", "flags": flags, "rewrites_left": rewrites_left,
+            "kind": "review", "notes": notes, "rewrites_left": rewrites_left,
             "resume": preview_lines(pair.resume.text), "letter": preview_lines(pair.letter.text),
         }
         return cast(Answer, await self._wait(job, data, get_args(Answer), documents.files))

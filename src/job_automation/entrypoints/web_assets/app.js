@@ -153,10 +153,7 @@ let rewritten = null; // what was on screen when a rewrite was asked for
 const views = {
   review(d) {
     const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Read both before they go anywhere.")];
-    if (d.flags.length) {
-      nodes.push(el("h3", {}, "Worth a look"), el("ul", {}, ...d.flags.map((flag) =>
-        el("li", {}, el("strong", {}, `${flag.document}${flag.serious ? " (this matters)" : ""}: `), flag.text))));
-    }
+    if (d.notes.length) nodes.push(el("h3", {}, "Worth a look"), el("ul", {}, ...d.notes.map((note) => el("li", {}, note))));
     const papers = [["resume", "Résumé"], ["letter", "Cover letter"]].map(([name, label]) => {
       const paper = el("div", {}, el("h3", {}, label));
       if (d.files.includes(`${name}.pdf`)) {
