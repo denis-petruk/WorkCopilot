@@ -10,7 +10,8 @@ Example Audit · Developer (Internship) · Hamilton, ON · 2025 – Present
 Integrated two external systems; built and deployed a Python integration with an external audit-data API, cutting
 manual processing time by 40%.
 Implemented data normalization for audit workflows.
-Technologies: Python, Pandas
+Technologies: Python, Pandas,
+SQL.
 Example Mind · Researcher · 2024 – 2025
 • Collected behavioral data for
 modeling

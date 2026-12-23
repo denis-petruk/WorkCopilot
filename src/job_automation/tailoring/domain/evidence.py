@@ -200,9 +200,12 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
     if not all(plausible_person_name(p) for p in names):
         raise TailoringError("tailoring:name_invalid")
     where = info.location
+    urls = dict.fromkeys(link.url.rstrip("/") for link in candidate.links)
+    # a repository under a profile that is already there would name the same site again
+    links = tuple(url for url in urls if not any(url.startswith(f"{other}/") for other in urls))
     return EvidenceHeader(
         name=" ".join(names), place=_place(where.city, where.region, where.country) if where else "",
-        phone=info.phone_number, email=info.email, links=tuple(dict.fromkeys(link.url for link in candidate.links)),
+        phone=info.phone_number, email=info.email, links=links,
     )  # fmt: skip
 
 

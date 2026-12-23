@@ -202,6 +202,13 @@ def test_code_names_the_employer_when_only_one_can_be_meant() -> None:
     )
 
 
+def test_a_letter_does_not_open_with_also_when_the_sentence_before_it_is_gone() -> None:
+    also = TRUE.replace("I ", "I also ", 1)
+    body = check_prose(f"I led a team of 40. {also} {also.replace('wrote pytest suites', 'moved services to Docker')}",
+                       known(), voice=first_person)  # fmt: skip
+    assert PLACED in letter_text(body, title="Developer", company="Zed")
+
+
 def test_code_names_no_employer_when_two_could_be_meant_or_none_is() -> None:
     first, second = facts().positions
     shared = known(facts(positions=(first, second.model_copy(update={"highlights": (HIGHLIGHTS[2],)}))))

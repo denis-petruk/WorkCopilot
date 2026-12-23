@@ -11,7 +11,7 @@ from job_automation.candidate.domain.models import NonBlank
 from job_automation.skills.domain.models import ClosedModel
 
 # Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
-RESUME_EXTRACTION_VERSION = "resume-extraction-v19"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v20"
 
 
 class _ExtractionDTO(ClosedModel):

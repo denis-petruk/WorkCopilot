@@ -284,9 +284,12 @@ def _entries(lines: list[str]) -> Iterator[tuple[int, int]]:
 def _items(lines: list[str]) -> list[str]:
     """What an entry says, one item per bullet or, without bullets, per sentence that starts a line."""
     items: list[str] = []
+    tools = ""  # the last line of a list of tools that may go on
     for line in lines:
         text = re.sub(rf"^{_BULLET}\s*", "", line)
-        if not text or _TOOLS.match(text):  # the tools are read as skills
+        wrapped = tools and text == line and (tools.endswith(",") or line[:1].islower())
+        tools = line if _TOOLS.match(text) or wrapped else ""
+        if not text or tools:  # the tools are read as skills
             continue
         if items and text == line and not (items[-1].endswith((".", ";")) and line[0].isupper()):
             items[-1] += f" {text}"  # a wrapped line

@@ -10,6 +10,8 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **"Education & certifications" opens the education section.** *Why:* the joined heading was not recognised, so the school was lost from the profile and from every résumé written from it.
 - **Sensitive questions in unusual words stay with me.** *Why:* I tried 116 invented questions, and 63 that only I should answer (a police record, limits on a permit, age, pay) could reach the model.
 - **"Production mindset" is not a missing skill.** *Why:* praise and whole sentences from chatty postings counted against me, so jobs were skipped.
+- **The header names GitHub once.** *Why:* my repositories stood beside the profile they belong to, so the same site was there three times.
+- **The end of a "Technologies" line is no longer a bullet,** and a letter does not open with "I also". *Why:* both came out of a real résumé with long lines.
 - **Two kinds of forms open that were skipped.** *Why:* Greenhouse moved its old address to a new one, and the app took that for another site; a "Postal/Zip Code" box was taken for a sign-in code.
 - **One list to check before Submit.** It names what the model answered, optional consents included, and anything the profile cannot answer. *Why:* an "empty fields" list was homework; this is a review.
 - **Each profile link is written once in the header.** *Why:* the text and the PDF's own links both carried it.

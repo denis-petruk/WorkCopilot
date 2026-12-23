@@ -52,6 +52,14 @@ def test_contact_details_and_internal_ids_are_printed_by_code_and_never_told_to_
     assert all(str(value) in printed.split("\n## ")[0] for value in private)
 
 
+def test_a_profile_link_is_printed_without_the_repositories_under_it() -> None:
+    urls = ("https://github.com/zed", "https://github.com/zed/", "https://github.com/zed/tide-clock",
+            "https://github.com/zedekiah", "https://zed.example/work")  # fmt: skip
+    links = [{"link_id": f"l{n}", "type": "GitHub", "url": url} for n, url in enumerate(urls)]
+    evidence = select_evidence(_candidate(links=links), frozenset(), TODAY)
+    assert evidence.contact is not None and evidence.contact.links == (urls[0], urls[3], urls[4])
+
+
 def test_facts_are_numbered_under_their_job_and_the_best_fit_comes_first() -> None:
     evidence = facts()
     text, told = writer_facts(evidence, frozenset())

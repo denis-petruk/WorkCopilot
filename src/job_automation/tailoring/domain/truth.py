@@ -520,4 +520,6 @@ def letter_text(body: Checked, *, title: str, company: str) -> str:
     """The checked paragraphs between the opening and closing that code writes."""
     opening = f"I am applying for the {plain(title)} role at {plain(company)}."
     closing = f"I would welcome the chance to talk about the role and what the team at {plain(company)} needs."
-    return "\n\n".join((opening, *(" ".join(paragraph) for paragraph in body.lines), closing))
+    said = "\n\n".join(" ".join(paragraph) for paragraph in body.lines)
+    said = re.sub(r"\A([^.]*\bI) also ", r"\1 ", said)  # nothing is said before the first sentence
+    return "\n\n".join(filter(None, (opening, said, closing)))
