@@ -30,13 +30,12 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
     SkipReason,
     YearsCheck,
-    YearsReason,
 )
 from job_automation.skills.domain.mentions import mention_pattern
 from job_automation.skills.domain.resolver import plain_skill_name
 from job_automation.skills.domain.seed import build_seed_catalog
 
-MATCHER_VERSION: Final[str] = "matcher-v9"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v10"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -301,7 +300,6 @@ class _Coverage:
 
     matched: tuple[GroupMark, ...]
     missing: tuple[GroupMark, ...]  # includes the lines the app could not check
-    held_names: tuple[str, ...]
     short: tuple[str, ...]  # required skills held, but for fewer years than asked
     absent: tuple[str, ...]  # required skills not held at all
     met_required: int
@@ -315,7 +313,6 @@ class _Coverage:
 def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool]) -> _Coverage:
     matched: list[GroupMark] = []
     missing: list[GroupMark] = []
-    held_names: list[str] = []
     short: list[str] = []
     absent: list[str] = []
     met_required = required_total = 0
@@ -324,7 +321,6 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
         bare = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance))]
         mark = GroupMark(label=" | ".join(t.name for t in group.terms)[:200], importance=group.importance)
         (matched if full else missing).append(mark)
-        held_names.extend(t.name for t in full)
         if group.importance == "required":
             required_total += 1
             met_required += bool(full)
@@ -343,7 +339,6 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
     return _Coverage(
         matched=tuple(matched),
         missing=tuple(missing),
-        held_names=tuple(held_names),
         short=tuple(short),
         absent=tuple(absent),
         met_required=met_required,
@@ -355,18 +350,15 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
     )
 
 
-def _experience_check(model: JobModel, background: CandidateBackground | None) -> tuple[YearsCheck, YearsReason]:
+def _experience_check(model: JobModel, background: CandidateBackground | None) -> YearsCheck:
     """The overall-years check on the calibrated minimum, including the alternatives a line offers."""
-    years_quote = None
-    if model.min_years is not None:
-        years_quote = shortest(model.requirements, stating_or_range(model.min_years))
-    minimum, years_reason = calibrate_min_years(model.min_years, years_quote)
-    years = _years_check(minimum, background)
+    quote = None if model.min_years is None else shortest(model.requirements, stating_or_range(model.min_years))
+    years = _years_check(calibrate_min_years(model.min_years, quote), background)
     if years.status == "missing" and years.required is not None and background is not None:
         alternative = _years_alternative(model, years.required, background)
         if alternative is not None:
             years = years.model_copy(update={"status": alternative})
-    return years, years_reason
+    return years
 
 
 def _location_skip(model: JobModel, authorizations: Sequence[AuthorizationFact]) -> SkipReason | None:
@@ -404,11 +396,9 @@ def match_job(
     """Apply verified hard requirements and compare parsed skill evidence."""
     supported, authorizations = evidence
     cover = _skill_coverage(model, supported)
-    duties = model.duties
-    duty_hits = sum(1 for line in duties if any(supports_name(line, name) for name in cover.held_names))
     mandatory_degree = _stated_mandatory_degree(model, background)
-    degree = mandatory_degree or _degree_check(model, background)
-    years, years_reason = _experience_check(model, background)
+    degree = mandatory_degree or DegreeCheck()
+    years = _experience_check(model, background)
 
     def result(
         route: Literal["proceed", "skip"], reason: SkipReason | None, value: float, detail: str = ""
@@ -421,8 +411,6 @@ def match_job(
             missing=cover.missing,
             years=years,
             degree=degree,
-            duty_evidence=(duty_hits, len(duties)),
-            years_reason=years_reason,
             detail=detail or cover.not_checked,
         )
 
@@ -522,43 +510,6 @@ def _stated_mandatory_degree(model: JobModel, background: CandidateBackground | 
     return confirmed
 
 
-def _degree_check(model: JobModel, background: CandidateBackground | None) -> DegreeCheck:
-    """Degree ladder (D9); years and unverifiable alternatives count only from a line that holds a degree item (D6)."""
-    degree_items: list[str] = []
-    alt_years: list[Decimal] = []
-    unverifiable = False
-    for req in model.non_skill_requirements:
-        if req.kind not in ("degree", "experience"):
-            continue
-        if not any(degree_level(item) is not None for item in req.any_of):
-            continue
-        for item in req.any_of:
-            if degree_level(item) is not None:
-                degree_items.append(item)
-            elif (stated := stated_years(item)) is not None:
-                alt_years.append(stated)
-            else:
-                unverifiable = True
-    text = model.degree or (degree_items[0] if degree_items else None)
-    if text is None:
-        return DegreeCheck()
-    required = text[:200]
-    level = degree_level(text)
-    if background is None or level is None:
-        return DegreeCheck(required=required, status="unknown")
-    held = _held(background, _LEVEL_ORDER[level])
-    status: DegreeStatus
-    if not all(held):
-        status = "met"
-    elif held:
-        status = "met_expected"
-    elif background.total_months is not None and any(background.total_months >= 12 * y for y in alt_years):
-        status = "met_by_alternative"
-    else:
-        status = "unknown" if unverifiable else "missing"
-    return DegreeCheck(required=required, status=status)
-
-
 def _years_alternative(
     model: JobModel, required: float, background: CandidateBackground
 ) -> Literal["met_by_alternative", "unknown"] | None:
@@ -605,18 +556,18 @@ def stating_or_range(value: float) -> Callable[[str], bool]:
     return states
 
 
-def calibrate_min_years(min_years: float | None, quote: str | None) -> tuple[float | None, YearsReason]:
+def calibrate_min_years(min_years: float | None, quote: str | None) -> float | None:
     """D7: a preferred sentence drops the minimum, a range uses its lower bound; no quote keeps it strict."""
     if min_years is None or not quote or not quote.strip():
-        return min_years, "no_quote"
+        return min_years
     sentences = [part for part in _SENTENCES.split(quote) if part.strip()]
     chosen = next((part for part in sentences if _RANGE_YEARS.search(part) or stated_years(part) is not None), quote)
     if _PREFERRED_CUE.search(chosen):
-        return None, "preferred_ignored"
+        return None
     ranged = _RANGE_YEARS.search(chosen)
     if ranged is not None and int(ranged.group(1)) < int(ranged.group(2)):
-        return float(ranged.group(1)), "range_lower"
-    return min_years, "required"
+        return float(ranged.group(1))
+    return min_years
 
 
 def _years_check(required: float | None, background: CandidateBackground | None) -> YearsCheck:
@@ -633,41 +584,14 @@ def _years_check(required: float | None, background: CandidateBackground | None)
     )
 
 
-@dataclass(frozen=True, slots=True)
-class RankScheme:
-    name: str
-    weights: tuple[int, int, int]  # (required, preferred, duty) units in one weighted share
-    then: tuple[Literal["preferred", "duties"], ...]  # secondary coverage keys, in order
-
-
-RANK_SCHEMES: Final[Mapping[str, RankScheme]] = {
-    "W0": RankScheme("W0", (1, 0, 0), ()),
-    "W1": RankScheme("W1", (2, 1, 0), ()),
-    "W2": RankScheme("W2", (2, 1, 1), ()),
-    "W3": RankScheme("W3", (1, 0, 0), ("preferred",)),
-    "W4": RankScheme("W4", (1, 0, 0), ("preferred", "duties")),
-}
-RANK_SCHEME: Final[RankScheme] = RANK_SCHEMES["W3"]  # D10
-
-
-def rank_key(match: MatchResult, scheme: RankScheme) -> tuple[float, ...]:
+def rank_key(match: MatchResult) -> tuple[float, float, float]:
     """Higher is better; optional evidence cannot turn an unknown mandatory-skill score into a perfect match."""
-    met_required = sum(1 for m in match.matched if m.importance == "required")
-    required = met_required + sum(1 for m in match.missing if m.importance == "required")
-    met_preferred = sum(1 for m in match.matched if m.importance == "preferred")
-    preferred = met_preferred + sum(1 for m in match.missing if m.importance == "preferred")
-    duty_hits, duty_lines = match.duty_evidence
-    shares = {
-        "required": match.coverage,
-        "preferred": met_preferred / preferred if preferred else 0.0,
-        "duties": duty_hits / duty_lines if duty_lines else 0.0,
-    }
-    w_req, w_pref, w_duty = scheme.weights  # units: one weighted share of met over total (design.md#benchmark)
-    total = w_req * required + w_pref * preferred + w_duty * duty_lines
-    share = (w_req * met_required + w_pref * met_preferred + w_duty * duty_hits) / total if total else match.coverage
-    if not required and match.coverage == 0.0:
-        share = 0.0
-    return (share, *(shares[key] for key in scheme.then), float(met_required))
+    met = sum(m.importance == "required" for m in match.matched)
+    required = met + sum(m.importance == "required" for m in match.missing)
+    preferred_met = sum(m.importance == "preferred" for m in match.matched)
+    preferred = preferred_met + sum(m.importance == "preferred" for m in match.missing)
+    share = met / required if required else match.coverage
+    return share, preferred_met / preferred if preferred else 0.0, float(met)
 
 
 _TOKEN = re.compile(r"[a-z0-9+#.]+")
@@ -892,7 +816,8 @@ _REGION_MEMBERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 )
 _COUNTRY_WORDS: Final[Mapping[str, str]] = {
     "CA": r"canada|canadian", "US": r"united states|usa|u\.s\.a?\.?|(?-i:US)", "MX": r"mexico",
-    "GB": r"united kingdom|uk|u\.k\.|great britain|england|scotland|wales|british", "DE": r"germany|german",
+    "GB": r"united kingdom|uk|u\.k\.|great britain|england|scotland|wales|british(?!\s+columbia)",
+    "DE": r"germany|german",
     "FR": r"france|french", "IE": r"ireland|irish", "NL": r"netherlands|dutch", "ES": r"spain", "IT": r"italy",
     "PT": r"portugal", "PL": r"poland", "SE": r"sweden", "NO": r"norway", "DK": r"denmark", "FI": r"finland",
     "CH": r"switzerland|swiss", "AT": r"austria", "BE": r"belgium", "IN": r"india", "CN": r"china",
@@ -963,15 +888,46 @@ def overall_years_short(lines: Sequence[str], background: CandidateBackground | 
         rest = re.sub(r"\bor\s+more\b", "", line, flags=re.I)
         if _DEGREE_OR_ALTERNATIVE.search(rest) or (stated := stated_years(phrase)) is None:
             continue
-        minimum, _ = calibrate_min_years(float(stated), line)
+        minimum = calibrate_min_years(float(stated), line)
         if _years_check(minimum, background).status == "missing":
             return minimum
     return None
 
 
+# A sentence that says who may take the job, not merely where it, the company or its pay is.
+_RESTRICTS: Final = re.compile(
+    r"\b(?:must|need(?:s)? to|required to)\s+(?:currently\s+)?(?:be\s+)?(?:currently\s+)?(?:legally\s+)?"
+    r"(?:(?:authori[sz]ed|eligible|permitted)\s+to\s+work|reside|live|located|residing|based)\s+(?:in|within)\b"
+    r"|\bmust\s+(?:have|hold|possess)\b[^.]{0,30}\b(?:authori[sz]ation|right)\s+to\s+work\s+in\b"
+    r"|\bmust\s+(?:have|hold|possess)\b[^.]{0,30}\bwork authori[sz]ation\s+(?:in|for)\b"
+    r"|\bonly\s+(?:open|available)\s+to\b|\b(?:open|available|limited|restricted)\s+only\s+to\b"
+    r"|\b(?:candidates|applicants|residents)\s+only\b|\bonly\s+(?:consider(?:ing)?|accept(?:ing)?|hir(?:e|ing))\b",
+    re.IGNORECASE,
+)
+# It holds only for some readers or some openings, or is about working hours.
+_CONDITIONAL: Final = re.compile(
+    r"\bif\b|^\W*for\b|\bfor\s+(?!this\b)(?:\S+[- ]based|(?:\S+\s+)?(?:roles?|positions?|candidates|applicants))\b"
+    r"|\btime[- ]?zones?\b|\bhours\b",
+    re.IGNORECASE,
+)
+
+
+def restricted_countries(text: str) -> tuple[str, ...]:
+    """The countries a posting limits itself to, when it says so plainly; empty when it does not."""
+    plain = re.sub(r"\bU\.\s?S\.(?:A\.)?", "US", without_instructions(text)).replace("U.K.", "UK")
+    found: dict[str, None] = {}
+    for sentence in _SENTENCES.split(plain):
+        if _RESTRICTS.search(sentence) and not _CONDITIONAL.search(sentence):
+            found.update(dict.fromkeys(code for code in _COUNTRY_WORDS if _names_country(code, sentence)))
+    return tuple(found)
+
+
 def posting_countries(countries: Sequence[str], board_country: str, text: str) -> tuple[str, ...]:
     """Every country the posting is open in: the model's, the one the board's location names, and each one
-    the description heads a pay range with ("Canada Base Pay Range"). A model often reads only one."""
+    the description heads a pay range with ("Canada Base Pay Range"). A model often reads only one. A posting
+    that restricts itself to certain countries is open in those only, whatever its board location says."""
+    if only := restricted_countries(text):
+        return only
     paid = (
         code for code, words in _COUNTRY_WORDS.items()
         if re.search(rf"^\W*(?:{words})\b[^\n]{{0,60}}\b(?:salary|pay|compensation)\b[^\n]{{0,20}}\brange", text,

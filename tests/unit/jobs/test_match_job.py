@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
@@ -18,7 +17,7 @@ from job_automation.jobs.domain.models import (
     NonSkillRequirement,
     SkillReq,
 )
-from job_automation.jobs.domain.policies import RANK_SCHEMES, CandidateBackground, Qualification, match_job, rank_key
+from job_automation.jobs.domain.policies import CandidateBackground, Qualification, match_job, rank_key
 
 YEARS = {"python": 5, "sql": 2}
 HELD = ("python", "sql", "ms sql", "oauth")
@@ -104,14 +103,14 @@ def test_eligibility_gates(model: JobModel, who: WorkAuthorization, reason: str 
         (job(min_years=7), None, None, "unknown", "not_required"),
         (job("Go", min_years=5), have(26), "hard_years", "missing", "not_required"),  # years before coverage
         # an inferred degree only informs; one the posting states as required blocks
-        (job("Python", degree=BACHELOR), have(6), None, "not_required", "missing"),
-        (job(degree="Diploma or degree"), have(0, "diploma?"), None, "not_required", "met_expected"),
+        (job("Python", degree=BACHELOR), have(6), None, "not_required", "not_required"),
+        (job(degree="Diploma or degree"), have(0, "diploma?"), None, "not_required", "not_required"),
         (stated("Bachelor's degree required."), None, "hard_degree", "not_required", "unknown"),
         (stated("Minimum qualifications: Bachelor's degree"), have(12, "bachelor?"), "hard_degree",
          "not_required", "met_expected"),
         (stated("Bachelor's degree required."), have(12, "master"), None, "not_required", "met"),
-        (stated("Bachelor's degree preferred; Python required."), have(12), None, "not_required", "missing"),
-        (stated("A Bachelor's degree is not required."), have(12), None, "not_required", "missing"),
+        (stated("Bachelor's degree preferred; Python required."), have(12), None, "not_required", "not_required"),
+        (stated("A Bachelor's degree is not required."), have(12), None, "not_required", "not_required"),
         (stated("Bachelor's degree or three years of experience required."), have(36), None,
          "not_required", "met_by_alternative"),
         (stated("Bachelor's degree required.", "Three years of experience or a portfolio."), have(36),
@@ -121,7 +120,7 @@ def test_eligibility_gates(model: JobModel, who: WorkAuthorization, reason: str 
         (stated("- PhD in statistics or a related field"), have(48, "diploma"), "hard_degree",
          "not_required", "unknown"),
         (stated("- Bachelor's or Master's degree, or equivalent experience"), have(48, "diploma"), None,
-         "not_required", "missing"),
+         "not_required", "not_required"),
         (stated("A bachelor's and master's degree are required."), have(12, "bachelor"), "hard_degree",
          "not_required", "missing"),
         (job(non_skill_requirements=(NonSkillRequirement(
@@ -129,18 +128,18 @@ def test_eligibility_gates(model: JobModel, who: WorkAuthorization, reason: str 
          None, "not_required", "met"),
         # alternatives count only on the line that offers them
         (job(non_skill_requirements=(alt(BACHELOR, "2 years of experience"),)), have(30), None,
-         "not_required", "met_by_alternative"),
-        (job(non_skill_requirements=(alt(BACHELOR, "a portfolio"),)), have(0), None, "not_required", "unknown"),
+         "not_required", "not_required"),
+        (job(non_skill_requirements=(alt(BACHELOR, "a portfolio"),)), have(0), None, "not_required", "not_required"),
         (job(non_skill_requirements=(alt(BACHELOR), alt("3 years", kind="experience"))), have(36), None,
-         "not_required", "missing"),
+         "not_required", "not_required"),
         (job(min_years=2, non_skill_requirements=(alt(BACHELOR, "2 years"),)), have(6, "bachelor"), None,
-         "met_by_alternative", "met"),
+         "met_by_alternative", "not_required"),
         (job(min_years=3, non_skill_requirements=(alt(BACHELOR, "2 years"),)), have(6, "bachelor"),
-         "hard_years", "missing", "met"),
+         "hard_years", "missing", "not_required"),
         (job(min_years=2, non_skill_requirements=(alt("2 years", "a portfolio", kind="experience"),)),
          have(6), None, "unknown", "not_required"),
         (job(min_years=5, non_skill_requirements=(alt("5 years", kind="experience"), alt(BACHELOR))),
-         have(6, "bachelor"), "hard_years", "missing", "met"),
+         have(6, "bachelor"), "hard_years", "missing", "not_required"),
     ],
 )
 def test_skills_years_and_degree(
@@ -176,12 +175,10 @@ def test_alternative_skills_count_as_one_group() -> None:  # S28-01
     assert [(m.label, m.importance) for m in partly.missing] == [("JWT | OAuth | RBAC", "required")]
 
 
-def test_duty_evidence_and_ranking_of_unread_postings() -> None:
-    assert run(job("Python", duties=("Write Python services", "Run standups"))).duty_evidence == (1, 2)
+def test_ranking_of_unread_postings() -> None:
     unknown = run(job(preferred_skills=("Python",), required_skills=()))
     checked = run(job("Python,SQL,Go"))
     assert (unknown.reason, unknown.coverage, checked.route) == ("no_required_skills", 0.0, "proceed")
-    schemes: Sequence[str] = tuple(RANK_SCHEMES)
-    assert all(rank_key(checked, RANK_SCHEMES[s]) > rank_key(unknown, RANK_SCHEMES[s]) for s in schemes)
+    assert rank_key(checked) > rank_key(unknown)
     empty_but_known = run(job(requirements=("No specific technical skills are required.",)))
     assert (empty_but_known.route, empty_but_known.coverage) == ("proceed", 1.0)

@@ -8,7 +8,6 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from itertools import zip_longest
 from typing import Literal
 
@@ -43,8 +42,7 @@ _API = "https://boards-api.greenhouse.io/v1/boards"
 _MAX_BOARD_BYTES = 32 * 1024 * 1024
 _MAX_DETAIL_BYTES = 2 * 1024 * 1024
 _MAX_REQUEST_S = 30.0
-_TRIES = 3  # 429/5xx only; a timeout already spent its full wait and is never retried
-_BACKOFF = (1.0, 2.0)  # wait before try 2 and 3 when Retry-After is absent, negative or unparsable
+_BACKOFF_S = 2.0  # wait before the one retry when Retry-After is not a number of seconds
 _MAX_WAIT_S = 10.0
 _LISTED: frozenset[CoverageStatus] = frozenset({"exhausted_supported_search", "coverage_unknown"})
 _Issue = Literal["missing", "oversize", "incomplete", "needs_human", "deferred"]
@@ -116,20 +114,6 @@ def _posting(
     )
 
 
-def _retry_wait(header: str | None, attempt: int) -> float:
-    """Seconds before the next try: ``Retry-After`` seconds or HTTP date, capped; else the bounded backoff."""
-    raw = (header or "").strip()
-    if raw.isascii() and raw.isdigit():
-        return min(float(raw), _MAX_WAIT_S)
-    try:
-        when = parsedate_to_datetime(raw)
-    except (TypeError, ValueError, IndexError):
-        return _BACKOFF[attempt - 1]
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return min(max((when - datetime.now(UTC)).total_seconds(), 0.0), _MAX_WAIT_S)
-
-
 def _status(exc: BaseException) -> tuple[CoverageStatus, int | None]:
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         return "timeout", None
@@ -180,12 +164,11 @@ class GreenhouseAdapter:
         return httpx.AsyncClient(timeout=self.timeout_s, follow_redirects=False, transport=self.transport)
 
     async def _get(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
-        """One GET with at most three tries on 429/5xx; the body is read only from a 2xx and capped at ``limit``."""
-        attempt = 1
-        while True:
+        """One GET, retried once on 429/5xx; the body is read only from a 2xx and capped at ``limit``."""
+        for attempt in (1, 2):
             async with asyncio.timeout(self.timeout_s), client.stream("GET", url) as response:
                 code = response.status_code
-                if not (code == 429 or code >= 500) or attempt == _TRIES:
+                if not (code == 429 or code >= 500) or attempt == 2:
                     response.raise_for_status()
                     data = bytearray()
                     async for block in response.aiter_bytes():
@@ -193,9 +176,10 @@ class GreenhouseAdapter:
                             raise _TooLarge("too_large")
                         data.extend(block)
                     return bytes(data)
-                wait = _retry_wait(response.headers.get("Retry-After"), attempt)
+                header = response.headers.get("Retry-After", "").strip()
+            wait = min(float(header), _MAX_WAIT_S) if header.isascii() and header.isdigit() else _BACKOFF_S
             await self.sleep(wait)
-            attempt += 1
+        raise AssertionError("unreachable")
 
     async def _list(self, client: httpx.AsyncClient, gate: asyncio.Semaphore, board: str) -> BoardListing:
         async with gate:  # held across retries and their waits, so open requests never exceed the cap

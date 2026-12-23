@@ -9,13 +9,15 @@ import pytest
 from job_automation.infrastructure.llm.job_inference import (
     JobModelExtraction,
     LLMJobModelExtractor,
-    _post_processed,
+    _processed,
     chunk_jd,
     verify_sponsorship,
 )
 from job_automation.jobs.application.pipeline import PrescreenProfile, prescreen
 from job_automation.jobs.domain.models import SkillReq
-from job_automation.jobs.domain.policies import stated_countries
+from job_automation.jobs.domain.policies import posting_countries, stated_countries
+from job_automation.shared.errors import ExtractionInvalid
+from job_automation.shared.llm_trace import TraceEvent, TracePublisher
 from tests.support.sample_data import Recorded
 
 POSTING = """Analyst
@@ -69,6 +71,32 @@ def test_a_country_needs_a_location_or_eligibility_line(
 
 
 @pytest.mark.parametrize(
+    ("text", "open_in"),
+    [
+        ("You must be legally authorized to work in the United States.", ("US",)),
+        ("Candidates must reside in the U.S. to be considered.", ("US",)),
+        ("This role is open only to candidates located in India.", ("IN",)),
+        ("US-based applicants only.", ("US",)),
+        ("We are only hiring in Germany for this position.", ("DE",)),
+        ("You must have valid work authorization in the United Kingdom.", ("GB",)),
+        ("Must be authorized to work in the U.S. or Canada.", ("CA", "US")),
+        ("You must be based in Ontario.", ("CA",)),
+        ("Open only to candidates residing in Alberta, British Columbia or Ontario.", ("CA",)),
+        # nothing here restricts the Canadian posting
+        ("Our customers and teams are across the United States.", ("CA",)),
+        ("US Pay Range\n$100,000 - $120,000 USD\nCanada Pay Range\nCA$120,000 - CA$140,000", ("CA", "US")),
+        ("For US-based roles, you must be authorized to work in the United States.", ("CA",)),
+        ("If you live in New York, you must reside in the United States to get this benefit.", ("CA",)),
+        ("You must be located within US Eastern time zone hours.", ("CA",)),
+        ("You must be authorized to work in the country where you apply.", ("CA",)),
+        ("The majority of employees can live anywhere in the U.S.", ("CA",)),
+    ],
+)
+def test_only_a_plain_restriction_overrides_the_board_country(text: str, open_in: tuple[str, ...]) -> None:
+    assert tuple(sorted(posting_countries((), "CA", text))) == open_in
+
+
+@pytest.mark.parametrize(
     ("claimed", "text", "expected"),
     [
         ("offered", "We do not offer visa sponsorship.", "not_offered"),
@@ -99,16 +127,30 @@ def test_required_skills_after_duties_stay_required(heading: str) -> None:
     assert "Review pull requests" in duty.responsibilities and not duty.requirements
 
 
-@pytest.mark.parametrize(
-    ("answers", "skills", "calls"),
-    [([{"min_years": 2}, {"required_skills": [{"name": "Excel"}]}], ["Excel"], 2), ([{"min_years": 2}], [], 2)],
-)
-def test_extraction_without_required_skills_is_tried_once_more(
-    answers: list[dict[str, object]], skills: list[str], calls: int
-) -> None:
-    port = Recorded(answers)
-    model = asyncio.run(LLMJobModelExtractor(port).extract(chunk_jd("Requirements\n- Spreadsheets\n", ())))
-    assert [s.name for s in model.required_skills] == skills and port.used == calls
+def test_only_a_broken_answer_is_tried_once_more() -> None:
+    chunks = chunk_jd("Requirements\n- Spreadsheets\n", ())
+    broken: dict[str, object] = {"required_skills": "Excel"}
+    port = Recorded([{"min_years": 2}])  # read, but no skills: matching sets it aside, no second call
+    assert asyncio.run(LLMJobModelExtractor(port).extract(chunks)).required_skills == () and port.used == 1
+    port = Recorded([broken, {"required_skills": [{"name": "Excel"}]}])
+    model = asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+    assert [s.name for s in model.required_skills] == ["Excel"] and port.used == 2
+    both: tuple[list[dict[str, object]], ...] = ([broken, broken], [{}, {}])
+    for answers in both:
+        port = Recorded(list(answers))
+        with pytest.raises(ExtractionInvalid):
+            asyncio.run(LLMJobModelExtractor(port).extract(chunks))
+        assert port.used == 2
+
+
+def test_each_extraction_call_is_traced_without_the_posting() -> None:
+    events: list[TraceEvent] = []
+    extractor = LLMJobModelExtractor(
+        Recorded([{"required_skills": [{"name": "Excel"}]}]), trace_publisher=TracePublisher(events.append)
+    )
+    asyncio.run(extractor.extract(chunk_jd("Requirements\n- Excel\n", ("Excel",))))
+    assert [e.event_type for e in events] == ["stage.started", "call.started", "call.completed", "stage.completed"]
+    assert "Excel" not in str([e.model_dump() for e in events])
 
 
 def test_a_required_line_decides_however_the_model_listed_the_skill() -> None:
@@ -120,7 +162,8 @@ def test_a_required_line_decides_however_the_model_listed_the_skill() -> None:
     parsed = JobModelExtraction(
         required_skills=(SkillReq(name="Python"),), preferred_skills=("SQL", "Redis", "Terraform")
     )
-    model, _, _ = _post_processed(chunks, parsed)
+    model = _processed(chunks, parsed)
+    assert model is not None
     assert [s.name for s in model.required_skills] == ["Python", "Docker", "SQL"]
     assert model.preferred_skills == ("Redis", "Terraform")  # a soft line stays where the model put it
     assert any("PhD" in line for line in model.stated_lines)
@@ -132,5 +175,5 @@ def test_a_required_line_decides_however_the_model_listed_the_skill() -> None:
 )
 def test_a_skills_list_is_required_unless_optional_or_only_the_stack(heading: str, firm: bool) -> None:
     chunks = chunk_jd(f"Writer\n{heading}\n- SEO\n- Copywriting\n", ("SEO", "Copywriting"))
-    model, _, _ = _post_processed(chunks, JobModelExtraction(preferred_skills=("SEO", "Copywriting")))
-    assert {s.name for s in model.required_skills} == ({"SEO", "Copywriting"} if firm else set())
+    model = _processed(chunks, JobModelExtraction(preferred_skills=("SEO", "Copywriting")))
+    assert model is not None and {s.name for s in model.required_skills} == ({"SEO", "Copywriting"} if firm else set())

@@ -29,12 +29,10 @@ from job_automation.jobs.domain.models import (
 )
 from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
-    RANK_SCHEME,
     REQUIREMENT_HEADING,
     AuthorizationFact,
     CandidateBackground,
     Qualification,
-    RankScheme,
     country_code,
     former_fingerprints,
     identity_fingerprint,
@@ -72,9 +70,9 @@ from job_automation.shared.ids import stable_id
 if TYPE_CHECKING:
     from job_automation.tailoring.domain.documents import DocumentPair
 
+PAGE_SIZE = 10
 Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
 FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
-PAGE_SIZE = 10
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
 
 
@@ -547,9 +545,9 @@ class Scored:
     match: MatchResult
 
 
-def rank(scored: Sequence[Scored], scheme: RankScheme = RANK_SCHEME) -> list[Scored]:
+def rank(scored: Sequence[Scored]) -> list[Scored]:
     """Best rank key first (D10); equal keys keep batch order."""
-    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match, scheme)), item.index)))
+    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match)), item.index)))
 
 
 async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
