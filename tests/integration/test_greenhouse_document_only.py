@@ -38,7 +38,7 @@ class _Bounded:
         self.wire: list[tuple[str, str]] = []
         _rig(monkeypatch, tmp_path, HtmlPage([]), wire=self.wire, **knobs)
         monkeypatch.setattr(_job_search, "attach_form_stage", lambda *a, **k: pytest.fail("a form stage was attached"))
-        self.args = ["run", "--provider", "nvidia", "--greenhouse-board", _SLUG, "--no-form",
+        self.args = ["run", "--greenhouse-board", _SLUG, "--no-form",
                      "--max-postings", str(limit)]  # fmt: skip
         self.before = self._row()
 

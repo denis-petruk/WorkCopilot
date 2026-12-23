@@ -24,7 +24,7 @@ from job_automation.entrypoints.bootstrap import (
     build_pipeline_ports,
     build_tailoring_container,
 )
-from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, build_run_diary
 from job_automation.forms.application.service import FillStep, FormCursor
 from job_automation.forms.domain.fill import question_text
@@ -496,9 +496,8 @@ def run_auto(
         return code
 
     try:
-        require_form_model(settings, forms_enabled=True)
         form_sites = parse_form_sites(settings.run_form_sites)
-    except (PreflightError, FormSiteConfigError) as exc:
+    except FormSiteConfigError as exc:
         return finished(f"Something in your settings needs fixing: {exc.code}", 2)
     lease = AdvisoryLock(settings.app_data_root / "run.lock").try_acquire()
     if lease is None:

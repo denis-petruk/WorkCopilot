@@ -32,14 +32,13 @@ from job_automation.forms.application.service import form_trace as _form_trace
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
-from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
+from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
     chunk_jd,
     job_model_input_digest,
 )
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
@@ -162,18 +161,8 @@ def _counted(port: LLMPort, counters: RunCounters | None) -> LLMPort:
     return RetryingLLMPort(port if target is None else target.wrap(port))
 
 
-def _ollama(settings: AppSettings, role: ModelRole) -> OllamaLLMAdapter:
-    if settings.public_start:
-        return OllamaLLMAdapter(settings, role, local_only_transport=True)
-    return OllamaLLMAdapter(settings, role)
-
-
 def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
-    if settings.llm_provider == "nvidia":
-        return NvidiaLLMAdapter(settings, role)
-    if settings.llm_provider == "groq":
-        return GroqLLMAdapter(settings, role)
-    return _ollama(settings, role)
+    return NvidiaLLMAdapter(settings, role)
 
 
 def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
@@ -262,7 +251,7 @@ def build_extraction_pipeline(
     return LLMResumeParser(
         _guarded(settings, llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT")),
         max_chars=settings.max_extract_chars,
-        max_tokens=settings.ollama_num_predict,
+        max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
@@ -295,7 +284,7 @@ def build_intake_container(
         skill_repo,
         proposer=LLMSkillRelationProposer(
             shared_llm,
-            max_tokens=settings.ollama_num_predict,
+            max_tokens=settings.llm_max_tokens,
             context_limit=settings.llm_num_ctx,
             timeout_s=settings.llm_timeout_s,
             max_retries=settings.max_extract_retries,
@@ -460,7 +449,7 @@ def build_forms_container(
     open_writer = FormOpenWriter(
         writer_llm,
         writer_temperature=settings.writer_temperature,
-        max_tokens=settings.ollama_num_predict,
+        max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
     )
@@ -795,13 +784,9 @@ def _stored_query(root: Path) -> SearchQuery | None:
 def _job_model_cache_namespace(settings: AppSettings) -> str:
     """Isolate old raw-JD rows and models extracted under different runtime settings."""
     options = (
-        settings.llm_provider, settings.effective_model_name("MODEL_EXTRACT"),
-        settings.ollama_host if settings.llm_provider == "ollama" else (
-            settings.nvidia_base_url if settings.llm_provider == "nvidia" else settings.groq_base_url
-        ),
-        settings.public_start, settings.llm_num_ctx, settings.job_extraction_max_tokens,
-        settings.ollama_num_predict, settings.ollama_temperature, settings.ollama_reasoning,
-        settings.llm_timeout_s, settings.ollama_keep_alive,
+        settings.effective_model_name("MODEL_EXTRACT"), settings.nvidia_base_url, settings.public_start,
+        settings.llm_num_ctx, settings.job_extraction_max_tokens, settings.llm_max_tokens,
+        settings.llm_temperature, settings.llm_timeout_s,
     )
     signature = hashlib.sha256(json.dumps(options).encode()).hexdigest()
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{signature}"
@@ -819,7 +804,7 @@ def _check_run_request(
         return
     if not no_submit:  # S44B: a bounded run never reaches Submit, with or without a form
         raise ValueError("run:invalid_document_run")
-    if settings.llm_provider == "nvidia" and not settings.trace_enabled:
+    if not settings.trace_enabled:
         raise ValueError("run:attempt_trace_required")
     if run_id is not None:
         raise ValueError("run:documents_not_resumable")
@@ -986,8 +971,8 @@ class _Run:
         self.metered = self._bounded_ports()
 
     def _bounded_ports(self) -> Callable[[ModelRole], LLMPort | None]:
-        """A bounded NVIDIA run records every attempt before it is sent; other runs get None here."""
-        if self.max_postings is None or self.settings.llm_provider != "nvidia":
+        """A bounded run records every attempt before it is sent; other runs get None here."""
+        if self.max_postings is None:
             return lambda _: None
         sink = build_trace_sink(self.settings.app_data_root)
         record = partial(sink.record_direct, required=True)

@@ -184,7 +184,7 @@ def test_bounded_form_run_stops_at_no_submit(
     owner.install(monkeypatch)
     page = owner.page
 
-    args = ["run", "--provider", "nvidia", "--greenhouse-board", "example", "--form-site", "greenhouse",
+    args = ["run", "--greenhouse-board", "example", "--form-site", "greenhouse",
             "--no-submit", "--max-postings", "3"]
     assert app.main(args) == 0
     summary = json.loads(capsys.readouterr().out.splitlines()[-1])

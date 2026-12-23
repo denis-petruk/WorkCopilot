@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import _auto, _job_search, app, bootstrap
@@ -26,9 +27,7 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, candidate: Candidate)
     path = tmp_path / "Example Resume.PDF"
     path.write_bytes(b"%PDF-1.5")
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model start path (the default is nvidia)
-    monkeypatch.setenv("JOB_AGENT_OLLAMA_HOST", "http://127.0.0.1:11434")
-    monkeypatch.setenv("JOB_AGENT_MODEL_EXTRACT", "local:test")
+    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "synthetic-key")
     monkeypatch.setenv("JOB_AGENT_GREENHOUSE_BOARDS", "example")
     monkeypatch.setattr(_job_search, "build_run_form_stage", _block)
     monkeypatch.setattr(app, "_active_candidate", lambda _: None)
@@ -61,7 +60,6 @@ def test_start_unknown_country_is_scored_as_a_draft_not_eligible(
 
     def build(settings: AppSettings, *, title: str, location: str, **inputs: Any) -> PipelinePorts:
         assert title == "@profile" and location == "CA"
-        assert settings.model_writer == settings.model_form == "local:test"
         assert inputs == {"form_sites": frozenset({"greenhouse"}), "greenhouse_board": "example", "no_submit": True}
         return replace(
             fake.ports(), query=bootstrap._pipeline_query(title, location, "example"), no_submit=True,
@@ -137,23 +135,22 @@ def test_start_without_board_setting_searches_the_catalog(monkeypatch: pytest.Mo
     assert seen == [None]  # no --greenhouse-board flag: the run resolves the catalog itself
 
 
-@pytest.mark.parametrize(("key", "value"), [
-    ("OLLAMA_HOST", "https://example.test"), ("OLLAMA_HOST", "http://127.0.0.1:11434@example.test"),
-    ("MODEL_FORM", "example:cloud"), ("MODEL_WRITER", "example-cloud:large"),
-])  # fmt: skip
-def test_start_rejects_remote_models_before_loading(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str, value: str, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("command", [["load"], ["start"]])
+def test_a_provider_left_in_env_from_an_earlier_version_gives_one_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = _load(monkeypatch, tmp_path, Candidate(candidate_id="test"))
-    monkeypatch.setenv(f"JOB_AGENT_{key}", value)
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("JOB_AGENT_MAIL_HOST", "mail.example.test")
     monkeypatch.setattr(app, "load_resume", _block)
-    assert app.main(["start", str(path)]) == 2
-    error = capsys.readouterr().err
-    assert "local" in error and value not in error
+    assert app.main([*command, str(path)]) == 2
+    (line,) = capsys.readouterr().err.strip().splitlines()
+    assert line.startswith("config:nvidia_only:")
 
 
 def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "data", llm_provider="ollama").for_public_start()
+    given = AppSettings(app_data_root=tmp_path / "data", nvidia_api_key=SecretStr("synthetic-key"))
+    settings = given.for_public_start()
     resume = tmp_path / "sample.txt"
     resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python")
     initial = app.load_resume(settings, resume, llm_port=ExtractPort(), private_lines=())
@@ -171,17 +168,3 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
                 read()
     finally:
         pipeline.close()
-
-
-def test_public_start_model_transport(tmp_path: Path) -> None:
-    settings = AppSettings(
-        app_data_root=tmp_path / "data", llm_provider="ollama", ollama_host="http://localhost:11434"
-    ).for_public_start()
-    for role in ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM"):
-        adapter = bootstrap._ollama(settings, role)
-        options = adapter._chat_ollama_kwargs(
-            adapter.model_name(), num_ctx=128, num_predict=30, temperature=0, keep_alive="5m", timeout_s=5,
-            reasoning=False,
-        )
-        assert options["base_url"] == "http://127.0.0.1:11434"
-        assert not options["client_kwargs"]["follow_redirects"] and not options["client_kwargs"]["trust_env"]

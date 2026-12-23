@@ -1,8 +1,7 @@
-"""Validated application settings for Ollama, NVIDIA, and Groq résumé processing."""
+"""Validated application settings."""
 
 from __future__ import annotations
 
-import re
 import stat
 from pathlib import Path
 from typing import Any, Literal
@@ -11,11 +10,11 @@ from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationErro
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
-from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT
+from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_MAX_TOKENS, DEFAULT_LLM_NUM_CTX
 from job_automation.jobs.ports import GreenhouseBoards
 from job_automation.shared.llm import ModelRole
 
-LLMProvider = Literal["ollama", "nvidia", "groq"]
+LLMProvider = Literal["nvidia"]  # a leftover LLM_PROVIDER naming another one stops with a config error
 
 
 def _setting(default: object, name: str, unprefixed: str | None = None, **limits: Any) -> Any:
@@ -32,23 +31,8 @@ class ConfigurationError(ValueError):
     """Typed startup failure for invalid configuration."""
 
 
-class PreflightError(Exception):
-    """Startup check failed before any search, graph or model work (D5)."""
-
-    def __init__(
-        self,
-        code: Literal[
-            "config:model_form_unset",
-            "config:model_extract_unset",
-            "config:model_writer_unset",
-        ],
-    ) -> None:
-        super().__init__(code)
-        self.code = code
-
-
 class AppSettings(BaseSettings):
-    """Central configuration for Ollama, NVIDIA, and Groq models and extraction."""
+    """Central configuration for the models and extraction."""
 
     _public_start: bool = PrivateAttr(default=False)
     _expected_candidate: tuple[str, int] | None = PrivateAttr(default=None)
@@ -74,47 +58,19 @@ class AppSettings(BaseSettings):
         return settings
 
     def effective_model_name(self, role: ModelRole) -> str:
-        """Resolved model identifier for ``role`` under the active ``llm_provider``."""
-        if self.llm_provider == "nvidia":
-            chosen = {"MODEL_WRITER": self.nvidia_writer_model, "MODEL_EXTRACT": self.nvidia_extract_model}
-            return chosen.get(role, "").strip() or self.nvidia_model.strip()
-        if self.llm_provider == "groq":
-            return self.groq_model.strip()
-        local = {"MODEL_EXTRACT": self.model_extract, "MODEL_WRITER": self.model_writer}
-        return local.get(role, self.model_form).strip()
+        """Resolved model identifier for ``role``."""
+        chosen = {"MODEL_WRITER": self.nvidia_writer_model, "MODEL_EXTRACT": self.nvidia_extract_model}
+        return chosen.get(role, "").strip() or self.nvidia_model.strip()
 
     def for_public_start(self) -> AppSettings:
-        """Validate the active provider before processing a file, without changing saved settings."""
-        update = self._local_ollama() if self.llm_provider == "ollama" else self._check_cloud()
-        settings = self.model_copy(update=update)
+        """Validate the key and model before processing a file, without changing saved settings."""
+        if not self.nvidia_api_key.get_secret_value().strip():
+            raise ConfigurationError("config:nvidia_api_key_required")
+        if not self.nvidia_model.strip():
+            raise ConfigurationError("config:nvidia_model_required")
+        settings = self.model_copy()
         settings._public_start = True
         return settings
-
-    def _check_cloud(self) -> dict[str, str]:
-        nvidia = self.llm_provider == "nvidia"
-        key, model = (self.nvidia_api_key, self.nvidia_model) if nvidia else (self.groq_api_key, self.groq_model)
-        if not key.get_secret_value().strip():
-            raise ConfigurationError(f"config:{self.llm_provider}_api_key_required")
-        if not model.strip():
-            raise ConfigurationError(f"config:{self.llm_provider}_model_required")
-        return {}
-
-    def _local_ollama(self) -> dict[str, str]:
-        """Only a local Ollama with local models; the settings it is pinned to."""
-        host = self.ollama_host.strip().lower()
-        local = re.fullmatch(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/?", host)
-        if not local or not 1 <= int(local[2] or 11434) <= 65535:
-            raise ConfigurationError("config:local_ollama_required")
-        extract = self.model_extract.strip()
-        roles = {
-            "model_extract": extract,
-            "model_writer": self.model_writer.strip() or extract,
-            "model_form": self.model_form.strip() or extract,
-        }
-        for name in roles.values():
-            if not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?(?::[\w.-]+)?", name, re.ASCII) or "cloud" in name.lower():
-                raise ConfigurationError("config:local_ollama_required")
-        return {**roles, "ollama_host": host.rstrip("/").replace("localhost", "127.0.0.1")}
 
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
@@ -146,20 +102,11 @@ class AppSettings(BaseSettings):
     # Per role; empty means ``nvidia_model``, which also answers when the role's model is unavailable.
     nvidia_writer_model: str = _setting("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_WRITER_MODEL")
     nvidia_extract_model: str = _setting("", "NVIDIA_EXTRACT_MODEL")
-    groq_api_key: SecretStr = _setting(SecretStr(""), "GROQ_API_KEY")
-    groq_base_url: str = _setting("https://api.groq.com/openai/v1", "GROQ_BASE_URL")
-    groq_model: str = _setting("llama-3.3-70b-versatile", "GROQ_MODEL")
-    llm_num_ctx: int = _setting(DEFAULT_LLM_NUM_CTX, "LLM_NUM_CTX", "OLLAMA_NUM_CTX", ge=1)
-    llm_timeout_s: float = _setting(180.0, "LLM_TIMEOUT_S", "OLLAMA_TIMEOUT", gt=0)
-    ollama_host: str = _setting("http://127.0.0.1:11434", "OLLAMA_HOST")
-    ollama_keep_alive: str = _setting("30m", "OLLAMA_KEEP_ALIVE")
-    ollama_num_predict: int = _setting(DEFAULT_OLLAMA_NUM_PREDICT, "OLLAMA_NUM_PREDICT", ge=1)
-    ollama_temperature: float = _setting(0.0, "OLLAMA_TEMPERATURE", ge=0, le=2)
-    ollama_reasoning: bool = _setting(False, "OLLAMA_REASONING")
+    llm_num_ctx: int = _setting(DEFAULT_LLM_NUM_CTX, "LLM_NUM_CTX", ge=1)
+    llm_timeout_s: float = _setting(180.0, "LLM_TIMEOUT_S", gt=0)
+    llm_max_tokens: int = _setting(DEFAULT_LLM_MAX_TOKENS, "LLM_MAX_TOKENS", ge=1)  # ceiling for one reply
+    llm_temperature: float = _setting(0.0, "LLM_TEMPERATURE", ge=0, le=2)
     writer_temperature: float = _setting(0.3, "WRITER_TEMPERATURE", ge=0, le=2)
-    model_extract: str = _setting("qwen3.5:9b", "MODEL_EXTRACT")
-    model_writer: str = _setting("", "MODEL_WRITER")
-    model_form: str = _setting("", "MODEL_FORM")
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
     run_title: str = _setting("", "RUN_TITLE")
@@ -218,14 +165,12 @@ class AppSettings(BaseSettings):
                     f"{'.'.join(map(str, item['loc']))}:{item['type']}"
                     for item in exc.errors(include_url=False, include_input=False, include_context=False)
                 )
+                if "LLM_PROVIDER:literal_error" in errors:
+                    raise ConfigurationError(
+                        "config:nvidia_only: NVIDIA Build is the only model provider; remove LLM_PROVIDER from .env"
+                    ) from None
                 raise ConfigurationError(f"invalid JOB_AGENT configuration: {errors}") from None
             raise ConfigurationError("invalid JOB_AGENT settings source") from None
-
-
-def require_form_model(settings: AppSettings, *, forms_enabled: bool) -> None:
-    """Pure config check: a forms-on run needs a form model; no network probe (D5)."""
-    if forms_enabled and not settings.effective_model_name("MODEL_FORM"):
-        raise PreflightError("config:model_form_unset")
 
 
 def load_env_files() -> None:

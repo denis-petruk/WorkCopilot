@@ -41,7 +41,7 @@ _SECRET = "fiction-secret-Tokvane"
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
 _MISSING = f'<label for="q">{_LABEL}</label><input id="q" type="text" required>'
-_ARGS = ["run", "--provider", "nvidia", "--greenhouse-board", _SLUG, "--form-site", "greenhouse",
+_ARGS = ["run", "--greenhouse-board", _SLUG, "--form-site", "greenhouse",
          "--no-submit", "--max-postings", "3"]
 _CITY = sample_forms_candidate()["personal_info"]["location"]["city"]
 
@@ -212,7 +212,7 @@ def test_run_appends_one_entry_with_did_expected_actual(
     text = _text(diary)
     assert text.startswith("# Run diary ") and len(_entries(text)) == 1
     assert f"· `run` · run `{report['run_id']}`" in text
-    assert (f"- **Did:** `run --provider nvidia --greenhouse-board {_SLUG} --form-site greenhouse --no-submit"
+    assert (f"- **Did:** `run --greenhouse-board {_SLUG} --form-site greenhouse --no-submit"
             " --max-postings 3`") in text
     assert "- **Expected:** every eligible posting reaches `NO_SUBMIT`" in text
     assert f"model calls {report['model_calls']};" in text and "tailored 2" in text
@@ -458,7 +458,7 @@ def _load(
     monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(diary))
     monkeypatch.setenv("JOB_AGENT_TRACE", "1" if trace else "0")
     monkeypatch.setenv("JOB_AGENT_MAX_EXTRACT_RETRIES", "0")
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
+    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "synthetic-key")
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda settings, role: port)
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / f"{_FILE}-resume.txt"
@@ -497,7 +497,7 @@ def test_load_writes_one_private_entry_and_keeps_its_exit_status(
 
     assert (got, printed) == (status, untraced[1]) and printed.endswith(err)
     assert re.findall(r"^## .* · `load` · load `load-\d{8}T\d{6}Z`$", text, flags=re.MULTILINE)
-    assert len(_entries(text)) == 1 and "- **Did:** `load --provider ollama`" in text
+    assert len(_entries(text)) == 1 and "- **Did:** `load`" in text
     assert f"- **Actual:** {actual}" in text and f"  - Model calls {len(port.calls)}." in text and port.calls
     assert RESUME_EXTRACTION_VERSION in text and SKILL_RELATION_VERSION in text
     assert [(code, node) for _, code, node in _issues(text)] == issues

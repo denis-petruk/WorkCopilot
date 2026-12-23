@@ -85,9 +85,6 @@ def _is_slug(value: object) -> bool:
 def did_from_run_args(args: argparse.Namespace) -> Did:
     """The ``run`` flags that shape a run; free-text and path values are never copied."""
     flags: list[str] = []
-    provider = getattr(args, "provider", None)
-    if _is_slug(provider):
-        flags.append(f"--provider {provider}")
     board = getattr(args, "greenhouse_board", None)
     if board == CATALOG_BOARDS:
         flags.append("--greenhouse-board catalog")
@@ -114,10 +111,9 @@ def did_from_run_args(args: argparse.Namespace) -> Did:
     return Did("run", tuple(flags), expected)
 
 
-def did_for_load(provider: object) -> Did:
-    """``load`` with its provider only: the résumé path is never copied."""
-    flags = (f"--provider {provider}",) if _is_slug(provider) else ()
-    return Did("load", flags, expected_outcome("load"))
+def did_for_load() -> Did:
+    """``load`` alone: the résumé path is never copied."""
+    return Did("load", (), expected_outcome("load"))
 
 
 def posting_source(greenhouse_board: str | None) -> str:
@@ -373,7 +369,7 @@ class RunDiary:
             issues.append(self._issue(exc, "load:review" if review else "load:extract", None, None, None))
         calls = model_calls if type(model_calls) is int and model_calls >= 0 else 0
         lines = [
-            *self._head(did or did_for_load(None), load_id),
+            *self._head(did or did_for_load(), load_id),
             f"- **Actual:** {actual}.",
             f"  - Model calls {calls}.",
             f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`,"

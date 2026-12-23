@@ -42,7 +42,7 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_trace import ErrorCode, TracePublisher
 
 DEFAULT_LLM_NUM_CTX: Final = 16_384
-DEFAULT_OLLAMA_NUM_PREDICT: Final = 8_192
+DEFAULT_LLM_MAX_TOKENS: Final = 8_192
 RESUME_EXTRACTION_VERSION = "resume-extraction-v14"
 _MAX_CALLS: Final = 5
 _EXPERIENCE_RETRY: Final = 1  # the one call only a failed Experience section may spend, at a halved output cap
@@ -269,7 +269,7 @@ class LLMResumeParser:
         llm: LLMPort,
         *,
         max_chars: int = 20_000,
-        max_tokens: int = DEFAULT_OLLAMA_NUM_PREDICT,
+        max_tokens: int = DEFAULT_LLM_MAX_TOKENS,
         context_limit: int = DEFAULT_LLM_NUM_CTX,
         timeout_s: float = 120.0,
         max_retries: int = 1,

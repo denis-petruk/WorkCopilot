@@ -98,7 +98,7 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
 
 
 def test_different_runtime_settings_miss_same_input(tmp_path: Path) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "app", llm_provider="ollama")  # Ollama knobs key the cache
+    settings = AppSettings(app_data_root=tmp_path / "app")
     digest = job_model_input_digest(JobChunks(requirements="Experience with Python."))
 
     def cached(update: Mapping[str, object], store: JobModel | None = None) -> JobModel | None:
@@ -115,10 +115,10 @@ def test_different_runtime_settings_miss_same_input(tmp_path: Path) -> None:
 
     assert cached({}, JobModel(title="cached")) is not None
     for changes in (
-        {"model_extract": "another-model"},
+        {"nvidia_extract_model": "another-model"},
         {"llm_num_ctx": settings.llm_num_ctx + 1024},
         {"job_extraction_max_tokens": settings.job_extraction_max_tokens + 100},
-        {"ollama_reasoning": not settings.ollama_reasoning},
+        {"llm_temperature": settings.llm_temperature + 0.5},
     ):
         assert cached(changes) is None, changes
     assert cached({}) is not None

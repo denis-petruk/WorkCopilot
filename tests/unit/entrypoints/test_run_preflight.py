@@ -1,4 +1,4 @@
-"""What a run refuses before any search, graph or model: no MODEL_FORM, a removed provider, an invalid scope."""
+"""What a run refuses before any search, graph or model: a removed search provider, an invalid scope."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from pathlib import Path
 import pytest
 
 from job_automation.entrypoints import _job_search, app, bootstrap
-from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
+from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.jobs.ports import SearchQuery
 from tests.support.offline import seeded_database
@@ -30,40 +29,12 @@ def counters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, int]:
         raise ValueError("offline:no_llm")
 
     monkeypatch.setattr(GreenhouseAdapter, "search", counting_search)  # a run without a board searches the catalog
-    monkeypatch.setattr(OllamaLLMAdapter, "invoke", counting_invoke)
+    monkeypatch.setattr(NvidiaLLMAdapter, "invoke", counting_invoke)
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
-    monkeypatch.setenv("JOB_AGENT_MODEL_FORM", "")
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # MODEL_FORM is required only on Ollama (nvidia has one)
     monkeypatch.setenv("JOB_AGENT_TRACE", "0")
     (tmp_path / "data").mkdir(mode=0o700)
     seeded_database(tmp_path / "data")
     return calls
-
-
-_RUN = ["run", "--title", "Python Developer", "--location", "CA"]
-
-
-@pytest.mark.parametrize("command", [_RUN, ["run", "--resume", "run-20260101T000000000000Z"], "menu"])
-def test_forms_on_without_model_form_exits_before_search(
-    command: list[str] | str, counters: dict[str, int], capsys: pytest.CaptureFixture[str]
-) -> None:
-    if command == "menu":  # F3: terminal-menu run (option 3) with forms on: title, location, forms on
-        answers = iter(["", "", "y"])
-        app._run_pipeline_interactive(AppSettings(), lambda _: next(answers))
-        assert "config:model_form_unset" in capsys.readouterr().out
-    else:
-        assert app.main(list(command)) == 2
-        assert "config:model_form_unset" in capsys.readouterr().err
-    assert counters == {"search": 0, "llm": 0}
-
-
-def test_forms_off_without_model_form_proceeds(
-    counters: dict[str, int], capsys: pytest.CaptureFixture[str]
-) -> None:
-    app.main([*_RUN, "--no-form"])
-    captured = capsys.readouterr()
-    assert counters["search"] >= 1, captured.err
-    assert "config:model_form_unset" not in captured.err
 
 
 def test_a_query_without_a_board_and_an_indeed_era_run_are_refused(

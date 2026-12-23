@@ -32,7 +32,7 @@ def test_a_typed_load_error_prints_its_code_only(
     error: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
+    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "synthetic-key")
     monkeypatch.setattr(app, "load_resume", _raise(error))
     assert app.main(["load", str(_resume(tmp_path))]) == 1
     capture = capsys.readouterr()
@@ -45,7 +45,7 @@ def test_load_success_exits_zero(
     from job_automation.candidate.domain.models import Candidate, PersonalInfo  # noqa: PLC0415
 
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
+    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "synthetic-key")
     candidate = Candidate(
         candidate_id="candidate-fixture", personal_info=PersonalInfo(first_name="Mina"), intake_status="ready"
     )
@@ -60,18 +60,14 @@ def test_load_success_exits_zero(
     assert "Loaded and ready" not in out and "run `confirm`" in out
 
 
-@pytest.mark.parametrize(("provider", "code"), [
-    ("nvidia", "config:nvidia_api_key_required"),
-    ("groq", "config:groq_api_key_required"),
-])
-def test_load_cloud_provider_without_key_reports_config_code_before_reading(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], provider: str, code: str,
+def test_load_without_a_key_reports_config_code_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "application"))
-    for name in ("NVIDIA_API_KEY", "JOB_AGENT_NVIDIA_API_KEY", "GROQ_API_KEY", "JOB_AGENT_GROQ_API_KEY"):
+    for name in ("NVIDIA_API_KEY", "JOB_AGENT_NVIDIA_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(app, "load_resume", _raise(AssertionError("load_resume must not run without a key")))
-    assert app.main(["load", str(_resume(tmp_path)), "--provider", provider]) == 2
+    assert app.main(["load", str(_resume(tmp_path))]) == 2
     capture = capsys.readouterr()
-    assert capture.err == f"{code}\n"
+    assert capture.err == "config:nvidia_api_key_required\n"
     assert "Traceback" not in capture.out + capture.err

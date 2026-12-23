@@ -81,7 +81,7 @@ def test_short_draft_gets_one_strict_targeted_revision(
         return httpx.Response(200, json={"choices": [{"finish_reason": finish, "message":
                               {"content": content, "reasoning_content": secret}}], "usage": {"completion_tokens": 729}})
 
-    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), ollama_num_predict=2000)
+    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=2000)
     transport = NvidiaLLMAdapter(settings, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     trace = TracingLLMPort(transport, build_trace_sink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
     service = TailoringService(
@@ -132,7 +132,7 @@ def test_first_writer_call_hit_limit_traces_measured_count_only(
             "usage": {**usage, "detail": "PRIVATE-CANARY"},
         })
 
-    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), ollama_num_predict=512)
+    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=512)
     adapter = NvidiaLLMAdapter(cfg, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     traced = TracingLLMPort(adapter, build_trace_sink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
     req = LLMRequest(request_id=RequestId("synthetic"), prompt="Fake input.", schema_name="Letter",

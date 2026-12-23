@@ -79,7 +79,7 @@ Check the PDFs against the source profile and posting. A skipped or parked posti
 To check documents on a few postings without touching application history, add `--max-postings N` (1–3) with exactly one board:
 
 ```bash
-.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --max-postings 3 --no-form
+.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --max-postings 3 --no-form
 ```
 
 The run scores the first N distinct postings that board returns (skips are not refilled), writes PDFs and the report to a new per-run folder, and records no applied/skipped history or checkpoint, so it cannot be resumed. The flag requires `--no-form` or `--no-submit` (see the bounded form check below) and a fresh run; with `--resume`, or with a form run that could reach Submit, it stops with `run:invalid_document_run`. A posting reaches `document_ready` only after the document gate passes and its résumé PDF is written. On NVIDIA each posting may use at most four document model requests (retries and revisions included); a fifth is refused before sending, and every request is recorded first in the private trace. A "change résumé/letter" request at document review is not sent to the writer in a bounded run; the posting parks instead.
@@ -100,10 +100,10 @@ To check the form on a few postings from one board, without touching application
 
 ```bash
 .venv/bin/python -m job_automation reset --yes
-.venv/bin/python -m job_automation load /path/to/resume.pdf --provider nvidia
+.venv/bin/python -m job_automation load /path/to/resume.pdf
 .venv/bin/python -m job_automation profile
 .venv/bin/python -m job_automation confirm
-.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
+.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
 ```
 
 - **Confirm first:** a bounded run needs a confirmed profile; otherwise it stops with `run:unconfirmed_candidate`. Check the `Work auth` line after `load` and correct it in `profile` before `confirm`.
@@ -119,7 +119,7 @@ To check the form on a few postings from one board, without touching application
 A bounded run should park a posting whose model call fails and carry on with the next one. You can see this on a real run without waiting for a lucky failure: make the model time out on purpose by setting the model timeout to one second. The provider is real, the call is real, and it really times out.
 
 ```bash
-JOB_AGENT_LLM_TIMEOUT_S=1 .venv/bin/python -m job_automation run --provider nvidia --greenhouse-board gitlab --form-site greenhouse --title "engineer" --location CA --no-submit --max-postings 3
+JOB_AGENT_LLM_TIMEOUT_S=1 .venv/bin/python -m job_automation run --greenhouse-board gitlab --form-site greenhouse --title "engineer" --location CA --no-submit --max-postings 3
 ```
 
 What you should see: exit code 0, `stopped` is not `error`, the counts show every screened posting as `parked`, and the next step lists each one with a reason such as `extract:timeout`. The run diary has one issue entry per parked posting. Nothing is submitted and no form is opened in this check, because every posting fails before it gets that far.

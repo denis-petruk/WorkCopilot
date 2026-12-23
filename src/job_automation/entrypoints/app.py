@@ -39,7 +39,7 @@ from job_automation.entrypoints.bootstrap import (
     build_pipeline_ports,
     search_country,
 )
-from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.config import AppSettings, ConfigurationError
 from job_automation.entrypoints.run_diary import Did, build_run_diary, did_for_load, expected_outcome
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
@@ -175,7 +175,7 @@ def load_resume(
 
     def record(error: Exception | None) -> None:
         if diary is not None:
-            diary.record_load(did_for_load(settings.llm_provider), error, model_calls=counters())
+            diary.record_load(did_for_load(), error, model_calls=counters())
 
     try:
         service = build_intake_container(settings, llm_port=llm_port, counters=counters).service
@@ -428,9 +428,8 @@ def _run_pipeline_interactive(settings: AppSettings, reader: Callable[[str], str
     title, location = _ask_search(settings, resuming, reader)
     use_form = _yes("Open browser form after tailoring? [y/N]: ", reader)
     try:
-        require_form_model(settings, forms_enabled=use_form)  # D5: fail before search and tailoring
         form_sites = parse_form_sites(settings.run_form_sites)  # S35 D3: the menu honours RUN_FORM_SITES too
-    except (PreflightError, FormSiteConfigError) as exc:
+    except FormSiteConfigError as exc:
         print(exc.code)
         return
     _save_state(settings, {"last_title": title, "last_location": location})
@@ -588,22 +587,6 @@ class _PrivateInputParser(argparse.ArgumentParser):
         self.exit(2, f"{self._label}: invalid_arguments\n")
 
 
-def _settings_with_provider(provider: str | None) -> AppSettings:
-    settings = AppSettings()
-    if provider is not None:
-        return settings.model_copy(update={"llm_provider": provider})
-    return settings
-
-
-def _add_provider_flag(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--provider",
-        choices=("ollama", "nvidia", "groq"),
-        default=None,
-        help="LLM provider for résumé processing and pipeline calls (default: LLM_PROVIDER or nvidia).",
-    )
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = _PrivateInputParser(
         prog="python -m job_automation",
@@ -611,22 +594,19 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     actions = parser.add_subparsers(dest="action", required=True)
-    app_cmd = actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
-    _add_provider_flag(app_cmd)
+    actions.add_parser("app", allow_abbrev=False, help="Open the interactive terminal app (the default).")
     web_cmd = actions.add_parser("web", allow_abbrev=False, help="Use WorkCopilot from a page in your browser.")
     web_cmd.add_argument("--port", type=int, default=0, help="Local port (default: any free one).")
     web_cmd.add_argument("--no-browser", action="store_true", help="Print the link instead of opening it.")
     load = actions.add_parser("load", allow_abbrev=False, help="Load a résumé file and show the profile summary.")
     load.add_argument("resume_file")
     load.add_argument("--name", help=_intake.OWNER_NAME_HELP)
-    _add_provider_flag(load)
     start = actions.add_parser(
         "start", allow_abbrev=False,
         help="Load a PDF and prepare one Greenhouse application. Filling may share data before manual Submit.",
     )
     start.add_argument("resume_file")
     start.add_argument("--name", help=_intake.OWNER_NAME_HELP)
-    _add_provider_flag(start)
 
     auto = actions.add_parser(
         "auto", allow_abbrev=False,
@@ -636,7 +616,6 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument("--location", default="", help="CC or 'City, Region, CC'; omit to use your profile.")
     auto.add_argument("--greenhouse-board", default=None, help="Debug: 1–5 board slugs instead of the catalog.")
     auto.add_argument("--watch", type=float, default=None, metavar="MINUTES", help="Keep searching at this interval.")
-    _add_provider_flag(auto)
 
     traces = actions.add_parser("traces", allow_abbrev=False, help="Show the most recent model-call traces.")
     traces.add_argument("limit", nargs="?", default="")
@@ -644,9 +623,6 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("--yes", action="store_true", help="Do not ask for confirmation.")
     _intake.add_commands(actions)
     _job_search.add_commands(actions)
-    run_cmd = actions.choices.get("run")
-    if run_cmd is not None:
-        _add_provider_flag(run_cmd)
     return parser
 
 
@@ -657,12 +633,13 @@ def _web_command(args: argparse.Namespace) -> int:
 
 
 def _app_command(args: argparse.Namespace) -> int:
-    return run_terminal_app(_settings_with_provider(args.provider))
+    return run_terminal_app(AppSettings())
 
 
 def _start_command(args: argparse.Namespace) -> int:
+    settings = AppSettings()  # outside the try: a setting that no longer works is named by `main`
     try:
-        return _start_pdf(_settings_with_provider(args.provider), _clean_path(args.resume_file), args.name)
+        return _start_pdf(settings, _clean_path(args.resume_file), args.name)
     except (OSError, RuntimeError, ValueError):
         print("start:invalid_input", file=sys.stderr)
         return 2
@@ -673,19 +650,18 @@ def _auto_command(args: argparse.Namespace) -> int:
         print("auto: invalid_arguments", file=sys.stderr)
         return 2
     return _run_auto(
-        _settings_with_provider(args.provider), title=args.title, location=args.location,
+        AppSettings(), title=args.title, location=args.location,
         greenhouse_board=args.greenhouse_board, watch_minutes=args.watch,
     )  # fmt: skip
 
 
 def _load_command(args: argparse.Namespace) -> int:
-    settings = _settings_with_provider(args.provider)
-    if settings.llm_provider != "ollama":
-        try:  # a missing cloud key or model is a config error, not an unavailable model
-            settings.for_public_start()
-        except ValueError as exc:
-            print(_load_error_code(exc), file=sys.stderr)
-            return 2
+    settings = AppSettings()
+    try:  # a missing key or model is a config error, not an unavailable model
+        settings.for_public_start()
+    except ValueError as exc:
+        print(_load_error_code(exc), file=sys.stderr)
+        return 2
     path = _clean_path(args.resume_file)
     if not path.is_file():
         print(f"File not found: {path}", file=sys.stderr)
@@ -717,16 +693,7 @@ def _reset_command(args: argparse.Namespace) -> int:
 
 def _job_command(args: argparse.Namespace) -> int:
     """``run`` and the other job commands."""
-    if args.action != "run":
-        return _job_search.run(args)
-    provider: str | None = args.provider
-    settings = _settings_with_provider(provider)
-    try:  # run and `run --resume`: fail before search/graph/model (D5)
-        require_form_model(settings, forms_enabled=not args.no_form)
-    except PreflightError as exc:
-        print(exc.code, file=sys.stderr)
-        return 2
-    return _job_search.run(args, start_settings=settings if provider is not None else None)
+    return _job_search.run(args)
 
 
 _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
@@ -746,9 +713,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     with contextlib.suppress(ImportError):  # readline reads without that lock; Windows has no readline
         import readline  # noqa: F401, PLC0415
     raw = list(sys.argv[1:] if argv is None else argv)
-    if not raw:
-        return run_terminal_app()
-    args = build_parser().parse_args(raw)
-    if args.action in _INTAKE_ACTIONS:
-        return _intake.run(args)
-    return _COMMANDS.get(args.action, _job_command)(args)
+    try:
+        if not raw:
+            return run_terminal_app()
+        args = build_parser().parse_args(raw)
+        if args.action in _INTAKE_ACTIONS:
+            return _intake.run(args)
+        return _COMMANDS.get(args.action, _job_command)(args)
+    except ConfigurationError as exc:  # a setting left in .env that no longer works: one line, no traceback
+        print(exc, file=sys.stderr)
+        return 2

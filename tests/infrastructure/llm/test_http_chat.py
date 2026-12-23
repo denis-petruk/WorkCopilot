@@ -1,4 +1,4 @@
-"""Offline tests for NVIDIA and Groq chat-completions adapters and 3-provider wiring."""
+"""Offline tests for the NVIDIA chat-completions adapter and its wiring."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel, SecretStr
 
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
+from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMChatMessage,
@@ -65,7 +65,6 @@ def _settings(tmp_path: Path, **overrides: Any) -> AppSettings:
     defaults: dict[str, Any] = {
         "app_data_root": tmp_path / "data",
         "nvidia_api_key": SecretStr("nv-test-secret"),
-        "groq_api_key": SecretStr("gsk-test-secret"),
     }
     defaults.update(overrides)
     return AppSettings(**defaults)
@@ -77,12 +76,10 @@ _Handler = Callable[[httpx.Request], httpx.Response]
 def _adapter(
     tmp_path: Path,
     handler: _Handler,
-    cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter] = NvidiaLLMAdapter,
     role: ModelRole = "MODEL_EXTRACT",
     **overrides: Any,
-) -> NvidiaLLMAdapter | GroqLLMAdapter:
-    overrides.setdefault("llm_provider", "groq" if cls is GroqLLMAdapter else "nvidia")
-    return cls(_settings(tmp_path, **overrides), role, async_transport=httpx.MockTransport(handler))
+) -> NvidiaLLMAdapter:
+    return NvidiaLLMAdapter(_settings(tmp_path, **overrides), role, async_transport=httpx.MockTransport(handler))
 
 
 def _completion(content: str, **usage: Any) -> httpx.Response:
@@ -96,33 +93,7 @@ def _failure(status: int, message: str) -> httpx.Response:
 _SAMPLE = '{"company": "A", "title": "B"}'
 
 
-@pytest.mark.parametrize(
-    ("provider", "adapter_cls", "expected_url", "expected_key", "expected_model"),
-    [
-        (
-            "nvidia",
-            NvidiaLLMAdapter,
-            "https://integrate.api.nvidia.com/v1/chat/completions",
-            "Bearer nv-test-secret",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-        ),
-        (
-            "groq",
-            GroqLLMAdapter,
-            "https://api.groq.com/openai/v1/chat/completions",
-            "Bearer gsk-test-secret",
-            "llama-3.3-70b-versatile",
-        ),
-    ],
-)
-def test_cloud_adapters_parse_structured_output_and_usage(
-    tmp_path: Path,
-    provider: str,
-    adapter_cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter],
-    expected_url: str,
-    expected_key: str,
-    expected_model: str,
-) -> None:
+def test_the_adapter_parses_structured_output_and_usage(tmp_path: Path) -> None:
     captured: dict[str, Any] = {}
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -134,11 +105,11 @@ def test_cloud_adapters_parse_structured_output_and_usage(
             usage={"prompt_tokens": 120, "completion_tokens": 24, "prompt_tokens_details": {"cached_tokens": 60}},
         )
 
-    adapter = _adapter(tmp_path, handler, adapter_cls)
+    adapter = _adapter(tmp_path, handler)
     result = asyncio.run(adapter.invoke(_request(), _SampleOut))
-    assert captured["url"] == expected_url
-    assert captured["auth"] == expected_key
-    assert captured["body"]["model"] == expected_model
+    assert captured["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert captured["auth"] == "Bearer nv-test-secret"
+    assert captured["body"]["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
     sent = captured["body"]["response_format"]
     assert sent["type"] == "json_schema"
     assert sent["json_schema"]["schema"]["required"] == ["company", "title"]
@@ -152,14 +123,7 @@ def test_cloud_adapters_parse_structured_output_and_usage(
     assert result.usage.reported_cache_hit_ratio == 0.5
 
 
-@pytest.mark.parametrize(
-    ("adapter_cls", "reasoning_off"), [(NvidiaLLMAdapter, {"enable_thinking": False}), (GroqLLMAdapter, None)]
-)
-def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(
-    tmp_path: Path,
-    adapter_cls: type[NvidiaLLMAdapter] | type[GroqLLMAdapter],
-    reasoning_off: dict[str, bool] | None,
-) -> None:
+def test_the_adapter_falls_back_from_strict_json_schema_on_400(tmp_path: Path) -> None:
     bodies: list[dict[str, Any]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -168,11 +132,11 @@ def test_cloud_adapter_falls_back_from_strict_json_schema_on_400(
             return _failure(400, "response_format json_schema unsupported")
         return _completion(_SAMPLE)
 
-    result = asyncio.run(_adapter(tmp_path, handler, adapter_cls).invoke(_request(), _SampleOut))
+    result = asyncio.run(_adapter(tmp_path, handler).invoke(_request(), _SampleOut))
     assert [b["response_format"]["type"] for b in bodies] == ["json_schema", "json_object"]
     assert result.parsed == _SampleOut(company="A", title="B")
     # A reasoning model otherwise spends the whole output budget on reasoning.
-    assert [b.get("chat_template_kwargs") for b in bodies] == [reasoning_off] * 2
+    assert [b.get("chat_template_kwargs") for b in bodies] == [{"enable_thinking": False}] * 2
 
 
 def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
