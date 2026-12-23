@@ -2,6 +2,10 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: the first real form
+
+- **The page takes your pronouns, if you want to give them,** and fills them in where a form asks. "I'd rather not say" picks that option. *Why:* the first real employer's form required them, the code could already fill them, and the page never asked.
+
 ## 2026-12-23: less than half the code
 
 - **The app went from 34,248 lines of Python to 15,539, and the tests from 14,953 to 10,908.** *Why:* most of it served cases v1 does not need. What went, what it costs and how I checked it: [the cleanup](docs/cleanup.md).

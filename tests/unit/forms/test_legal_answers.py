@@ -386,3 +386,25 @@ def test_a_job_found_on_a_job_board_is_never_said_to_come_from_the_company_websi
              ("Our website", "A friend"): None}
     for options, expected in cases.items():
         assert confirmed_answer(field.model_copy(update={"options": options}), candidate, posting) == expected
+
+
+_AFFIRM_STYLE = ("He/him/his", "She/her/hers", "They/them/theirs", "My pronouns are not listed", "I prefer not to say",
+                 "I prefer to self describe")  # fmt: skip
+
+
+@pytest.mark.parametrize(("said", "options", "expected"), [
+    ("he/him", _AFFIRM_STYLE, "He/him/his"), ("she/her", _AFFIRM_STYLE, "She/her/hers"),
+    ("they/them", _AFFIRM_STYLE, "They/them/theirs"), ("decline", _AFFIRM_STYLE, "I prefer not to say"),
+    ("xe/xem", _AFFIRM_STYLE, None), (None, _AFFIRM_STYLE, None),
+    ("he/him", ("He / Him", "She / Her"), "He / Him"), ("xe/xem", (), "xe/xem"), ("decline", (), None),
+])  # fmt: skip
+def test_pronouns_are_the_owners_words_or_left_empty(
+    said: str | None, options: tuple[str, ...], expected: str | None
+) -> None:
+    candidate = build_candidate(sample_forms_candidate())
+    profile = candidate.application_profile.model_copy(update={"pronouns": said})
+    field = FormField(id="p", label="Pronouns\n", kind="select" if options else "text", options=options, required=True)
+    given = confirmed_answer(
+        field, candidate.model_copy(update={"application_profile": profile}), PostingContext("X", "CA", "Greenhouse")
+    )
+    assert given == expected

@@ -90,6 +90,8 @@ def _check(tab: Page) -> None:
     tab.get_by_text("Did it get you right?").wait_for()
     assert _shown_steps(tab)[0] == "check-step"
     assert tab.locator("#contacts").get_by_label("Email").input_value() == "alex@example.test"
+    assert tab.locator("#contacts").get_by_label("Pronouns").input_value() == ""  # suggested, never picked
+    assert tab.locator("#pronouns-choices option").count() == 4
     allowed = tab.get_by_label("Are you allowed to work in Canada?")
     sponsorship = tab.get_by_label("Will you need sponsorship there?")
     assert (allowed.input_value(), sponsorship.input_value()) == ("", "")  # nothing is preselected

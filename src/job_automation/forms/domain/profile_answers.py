@@ -155,7 +155,14 @@ def _learn_source(field: FormField, posting: PostingContext) -> str | None:
 
 
 def _pronouns(field: FormField, value: str | None) -> str | None:
-    return _pick(field.options, "decline") if value == PRONOUNS_DECLINED else _fit(field, value)
+    """The one option that starts with them: "he/him" is "He / Him" and "He/him/his"."""
+    if value == PRONOUNS_DECLINED:
+        return _pick(field.options, "decline")
+    if not value or not field.options:
+        return _fit(field, value)
+    said = re.findall(r"\w+", value.casefold())
+    hits = [o for o in field.options if said and re.findall(r"\w+", o.casefold())[: len(said)] == said]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _employer_key(name: str) -> str:
