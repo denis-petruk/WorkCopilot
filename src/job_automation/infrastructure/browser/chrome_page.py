@@ -536,10 +536,7 @@ class ChromePage:
             normed = [_norm(t) for t in texts]
             hit = _same_place(value, texts)
         if hit is None:
-            return PageError(  # a type-ahead list derives from the typed value: its count only
-                "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),
-                options=() if editable else tuple(texts),
-            )
+            return PageError("option_not_found", "fill", field_id)
         selector = await self._options_selector(target, field_id)
         self._check_destination("fill")
         await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)

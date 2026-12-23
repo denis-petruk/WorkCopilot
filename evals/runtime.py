@@ -16,12 +16,10 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from job_automation.candidate.domain.intake import IntakeReviewState
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate
 from job_automation.entrypoints.config import AppSettings, load_env_files
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.llm import (
     LLMPort,
@@ -29,7 +27,7 @@ from job_automation.shared.llm import (
     LLMResult,
     ModelRole,
 )
-from job_automation.skills.application.service import SkillCatalogService
+from job_automation.skills.domain.seed import build_seed_catalog
 
 DATA = Path(__file__).parent / "data"
 MAX_429_RETRIES = 4
@@ -154,16 +152,13 @@ def world(*, live: bool, recorder: Recorder, candidate: str | None = None) -> It
         settings = settings_for(Path(folder) / "data", live=live)
         database = SQLiteDatabase(settings.app_data_root / "application.db")
         database.apply_migrations()
-        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
+        catalog = build_seed_catalog()
         names = tuple(n for s in catalog.skills for n in (s.canonical_name, *s.aliases))
         confirmed: Candidate | None = None
         if candidate is not None:
-            # Stored as a draft: the repository only lets an imported résumé become "ready", and no stage here needs it.
-            found = Candidate.model_validate(candidates()[candidate] | {"intake_status": "draft", "confirmed_at": None})
-            SQLiteCandidateRepository(database).upsert_upfront_candidate(
-                found, IntakeReviewState(base_revision=found.revision), expected_revision=None
-            )
-            confirmed = Candidate.model_validate(candidates()[candidate])
+            found = Candidate.model_validate(candidates()[candidate])
+            confirmed = found.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # its lines were checked
+            SQLiteCandidateRepository(database).save(confirmed, expected_revision=None)
         yield World(settings, database, recorder, Router(settings, recorder), names, confirmed)
 
 

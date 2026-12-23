@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.candidate.application.service import CandidateIntakeService
-from job_automation.candidate.domain.intake import UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
     Candidate,
@@ -20,8 +18,8 @@ from job_automation.candidate.domain.models import (
 from job_automation.candidate.domain.review import replace_resume
 from job_automation.entrypoints.bootstrap import build_intake_container
 from job_automation.entrypoints.config import AppSettings
-from job_automation.shared.errors import SendReviewRequiredError
-from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
+from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
+from tests.support.web_rig import RESUME, SyntheticExtract, read_resume, resume_pdf
 
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
@@ -34,7 +32,7 @@ def _stored(confirmed: set[str], info: PersonalInfo) -> Candidate:
         notice_period_days=14, available_from="2027-01", pronouns="they/them",
     )  # fmt: skip
     return Candidate(
-        candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW, master_artifact_id="art-1",
+        candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW,
         personal_info=info, application_profile=answers, professional_summary="Old summary",
         projects=[Project(project_id="proj-old", name="Old project")], interests=["Old interest"],
         confirmed_fields=frozenset(f"personal_info.{name}" for name in confirmed),
@@ -69,7 +67,7 @@ def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> 
     assert found.application_profile == stored.application_profile
     assert [p.name for p in found.projects] == ["New project"]
     assert found.professional_summary is None and found.interests == []
-    assert (found.candidate_id, found.revision, found.master_artifact_id) == ("cand-1", 7, "art-1")
+    assert (found.candidate_id, found.revision) == ("cand-1", 7)
     assert (found.intake_status, found.confirmed_at) == ("in_review", None)  # confirmed again before a run
 
 
@@ -79,22 +77,16 @@ def test_an_unconfirmed_value_the_new_resume_lacks_is_dropped() -> None:
     assert found.personal_info == PersonalInfo()
 
 
-def _save(service: CandidateIntakeService, candidate: Candidate, personal: dict[str, object]) -> None:
-    """Save facts the owner typed, as the page does before it confirms them."""
-    service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(
-        {"expected_revision": candidate.revision, "personal_info": PersonalInfo.model_validate(personal)}
-    ))
-
-
 def test_the_owner_is_told_what_is_replaced_and_what_they_typed_stays(tmp_path: Path) -> None:
     settings = AppSettings(app_data_root=tmp_path / "data")
     loaded = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
-    _save(build_intake_container(settings).service, loaded, {
-        "first_name": "Alex", "last_name": "Example", "email": "mine@example.test",
-        "location": Location(country="Canada"),
-    })  # fmt: skip
+    assert loaded.intake_status == "in_review"
+    ready = build_intake_container(settings).service.confirm(PersonalInfo(
+        first_name="Alex", last_name="Example", email="mine@example.test", location=Location(country="Canada"),
+    ), ApplicationProfile())  # fmt: skip
+    assert ready.intake_status == "ready" and "personal_info.email" in ready.confirmed_fields
 
-    newer = resume_pdf() + b"\n%newer"
+    newer = resume_pdf(RESUME + "- Moved it to Rust.\n")
     with pytest.raises(SendReviewRequiredError) as preview:
         read_resume(settings, newer, name="Alex Example")
     assert any(line.startswith("Work:") for line in preview.value.replaced)
@@ -108,3 +100,13 @@ def test_an_unchanged_file_is_not_read_again(tmp_path: Path) -> None:
     calls = len(port.sent)
     assert calls and read_resume(settings, resume_pdf(), port=port, name="Alex Example", private=[]) == first
     assert len(port.sent) == calls
+
+
+def test_a_profile_without_a_country_or_a_read_resume_cannot_be_used(tmp_path: Path) -> None:
+    service = build_intake_container(AppSettings(app_data_root=tmp_path / "data")).service
+    named = PersonalInfo(first_name="Alex", last_name="Example")
+    with pytest.raises(CandidateNotReadyError):
+        service.confirm(named, ApplicationProfile())
+    read_resume(AppSettings(app_data_root=tmp_path / "data"), resume_pdf(), private=[])
+    with pytest.raises(CandidateNotReadyError):
+        service.confirm(named, ApplicationProfile())

@@ -97,7 +97,8 @@ def test_the_owner_can_ask_for_a_rewrite_a_few_times_and_skip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path)
-    rig.owner.decisions = ["rewrite_letter"] * MAX_REWRITES + ["skip"]
+    rig.owner.decisions = ["rewrite_letter" for _ in range(MAX_REWRITES)]
+    rig.owner.decisions.append("skip")
     assert rig.run().ok
     assert len(rig.owner.approvals) == MAX_REWRITES + 1 and rig.pages == []
     assert rig.latest() == [("skipped", "OWNER_SKIPPED")]

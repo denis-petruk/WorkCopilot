@@ -1,17 +1,12 @@
-"""The shipped catalog: size, lookups, ambiguous names, upgrade of a stored catalog, unread requirement lines."""
+"""The shipped catalog: size, lookups, ambiguous names, unread requirement lines."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobModel, SkillReq
 from job_automation.jobs.domain.policies import match_job, supports_name
-from job_automation.skills.application.service import SkillCatalogService
-from job_automation.skills.domain.models import CanonicalSkill, SkillRelation, normalize_skill_name
+from job_automation.skills.domain.models import normalize_skill_name
 from job_automation.skills.domain.seed import build_seed_catalog
 
 
@@ -57,22 +52,6 @@ def test_ordinary_words_are_not_skills(name: str, line: str) -> None:
 def test_no_shipped_name_or_alias_belongs_to_two_skills() -> None:
     names = [normalize_skill_name(n) for s in build_seed_catalog().skills for n in (s.canonical_name, *s.aliases)]
     assert len(names) == len(set(names))
-
-
-def test_a_stored_old_catalog_gets_the_new_skills_and_survives_a_conflicting_relation(tmp_path: Path) -> None:
-    database = SQLiteDatabase(tmp_path / "application.db")
-    database.apply_migrations()
-    repository = SQLiteSkillRepository(database)
-    repository.upsert_skill(CanonicalSkill(skill_id="sk-py", canonical_name="Python"))
-    repository.upsert_skill(CanonicalSkill(skill_id="sk-docker", canonical_name="Docker"))
-    repository.upsert_skill(CanonicalSkill(skill_id="mine", canonical_name="Containerization"))
-    # The reverse of a shipped edge, as an older enrichment could have stored it.
-    repository.upsert_relations(
-        [SkillRelation(source_skill_id="mine", target_skill_id="sk-docker", relation_type="implies", source="human")]
-    )
-    upgraded = SkillCatalogService(repository).ensure_seeded()
-    assert upgraded.resolve_canonical("LangGraph") is not None
-    assert len(upgraded.skills) == len(build_seed_catalog().skills)
 
 
 def _required(*names: str) -> tuple[SkillReq, ...]:

@@ -230,11 +230,8 @@ class HtmlPage:
         row = self._rows.get(field_id)
         if row is not None and row["combobox"]:
             live = row["options"] or row["live"]
-            if live and value not in live:  # the same context as ChromePage: type-ahead lists are counted only
-                raise PageError(
-                    "option_not_found", "fill", field_id, option_count=len(live), typeahead=row["editable"],
-                    options=() if row["editable"] else tuple(live),
-                )
+            if live and value not in live:
+                raise PageError("option_not_found", "fill", field_id)
             self.selected[field_id] = value
         self.values[field_id] = value
         self.filled.append(field_id)

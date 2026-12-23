@@ -36,7 +36,7 @@ _EMAIL: Final = re.compile(r"\S+@\S+\.\S+")
 _NUMBER: Final = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 _FIELD_ID: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.:\[\]-]{0,119}")
 _SECTION: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
-_MAX_CODE, _MAX_LABEL, _MAX_OPTION, _MAX_OPTIONS, _MAX_FRAMES = 64, 120, 60, 40, 5
+_MAX_CODE, _MAX_LABEL, _MAX_FRAMES = 64, 120, 5
 _HEADER: Final = (
     "# Run diary {month}\n\nAnonymized entries appended by every upload and search round: what happened and what "
     "went wrong. Postings appear only as `job#<hash>`.\n\n"
@@ -88,7 +88,7 @@ def _scrub(text: object, company: str, title: str, limit: int, *, numbers: bool 
 
 
 def _field_lines(exc: BaseException, company: str, title: str) -> Iterator[str]:
-    """The field a form failure names. Type-ahead suggestions derive from the typed value: counted, never shown."""
+    """The field a form failure names, never what was typed into it."""
     if not isinstance(exc, PageError):
         return
     if exc.step in get_args(PageStep):
@@ -102,11 +102,6 @@ def _field_lines(exc: BaseException, company: str, title: str) -> Iterator[str]:
     ):
         if value:
             yield f"{name} \"{value}\""
-    if exc.option_count is not None:
-        yield f"options \"{exc.option_count}\" ({'type-ahead' if exc.typeahead else 'static'})"
-    if exc.options and not exc.typeahead:
-        texts = (_scrub(option, company, title, _MAX_OPTION) for option in exc.options[:_MAX_OPTIONS])
-        yield "option texts \"" + "; ".join(text for text in texts if text) + "\""
 
 
 def _model_output(exc: BaseException) -> Iterator[str]:

@@ -6,23 +6,22 @@ résumé and recording three outcomes.
 
 from __future__ import annotations
 
-import asyncio
 import sqlite3
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from job_automation.entrypoints import _set_aside, app, bootstrap
+from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
-from job_automation.jobs.application.pipeline import posting_key, run_pipeline
-from tests.support.pipeline_fakes import _Fakes, posting
-from tests.support.web_rig import SyntheticExtract, resume_pdf
+from job_automation.jobs.application.pipeline import unhandled
+from job_automation.orchestration.run_edges import VersionStamp
+from tests.support.pipeline_fakes import posting
+from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "from_main"
-_OLD = {"done": "applied", "waiting": "parked", "no": "skipped"}
+_OLD = ("done", "waiting", "no")  # applied, parked, skipped
+_VERSIONS = VersionStamp("e", "m", "c", "p")
 
 
 def _restore(name: str, target: Path) -> None:
@@ -45,21 +44,15 @@ def database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SQLiteDatabase:
     return upgraded
 
 
-def test_the_released_database_loads_searches_and_keeps_its_history(
-    database: SQLiteDatabase, tmp_path: Path
-) -> None:
-    store = SQLiteOutcomeStore(database, lambda _: False)
-    found = bootstrap.build_intake_container(AppSettings()).service.get_active_state()
-    assert found is not None and "alex@example.test" in found[0].model_dump_json()
+def test_the_released_database_loads_and_keeps_its_history(database: SQLiteDatabase) -> None:
+    settings = AppSettings()
+    found = bootstrap.build_intake_container(settings).service.active_candidate()
+    assert found is not None and "alex@example.test" in found.model_dump_json()
 
-    fakes = _Fakes([posting(name) for name in (*_OLD, "new")])
-    ports = replace(fakes.ports(), outcomes=store, run_max_postings=4)
-    report = asyncio.run(run_pipeline(ports, max_requests=2, backoff=0))
+    store = bootstrap.build_outcome_store(database)
+    offered = unhandled([posting(name) for name in (*_OLD, "new")], store.latest(), lambda _: False, _VERSIONS)
+    names = {item.alias.source.provider_job_id for item in offered}
+    assert names == {"no", "new"}  # sent or parked never comes back; a skip by older rules is judged again
 
-    assert report.error == "" and [job.posting.company for job in fakes.tailored] == ["Example new"]
-    assert {r.job_key for r in store.parked()} >= {posting_key(posting("waiting"))}
-    assert [e.why for e in _set_aside.set_aside(AppSettings())]
-
-    resume = tmp_path / "resume.pdf"
-    resume.write_bytes(resume_pdf())
-    assert app.load_resume(AppSettings(), resume, private_lines=()).revision > found[0].revision
+    again = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
+    assert again.revision > found.revision and again.candidate_id == found.candidate_id

@@ -246,8 +246,6 @@ def read_resume(
 ) -> Candidate:
     """Read a résumé as the page does; ``private`` is None while nobody has checked the lines."""
     service = bootstrap.build_intake_container(settings, llm_port=port or SyntheticExtract()).service
-    found = service.get_active_state()
     return asyncio.run(service.ingest_and_extract_resume(
-        raw_bytes=data, filename="resume.pdf", expected_revision=found[0].revision if found else None,
-        owner_name=name, private_lines=private,
-    ))[0]  # fmt: skip
+        raw_bytes=data, filename="resume.pdf", owner_name=name, private_lines=private
+    ))  # fmt: skip

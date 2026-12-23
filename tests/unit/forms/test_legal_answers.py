@@ -222,7 +222,8 @@ def test_salary_is_not_the_province_and_privacy_notice_is_not_the_notice_period(
                   "What are your salary expectations for this location?"):  # fmt: skip
         assert _answer(rig, label, ()) is None
     assert _answer(rig, "Please state why you want to join", ()) is None
-    assert _answer(rig, "Which state do you live in?", ()) == rig.candidate.personal_info.location.region
+    home = rig.candidate.personal_info.location
+    assert home is not None and _answer(rig, "Which state do you live in?", ()) == home.region
     assert _answer(rig, "I have read the privacy notice", ()) is None
     assert _answer(rig, "Notice period (days)", ()) == "14"
     assert _answer(rig, "How much notice do you need to give?", ()) == "14"

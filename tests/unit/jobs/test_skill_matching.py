@@ -11,11 +11,9 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.job_inference import chunk_jd
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.jobs.application.pipeline import PrescreenProfile, prescreen, with_posting_facts
 from job_automation.jobs.domain.models import JobLocation, JobModel, JobPostingFacts, SkillReq
 from job_automation.jobs.domain.policies import Qualification, match_job
-from job_automation.skills.application.service import SkillCatalogService
 from job_automation.skills.domain.models import CandidateSkill
 from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification
 from job_automation.skills.domain.seed import build_seed_catalog, offer_catalog
@@ -58,10 +56,10 @@ def test_the_general_skill_never_answers_the_specific_one(asked: str, held: str)
 
 
 def test_what_is_offered_never_widens_what_may_be_claimed(tmp_path: Path) -> None:
-    """The truth check and tailoring read the stored catalog; only matching reads the wider offer."""
+    """The truth check and tailoring read the shipped catalog; only matching reads the wider offer."""
     settings = AppSettings(app_data_root=tmp_path / "data")
     database = bootstrap.app_database(settings)
-    stored = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
+    stored = build_seed_catalog()
     service = bootstrap.build_tailoring_service(settings, database)
     for specific, general in (("PyTorch", "Machine Learning"), ("GitHub Actions", "GitHub"), ("LangGraph", "LLMs")):
         kin = service.term_kin([specific, general])
@@ -72,7 +70,7 @@ def test_what_is_offered_never_widens_what_may_be_claimed(tmp_path: Path) -> Non
     assert facts.evidence[0](Qualification("skill", "Machine Learning", "required"))  # the same profile is offered it
     assert "machine learning" in facts.skills.skills
     assert expand_terms(offer_catalog(stored), ["Machine Learning"], ["PyTorch"]) != ("Machine Learning",)
-    assert SQLiteSkillRepository(database).load_catalog() == stored  # offering builds a copy
+    assert build_seed_catalog() == stored  # offering builds a copy
 
 
 def _model(*names: str, lines: tuple[str, ...] = ()) -> JobModel:

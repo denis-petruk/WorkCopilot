@@ -1,25 +1,17 @@
-"""Résumé extraction DTOs, intake commands and review state: the candidate intake value types."""
+"""What a résumé file and the model's reading of it look like."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict
 
 from job_automation.candidate.domain.dates import EducationEndStatus
-from job_automation.candidate.domain.models import (
-    ApplicationProfile,
-    CandidateModel,
-    IntakeGap,
-    NonBlank,
-    PersonalInfo,
-)
+from job_automation.candidate.domain.models import NonBlank
 from job_automation.skills.domain.models import ClosedModel
 
 # Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
 RESUME_EXTRACTION_VERSION = "resume-extraction-v16"
-ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"  # only in reviews stored by earlier versions
 
 
 class _ExtractionDTO(ClosedModel):
@@ -99,25 +91,6 @@ class ExtractedResume(_ExtractionDTO):
     links: list[ExtractedLink] | None = None
 
 
-class UpfrontPersonalFactsCommand(CandidateModel):
-    personal_info: PersonalInfo
-    application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
-    expected_revision: int | None = Field(default=None, ge=0)
-
-
-class ReviewPatchCommand(CandidateModel):
-    candidate_id: NonBlank
-    expected_revision: int = Field(ge=0)
-    personal_info: PersonalInfo | None = None
-    application_profile: ApplicationProfile | None = None
-    acknowledge_gap_ids: tuple[NonBlank, ...] = ()
-
-
-class ConfirmReadyCommand(CandidateModel):
-    candidate_id: NonBlank
-    expected_revision: int = Field(ge=0)
-
-
 @dataclass(frozen=True, slots=True, repr=False)
 class DecodedDocument:
     text: str
@@ -125,29 +98,3 @@ class DecodedDocument:
     media_type: str
     sha256: str
     original_filename: str
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class PendingArtifact:
-    artifact_id: str
-    rel_path: str
-    media_type: str
-    original_filename: str
-    sha256: str
-    byte_size: int
-    created_at: datetime
-
-
-class IntakeReviewState(CandidateModel):
-    base_revision: int = Field(ge=0)
-    upfront_facts_reviewed: bool = False
-    gaps: tuple[IntakeGap, ...] = ()
-
-    @property
-    def role_evidence_requires_review(self) -> bool:
-        return any(gap.reason == ROLE_EVIDENCE_REVIEW and gap.blocking for gap in self.gaps)
-
-    @property
-    def has_pending_items(self) -> bool:
-        """Informational gaps do not block re-ingestion; unresolved review items do."""
-        return any(gap.blocking for gap in self.gaps)

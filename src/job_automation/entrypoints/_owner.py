@@ -19,11 +19,6 @@ import pycountry
 from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.candidate.domain.contacts import read_contacts, unplaced_lines
 from job_automation.candidate.domain.identity import name_fields
-from job_automation.candidate.domain.intake import (
-    ConfirmReadyCommand,
-    ReviewPatchCommand,
-    UpfrontPersonalFactsCommand,
-)
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
     Candidate,
@@ -63,7 +58,7 @@ _FIELDS: Final = (
     ("city", "City"), ("region", "Region"), ("postal_code", "Postal code"), ("country", "Country"),
 )  # fmt: skip
 _PLAIN: Final = {
-    "artifact:import_in_progress": "It’s still reading your résumé. Give it a minute.",
+    "candidate:stale_revision": "Your profile was changed somewhere else just now. Reload the page.",
     "resume:schema_validation": "The AI’s answers about your résumé didn’t make sense twice in a row. Try again.",
 }
 _YES_NO: Final = {"yes": True, "no": False}
@@ -185,8 +180,7 @@ def _service() -> CandidateIntakeService:
 def _saved() -> Candidate | None:
     if not (AppSettings().app_data_root / "application.db").is_file():
         return None
-    found = _service().get_active_state()
-    return found[0] if found is not None else None
+    return _service().active_candidate()
 
 
 class Owner:
@@ -248,7 +242,7 @@ class Owner:
         name = " ".join(typed.split())[:120]
         private_directory(AppSettings().app_data_root)
         try:
-            asyncio.run(self._ingest(_service(), self.draft.data, name, None))
+            asyncio.run(self._ingest(self.draft.data, name, None))
         except SendReviewRequiredError as review:  # always, because nobody has checked the lines yet
             info = self.draft.info.model_copy(update=dict(name_fields(tuple(name.split()))))
             self.draft = Draft(self.draft.data, name, info, review.sent, review.withheld)
@@ -257,14 +251,10 @@ class Owner:
                 raise NotAllowed("That name isn’t in your résumé. Write it the way it’s spelled there.") from None
 
     @staticmethod
-    async def _ingest(
-        service: CandidateIntakeService, data: bytes, name: str, private: list[str] | None
-    ) -> Candidate:
-        found = service.get_active_state()
-        return (await service.ingest_and_extract_resume(
-            raw_bytes=data, filename="resume.pdf", expected_revision=found[0].revision if found else None,
-            owner_name=name or None, private_lines=private,
-        ))[0]  # fmt: skip
+    async def _ingest(data: bytes, name: str, private: list[str] | None) -> Candidate:
+        return await _service().ingest_and_extract_resume(
+            raw_bytes=data, filename="resume.pdf", owner_name=name or None, private_lines=private
+        )
 
     def details(self) -> dict[str, Any]:
         """What the check screen and "my details" show."""
@@ -331,32 +321,19 @@ class Owner:
     async def _save(
         self, info: PersonalInfo, work: list[WorkAuthorization], private: list[str], stopped: threading.Event
     ) -> None:
-        settings, draft = AppSettings(), self.draft
-        service = build_intake_container(settings).service
+        settings, draft, service = AppSettings(), self.draft, _service()
         if draft is not None:
             try:
-                await self._ingest(service, draft.data, draft.name, private)
+                await self._ingest(draft.data, draft.name, private)
             except Exception as exc:
                 build_run_diary(settings).record_load(exc)
                 raise
             build_run_diary(settings).record_load(None)
         if stopped.is_set():
             return  # the owner pressed Stop while it was read: the page still shows the check
-        found = service.get_active_state()
-        assert found is not None
-        profile: ApplicationProfile = found[0].application_profile.model_copy(update={"work_authorizations": work})
-        saved = service.submit_upfront_facts(UpfrontPersonalFactsCommand(
-            personal_info=info, application_profile=profile, expected_revision=found[0].revision
-        ))  # fmt: skip
-        review = service.get_active_state()
-        gaps = tuple(gap.gap_id for gap in review[1].gaps if gap.blocking) if review and review[1] else ()
-        if gaps:  # parts the reader could not place: they are left out of the profile, never guessed
-            saved = service.apply_review_edits(ReviewPatchCommand(
-                candidate_id=saved.candidate_id, expected_revision=saved.revision, acknowledge_gap_ids=gaps
-            ))[0]  # fmt: skip
-        ready = service.confirm_candidate_ready(
-            ConfirmReadyCommand(candidate_id=saved.candidate_id, expected_revision=saved.revision)
-        )
+        found = service.active_candidate()
+        profile = found.application_profile if found is not None else ApplicationProfile()
+        ready = service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
         if draft is not None:
             text = resume_decoder(settings).decode(draft.data, filename="resume.pdf").text
             self.draft, self.unplaced = None, unplaced_lines(text, ready)

@@ -37,13 +37,11 @@ from job_automation.infrastructure.llm.job_inference import (
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, SQLiteJobModelCache, private_directory
 from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_publisher, build_trace_sink
 from job_automation.jobs.application.pipeline import (
@@ -74,7 +72,6 @@ from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_retry import RetryingLLMPort
 from job_automation.skills.application.catalog_names import CatalogSkillNames
-from job_automation.skills.application.service import SkillCatalogService
 from job_automation.skills.domain.models import SkillCatalog
 from job_automation.skills.domain.resolver import (
     expand_terms,
@@ -82,7 +79,7 @@ from job_automation.skills.domain.resolver import (
     skill_kin,
     total_experience_months,
 )
-from job_automation.skills.domain.seed import offer_catalog
+from job_automation.skills.domain.seed import build_seed_catalog, offer_catalog
 from job_automation.tailoring.application.files import document_files, writer_raw_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
@@ -116,9 +113,9 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
             if repository.has_outdated_profile() and not loading():  # nothing says what to mask
                 raise CandidateNotReadyError("candidate:resume_upload_required")
             return Identifiers()
-        if found[0].needs_resume_review and not loading():
+        if found.needs_resume_review and not loading():
             raise CandidateNotReadyError("candidate:resume_review_required")  # the guard then sends nothing
-        return candidate_identifiers(found[0])
+        return candidate_identifiers(found)
 
     return load
 
@@ -168,29 +165,17 @@ def resume_decoder(settings: AppSettings) -> LocalDocumentDecoder:
 
 def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = None) -> IntakeContainer:
     database = app_database(settings)
-    skills = SkillCatalogService(SQLiteSkillRepository(database))
     repo = SQLiteCandidateRepository(database)
     service = CandidateIntakeService(
         repository=repo,
-        artifact_store=LocalFileArtifactStore(settings.app_data_root),
         decoder=resume_decoder(settings),
         extractor=LLMResumeParser(
             model_port(settings, "MODEL_EXTRACT", given=llm_port),
             max_tokens=settings.llm_max_tokens, **_extraction_options(settings),
         ),
-        skill_names=lambda: CatalogSkillNames(skills.catalog()),
+        skill_names=lambda: CatalogSkillNames(build_seed_catalog()),
     )  # fmt: skip
-    skills.ensure_seeded()
-    service.reconcile_orphan_artifacts()
     return IntakeContainer(service, repo)
-
-
-def _active_candidate(database: SQLiteDatabase) -> Callable[[], Candidate | None]:
-    def candidate() -> Candidate | None:
-        found = SQLiteCandidateRepository(database).get_active_candidate()
-        return None if found is None else found[0]
-
-    return candidate
 
 
 def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None) -> FormService:
@@ -207,19 +192,20 @@ def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None
 def build_tailoring_service(
     settings: AppSettings, database: SQLiteDatabase, *, llm_port: LLMPort | None = None,
 ) -> TailoringService:
-    """The candidate is read-only here; the skill catalog is read again for every posting."""
+    """The candidate is read-only here."""
     llm = model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="tailoring")
-    catalog = SQLiteSkillRepository(database).load_catalog
+    catalog = build_seed_catalog()
 
     def expand(candidate: Candidate, terms: Sequence[str]) -> tuple[str, ...]:
-        return expand_terms(catalog(), terms, [skill.name for skill in candidate.skills])
+        return expand_terms(catalog, terms, [skill.name for skill in candidate.skills])
 
     def kin(terms: Iterable[str]) -> Mapping[str, frozenset[str]]:
-        return skill_kin(catalog(), terms)
+        return skill_kin(catalog, terms)
 
     return TailoringService(
         port=LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
-        repository=FileDocumentRepository(settings.app_data_root), candidate=_active_candidate(database),
+        repository=FileDocumentRepository(settings.app_data_root),
+        candidate=SQLiteCandidateRepository(database).get_active_candidate,
         term_expander=expand, term_kin=kin,
     )  # fmt: skip
 
@@ -462,11 +448,10 @@ def open_run(
 ) -> Iterator[RunPorts]:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
-    candidate = _active_candidate(database)
-    active = candidate()
+    active = SQLiteCandidateRepository(database).get_active_candidate()
     if active is None or active.intake_status != "ready" or active.needs_resume_review:
         raise CandidateNotReadyError("candidate:not_ready")
-    catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
+    catalog = build_seed_catalog()
     names = tuple(name for skill in catalog.skills for name in (skill.canonical_name, *skill.aliases))
     versions = VersionStamp(
         JOB_MODEL_VERSION, MATCHER_VERSION,

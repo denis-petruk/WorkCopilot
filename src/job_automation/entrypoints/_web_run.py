@@ -80,7 +80,7 @@ class WebPerson:
         # a document that fails a serious check never gets here: its job was skipped
         notes = [_LEFT_OUT] if "bullet_dropped" in pair.resume.flags else []
         data = {
-            "kind": "review", "notes": notes, "rewrites_left": rewrites_left,
+            "kind": "review", "notes": notes, "rewrites_left": rewrites_left, "files": sorted(documents.files),
             "resume": preview_lines(pair.resume.text), "letter": preview_lines(pair.letter.text),
         }
         return cast(Answer, await self._wait(job, data, get_args(Answer), documents.files))

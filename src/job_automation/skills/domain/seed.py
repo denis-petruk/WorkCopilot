@@ -50,7 +50,7 @@ def _load(text: str) -> tuple[tuple[CanonicalSkill, ...], tuple[SkillRelation, .
                 continue
             pairs.add(frozenset((source, target)))
         rows[source, target, kind] = SkillRelation(
-            source_skill_id=source, target_skill_id=target, relation_type=kind, source="seed"
+            source_skill_id=source, target_skill_id=target, relation_type=kind
         )
     return tuple(skills), tuple(rows.values()), tuple(offers)
 
@@ -70,9 +70,8 @@ def offer_catalog(catalog: SkillCatalog) -> SkillCatalog:
         source, target = catalog.resolve_canonical(held), catalog.resolve_canonical(asked)
         if source is not None and target is not None and source.skill_id != target.skill_id:
             link = SkillRelation(
-                source_skill_id=source.skill_id, target_skill_id=target.skill_id, relation_type="implies",
-                source="seed",
-            )  # fmt: skip
+                source_skill_id=source.skill_id, target_skill_id=target.skill_id, relation_type="implies"
+            )
             if link.edge not in known:
                 added.append(link)
     return SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *added))

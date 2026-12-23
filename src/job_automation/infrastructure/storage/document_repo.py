@@ -1,4 +1,4 @@
-"""Private files for generated document pairs and the persisted document-review setting (no schema change)."""
+"""Private files for generated document pairs."""
 
 from __future__ import annotations
 
@@ -6,10 +6,8 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
-from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 from job_automation.tailoring.domain.documents import Document, DocumentPair
@@ -19,7 +17,7 @@ _REVISION = re.compile(r"(resume|letter)-(\d+)\.json")
 
 
 class FileDocumentRepository:
-    """``<root>/documents/<job_id>/<kind>-<revision>.json`` plus ``<root>/settings.json``; user-only (0600), atomic."""
+    """``<root>/documents/<job_id>/<kind>-<revision>.json``; user-only (0600), atomic."""
 
     def __init__(self, app_data_root: Path) -> None:
         self._root = app_data_root.absolute()
@@ -40,31 +38,6 @@ class FileDocumentRepository:
         finally:
             if temp is not None:
                 Path(temp).unlink(missing_ok=True)
-
-    def _update(
-        self,
-        path: Path,
-        change: Callable[[dict[str, object]], None],
-        *,
-        unreadable: str = "settings:unreadable",
-        lock_timeout_s: float = 5.0,
-    ) -> None:
-        """Read, change and rewrite one JSON object while holding its lock, so two writers never lose a key."""
-        lease = AdvisoryLock(path.with_name(path.name + ".lock")).acquire(lock_timeout_s)
-        if lease is None:
-            raise PersistenceError("storage:lock_busy")
-        try:
-            try:
-                current = json.loads(path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                current = {}
-            except (OSError, ValueError):
-                raise PersistenceError(unreadable) from None
-            row = current if isinstance(current, dict) else {}
-            change(row)
-            self._write(path, row)
-        finally:
-            lease.release()
 
     def _folder(self, job_id: str) -> Path:
         if not _SAFE.fullmatch(job_id):

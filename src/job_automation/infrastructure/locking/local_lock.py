@@ -5,13 +5,10 @@ from __future__ import annotations
 import fcntl
 import os
 import stat
-import time
 from pathlib import Path
 
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PersistenceError
-
-_POLL_INTERVAL_S = 0.02
 
 
 class Lease:
@@ -48,9 +45,3 @@ class AdvisoryLock:
             os.close(descriptor)
             return None
         return Lease(descriptor)
-
-    def acquire(self, timeout_s: float) -> Lease | None:
-        deadline = time.monotonic() + timeout_s
-        while (lease := self.try_acquire()) is None and time.monotonic() < deadline:
-            time.sleep(_POLL_INTERVAL_S)
-        return lease

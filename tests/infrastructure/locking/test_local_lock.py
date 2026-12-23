@@ -30,7 +30,7 @@ def test_the_lock_is_exclusive_across_objects_and_processes(tmp_path: Path) -> N
     path = tmp_path / "llm" / "inference.lock"
     lease = AdvisoryLock(path).try_acquire()
     assert lease is not None
-    assert AdvisoryLock(path).try_acquire() is None and AdvisoryLock(path).acquire(0.05) is None
+    assert AdvisoryLock(path).try_acquire() is None
     assert _child(path) == "busy"
     lease.release()
     lease.release()

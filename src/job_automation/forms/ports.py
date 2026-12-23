@@ -19,21 +19,14 @@ PageStep = Literal["snapshot", "fill", "click", "upload", "navigate"]
 class PageError(Exception):
     """A typed browser failure. Carries no typed value and no vendor text.
 
-    For the run diary it names the field's public label and kind, how many options the page offered and the texts
-    of a static list only: type-ahead suggestions derive from the typed value, so they are counted, never kept.
+    For the run diary it names the field's public label and kind.
     """
 
-    def __init__(
-        self, code: PageErrorCode, step: PageStep, field_id: str | None = None, *,
-        option_count: int | None = None, options: tuple[str, ...] = (), typeahead: bool = False,
-    ) -> None:  # fmt: skip
+    def __init__(self, code: PageErrorCode, step: PageStep, field_id: str | None = None) -> None:
         super().__init__(code, step, field_id)
         self.code = code
         self.step = step
         self.field_id = field_id
-        self.option_count = option_count
-        self.typeahead = typeahead
-        self.options = () if typeahead else options
         self.label: str | None = None
         self.kind: FieldKind | None = None
 

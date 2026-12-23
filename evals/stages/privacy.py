@@ -313,9 +313,9 @@ def _revise(service: TailoringService, case: Case, kind: Kind) -> None:
 
 def _saved_profile_paths(context: World, case: Case, service: CandidateIntakeService) -> None:
     """The saved profile through tailoring, both revisions and the form."""
-    state = service.get_active_state()
+    state = service.active_candidate()
     assert state is not None
-    context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
+    context.confirmed = state.model_copy(update={"intake_status": "ready"})
     pair, tailoring = _documents(context, case)
     for kind in _KINDS:
         _revise(tailoring, case, kind)
@@ -341,10 +341,9 @@ def _reload(context: World, case: Case, *, edited: bool) -> int:
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
 
     def ingest(text: str, marks: tuple[str, ...]) -> None:
-        state = service.get_active_state()
         asyncio.run(service.ingest_and_extract_resume(
             raw_bytes=text.encode(), filename="cv.md", owner_name="Imogen Tarrowby",
-            expected_revision=state[0].revision if state else None, private_lines=marks, released_lines=(),
+            private_lines=marks, released_lines=(),
         ))  # fmt: skip
 
     ingest(_COMEBACK, ())

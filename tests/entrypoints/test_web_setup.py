@@ -28,14 +28,14 @@ from tests.support.web_rig import (
 )
 
 _TITLE_FIRST = RESUME.replace("# Alex Example", "Python Developer\nZephyrine Quillfeather").replace(
-    "alex@", "zephyrine.quillfeather@"
+    "alex@", "hello@"  # nothing confirms the name
 )
 
 
 def _saved() -> Candidate:
-    found = bootstrap.build_intake_container(AppSettings()).service.get_active_state()
+    found = bootstrap.build_intake_container(AppSettings()).service.active_candidate()
     assert found is not None
-    return found[0]
+    return found
 
 
 def _refused(page: Page, body: dict[str, Any]) -> str:

@@ -29,7 +29,6 @@ _BLOCKED: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
                  "job_automation.infrastructure", "job_automation.candidate")),
     (("skills", "domain", "models.py"), ("job_automation.candidate",)),
     (("skills", "domain", "seed.py"), ("job_automation.candidate",)),
-    (("skills", "ports.py"), ("job_automation.candidate",)),
     (("candidate", "domain", "models.py"), ("job_automation.candidate.ports",)),
     (("candidate", "domain", "privacy.py"), ("job_automation.candidate.domain.models",)),
     (("infrastructure", "llm"), ("job_automation.candidate.domain.models",
@@ -150,7 +149,8 @@ def test_each_rule_reports_a_planted_violation(tmp_path: Path) -> None:
 
 def test_every_context_has_its_layers_and_the_root_stays_empty() -> None:
     for context in _CONTEXTS:
-        assert (SOURCE / context / "ports.py").is_file(), context
+        # the skill catalog ships with the code, so that context needs nothing from outside
+        assert context == "skills" or (SOURCE / context / "ports.py").is_file(), context
         assert (SOURCE / context / "domain" / "__init__.py").is_file(), context
     assert {path.name for path in SOURCE.glob("*.py")} == {"__init__.py", "__main__.py"}
     assert all((SOURCE / file).is_file() for file in (_EDGES, *_LANGGRAPH_ALLOWED))
