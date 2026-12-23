@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Iterator
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from job_automation.entrypoints._search import Ending
-from job_automation.entrypoints._web_run import RunController
+from job_automation.entrypoints._web_run import RunController, WebPerson
+from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.form_nodes import plain_reason
 from job_automation.tailoring.domain.documents import HARD_FLAGS
 from tests.support.web_rig import HOSTILE, Page, ScriptedRun, began, documents, serving
@@ -120,3 +122,30 @@ def test_stop_before_the_work_began_still_ends_it() -> None:
 def test_the_owner_reads_a_sentence_and_never_a_code(reason: str) -> None:
     said = plain_reason(reason)
     assert said.endswith(".") and "_" not in said and ":" not in said
+
+
+def test_an_answer_does_not_wait_for_the_look_at_the_form() -> None:
+    """Looking for a confirmation takes seconds on a real page; the owner's answer counts at once."""
+
+    async def scenario() -> str:
+        person, looking, given_up = WebPerson(), asyncio.Event(), asyncio.Event()
+
+        async def look() -> bool:
+            looking.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                given_up.set()
+            return False
+
+        job = SimpleNamespace(posting=SimpleNamespace(company="Example Robotics", title="Developer"))
+        waiting = asyncio.create_task(person.hand_over(cast(Job, job), (), look))
+        await looking.wait()
+        decision = person.decision()
+        assert decision is not None
+        person.answer(decision["id"], "not_submitted")
+        sent = await asyncio.wait_for(waiting, 5)
+        assert given_up.is_set() and person.decision() is None
+        return "sent" if sent else "not sent"
+
+    assert asyncio.run(scenario()) == "not sent"

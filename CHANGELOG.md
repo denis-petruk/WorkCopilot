@@ -5,6 +5,7 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 ## 2026-12-23: the first real form
 
 - **The page takes your pronouns, if you want to give them,** and fills them in where a form asks. "I'd rather not say" picks that option. *Why:* the first real employer's form required them, the code could already fill them, and the page never asked.
+- **"I didn't send this one" counts at once.** *Why:* the app finished looking at the form first, which takes seconds on a real page. Stop pressed meanwhile lost the answer.
 
 ## 2026-12-23: less than half the code
 
