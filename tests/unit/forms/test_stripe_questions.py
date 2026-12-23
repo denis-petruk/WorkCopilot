@@ -249,3 +249,29 @@ def test_the_job_site_and_the_address_go_only_where_they_are_asked_for(label: st
 def test_an_alumni_board_is_not_where_the_job_was_found() -> None:
     options = ("School Alumni Job Board or LinkedIn Group", "Company website", "Other")
     assert _ask("How did you hear about this opportunity?", options) == "Other"
+
+
+_LIVE = ("Yes, I live in the country for which I am applying.", "No, but I am willing to relocate.",
+         "No, and I am not willing to relocate.")  # fmt: skip
+
+
+@pytest.mark.parametrize(("label", "country", "options", "expected"), [
+    ("Are you located in or willing to relocate to the country for which you are applying?*", "CA", _LIVE, _LIVE[0]),
+    ("Are you located in or willing to relocate to the country for which you are applying?*", "US", _LIVE, None),
+    ("Are you located in or willing to relocate to Canada?", None, _LIVE, _LIVE[0]),
+    ("I confirm that I reside in Canada.", "CA", ("Yes", "No"), "Yes"),
+    ("Are you located in the United States?", "CA", ("Yes", "No"), None),
+    ("Are you located in Canada and willing to travel?", "CA", ("Yes", "No"), None),
+    ("Were you born in Canada?", "CA", ("Yes", "No"), None),
+])  # fmt: skip
+def test_living_in_the_country_of_the_job_is_answered_from_the_profile(
+    label: str, country: str | None, options: tuple[str, ...], expected: str | None
+) -> None:
+    candidate = _candidate()
+    info = candidate.personal_info.model_copy(update={
+        "location": Location(city="Toronto", region="ON", country="Canada"),
+    })  # fmt: skip
+    field = FormField(id="q", label=label, kind="select", options=options, required=True)
+    given = confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
+                             PostingContext("Acme", country, "Greenhouse"))  # fmt: skip
+    assert given == expected

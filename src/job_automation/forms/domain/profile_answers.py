@@ -19,6 +19,7 @@ from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.fill import (
     HOME_COUNTRY,
     WHERE_YOU_LIVE,
+    asks_if_you_live_there,
     country_codes,
     is_eeo,
     is_legal_fact,
@@ -423,6 +424,8 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     home = candidate.personal_info.location or Location()
     if not is_sensitive(field.label) and (value := _wants_this_job(field, home, posting)):
         return value
+    if asks_if_you_live_there(field.label) and (country := asked_country(field.label, posting.country)):
+        return _pick(field.options, "affirmative") if country == _iso(home.country) else None
     if is_user_only(field.label) and legal_question(field.label) is None:  # "(e.g. you are a citizen)" is an example
         return None
     if is_legal_fact(field.label):

@@ -195,8 +195,8 @@ def without_employer(label: str, employer: str) -> str:
     return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
 
 
-def legal_question(label: str) -> LegalKind | None:
-    """Which confirmed fact answers this question, only when the whole question is a known form; else None."""
+def _with_country_marked(label: str) -> str:
+    """The question in plain lower case, with every way of naming a country as "<c>"."""
     text = label
     for code in country_codes(text):
         country = pycountry.countries.get(alpha_2=code)
@@ -206,7 +206,22 @@ def legal_question(label: str) -> LegalKind | None:
         for alias in sorted(_ALIASES.get(code, ()), key=len, reverse=True):  # case-sensitive: "us" is a word
             text = re.sub(rf"(?<!\w)(?:(?:the|The) )?{re.escape(alias)}(?!\w)", "<c>", text)
     text = _EXAMPLES.sub(" ", _IN_BRACKETS.sub(r"\1", normalize_label(text)))
-    text = HOME_COUNTRY.sub("<c>", _THE_COUNTRY.sub("<c>", text))
+    return HOME_COUNTRY.sub("<c>", _THE_COUNTRY.sub("<c>", text))
+
+
+_LIVE_THERE = re.compile(
+    r"(?:are you (?:currently )?(?:located|living|residing|based)|do you (?:currently )?(?:live|reside)|"
+    r"i confirm that i (?:live|reside)) in (?:or (?:willing|able|open) to relocate to )?<c>\W*"
+)
+
+
+def asks_if_you_live_there(label: str) -> bool:
+    return bool(_LIVE_THERE.fullmatch(_with_country_marked(label)))
+
+
+def legal_question(label: str) -> LegalKind | None:
+    """Which confirmed fact answers this question, only when the whole question is a known form; else None."""
+    text = _with_country_marked(label)
     for pattern in _WHEN:
         text = re.sub(pattern, " ", text)
     text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
