@@ -33,7 +33,7 @@ flowchart TB
 | `tailoring` | Choosing evidence, repairing the draft, the document gate |
 | `forms` | Which field may be answered by whom, filling, the submission gate |
 | `resolve` | Postings set aside and the questions that would free them |
-| `shared` | Model interfaces, the egress guard, retries, errors, trace schema |
+| `shared` | Model interfaces, the egress guard, the retry, errors, trace rows |
 
 ## The automatic loop
 
@@ -143,7 +143,7 @@ Services depend on `LLMPort` for structured answers and `LLMToolPort` for tool c
 ```mermaid
 flowchart LR
     S["Service"] --> T["Trace: counts and timings only"]
-    T --> R["Retry: waits out rate limits"]
+    T --> R["Retry: once, after a wait, when busy"]
     R --> C["Count calls"]
     C --> L["Lock: one request at a time"]
     L --> G["EgressGuard: masks identifiers"]

@@ -17,7 +17,7 @@ from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_sink
 from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMSchemaError
 from job_automation.tailoring.application.service import TailoringService
 from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
 from tests.support.traces import read_recent_traces
@@ -136,7 +136,8 @@ def test_first_writer_call_hit_limit_traces_measured_count_only(
     cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=512)
     adapter = NvidiaLLMAdapter(cfg, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     traced = TracingLLMPort(adapter, build_trace_sink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
-    req = LLMRequest(request_id=RequestId("synthetic"), prompt="Fake input.", schema_name="Letter",
+    req = LLMRequest(request_id=RequestId("synthetic"), schema_name="Letter",
+                     messages=(LLMMessage(role="user", content="Fake input."),),
                      model_role="MODEL_WRITER", priority=LLMPriority.TAILORING, max_tokens=512, timeout_s=10)
     with pytest.raises(LLMSchemaError):
         asyncio.run(traced.invoke(req, Letter))

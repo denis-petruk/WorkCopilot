@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
 import weakref
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
-from time import perf_counter_ns
 from typing import Final, Literal, get_args
 
 from langchain_core.prompts import ChatPromptTemplate, FewShotChatMessagePromptTemplate
@@ -36,20 +33,16 @@ from job_automation.jobs.ports import JobChunks
 from job_automation.shared.errors import ExtractionInvalid
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import (
-    LLMCancelled,
     LLMContextOverflow,
-    LLMError,
     LLMMessage,
     LLMPort,
     LLMPriority,
     LLMRequest,
     LLMResult,
     LLMSchemaError,
-    LLMTimeout,
-    LLMUnsupportedCapability,
     salvage,
 )
-from job_automation.shared.llm_trace import ErrorCode, TracePublisher, observe_inference
+from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.domain.mentions import mention_pattern
 
 JOB_MODEL_VERSION: Final = "job-model-extract-v13"
@@ -566,65 +559,11 @@ def refine_skills(
     return refined, {"generic_dropped": generic, "domain_moved": domain, "preferred_moved": moved}
 
 
-def _trace_failure(error: Exception) -> ErrorCode:
-    if isinstance(error, LLMTimeout):
-        return "timeout"
-    if isinstance(error, LLMSchemaError | ValidationError):
-        return "schema_validation"
-    if isinstance(error, LLMContextOverflow):
-        return "context_limit"
-    if isinstance(error, LLMUnsupportedCapability):
-        return "model_unavailable"
-    return "transport"
-
-
-async def _invoke_traced(
-    llm: LLMPort,
-    request: LLMRequest,
-    schema: type[BaseModel],
-    *,
-    trace_publisher: TracePublisher | None,
-    model_name: str,
-    counts: Callable[[LLMResult], Mapping[str, int]],
-) -> LLMResult:
-    scope = trace_publisher.scope("job_search", "extract_job_requirements") if trace_publisher else nullcontext()
-    with scope:
-        with observe_inference(trace_publisher) as attempt:
-            started = perf_counter_ns()
-            if attempt:
-                attempt.start(
-                    request.schema_name,
-                    request.model_role,
-                    model_name,
-                    prompt_version=JOB_MODEL_VERSION,
-                    num_ctx=request.context_limit,
-                    num_predict=request.max_tokens,
-                )
-            try:
-                result = await llm.invoke(request, schema)
-                if min(result.usage.prompt_tokens, result.usage.completion_tokens) <= 0:
-                    raise LLMSchemaError("jobs:token_usage_missing")
-            except (asyncio.CancelledError, LLMCancelled) as exc:
-                if attempt:
-                    attempt.fail("cancelled", elapsed_ns=perf_counter_ns() - started)
-                if isinstance(exc, LLMCancelled):
-                    raise LLMCancelled("jobs:cancelled") from None
-                raise asyncio.CancelledError() from None
-            except (LLMError, ValidationError) as exc:
-                if attempt:
-                    attempt.fail(_trace_failure(exc), elapsed_ns=perf_counter_ns() - started)
-                raise
-            if attempt:
-                attempt.complete(
-                    result.model_name,
-                    {
-                        "prompt_eval_count": result.usage.prompt_tokens,
-                        "eval_count": result.usage.completion_tokens,
-                        "client_elapsed_ns": perf_counter_ns() - started,
-                        **counts(result),
-                    },
-                )
-            return result
+async def _invoke(llm: LLMPort, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+    result = await llm.invoke(request, schema)
+    if min(result.usage.prompt_tokens, result.usage.completion_tokens) <= 0:
+        raise LLMSchemaError("jobs:token_usage_missing")
+    return result
 
 
 def _alternatives_dropped(
@@ -778,8 +717,10 @@ class LLMJobModelExtractor:
         trace_publisher: TracePublisher | None = None,
         model_name: str = "local-extract",
     ) -> None:
+        if trace_publisher is not None:
+            llm = trace_publisher.wrap(llm, workflow="job_search", role="MODEL_EXTRACT", model=model_name)
         self.llm, self.max_tokens, self.context_limit = llm, max_tokens, context_limit
-        self.timeout_s, self.trace_publisher, self.model_name = timeout_s, trace_publisher, model_name
+        self.timeout_s = timeout_s
 
     def _request(self, chunks: JobChunks) -> LLMRequest:
         body = escaped(chunks.model_dump_json())
@@ -813,14 +754,8 @@ class LLMJobModelExtractor:
     ) -> tuple[BaseModel | None, str | None]:
         """One sample: the parsed answer (salvaged from a schema failure when possible) and its raw text."""
         try:
-            result = await _invoke_traced(
-                self.llm,
-                request,
-                JobModelExtraction,
-                trace_publisher=self.trace_publisher,
-                model_name=self.model_name,
-                counts=counts_of,
-            )
+            request = request.model_copy(update={"result_meta": counts_of})  # the trace row keeps the counts
+            result = await _invoke(self.llm, request, JobModelExtraction)
             return result.parsed, result.raw_text
         except (LLMSchemaError, ValidationError) as exc:
             raw = getattr(exc, "raw_text", None)

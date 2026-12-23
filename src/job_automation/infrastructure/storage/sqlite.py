@@ -57,9 +57,7 @@ class SQLiteDatabase:
     def connect(self) -> sqlite3.Connection:
         private_directory(self.path.parent)
         try:
-            descriptor = os.open(
-                self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
-            )
+            descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         except OSError:
             raise PathTraversalError("sqlite:unsafe_database_file") from None
         try:
@@ -76,11 +74,7 @@ class SQLiteDatabase:
             except OSError:
                 raise PathTraversalError("sqlite:unsafe_sidecar") from None
 
-        connection = sqlite3.connect(
-            self.path,
-            timeout=self.busy_timeout_ms / 1000,
-            isolation_level=None,
-        )
+        connection = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             # A concurrent first-open can make the WAL transition return BUSY before SQLite waits.

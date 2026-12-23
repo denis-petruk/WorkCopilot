@@ -1,9 +1,9 @@
-"""chat-completions HTTP adapter for NVIDIA Build."""
+"""chat-completions HTTP adapter for NVIDIA Build: one request per call, to the role's own model."""
 
 from __future__ import annotations
 
 import json
-import time
+import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -12,16 +12,6 @@ from typing import Any, Protocol
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from job_automation.infrastructure.llm.common import (
-    clean_detail,
-    count,
-    require_role,
-    role_temperature,
-    timed_out,
-    tool_call,
-    tool_definitions,
-    usage_snapshot,
-)
 from job_automation.shared.llm import (
     LLMChatMessage,
     LLMContextOverflow,
@@ -30,6 +20,7 @@ from job_automation.shared.llm import (
     LLMRequest,
     LLMResult,
     LLMSchemaError,
+    LLMTimeout,
     LLMToolPort,
     LLMToolRequest,
     LLMToolResponse,
@@ -38,35 +29,27 @@ from job_automation.shared.llm import (
     ModelRole,
     SchemaFailure,
     ToolCallItem,
+    ToolSpec,
     UsageSnapshot,
 )
 
 
 class CloudLLMSettings(Protocol):
-    """Settings the chat-completions adapter reads."""
+    """Settings the adapter reads."""
 
-    @property
-    def llm_timeout_s(self) -> float: ...
-    @property
-    def llm_max_tokens(self) -> int: ...
-    @property
-    def llm_temperature(self) -> float: ...
-    @property
-    def writer_temperature(self) -> float: ...
-    @property
-    def nvidia_api_key(self) -> SecretStr: ...
-    @property
-    def nvidia_base_url(self) -> str: ...
-    @property
-    def nvidia_model(self) -> str: ...
-    @property
-    def nvidia_writer_model(self) -> str: ...
-    @property
-    def nvidia_extract_model(self) -> str: ...
+    llm_timeout_s: float
+    llm_max_tokens: int
+    llm_temperature: float
+    writer_temperature: float
+    nvidia_api_key: SecretStr
+    nvidia_base_url: str
+    nvidia_model: str
+    nvidia_writer_model: str
+    nvidia_extract_model: str
 
 
 def _strict_schema(node: object) -> Any:
-    """Normalize a Pydantic JSON schema for strict chat-completions json_schema responses."""
+    """Normalize a Pydantic JSON schema: every property required, no others allowed."""
     if isinstance(node, list):
         return [_strict_schema(item) for item in node]
     if not isinstance(node, dict):
@@ -76,41 +59,33 @@ def _strict_schema(node: object) -> Any:
         key: _strict_schema(val) for key, val in node.items() if not (key == "title" and isinstance(val, str))
     }
     if out.get("type") == "object" or "properties" in out:
-        props = out.get("properties")
-        if isinstance(props, dict):
-            out["required"] = list(props.keys())
+        if isinstance(out.get("properties"), dict):
+            out["required"] = list(out["properties"])
         out["additionalProperties"] = False
     return out
 
 
 def _strip_json_fences(text: str) -> str:
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        return "\n".join(lines).strip()
-    return stripped
+    lines = text.strip().splitlines()
+    if not lines or not lines[0].startswith("```"):
+        return text.strip()
+    body = lines[1:-1] if len(lines) > 1 and lines[-1].strip() == "```" else lines[1:]
+    return "\n".join(body).strip()
 
 
-def _extract_usage(body: Mapping[str, Any], elapsed_ms: float) -> UsageSnapshot:
-    usage = body.get("usage")
-    if not isinstance(usage, Mapping):
-        usage = {}
-    details = usage.get("prompt_tokens_details")
-    cached = details.get("cached_tokens") if isinstance(details, Mapping) else None
-    reported = not isinstance(cached, bool) and isinstance(cached, int | float)
-    return usage_snapshot(
-        count(usage.get("prompt_tokens")),
-        count(usage.get("completion_tokens")),
-        count(cached) if reported else None,
-        inference_ms=round(elapsed_ms, 2),
-    )
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return 0
+    return max(0, int(value))
 
 
-def _safe_error_detail(response: httpx.Response) -> str:
+def _usage(body: object) -> Mapping[str, object]:
+    usage = body.get("usage") if isinstance(body, Mapping) else None
+    return usage if isinstance(usage, Mapping) else {}
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """The provider's own message as one printable line of at most 160 characters; empty when none."""
     try:
         payload = response.json()
     except ValueError:
@@ -121,12 +96,13 @@ def _safe_error_detail(response: httpx.Response) -> str:
     raw = err.get("message") if isinstance(err, Mapping) else payload.get("detail")
     if not isinstance(raw, str):
         return ""
-    return clean_detail(raw)
+    cleaned = "".join(" " if ch.isspace() else ch for ch in raw if ch.isprintable() or ch in "\r\n\t")
+    return " ".join(cleaned.split())[:160].rstrip()
 
 
 def _classify_http_error(response: httpx.Response, role: ModelRole) -> LLMError:
     status = response.status_code
-    detail = _safe_error_detail(response)
+    detail = _error_detail(response)
     lowered = detail.casefold()
     if status in (401, 403):
         return LLMError(f"nvidia authentication failed (status {status})")
@@ -136,9 +112,7 @@ def _classify_http_error(response: httpx.Response, role: ModelRole) -> LLMError:
         return LLMContextOverflow("nvidia request exceeded context window")
     if status == 429:
         return LLMUnavailable("nvidia rate limit exceeded (status 429)", retry_after=_retry_after(response))
-    message = f"nvidia returned error status {status}"
-    if detail:
-        message = f"{message}: {detail}"
+    message = f"nvidia returned error status {status}" + (f": {detail}" if detail else "")
     if status >= 500:
         return LLMUnavailable(message, retry_after=_retry_after(response))
     return LLMError(message)
@@ -160,21 +134,20 @@ def _retry_after(response: httpx.Response) -> float | None:
 
 def _to_chat_message(msg: LLMChatMessage) -> dict[str, Any]:
     if msg.role == "assistant" and msg.tool_calls:
-        return {
-            "role": "assistant",
-            "content": msg.content or None,
-            "tool_calls": [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {"name": tc.name, "arguments": json.dumps(tc.arguments, ensure_ascii=False)},
-                }
-                for tc in msg.tool_calls
-            ],
-        }
+        calls = [
+            {"id": c.id, "type": "function",
+             "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
+            for c in msg.tool_calls
+        ]  # fmt: skip
+        return {"role": "assistant", "content": msg.content or None, "tool_calls": calls}
     if msg.role == "tool":
         return {"role": "tool", "tool_call_id": msg.tool_call_id or "", "content": msg.content}
     return {"role": msg.role, "content": msg.content}
+
+
+def _tool_definition(tool: ToolSpec) -> dict[str, Any]:
+    function = {"name": tool.name, "description": tool.description, "parameters": dict(tool.parameters_schema)}
+    return {"type": "function", "function": function}
 
 
 _TRANSPORT_ERRORS = (TimeoutError, httpx.HTTPError, ConnectionError, OSError)
@@ -182,12 +155,18 @@ _TRANSPORT_ERRORS = (TimeoutError, httpx.HTTPError, ConnectionError, OSError)
 
 def _transport_error(exc: Exception) -> LLMError:
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
-        return timed_out("nvidia")
+        return LLMTimeout("nvidia request timed out")
     return LLMUnavailable("nvidia endpoint could not be reached")
 
 
-def _elapsed_ms(started: float) -> float:
-    return max(0.0, (time.perf_counter() - started) * 1000.0)
+def _body(response: httpx.Response, role: ModelRole) -> object:
+    if response.status_code >= 400:
+        raise _classify_http_error(response, role)
+    try:
+        return response.json()
+    except ValueError:
+        pass  # raised below, so the decoder's exception and its input are not chained
+    raise LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE)
 
 
 class NvidiaLLMAdapter(LLMPort, LLMToolPort):
@@ -206,150 +185,96 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         self._async_transport = async_transport
         self._sync_transport = sync_transport
 
-    def _endpoint(self) -> str:
-        return self._settings.nvidia_base_url.strip().rstrip("/") + "/chat/completions"
-
-    def _base_model(self) -> str:
-        return self._settings.nvidia_model.strip()
-
     def model_name(self) -> str:
-        chosen = ""
-        if self._role == "MODEL_WRITER":
-            chosen = self._settings.nvidia_writer_model.strip()
-        elif self._role == "MODEL_EXTRACT":
-            chosen = self._settings.nvidia_extract_model.strip()
-        name = chosen or self._base_model()
+        own = {"MODEL_WRITER": self._settings.nvidia_writer_model, "MODEL_EXTRACT": self._settings.nvidia_extract_model}
+        name = own.get(self._role, "").strip() or self._settings.nvidia_model.strip()
         if not name:
             raise LLMUnsupportedCapability("nvidia model is not configured")
         return name
 
-    def temperature(self) -> float:
-        return role_temperature(self._settings, self._role)
+    def _endpoint(self) -> str:
+        return self._settings.nvidia_base_url.strip().rstrip("/") + "/chat/completions"
 
     def _headers(self) -> dict[str, str]:
         key = self._settings.nvidia_api_key.get_secret_value().strip()
         if not key:
             raise LLMUnsupportedCapability("nvidia API key is not configured")
-        return {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
+        return {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json"}
 
-    def _schema_hint(self, messages: list[dict[str, str]], schema: type[BaseModel]) -> None:
-        """Without a strict response_format the wanted shape is written into the system message."""
-        shape = schema.model_json_schema()
-        writer_json = self._role == "MODEL_WRITER"
-        if writer_json:
-            shape = _strict_schema(shape)
-        hint = "Respond with a single valid JSON object matching this schema: " + json.dumps(shape, ensure_ascii=False)
-        if writer_json and messages and messages[0]["role"] == "system":
-            messages[0]["content"] += "\n\n" + hint
-        else:
-            messages.insert(0, {"role": "system", "content": hint})
-
-    def _build_structured_payload(
-        self,
-        name: str,
-        request: LLMRequest,
-        schema: type[BaseModel],
-        *,
-        use_strict_schema: bool,
+    def _payload(
+        self, request_role: ModelRole, messages: list[dict[str, Any]], temperature: float | None, max_tokens: int | None
     ) -> dict[str, Any]:
-        messages = [{"role": msg.role, "content": msg.content} for msg in request.resolved_messages()]
-        if not use_strict_schema:
-            self._schema_hint(messages, schema)
-        payload: dict[str, Any] = {
-            "model": name,
+        if request_role != self._role:
+            raise LLMUnsupportedCapability(f"adapter role {self._role} cannot serve {request_role}")
+        if temperature is None:
+            writer = self._role == "MODEL_WRITER"
+            temperature = self._settings.writer_temperature if writer else self._settings.llm_temperature
+        limit = self._settings.llm_max_tokens
+        return {
+            "model": self.model_name(),
             "messages": messages,
-            "temperature": self.temperature() if request.temperature is None else request.temperature,
-            "max_tokens": min(request.max_tokens, self._settings.llm_max_tokens),
+            "temperature": temperature,
+            "max_tokens": limit if max_tokens is None else min(max_tokens, limit),
             "stream": False,
         }
+
+    def _structured_payload(self, request: LLMRequest, schema: type[BaseModel]) -> dict[str, Any]:
+        """The writer gets a JSON object with the shape in its instructions; the others a strict schema."""
+        messages = [{"role": m.role, "content": m.content} for m in request.messages]
+        payload = self._payload(request.model_role, messages, request.temperature, request.max_tokens)
         if request.seed is not None:
             payload["seed"] = request.seed
         # NVIDIA reasoning models otherwise spend max_tokens on reasoning and return empty content.
         payload["chat_template_kwargs"] = {"enable_thinking": False}
-        if use_strict_schema:
+        shape = _strict_schema(schema.model_json_schema())
+        if self._role != "MODEL_WRITER":
             payload["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {
-                    "name": schema.__name__,
-                    "strict": True,
-                    "schema": _strict_schema(schema.model_json_schema()),
-                },
+                "json_schema": {"name": schema.__name__, "strict": True, "schema": shape},
             }
+            return payload
+        hint = "Respond with a single valid JSON object matching this schema: " + json.dumps(shape, ensure_ascii=False)
+        if messages and messages[0]["role"] == "system":
+            messages[0]["content"] += "\n\n" + hint
         else:
-            payload["response_format"] = {"type": "json_object"}
+            messages.insert(0, {"role": "system", "content": hint})
+        payload["response_format"] = {"type": "json_object"}
         return payload
 
-    async def _post_async(self, payload: dict[str, Any], timeout_s: float) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=timeout_s, transport=self._async_transport) as client:
-            return await client.post(self._endpoint(), headers=self._headers(), json=payload)
-
-    async def _send(
-        self, request: LLMRequest, schema: type[BaseModel], payload: dict[str, Any], *, strict: bool
-    ) -> tuple[dict[str, Any], httpx.Response]:
-        """The response and the payload naming the model that gave it, after the two permitted fallbacks."""
-        response = await self._post_async(payload, request.timeout_s)
-        name, base = payload["model"], self._base_model()
-        if name != base and base and (response.status_code in (403, 404) or response.status_code >= 500):
-            name = base  # the role's own model is unavailable: the base model answers instead
-            payload = payload | {"model": name}
-            response = await self._post_async(payload, request.timeout_s)
-        rejected = response.status_code == 400 and "response_format" in _safe_error_detail(response).casefold()
-        if strict and rejected:
-            fallback = self._build_structured_payload(name, request, schema, use_strict_schema=False)
-            response = await self._post_async(fallback, request.timeout_s)
-        return payload, response
-
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        require_role(self._role, request.model_role)
-        nvidia_writer = self._role == "MODEL_WRITER"
-        payload = self._build_structured_payload(
-            self.model_name(), request, schema, use_strict_schema=not nvidia_writer
-        )
-        started = time.perf_counter()
-        mapped: LLMError | None = None
+        payload = self._structured_payload(request, schema)
+        failure: LLMError
         try:
-            payload, response = await self._send(request, schema, payload, strict=not nvidia_writer)
+            async with httpx.AsyncClient(timeout=request.timeout_s, transport=self._async_transport) as client:
+                response = await client.post(self._endpoint(), headers=self._headers(), json=payload)
         except _TRANSPORT_ERRORS as exc:
-            mapped = _transport_error(exc)
-        if mapped is not None:  # raised outside the handler so no vendor exception is chained
-            raise mapped
-        if response.status_code >= 400:
-            raise _classify_http_error(response, self._role)
-        elapsed_ms = _elapsed_ms(started)
-        try:
-            body = response.json()
-        except ValueError:
-            mapped = LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE)
-        if mapped is not None:
-            raise mapped
-        try:
-            raw_text, parsed = self._parse_completion(body, schema, nvidia_writer)
-        except LLMSchemaError as exc:
-            usage = body.get("usage") if isinstance(body, Mapping) else None
-            tokens = usage.get("completion_tokens") if isinstance(usage, Mapping) else None
-            if type(tokens) is int and 0 <= tokens <= payload["max_tokens"]:
-                exc.completion_tokens = tokens
-            raise
-        return LLMResult(
-            request_id=request.request_id,
-            parsed=parsed,
-            model_name=payload["model"],
-            usage=_extract_usage(body, elapsed_ms),
-            raw_text=raw_text,
-        )
+            failure = _transport_error(exc)
+        else:
+            body = _body(response, self._role)
+            usage = _usage(body)
+            try:
+                raw_text, parsed = self._parse_completion(body, schema)
+            except LLMSchemaError as exc:
+                tokens = usage.get("completion_tokens")
+                if type(tokens) is int and 0 <= tokens <= payload["max_tokens"]:
+                    exc.completion_tokens = tokens
+                raise
+            return LLMResult(
+                request_id=request.request_id, parsed=parsed, model_name=payload["model"], raw_text=raw_text,
+                usage=UsageSnapshot(
+                    calls=1, prompt_tokens=_count(usage.get("prompt_tokens")),
+                    completion_tokens=_count(usage.get("completion_tokens")),
+                ),
+            )  # fmt: skip
+        raise failure  # raised outside the handler so no vendor exception is chained
 
-    def _parse_completion(
-        self, body: object, schema: type[BaseModel], nvidia_writer: bool,
-    ) -> tuple[str, BaseModel]:
-        raw_text = _completion_text(body, require_finished=nvidia_writer)
+    def _parse_completion(self, body: object, schema: type[BaseModel]) -> tuple[str, BaseModel]:
+        writer = self._role == "MODEL_WRITER"
+        raw_text = _completion_text(body, require_finished=writer)
         cleaned = _strip_json_fences(raw_text)
         try:
             # Validate in JSON mode: an array is a valid JSON representation of a tuple.
-            parsed = (schema.model_validate_json(cleaned, strict=True, extra="forbid") if nvidia_writer
+            parsed = (schema.model_validate_json(cleaned, strict=True, extra="forbid") if writer
                       else schema.model_validate(json.loads(cleaned)))
         except (ValueError, TypeError):
             # Only re-parse on failure to classify it without retaining validation errors or their input.
@@ -362,45 +287,23 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         else:
             return raw_text, parsed
         error = LLMSchemaError(f"structured output failed {schema.__name__} validation", reason=failure)
-        if self._role != "MODEL_WRITER":
+        if not writer:
             error.raw_text = raw_text
         raise error from None
 
-    def _tool_payload(self, request: LLMToolRequest) -> dict[str, Any]:
-        max_tokens = self._settings.llm_max_tokens
-        if request.max_tokens is not None:
-            max_tokens = min(request.max_tokens, max_tokens)
-        return {
-            "model": self.model_name(),
-            "messages": [_to_chat_message(msg) for msg in request.messages],
-            "tools": tool_definitions(request.tools),
-            "temperature": self.temperature() if request.temperature is None else request.temperature,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
-
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        require_role(self._role, request.model_role)
-        payload = self._tool_payload(request)
-        started = time.perf_counter()
-        mapped: LLMError | None = None
+        messages = [_to_chat_message(msg) for msg in request.messages]
+        payload = self._payload(request.model_role, messages, request.temperature, request.max_tokens)
+        payload["tools"] = [_tool_definition(tool) for tool in request.tools]
+        failure: LLMError
         try:
             with httpx.Client(timeout=self._settings.llm_timeout_s, transport=self._sync_transport) as client:
                 response = client.post(self._endpoint(), headers=self._headers(), json=payload)
         except _TRANSPORT_ERRORS as exc:
-            mapped = _transport_error(exc)
-        if mapped is not None:
-            raise mapped
-        if response.status_code >= 400:
-            raise _classify_http_error(response, self._role)
-        elapsed_ms = _elapsed_ms(started)
-        try:
-            body = response.json()
-        except ValueError:
-            raise LLMSchemaError("nvidia returned non-JSON tool response") from None
-        if not isinstance(body, Mapping):
-            raise LLMSchemaError("nvidia returned invalid tool response envelope")
-        return _parse_tool_response(body, elapsed_ms)
+            failure = _transport_error(exc)
+        else:
+            return _parse_tool_response(_body(response, self._role))
+        raise failure
 
 
 def _completion_text(body: object, *, require_finished: bool) -> str:
@@ -427,22 +330,23 @@ def _completion_text(body: object, *, require_finished: bool) -> str:
 
 
 def _parse_call(index: int, call: object) -> ToolCallItem:
-    if not isinstance(call, Mapping):
+    function = call.get("function") if isinstance(call, Mapping) else None
+    if not isinstance(call, Mapping) or not isinstance(function, Mapping):
         raise LLMSchemaError("tool call entry invalid")
-    function = call.get("function")
-    if not isinstance(function, Mapping):
-        raise LLMSchemaError("tool call missing function")
     arguments = function.get("arguments", {})
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments) if arguments.strip() else {}
         except ValueError:
             raise LLMSchemaError("tool call arguments failed JSON parsing") from None
-    return tool_call(str(call.get("id") or f"call_{index}"), str(function.get("name") or ""), arguments)
+    name = str(function.get("name") or "")
+    if not isinstance(arguments, dict) or not name:
+        raise LLMSchemaError("tool call payload invalid")
+    return ToolCallItem(id=str(call.get("id") or f"call_{index}"), name=name, arguments=arguments)
 
 
-def _parse_tool_response(body: Mapping[str, Any], elapsed_ms: float) -> LLMToolResponse:
-    choices = body.get("choices")
+def _parse_tool_response(body: object) -> LLMToolResponse:
+    choices = body.get("choices") if isinstance(body, Mapping) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
         raise LLMSchemaError("tool response missing choices")
     message = choices[0].get("message")
@@ -452,14 +356,10 @@ def _parse_tool_response(body: Mapping[str, Any], elapsed_ms: float) -> LLMToolR
     raw_calls = message.get("tool_calls") or ()
     if not isinstance(raw_calls, list | tuple):
         raise LLMSchemaError("tool_calls must be a list")
-    calls = tuple(_parse_call(index, call) for index, call in enumerate(raw_calls, start=1))
-    usage = _extract_usage(body, elapsed_ms)
-    raw_usage = body.get("usage")
-    details = raw_usage.get("completion_tokens_details") if isinstance(raw_usage, Mapping) else None
+    usage = _usage(body)
     return LLMToolResponse(
         content=content if isinstance(content, str) else "",
-        tool_calls=calls,
-        input_tokens=usage.prompt_tokens,
-        output_tokens=usage.completion_tokens,
-        reasoning_tokens=count(details.get("reasoning_tokens") if isinstance(details, Mapping) else None),
+        tool_calls=tuple(_parse_call(index, call) for index, call in enumerate(raw_calls, start=1)),
+        input_tokens=_count(usage.get("prompt_tokens")),
+        output_tokens=_count(usage.get("completion_tokens")),
     )

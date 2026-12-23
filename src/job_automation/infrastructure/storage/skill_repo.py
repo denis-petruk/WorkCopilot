@@ -18,10 +18,6 @@ from job_automation.skills.domain.models import (
 )
 
 
-def _stamp() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 class SQLiteSkillRepository:
     def __init__(self, database: SQLiteDatabase) -> None:
         self._database = database
@@ -50,7 +46,7 @@ class SQLiteSkillRepository:
         return SkillCatalog(skills=tuple(skills), relations=tuple(relations))
 
     def upsert_skill(self, skill: CanonicalSkill) -> None:
-        stamp = _stamp()
+        stamp = datetime.now(UTC).isoformat()
         with self._database.transaction() as connection:
             connection.execute(
                 "INSERT INTO skills (skill_id, canonical_name, normalized_name, aliases_json, created_at, updated_at) "
@@ -59,28 +55,16 @@ class SQLiteSkillRepository:
                 "normalized_name = excluded.normalized_name, aliases_json = excluded.aliases_json, "
                 "updated_at = excluded.updated_at",
                 (
-                    skill.skill_id,
-                    skill.canonical_name,
-                    normalize_skill_name(skill.canonical_name),
-                    json.dumps(list(skill.aliases), ensure_ascii=False),
-                    stamp,
-                    stamp,
+                    skill.skill_id, skill.canonical_name, normalize_skill_name(skill.canonical_name),
+                    json.dumps(list(skill.aliases), ensure_ascii=False), stamp, stamp,
                 ),
             )
 
     def upsert_relations(self, relations: Sequence[SkillRelation]) -> None:
-        stamp = _stamp()
+        stamp = datetime.now(UTC).isoformat()
         with self._database.transaction() as connection:
-            for relation in relations:
-                connection.execute(
-                    "INSERT OR IGNORE INTO skill_relations "
-                    "(source_skill_id, target_skill_id, relation_type, source, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (
-                        relation.source_skill_id,
-                        relation.target_skill_id,
-                        relation.relation_type,
-                        relation.source,
-                        stamp,
-                    ),
-                )
+            connection.executemany(
+                "INSERT OR IGNORE INTO skill_relations "
+                "(source_skill_id, target_skill_id, relation_type, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                [(r.source_skill_id, r.target_skill_id, r.relation_type, r.source, stamp) for r in relations],
+            )

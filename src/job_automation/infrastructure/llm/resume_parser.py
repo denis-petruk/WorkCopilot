@@ -39,7 +39,7 @@ from job_automation.shared.llm import (
     LLMTimeout,
     salvage,
 )
-from job_automation.shared.llm_trace import ErrorCode, TracePublisher
+from job_automation.shared.llm_trace import TracePublisher
 
 DEFAULT_LLM_NUM_CTX: Final = 16_384
 DEFAULT_LLM_MAX_TOKENS: Final = 8_192
@@ -278,14 +278,14 @@ class LLMResumeParser:
     ) -> None:
         if min(max_chars, max_tokens, context_limit) < 1 or timeout_s <= 0 or max_retries < 0:
             raise ValueError("invalid_extraction_bounds")
+        if trace_publisher is not None:
+            llm = trace_publisher.wrap(llm, workflow="candidate_intake", role="MODEL_EXTRACT", model=model_name)
         self.llm = llm
         self.max_chars = max_chars
         self.max_tokens = max_tokens
         self.context_limit = context_limit
         self.timeout_s = timeout_s
         self.max_retries = max_retries
-        self.trace_publisher = trace_publisher
-        self.model_name = model_name
 
     async def extract(self, text: str) -> ExtractedResume:
         if not text.strip():
@@ -383,11 +383,9 @@ class LLMResumeParser:
             if retry:  # a repeat at the same sampling would repeat the invalid answer
                 request = request.model_copy(update={"temperature": _RETRY_TEMPERATURE})
             extracted = await observed_call(
-                self.llm, request, schema,
-                publisher=self.trace_publisher, model_name=self.model_name, version=RESUME_EXTRACTION_VERSION,
-                prefix="resume", accept=partial(_accept, request),
+                self.llm, request, schema, prefix="resume", accept=partial(_accept, request),
                 recover=partial(_recover, schema=schema, last=retry == self.max_retries, spare=spare),
-                limit_s=request.timeout_s, report_usage=True,
+                limit_s=request.timeout_s,
             )  # fmt: skip
             if extracted is not None:
                 return extracted
@@ -396,7 +394,7 @@ class LLMResumeParser:
 
 def _recover(
     exc: LLMError | ValidationError,
-    code: ErrorCode,
+    code: str,
     counts: Mapping[str, int],
     *,
     schema: type[ResumeExtraction],

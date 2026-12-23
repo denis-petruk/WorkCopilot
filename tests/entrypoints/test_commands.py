@@ -29,7 +29,7 @@ def test_load_is_ready_and_traced_then_archive_and_reset_work(
 
     [trace] = (settings.app_data_root / "traces").glob("*.jsonl")
     assert stat.S_IMODE(trace.stat().st_mode) == 0o600
-    assert any(row.get("prompt_id") == "candidate.extract" for row in read_recent_traces(settings.app_data_root))
+    assert any(row.get("schema") == "ResumeExtraction" for row in read_recent_traces(settings.app_data_root))
 
     backup = app.archive_database(settings)
     assert backup is not None and backup.is_file() and not (settings.app_data_root / "application.db").exists()

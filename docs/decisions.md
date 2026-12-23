@@ -4,7 +4,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 1. A local app with one model provider
 
-**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers.
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). Each call goes to its role's model and no other: if that model is unavailable, the step fails and says so.
 **Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
 **Rejected:** A local Ollama model, because it dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
 **Costs:** Work history leaves the machine, and one service can stop a run.
