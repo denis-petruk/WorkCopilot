@@ -1,4 +1,4 @@
-"""Idempotent skill catalog seeding, validated enrichment and read-only resolution."""
+"""Idempotent skill catalog seeding and read-only resolution."""
 
 from __future__ import annotations
 
@@ -10,20 +10,14 @@ from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import SkillCatalog, SkillRelation
 from job_automation.skills.domain.resolver import SkillQualificationResult, resolve_skill_qualifications
 from job_automation.skills.domain.seed import build_seed_catalog, seed_upgrade_rows
-from job_automation.skills.ports import ProposedSkillRelation, SkillRelationProposalPort, SkillRepository
+from job_automation.skills.ports import SkillRepository
 
 
 class SkillCatalogService:
     """Own catalog writes; never mutate Candidate facts."""
 
-    def __init__(
-        self,
-        repository: SkillRepository,
-        *,
-        proposer: SkillRelationProposalPort | None = None,
-    ) -> None:
+    def __init__(self, repository: SkillRepository) -> None:
         self._repository = repository
-        self._proposer = proposer
 
     def catalog(self) -> SkillCatalog:
         return self._repository.load_catalog()
@@ -41,20 +35,6 @@ class SkillCatalogService:
             self._repository.upsert_skill(skill)
         # A shipped relation that would close a cycle with a stored one is left out, not fatal.
         self._persist_new(self.catalog(), relations)
-        return self.catalog()
-
-    async def enrich(self, skill_names: Sequence[str]) -> SkillCatalog:
-        catalog = self.catalog()
-        if self._proposer is None:
-            return catalog
-        proposals = await self._proposer.propose(skill_names)
-        relations: list[SkillRelation] = []
-        for proposal in proposals.relations:
-            try:
-                relations.append(_validated_relation(catalog, proposal))
-            except SkillCatalogInvariantError:
-                continue
-        self._persist_new(catalog, relations)
         return self.catalog()
 
     def resolve(
@@ -80,20 +60,6 @@ class SkillCatalogService:
                     accepted.append(relation)
         if accepted:
             self._repository.upsert_relations(accepted)
-
-
-def _validated_relation(catalog: SkillCatalog, proposal: ProposedSkillRelation) -> SkillRelation:
-    """A model's proposal between two catalog skills; other names are refused."""
-    source = catalog.resolve_canonical(proposal.source_skill)
-    target = catalog.resolve_canonical(proposal.target_skill)
-    if source is None or target is None:
-        raise SkillCatalogInvariantError("skill_catalog:unknown_skill_name")
-    return SkillRelation(
-        source_skill_id=source.skill_id,
-        target_skill_id=target.skill_id,
-        relation_type=proposal.relation_type,
-        source="llm_validated",
-    )
 
 
 def _is_valid_with(catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> bool:

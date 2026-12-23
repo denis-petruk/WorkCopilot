@@ -23,7 +23,6 @@ from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE
 from job_automation.forms.ports import PageStep
 from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
-from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
 from job_automation.infrastructure.tracing.trace_sink import append_private
 from job_automation.jobs.application.pipeline import PipelinePorts, PostingOutcome, RunReport
 from job_automation.jobs.ports import CATALOG_BOARDS
@@ -372,8 +371,7 @@ class RunDiary:
             *self._head(did or did_for_load(), load_id),
             f"- **Actual:** {actual}.",
             f"  - Model calls {calls}.",
-            f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`,"
-            f" skill relations `{SKILL_RELATION_VERSION}`.",
+            f"  - Versions: résumé extraction `{RESUME_EXTRACTION_VERSION}`.",
         ]
         return self._finish(lines, issues)
 

@@ -23,7 +23,6 @@ from job_automation.entrypoints.run_diary import RunDiary, build_run_diary, did_
 from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
-from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
 from job_automation.jobs.application.pipeline import RunReport
 from job_automation.jobs.domain.models import Job
 from job_automation.jobs.ports import CATALOG_BOARDS, SearchStats
@@ -499,7 +498,7 @@ def test_load_writes_one_private_entry_and_keeps_its_exit_status(
     assert re.findall(r"^## .* · `load` · load `load-\d{8}T\d{6}Z`$", text, flags=re.MULTILINE)
     assert len(_entries(text)) == 1 and "- **Did:** `load`" in text
     assert f"- **Actual:** {actual}" in text and f"  - Model calls {len(port.calls)}." in text and port.calls
-    assert RESUME_EXTRACTION_VERSION in text and SKILL_RELATION_VERSION in text
+    assert RESUME_EXTRACTION_VERSION in text
     assert [(code, node) for _, code, node in _issues(text)] == issues
     _assert_load_private(text)
     if fail == "projects":

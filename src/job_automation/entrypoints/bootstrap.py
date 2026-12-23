@@ -40,7 +40,6 @@ from job_automation.infrastructure.llm.job_inference import (
     job_model_input_digest,
 )
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
-from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.locking.local_lock import (
     AdvisoryLock,
@@ -268,11 +267,10 @@ def build_intake_container(
     clock: Callable[[], datetime] = utc_now,
     counters: RunCounters | None = None,
 ) -> IntakeContainer:
-    """The intake services; with ``counters``, every extraction and skill-relation model call is counted there."""
+    """The intake services; with ``counters``, every extraction model call is counted there."""
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     database.apply_migrations()
     grace = settings.artifact_pending_grace_seconds
-    model_name = _model_name(settings, "MODEL_EXTRACT")
     publisher = trace_publisher if trace_publisher is not None else default_trace_publisher(settings)
     _, inference_lock = job_locks(settings.app_data_root)
     shared_llm = _shared_extraction_port(settings, llm_port=llm_port, lock=inference_lock)
@@ -280,18 +278,7 @@ def build_intake_container(
         shared_llm = counters.wrap(shared_llm)
     shared_llm = RetryingLLMPort(shared_llm)
     skill_repo = SQLiteSkillRepository(database)
-    skill_service = SkillCatalogService(
-        skill_repo,
-        proposer=LLMSkillRelationProposer(
-            shared_llm,
-            max_tokens=settings.llm_max_tokens,
-            context_limit=settings.llm_num_ctx,
-            timeout_s=settings.llm_timeout_s,
-            max_retries=settings.max_extract_retries,
-            trace_publisher=publisher,
-            model_name=model_name,
-        ),
-    )
+    skill_service = SkillCatalogService(skill_repo)
     repo = SQLiteCandidateRepository(database, grace_seconds=grace)
     service = CandidateIntakeService(
         repository=repo,

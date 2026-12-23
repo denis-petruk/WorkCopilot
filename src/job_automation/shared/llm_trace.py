@@ -26,13 +26,12 @@ from job_automation.shared.llm import (
     ModelRole,
 )
 
-WorkflowName = Literal["inference", "candidate_intake", "skill_catalog", "job_search"]
+WorkflowName = Literal["inference", "candidate_intake", "job_search"]
 NodeName = Literal[
     "invoke",
     "decode_resume",
     "extract_resume",
     "recover_sections",
-    "propose_skill_relations",
     "extract_job_requirements",
 ]
 RUN_TRACE: ContextVar[tuple[str, str] | None] = ContextVar("run_trace", default=None)
@@ -126,7 +125,6 @@ EventType = Literal[
 _SCHEMA_PROMPTS: dict[str, tuple[str, str]] = {
     "ResumeExtraction": ("ResumeExtraction", "candidate.extract"),
     "ResumeSectionRecovery": ("ResumeSectionRecovery", "candidate.recover"),
-    "SkillRelationProposal": ("SkillRelationProposal", "skills.propose_relations"),
     "JobRequirements": ("JobRequirements", "jobs.extract_requirements"),
     "JobModel": ("JobModel", "jobs.extract_requirements"),
 }

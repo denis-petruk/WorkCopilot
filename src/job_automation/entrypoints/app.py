@@ -60,7 +60,7 @@ _STATE_FILE = "app_state.json"
 _ERROR_CODE = re.compile(r"[a-z_]+(:[a-z_]+)*")
 _INTAKE_ACTIONS = frozenset(
     {"upfront", "profile", "review", "ingest", "confirm", "gaps", "status",
-    "resolve-skill", "catalog-list", "enrich-skills"}
+    "resolve-skill", "catalog-list"}
 )
 
 

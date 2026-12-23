@@ -237,8 +237,6 @@ def add_commands(actions: Any) -> None:
     resolve.add_argument("skill_names", nargs="+")
     resolve.add_argument("--reference-date", type=date.fromisoformat)
     actions.add_parser("catalog-list", allow_abbrev=False, label="intake")
-    enrich = actions.add_parser("enrich-skills", allow_abbrev=False, label="intake")
-    enrich.add_argument("skill_names", nargs="+")
 
 
 def read_file(path: Path, limit: int, *, private: bool) -> bytes:
@@ -518,9 +516,6 @@ def _catalog_json(catalog: SkillCatalog) -> dict[str, object]:
     return {
         "skills": [skill.model_dump(mode="json") for skill in catalog.skills],
         "relations": [relation.model_dump(mode="json") for relation in catalog.relations],
-        "enrichment_note": (
-            "llm_validated relations (for example FastAPI implies Backend Web APIs) are added by enrich-skills"
-        ),
     }
 
 
@@ -547,11 +542,6 @@ def _resolve_skill(args: argparse.Namespace, container: IntakeContainer, setting
         "results": [result.model_dump(mode="json") for result in results],
     }))  # fmt: skip
     return 0
-
-
-def _enrich_skills(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
-    asyncio.run(container.skill_service.enrich(args.skill_names))
-    return _catalog_list(args, container, settings)
 
 
 def _upfront(args: argparse.Namespace, container: IntakeContainer, settings: AppSettings) -> int | None:
@@ -596,7 +586,6 @@ def _gaps(args: argparse.Namespace, container: IntakeContainer, settings: AppSet
 _ACTIONS: dict[str, Callable[[argparse.Namespace, IntakeContainer, AppSettings], int | None]] = {
     "catalog-list": _catalog_list,
     "resolve-skill": _resolve_skill,
-    "enrich-skills": _enrich_skills,
     "upfront": _upfront,
     "review": _review,
     "ingest": _ingest,
