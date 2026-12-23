@@ -56,7 +56,9 @@ _PLANNED_BLOCK = re.compile(
 _PLANNED_LINE = re.compile(
     r"^(?:(?:current(?:ly)?|active|ongoing|in[- ]progress|planned|future|self)[- ]*"
     r"(?:study|studying|learning|exploring|preparing)\b|studying for\b|preparing for\b|planned\s*:|"
-    r"status\s*:\s*planned\b|no (?:completed )?hands-on implementation\b|not yet verified\b|unverified\b)|"
+    r"status\s*:\s*planned\b|not yet verified\b|unverified\b)|"
+    r"\bno (?:completed )?hands-on (?:[\w-]+ ){0,3}(?:implementation|experience)\b|"
+    r"(?:[—–(]|\s-)\s*current(?:ly)? (?:study|studying|learning)\b|"
     r"\((?:planned|unverified|not yet verified|studying|current study)\)",
     re.IGNORECASE,
 )

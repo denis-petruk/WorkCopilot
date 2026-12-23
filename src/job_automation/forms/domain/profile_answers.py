@@ -108,6 +108,8 @@ def _true_option(option: str, asks_sponsorship: bool, entry: WorkAuthorization) 
     """The option, unless its words say more than the two answers do."""
     text = option.casefold()
     other = _WORK_RIGHT.search(text) if asks_sponsorship else re.search("sponsor", text)
+    if asks_sponsorship and entry.requires_sponsorship:
+        other = None  # "Yes, I need it for work authorization" says nothing more
     free = entry.authorized and entry.requires_sponsorship is False  # may work here and needs nobody for it
     return None if _MORE.search(text) or (other and not free) else option
 

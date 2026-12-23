@@ -89,10 +89,10 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 13. One reading of a résumé
 
-**What:** One call per part (work, projects, the rest), each repeated at most once. Every value is checked against its own entry's lines, and code reads the name and contacts itself. Volunteer and leadership entries are stored as projects, not jobs. There is no second way to read a résumé: no role scanner, and no code that fills in what the model left out.
+**What:** One call per part (work, projects, the rest), side by side. Code reads "Category: a, b, c" skill lines itself and leaves them out of the request. Each part has one retry: for a broken answer, or for what the answer left out, where each missed entry is asked for on its own and the answers are joined. A bad value costs that value, or the one entry that cannot do without it. Every value is checked against its own entry's lines, and code reads the name and contacts. Volunteer and leadership entries are stored as projects, not jobs. There is no role scanner and no code that fills in what the model left out.
 **Why:** A guess is printed as the person's fact, and a volunteer entry counted as a job inflates years of experience.
 **Rejected:** Repair steps after the model, and a partial profile built from role lines when the model fails.
-**Costs:** A reading that fails twice stops the load. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
+**Costs:** A part whose answer is broken twice stops the load. Up to one more request per missed entry. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
 
 *Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
