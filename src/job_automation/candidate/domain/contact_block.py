@@ -391,8 +391,7 @@ def _read(lines: list[str], name: _Name) -> list[_Verdict]:
 
 
 def _sendable(lines: list[str], verdicts: list[_Verdict]) -> tuple[list[bool], list[bool]]:
-    """Which lines may go, and which never can. A short unclear line touching a personal line belongs to the same
-    block ("Lesser Wapping")."""
+    """Which lines may go, and which never can. A short unclear line beside a personal one shares its fate."""
     sendable, fixed = [verdict.sendable for verdict in verdicts], [verdict.fixed for verdict in verdicts]
     for start in (i for i, verdict in enumerate(verdicts) if verdict.seed):
         for step in (-1, 1):

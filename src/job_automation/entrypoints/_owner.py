@@ -280,8 +280,7 @@ class Owner:
     async def _ingest(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
         return await _service().ingest_and_extract_resume(
             raw_bytes=data, filename="resume.pdf", owner_name=name or None,
-            private_lines=None if ticked is None else ticked.private,
-            released_lines=() if ticked is None else ticked.released,
+            private_lines=ticked and ticked.private, released_lines=ticked.released if ticked else (),
         )
 
     def details(self) -> dict[str, Any]:
