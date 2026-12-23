@@ -374,11 +374,11 @@ def _run_round(
     per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, owner.remaining())
     tailoring = build_tailoring_container(settings, database).service
     pipeline = replace(
-        pipeline, run_lock=None, checkpointer=None, run_max_postings=per_cycle, owner_submits=True,
+        pipeline, run_max_postings=per_cycle, owner_submits=True,
         tailor=_with_fallback(pipeline.tailor, tailoring, owner),
     )  # fmt: skip
     _confirm_work_authorization(pipeline, owner)
-    wired, session = _job_search.attach_form_stage(settings, pipeline, pronouns=None, prompts=owner)
+    wired, session = _job_search.attach_form_stage(settings, pipeline, prompts=owner)
     assert wired.form_steps is not None
     wired = replace(wired, on_form_ready=_handoff(session, owner), form_steps=_FormSteps(wired.form_steps, owner))
     return asyncio.run(
@@ -441,9 +441,9 @@ class _Rounds:
 def _profile_problem(settings: AppSettings) -> str | None:
     found = build_intake_container(settings).service.get_active_state()
     if found is None:
-        return "No résumé is loaded yet: run `load /path/to/resume.pdf` first."
+        return "No résumé is loaded yet: add it on the page, or run `load /path/to/resume.pdf` first."
     if found[0].intake_status != "ready":
-        return "Your profile is not confirmed yet: check it with `profile`, then run `confirm`."
+        return "Your profile is not confirmed yet: check it on the page (`python -m job_automation`)."
     return None
 
 
@@ -557,9 +557,6 @@ class TerminalPrompts:
 
     async def pause(self, reason: str) -> bool:
         return await _job_search._terminal_pause(reason, user=self.mail_user)
-
-    async def select(self, parked: list[Any]) -> dict[str, list[str]]:
-        return await _job_search._terminal_resolve_select(parked)
 
     async def ask(self, question: Any) -> str:
         hint = "yes/no, " if list(question.get("choices") or ()) == ["yes", "no"] else ""

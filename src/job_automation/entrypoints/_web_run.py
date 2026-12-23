@@ -26,7 +26,6 @@ _KEPT_EVENTS = 200
 _REASONS = {
     "config:nvidia_api_key_required": "There’s no NVIDIA key yet. Add it first.",
     "run:no_candidate": "There’s no résumé yet. Add yours first.",
-    "run:unconfirmed_candidate": "Check your details under your résumé first.",
     "candidate:resume_review_required": "Upload your résumé once more, so you can check what gets sent.",
     "candidate:role_review_required": "Some jobs on your résumé need a quick look from you.",
     "run:already_active": "WorkCopilot is already running somewhere else. Close that one and try again.",
@@ -173,28 +172,6 @@ class WebPrompts:
             return payload["done"] is True
 
         return bool(await self._wait({"kind": "pause", "reason": reason}, parse, lambda: False))
-
-    async def select(self, parked: list[Any]) -> dict[str, list[str]]:
-        items = [
-            {
-                "job_key": e["job_key"], "employer": e["employer"],
-                "reasons": list(e["reasons"]), "resumable": bool(e["resumable"]),
-            }
-            for e in parked
-        ]
-
-        def parse(payload: dict[str, Any]) -> dict[str, list[str]]:
-            finish, close = set(payload["finish"]), set(payload["close"])
-            return {
-                "finish": [e["job_key"] for e in items if e["job_key"] in finish and e["resumable"]],
-                "close": [e["job_key"] for e in items if e["job_key"] in close - finish],
-            }
-
-        shown = [{**e, "reasons": [_job_search.plain_reason(r) for r in e["reasons"]]} for e in items]
-        data = {"kind": "select", "parked": shown}
-        return cast(
-            "dict[str, list[str]]", await self._wait(data, parse, lambda: {"finish": [], "close": []})
-        )
 
     async def ask(self, question: Any) -> str:
         label, scope = str(question["label"]), str(question.get("scope", ""))

@@ -31,11 +31,6 @@ class DocRef(TypedDict):
     relpath: str
 
 
-class ArtifactRef(TypedDict):
-    relpath: str
-    sha256: str
-
-
 class FormCursorState(TypedDict):
     page_index: int
     filled_pages: list[int]
@@ -51,7 +46,6 @@ class PostingState(TypedDict):
     reason: str | None
     detail: str | None
     score: list[float] | None
-    artifacts: dict[str, ArtifactRef]
 
 
 class OutcomeRow(TypedDict):
@@ -143,7 +137,6 @@ class RunState(TypedDict):
     run_id: str
     page_offset: int
     requests_used: int
-    batch_ref: ArtifactRef | None
     batch: list[str]
     batch_index: int
     postings: dict[str, PostingState]

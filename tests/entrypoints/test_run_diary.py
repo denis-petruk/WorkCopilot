@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
+import asyncio
 import json
 import os
 import re
 import stat
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,18 +18,19 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints import _auto, _job_search, app, bootstrap
+from job_automation.entrypoints._prompts import HandoffResult
 from job_automation.entrypoints.config import AppSettings
-from job_automation.entrypoints.run_diary import RunDiary, build_run_diary, did_from_run_args
+from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary
 from job_automation.forms.application.toolbox import FormToolbox, SecretVault
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
-from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import RunReport
 from job_automation.jobs.domain.models import Job
 from job_automation.jobs.ports import CATALOG_BOARDS, SearchStats
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, SchemaFailure, UsageSnapshot
-from job_automation.tailoring.application.service import Decision
+from tests.integration.test_auto_run import _Owner as _Person
 from tests.support.forms_rig import _KNOWN, _form, _sync
 from tests.support.html_page import HtmlPage
 from tests.support.offline import board_row, seeded_database
@@ -41,8 +43,6 @@ _SECRET = "fiction-secret-Tokvane"
 _WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 _CV = '<label for="cv">Resume</label><input id="cv" type="file" required>'
 _MISSING = f'<label for="q">{_LABEL}</label><input id="q" type="text" required>'
-_ARGS = ["run", "--provider", "nvidia", "--greenhouse-board", _SLUG, "--form-site", "greenhouse",
-         "--no-submit", "--max-postings", "3"]
 _CITY = sample_forms_candidate()["personal_info"]["location"]["city"]
 
 
@@ -68,7 +68,7 @@ def _postings() -> list[dict[str, Any]]:
 
 @dataclass
 class _ScriptedModel:
-    """The model wire of a bounded run; the knobs act on the posting named by ``fail`` only.
+    """The model wire of a run; the knobs act on the posting named by ``fail`` only.
 
     ``extract="flaky"`` makes Amber refuse the response format and Birch answer once with nonsense;
     ``"at_limit"`` makes both refuse the format first, so Birch runs out of attempts.
@@ -133,7 +133,7 @@ def _rig(
     fail: str = "Amber", birch: str = "short", opened: list[str] | None = None,
     wire: list[tuple[str, str]] | None = None, profile: dict[str, Any] | None = None,
 ) -> Path:
-    """A bounded offline run: public board, scripted model wire, a fake page. Returns the diary directory.
+    """An offline `auto` setup: public board, scripted model wire, a fake page. Returns the diary directory.
 
     The ``draft``/``extract`` knobs and ``page`` apply to the posting named by ``fail`` only; every other posting
     gets a fresh, clean page. ``birch="pass"`` gives Birch a letter that passes the document gate. ``opened``
@@ -145,32 +145,40 @@ def _rig(
         monkeypatch.setenv(f"JOB_AGENT_{name}", value)
     seeded_database(root, profile)
 
-    def forbidden(*args: object, **kwargs: object) -> None:
-        pytest.fail("application, checkpoint or resolve capability constructed")
-
     def board(request: httpx.Request) -> list[dict[str, Any]]:
         assert str(request.url) == f"https://boards-api.greenhouse.io/v1/boards/{_SLUG}/jobs"
         return _postings()
 
-    for name in ("build_resolve_service", "SQLiteOutcomeStore", "open_run_state"):
-        monkeypatch.setattr(bootstrap, name, forbidden)
     install(monkeypatch, _ScriptedModel(draft, extract, fail, birch, [] if wire is None else wire), board)
 
     @asynccontextmanager
-    async def browser(settings: object, job: Job, text: str, *, resume_pdf: Path | None = None
+    async def browser(settings: object, job: Job, *, resume_pdf: Path | None = None
                       ) -> AsyncIterator[tuple[HtmlPage, str]]:
         if opened is not None:
             opened.append(job.apply_page)
         given = page if fail in job.posting.title else HtmlPage([_form(*_KNOWN, _CV, _WHY, final=True)])
         yield given, str(resume_pdf)
 
-    async def review(pair: object) -> Decision:
-        return Decision("approve")
-
     monkeypatch.setattr(_job_search, "_browser", browser)
-    monkeypatch.setattr(_job_search, "_terminal_review", review)
-    monkeypatch.setattr(_job_search, "_manual_handoff", lambda: None)
     return diary
+
+
+class _Declines(_Person):
+    async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
+        return "not_submitted"
+
+
+def _round() -> RunReport:
+    """One round of `auto`, which writes one diary entry; the person approves and never clicks Submit."""
+    settings = AppSettings()
+    database = SQLiteDatabase(settings.app_data_root / "application.db")
+    database.apply_migrations()
+    person = _Declines(lambda: pytest.fail("no page is needed"))
+    owner = _auto._Owner(person, lambda event: None, threading.Event())
+    return _auto._run_round(
+        settings, database, owner, title="Software Engineer", location="CA", greenhouse_board=_SLUG,
+        form_sites=frozenset({"greenhouse"}), diary_flags=(),
+    )  # fmt: skip
 
 
 def _text(diary: Path) -> str:
@@ -187,13 +195,6 @@ def _issues(text: str) -> list[tuple[str, str, str]]:
     return re.findall(r"^### Issue `([0-9a-f]{8})` · `([^`]+)` at `([^`]+)`$", text, flags=re.MULTILINE)
 
 
-class _FailingPage(HtmlPage):
-    async def fill(self, field_id: str, value: str) -> None:
-        if field_id == "why":  # a fill code that still stops a bounded run (not a per-posting park)
-            raise PageError("option_not_selected", "fill", "why")
-        await super().fill(field_id, value)
-
-
 def _assert_private(text: str) -> None:
     for marker in _markers():
         assert marker.casefold() not in text.casefold(), marker
@@ -203,58 +204,56 @@ def _assert_private(text: str) -> None:
 
 @pytest.mark.parametrize("form", ["clean", "missing"])
 def test_run_appends_one_entry_with_did_expected_actual(
-    form: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    form: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:  # S44D-01 (success and park), S44D-03 (run part)
     parts = (*_KNOWN, _CV, _WHY) if form == "clean" else (*_KNOWN, _CV, _MISSING)
     diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*parts, final=True)]))
-    assert app.main(_ARGS) == 0
-    report = json.loads(Path(json.loads(capsys.readouterr().out.splitlines()[-1])["report"]).read_text())
+    report = _round()
     text = _text(diary)
     assert text.startswith("# Run diary ") and len(_entries(text)) == 1
-    assert f"· `run` · run `{report['run_id']}`" in text
-    assert (f"- **Did:** `run --provider nvidia --greenhouse-board {_SLUG} --form-site greenhouse --no-submit"
-            " --max-postings 3`") in text
-    assert "- **Expected:** every eligible posting reaches `NO_SUBMIT`" in text
-    assert f"model calls {report['model_calls']};" in text and "tailored 2" in text
+    assert f"· `auto` · run `{report.run_id}`" in text
+    assert "- **Did:** `auto`" in text
+    assert "- **Expected:** every matching posting is prepared and handed to the owner." in text
+    assert f"model calls {report.model_calls};" in text
     assert "  - Search: boards listed 1; boards failed 0; descriptions fetched 0." in text  # inline rows: 0 GETs
     assert "tailoring `tailoring-draft-v" in text and "graph `" in text and "résumé extraction `" in text
     rows = [line for line in text.splitlines() if line.startswith(f"| `{_SLUG}#")]
-    assert len(rows) == 3
-    assert "`DOCS:letter_length`" in text  # the gate-parked posting is an issue from the report
-    if form == "clean":
-        assert "stopped `after_form`" in text and "form `cancelled` (`NO_SUBMIT`)" in text
-        assert [code for _, code, _ in _issues(text)] == ["DOCS:letter_length"]
-    else:
-        assert sorted(code for _, code, _ in _issues(text)) == ["DOCS:letter_length", "MISSING"]
+    assert rows
+    if form == "missing":
+        assert "MISSING" in [code for _, code, _ in _issues(text)]
         assert _LABEL not in text  # a MISSING reason never carries its question
     _assert_private(text)
 
 
-@pytest.mark.parametrize(("source", "code"), [("page", "option_not_selected"), ("bug", "RuntimeError")])
+@pytest.mark.parametrize(
+    ("boom", "code"),
+    [(PageError("option_not_selected", "fill", "why"), "option_not_selected"),
+     (RuntimeError(f"secret {_RESPONSE} {_COMPANY}"), "RuntimeError")],
+    ids=["page", "bug"],
+)  # fmt: skip
 def test_an_error_that_stops_the_run_is_one_issue_with_its_source(
-    source: str, code: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    boom: Exception, code: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:  # S44D-01, S44D-02
-    diary = _rig(monkeypatch, tmp_path, _FailingPage([_form(*_KNOWN, _CV, _WHY, final=True)]))
-    boom = RuntimeError(f"secret {_RESPONSE} {_COMPANY}")
+    diary = _rig(monkeypatch, tmp_path, HtmlPage([]))
 
     @asynccontextmanager
-    async def broken(settings: object, job: object, text: str, *, resume_pdf: Path | None = None
+    async def broken(settings: object, job: object, *, resume_pdf: Path | None = None
                      ) -> AsyncIterator[tuple[HtmlPage, str]]:
         raise boom
         yield  # pragma: no cover
 
-    if source == "page":
-        assert app.main(_ARGS) == 1
+    monkeypatch.setattr(_job_search, "_browser", broken)
+    if isinstance(boom, PageError):
+        assert _round().stopped == "error"
     else:
-        monkeypatch.setattr(_job_search, "_browser", broken)
         with pytest.raises(RuntimeError) as raised:  # recorded, then re-raised unchanged
-            app.main(_ARGS)
+            _round()
         assert raised.value is boom
     text = _text(diary)
     assert len(_entries(text)) == 1
-    assert ("stopped `error`" if source == "page" else "unexpected `RuntimeError`") in text
-    assert [issue[1] for issue in _issues(text) if issue[1] != "DOCS:letter_length"] == [code]
-    assert re.search(r"`src/job_automation/[\w/]+\.py:\d+`", text)
+    assert ("stopped `error`" if isinstance(boom, PageError) else "unexpected `RuntimeError`") in text
+    assert [issue[1] for issue in _issues(text)] == [code]
+    assert re.search(r"`(src|tests)/[\w/]+\.py:\d+`", text)
     _assert_private(text)
 
 
@@ -269,12 +268,12 @@ def test_catalog_counts_are_recorded_and_a_one_word_message_is_not_a_code(tmp_pa
         raise ValueError(_LABEL)
     except ValueError as exc:
         diary.collect(exc, "tailor", "k1", _COMPANY, "Engineer")
-    did = did_from_run_args(argparse.Namespace(greenhouse_board=CATALOG_BOARDS, no_form=True))
+    did = Did("auto", ("--watch",))
     stats = SearchStats(boards_listed=231, boards_failed=4, descriptions_fetched=7)
     report = _report().model_copy(update={"search": stats, "stopped": "error", "error": f"ValueError: {_LABEL}"})
     diary.record_run(did, report)
     text = _text(tmp_path)
-    assert "- **Did:** `run --greenhouse-board catalog --no-form`" in text and diary.source == "catalog"
+    assert "- **Did:** `auto --watch`" in text and diary.source == "catalog"
     assert "  - Search: boards listed 231; boards failed 4; descriptions fetched 7." in text
     assert _LABEL not in text and "error `ValueError`" in text  # S44D-03
     assert [code for _, code, _ in _issues(text)] == ["ValueError"]
@@ -286,14 +285,13 @@ def test_write_safety_mode_symlink_and_unwritable(tmp_path: Path) -> None:  # S4
     [created] = (tmp_path / "fresh").glob("*.md")
     assert stat.S_IMODE(created.stat().st_mode) == 0o600
 
-    checked_out = tmp_path / "tracked"
-    checked_out.mkdir(mode=0o700)
     month = created.name
-    (checked_out / month).write_text("# Run diary\n\n", encoding="utf-8")
-    os.chmod(checked_out / month, 0o644)  # how git recreates a tracked file
-    RunDiary(checked_out).record_run(None, _report())
-    assert stat.S_IMODE((checked_out / month).stat().st_mode) == 0o600
-    assert len(_entries((checked_out / month).read_text())) == 1
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o700)
+    (shared / month).write_text("# Run diary\n\n", encoding="utf-8")
+    os.chmod(shared / month, 0o644)  # readable by others: nothing is added to it
+    RunDiary(shared).record_run(None, _report())
+    assert (shared / month).read_text() == "# Run diary\n\n"
 
     target = tmp_path / "elsewhere.md"
     target.write_text("keep\n", encoding="utf-8")
@@ -302,9 +300,9 @@ def test_write_safety_mode_symlink_and_unwritable(tmp_path: Path) -> None:  # S4
     (linked / month).symlink_to(target)
     RunDiary(linked).record_run(None, _report())
     assert target.read_text() == "keep\n"
-    (tmp_path / "dir-link").symlink_to(checked_out, target_is_directory=True)
+    (tmp_path / "dir-link").symlink_to(tmp_path / "fresh", target_is_directory=True)
     RunDiary(tmp_path / "dir-link").record_run(None, _report())
-    assert len(_entries((checked_out / month).read_text())) == 1
+    assert len(_entries(created.read_text())) == 1
 
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o500)
@@ -322,17 +320,18 @@ def test_an_unwritable_diary_keeps_the_exit_status_and_trace_off_writes_none(
     blocked = tmp_path / "blocked"
     blocked.write_text("not a directory", encoding="utf-8")
     monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(blocked / "diary"))
-    assert app.main(_ARGS) == 0
+    assert _round().error == ""
     assert isinstance(build_run_diary(AppSettings()), RunDiary)
     monkeypatch.setenv("JOB_AGENT_TRACE", "0")
     assert build_run_diary(AppSettings()) is None
 
 
-def test_suite_never_writes_the_checkout_diary(monkeypatch: pytest.MonkeyPatch) -> None:  # S44D-04
+def test_the_diary_lives_in_the_private_data_folder(monkeypatch: pytest.MonkeyPatch) -> None:  # S44D-04
     checkout = Path(__file__).resolve().parents[2]
     assert not AppSettings().diary_dir().resolve().is_relative_to(checkout)
     monkeypatch.delenv("JOB_AGENT_RUN_DIARY_DIR")
-    assert AppSettings().diary_dir() == checkout / "docs" / "run-diary"
+    settings = AppSettings()
+    assert settings.diary_dir() == settings.app_data_root / "run-diary"
     with pytest.raises(ValueError):
         AppSettings(run_diary_dir=Path("/tmp/a/../b"))
 
@@ -347,40 +346,50 @@ def _combo(field_id: str, label: str, options: str, *, static: bool) -> str:
             f'<input id="{field_id}" role="combobox" required{readonly} data-fill-options="{options}">')
 
 
-def _field_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, combo: str) -> tuple[str, str]:
-    diary = _rig(monkeypatch, tmp_path, HtmlPage([_form(*_KNOWN, combo, _CV, _WHY, final=True)]))
-    assert app.main(_ARGS) == 0  # the page failure parks the posting; the run ends normally
-    text = _text(diary)
+def _field_line(tmp_path: Path, combo: str) -> tuple[str, str]:
+    """The diary's account of a fill that found no such option, with the typed value and the employer known."""
+    candidate = build_candidate(sample_forms_candidate())
+    toolbox = FormToolbox(site="greenhouse", page=HtmlPage([_form(combo)]), candidate=candidate)
+    field_id = combo.split('for="')[1].split('"')[0]
+    with pytest.raises(PageError) as caught:
+        asyncio.run(toolbox.fill_form_fields({field_id: "Atlantis"}))
+    diary = RunDiary(tmp_path)
+    diary.start(_SLUG)
+    diary.collect(caught.value, "form", "k1", _COMPANY, f"Software Engineer {_TITLE_MARK}")
+    diary.record_run(Did("auto"), _report())
+    text = _text(tmp_path)
     _assert_private(text)
     [line] = [line for line in text.splitlines() if line.startswith("- Field: ")]
     return line, text
 
 
 _OPTIONS = "Springfield|Shelbyville"
-_STATIC = 'label "City"; type "text"; options "2"; list "static"; option texts "Springfield; Shelbyville"'
+_ASKED = "Why do you want to work in this office?"  # a model writes only open questions
+_STATIC = f'label "{_ASKED}"; type "text"; options "2"; list "static"; option texts "Springfield; Shelbyville"'
 
 
 @pytest.mark.parametrize(
     ("combo", "expected", "absent"),
     [
         # live Greenhouse custom questions have numeric ids, which the number mask must leave
-        (_combo("question_31234567002", "City", _OPTIONS, static=True),
-         f'- Field: step "fill"; id "question_31234567002"; {_STATIC}', _CITY),
-        (_combo("ct", "City", _OPTIONS, static=False),
-         '- Field: step "fill"; id "ct"; label "City"; type "text"; options "2"; list "type-ahead"', "Springfield"),
-        (_combo("op", f"Phone for {_COMPANY} recruiters", f"{_COMPANY} desk|Front desk", static=True),
-         'label "Phone for <company> recruiters"; type "text"; options "2"; list "static";'
-         ' option texts "<company> desk; Front desk"', _CITY),
+        (_combo("question_31234567002", _ASKED, _OPTIONS, static=True),
+         f'- Field: step "fill"; id "question_31234567002"; {_STATIC}', "Atlantis"),
+        (_combo("ct", _ASKED, _OPTIONS, static=False),
+         f'- Field: step "fill"; id "ct"; label "{_ASKED}"; type "text"; options "2"; list "type-ahead"',
+         "Springfield"),
+        (_combo("op", f"Why do you want to work at {_COMPANY}?", f"{_COMPANY} desk|Front desk", static=True),
+         'label "Why do you want to work at <company>?"; type "text"; options "2"; list "static";'
+         ' option texts "<company> desk; Front desk"', "Atlantis"),
     ],
     ids=["static", "typeahead_count_only", "company_masked"],
 )  # fmt: skip
 def test_option_not_found_names_the_field(
-    combo: str, expected: str, absent: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    combo: str, expected: str, absent: str, tmp_path: Path
 ) -> None:  # S44D-02, S44D-03
-    line, text = _field_line(monkeypatch, tmp_path, combo)
+    line, text = _field_line(tmp_path, combo)
     assert expected in line and absent not in text  # the typed value is never kept
     assert [node for _, code, node in _issues(text) if code == "option_not_found"] == ["form"]
-    assert re.search(r"`src/job_automation/forms/application/service\.py:\d+` \(_fill\)", text)
+    assert re.search(r"`src/job_automation/forms/application/toolbox\.py:\d+`", text)
 
 
 @_sync
@@ -465,7 +474,8 @@ def _load(
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / f"{_FILE}-resume.txt"
     source.write_text(_RESUME, encoding="utf-8")
-    monkeypatch.setattr(app, "_terminal_ask", lambda: lambda prompt: "")  # the owner sends what is shown
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")  # the owner sends what is shown
     status = app.main(["load", str(source)])
     err = capsys.readouterr().err
     files = sorted(diary.glob("*.md"))
@@ -499,9 +509,9 @@ def test_load_writes_one_private_entry_and_keeps_its_exit_status(
 
     assert (got, printed) == (status, untraced[1]) and printed.endswith(err)
     assert re.findall(r"^## .* · `load` · load `load-\d{8}T\d{6}Z`$", text, flags=re.MULTILINE)
-    assert len(_entries(text)) == 1 and "- **Did:** `load --provider ollama`" in text
+    assert len(_entries(text)) == 1 and "- **Did:** `load`" in text
     assert f"- **Actual:** {actual}" in text and f"  - Model calls {len(port.calls)}." in text and port.calls
-    assert RESUME_EXTRACTION_VERSION in text and SKILL_RELATION_VERSION in text
+    assert RESUME_EXTRACTION_VERSION in text
     assert [(code, node) for _, code, node in _issues(text)] == issues
     _assert_load_private(text)
     if fail == "projects":

@@ -114,8 +114,6 @@ def _decide(tab: Page, run: ScriptedRun, title: str, shots: str | None) -> None:
     assert tab.get_by_role("button", name="Submit", exact=True).count() == 0
     _shoot(tab, shots, "handoff")
     run.submitted.set()
-    _heading(tab, "These aren’t finished")
-    tab.get_by_role("button", name="Continue").click()
     tab.get_by_text("That’s everything for now.").wait_for()
 
 

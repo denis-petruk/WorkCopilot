@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
@@ -53,29 +53,6 @@ class PreflightError(Exception):
 class AppSettings(BaseSettings):
     """Central configuration for Ollama, NVIDIA, and Groq models and extraction."""
 
-    _public_start: bool = PrivateAttr(default=False)
-    _expected_candidate: tuple[str, int] | None = PrivateAttr(default=None)
-
-    @property
-    def expected_candidate(self) -> tuple[str, int] | None:
-        return self._expected_candidate
-
-    def pin_candidate(self, candidate_id: str, revision: int) -> None:
-        if not self._public_start or self._expected_candidate is not None:
-            raise ConfigurationError("config:unexpected_candidate")
-        self._expected_candidate = candidate_id, revision
-
-    @property
-    def public_start(self) -> bool:
-        """Set only by the one-PDF command, never by environment or saved preferences."""
-        return self._public_start
-
-    def without_public_start(self) -> AppSettings:
-        """The same validated settings for a run that asks the owner everything (`auto`)."""
-        settings = self.model_copy()
-        settings._public_start, settings._expected_candidate = False, None
-        return settings
-
     def effective_model_name(self, role: ModelRole) -> str:
         """Resolved model identifier for ``role`` under the active ``llm_provider``."""
         if self.llm_provider == "nvidia":
@@ -86,38 +63,18 @@ class AppSettings(BaseSettings):
         local = {"MODEL_EXTRACT": self.model_extract, "MODEL_WRITER": self.model_writer}
         return local.get(role, self.model_form).strip()
 
-    def for_public_start(self) -> AppSettings:
-        """Validate the active provider before processing a file, without changing saved settings."""
-        update = self._local_ollama() if self.llm_provider == "ollama" else self._check_cloud()
-        settings = self.model_copy(update=update)
-        settings._public_start = True
-        return settings
+    def require_provider_key(self) -> None:
+        """Fail before a file is read when the cloud provider has no key or model."""
+        if self.llm_provider != "ollama":
+            self._check_cloud()
 
-    def _check_cloud(self) -> dict[str, str]:
+    def _check_cloud(self) -> None:
         nvidia = self.llm_provider == "nvidia"
         key, model = (self.nvidia_api_key, self.nvidia_model) if nvidia else (self.groq_api_key, self.groq_model)
         if not key.get_secret_value().strip():
             raise ConfigurationError(f"config:{self.llm_provider}_api_key_required")
         if not model.strip():
             raise ConfigurationError(f"config:{self.llm_provider}_model_required")
-        return {}
-
-    def _local_ollama(self) -> dict[str, str]:
-        """Only a local Ollama with local models; the settings it is pinned to."""
-        host = self.ollama_host.strip().lower()
-        local = re.fullmatch(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/?", host)
-        if not local or not 1 <= int(local[2] or 11434) <= 65535:
-            raise ConfigurationError("config:local_ollama_required")
-        extract = self.model_extract.strip()
-        roles = {
-            "model_extract": extract,
-            "model_writer": self.model_writer.strip() or extract,
-            "model_form": self.model_form.strip() or extract,
-        }
-        for name in roles.values():
-            if not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?(?::[\w.-]+)?", name, re.ASCII) or "cloud" in name.lower():
-                raise ConfigurationError("config:local_ollama_required")
-        return {**roles, "ollama_host": host.rstrip("/").replace("localhost", "127.0.0.1")}
 
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
@@ -180,16 +137,13 @@ class AppSettings(BaseSettings):
     run_location: str = _setting("", "RUN_LOCATION")
     run_max_postings: int | None = _setting(None, "RUN_MAX_POSTINGS", ge=1)
     daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # `auto` stops after this many in a day
-    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list; --form-site overrides it
+    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list of application site kinds to keep
     trace_enabled: bool = _setting(True, "TRACE")
-    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: docs/run-diary, else the data root
+    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: <app_data_root>/run-diary
 
     def diary_dir(self) -> Path:
-        """Where the run diary is written: the explicit setting, the source checkout's docs, or the app data root."""
-        if self.run_diary_dir is not None:
-            return self.run_diary_dir
-        checkout = Path(__file__).resolve().parents[3]
-        return checkout / "docs/run-diary" if _is_checkout(checkout) else self.app_data_root / "run-diary"
+        """Where the run diary is written: the explicit setting, else the app data root. Never the checkout."""
+        return self.run_diary_dir or self.app_data_root / "run-diary"
 
     @field_validator("run_diary_dir")
     @classmethod

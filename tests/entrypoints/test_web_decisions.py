@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from job_automation.candidate.domain.models import Candidate, WorkAuthorization
-from job_automation.entrypoints import _auto, _intake, _set_aside, _web_owner
+from job_automation.entrypoints import _auto, _set_aside, _web_owner
 from job_automation.entrypoints._prompts import OwnerPrompts, RunEvent
 from job_automation.entrypoints._web_run import RunController, WebPrompts
 from job_automation.entrypoints.config import AppSettings
@@ -64,13 +64,11 @@ def test_every_decision_round_trips(page: Page, run: ScriptedRun) -> None:
     assert _answer(page, page.decision("pause"), {"done": True}) == 200
     handoff = page.decision("handoff")
     assert _answer(page, handoff, {"result": "not_submitted"}) == 200
-    select = page.decision("select")
-    assert _answer(page, select, {"finish": ["j2", "unknown"], "close": ["j2"]}) == 200
     page.server.run.join(10)
 
     assert run.answers == {
         "review": Decision("revise", "letter"), "ask": "90000", "pause": True,
-        "handoff": "not_submitted", "select": {"finish": ["j2"], "close": []},
+        "handoff": "not_submitted",
     }  # fmt: skip
     state = page.state()["run"]
     assert state["status"] == "finished" and state["counts"] == {"postings": 2, "submitted": 1, "skipped": 1}
@@ -83,7 +81,7 @@ def test_handoff_returns_by_itself_when_the_owner_has_submitted(page: Page, run:
     _answer(page, page.decision("pause"), {"done": False})
     page.decision("handoff")
     run.submitted.set()
-    page.decision("select")
+    page.server.run.join(10)
     assert run.answers["handoff"] == "submitted" and run.answers["pause"] is False
 
 
@@ -102,7 +100,6 @@ def test_stopped_prompts_cancel_without_waiting() -> None:
 
     async def go() -> None:
         assert await prompts.pause("CAPTCHA") is False and await prompts.ask({"label": "x"}) == ""
-        assert await prompts.select([]) == {"finish": [], "close": []}
         assert await prompts.handoff("j1", lambda: False) == "stop"
         with pytest.raises(ReviewCancelled):
             await prompts.review(pair())
@@ -256,14 +253,3 @@ def test_a_country_read_from_the_resume_is_offered_but_still_asked(monkeypatch: 
     monkeypatch.setattr(_web_owner, "_state", lambda: (candidate, review))
     [row] = _web_owner.profile()["work_authorizations"]
     assert row == {"country": "CA", "authorized": "", "sponsorship": "unknown", "suggested": True}
-
-    asked: list[bool] = []
-
-    def form(service: Any, keys: Any, ask_auths: bool, expected_revision: int | None = None) -> int:
-        asked.append(ask_auths)
-        return 0
-
-    monkeypatch.setattr(_intake, "_run_form", form)
-    container: Any = SimpleNamespace(service=SimpleNamespace(get_active_state=lambda: (candidate, None)))
-    _intake._run_interactive_gaps(container, candidate.revision)  # the terminal asks too
-    assert asked == [True]

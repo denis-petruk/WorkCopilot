@@ -185,7 +185,7 @@ def _rig(
     pages: list[_Page] = []
 
     @asynccontextmanager
-    async def browser(settings: object, job: object, text: str, *, resume_pdf: Path | None = None
+    async def browser(settings: object, job: object, *, resume_pdf: Path | None = None
                       ) -> AsyncIterator[tuple[_Page, str]]:
         challenge = ['<div class="g-recaptcha"></div>'] if captcha else []
         pages.append(_Page([*challenge, _form(*_KNOWN, _CV, _WHY, extra, final=True)]))
@@ -322,7 +322,7 @@ def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatc
     assert sum(e.kind == "cycle" for e in rig.events) <= _auto.STALL_LIMIT + 2 and rig.owner.reviews == []
 
 
-@pytest.mark.parametrize(("blocker", "said"), [("unconfirmed", "run `confirm`"), ("locked", "already running")])
+@pytest.mark.parametrize(("blocker", "said"), [("unconfirmed", "not confirmed yet"), ("locked", "already running")])
 def test_a_run_that_may_not_start_says_why_and_sends_nothing(
     blocker: str, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

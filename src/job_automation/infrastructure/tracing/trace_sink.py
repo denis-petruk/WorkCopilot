@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import stat
 import threading
 import time
 import uuid
@@ -39,13 +38,11 @@ def append_private(
     lock: threading.Lock,
     *,
     required: bool = False,
-    tighten: bool = False,
     header: bytes = b"",
 ) -> None:
     """Append to a private regular file without following symlinks; failures propagate only when ``required``.
 
-    ``tighten`` accepts a user-owned single-link file with wider permissions (a checked-out tracked file) and
-    narrows it to 0600 before writing. ``header`` is written first, through the same descriptor, when the file is empty.
+    ``header`` is written first, through the same descriptor, when the file is empty.
     """
     try:
         private_directory(directory)
@@ -54,12 +51,7 @@ def append_private(
             fd = os.open(directory / name, flags, 0o600)
             try:
                 info = os.fstat(fd)
-                if tighten:
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-                        raise PersistenceError("storage:unsafe_private_file")
-                    os.fchmod(fd, 0o600)
-                else:
-                    require_private_file(info)
+                require_private_file(info)
                 payload = (header if info.st_size == 0 else b"") + data
                 if os.write(fd, payload) != len(payload):
                     raise OSError("incomplete private record")
@@ -238,29 +230,3 @@ def build_trace_sink(app_data_root: Path) -> JsonlTraceSink:
 
 def build_trace_publisher(app_data_root: Path) -> TracePublisher:
     return TracePublisher(JsonlTraceSink(app_data_root))
-
-
-def read_recent_traces(app_data_root: Path, *, limit: int = 30) -> list[dict[str, Any]]:
-    """Return up to ``limit`` most recent trace records (newest first)."""
-    traces_dir = app_data_root / "traces"
-    if not traces_dir.is_dir():
-        return []
-    files = sorted(traces_dir.glob("*.jsonl"), reverse=True)
-    collected: list[dict[str, Any]] = []
-    for path in files:
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for raw in reversed(lines):
-            if not raw.strip():
-                continue
-            try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                collected.append(parsed)
-                if len(collected) >= limit:
-                    return collected
-    return collected

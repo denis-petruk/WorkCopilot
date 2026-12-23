@@ -34,16 +34,6 @@ def test_the_terminal_shows_the_sentence_and_not_the_code() -> None:
     assert lines and not any("_" in line for line in lines)
 
 
-@pytest.mark.parametrize(("code", "said"), [
-    ("MISSING:Desired salary", "waiting for your answer: Desired salary"),
-    ("CAPTCHA", "a CAPTCHA was not completed"),
-    ("SUBMIT_UNCONFIRMED", "it may already be submitted: check your email before trying again"),
-    ("form:field_missing", "the form could not be completed"),
-])  # fmt: skip
-def test_parked_reasons_are_said_in_words(code: str, said: str) -> None:
-    assert _job_search.plain_reason(code) == said
-
-
 SAME = "came out the same"
 
 
@@ -73,5 +63,5 @@ def test_the_terminal_run_review_waits_for_a_known_choice(
 ) -> None:
     answers = iter(typed)
     monkeypatch.setattr(_job_search, "_ask", lambda prompt: next(answers))
-    decision = asyncio.run(_job_search._terminal_review(make_pair("job")))
+    decision = asyncio.run(TerminalPrompts().review(make_pair("job")))
     assert decision.action == action and (decision.kind == kind or kind is None) and next(answers, None) is None

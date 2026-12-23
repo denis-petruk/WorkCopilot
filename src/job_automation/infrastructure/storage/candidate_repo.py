@@ -217,20 +217,13 @@ def _write_review(
 
 
 class SQLiteCandidateRepository:
-    def __init__(
-        self, database: SQLiteDatabase, *, grace_seconds: int = 3600, expected_active: tuple[str, int] | None = None
-    ) -> None:
-        self._expected_active = expected_active
+    def __init__(self, database: SQLiteDatabase, *, grace_seconds: int = 3600) -> None:
         self._database = database
         self._grace_seconds = grace_seconds
 
     def get_active_candidate(self) -> tuple[Candidate, IntakeReviewState | None] | None:
         with self._database.transaction(write=False) as connection:
             row = connection.execute("SELECT * FROM candidates WHERE is_active = 1").fetchone()
-            if self._expected_active is not None and (
-                row is None or (row["candidate_id"], row["revision"]) != self._expected_active
-            ):
-                raise StaleRevisionError("start:candidate_changed")
             return None if row is None else _load_state(connection, row)
 
     def get_artifact_sha256(self, artifact_id: str) -> str | None:
