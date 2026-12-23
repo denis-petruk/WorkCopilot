@@ -84,16 +84,6 @@ class PersonalInfo(CandidateModel):
             raise CandidateInvariantError("personal_info.date_of_birth:out_of_range")
         return value
 
-    def compute_age(self, reference_date: date) -> int | None:
-        birth = self.date_of_birth
-        if birth is None:
-            return None
-        if birth > reference_date:
-            raise CandidateInvariantError("personal_info.date_of_birth:out_of_range")
-        return (
-            reference_date.year - birth.year - ((reference_date.month, reference_date.day) < (birth.month, birth.day))
-        )
-
 
 class WorkAuthorization(CandidateModel):
     country_code: str

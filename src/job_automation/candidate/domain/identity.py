@@ -90,33 +90,38 @@ def _region_country(region: str) -> str | None:
     return None
 
 
+_LABEL_KEYS = {"city": "city", "province": "region", "state": "region", "country": "country"}
+_LABEL_KEYS |= dict.fromkeys(("postal code", "zip", "zip code"), "postal_code")
+
+
+def _segment_facts(segment: str) -> dict[str, str]:
+    """What one piece of a withheld line says about where the owner lives."""
+    text = _MARKUP.sub("", segment)
+    if "@" in text or "://" in text:
+        return {}
+    if labelled := _LABELLED.match(text):
+        text = (labelled["value"] or labelled["street"]).strip()
+        if key := _LABEL_KEYS.get((labelled["label"] or "").lower()):
+            return {key: text}
+    if match := _PLACE_LINE.search(text):
+        country = recognize_country_name(match["country"]) if match["country"] else None
+        parts = {"city": match["city"], "region": match["region"], "postal_code": match["postal"], "country": country}
+        return {key: value for key, value in parts.items() if value}
+    if code := _POSTAL_LINE.fullmatch(text):
+        return {"postal_code": code[0]}
+    if town := _TOWN.search(text):
+        return {"city": town[1]}
+    country = recognize_country_name(text.rsplit(",", 1)[-1])
+    return {"country": country} if country else {}
+
+
 def _place(withheld: tuple[str, ...]) -> dict[str, str]:
     """City, region, postal code and country from the withheld lines; the first one stated wins."""
     found: dict[str, str] = {}
     for line in withheld:
         for segment in _SEGMENTS.split(line):
-            text = _MARKUP.sub("", segment)
-            if "@" in text or "://" in text:
-                continue
-            if labelled := _LABELLED.match(text):
-                label = (labelled["label"] or "").lower()
-                text = (labelled["value"] or labelled["street"]).strip()
-                key = {"city": "city", "province": "region", "state": "region", "country": "country"}.get(label)
-                if key or label in {"postal code", "zip", "zip code"}:
-                    found.setdefault(key or "postal_code", text)
-                    continue
-            if match := _PLACE_LINE.search(text):
-                country = recognize_country_name(match["country"]) if match["country"] else None
-                parts = {"city": match["city"], "region": match["region"], "postal_code": match["postal"]}
-                for key, value in (*parts.items(), ("country", country)):
-                    if value:
-                        found.setdefault(key, value)
-            elif code := _POSTAL_LINE.fullmatch(text):
-                found.setdefault("postal_code", code[0])
-            elif town := _TOWN.search(text):
-                found.setdefault("city", town[1])
-            elif country := recognize_country_name(text.rsplit(",", 1)[-1]):
-                found.setdefault("country", country)
+            for key, value in _segment_facts(segment).items():
+                found.setdefault(key, value)
     if "country" in found:
         found["country"] = recognize_country_name(found["country"]) or found["country"]
     elif country := _region_country(found.get("region", "")):
@@ -194,23 +199,34 @@ def _may_be_a_name(line: str) -> bool:
     )  # fmt: skip
 
 
+def _sure_name(
+    lines: list[str], labelled: list[tuple[str, ...]], sure: list[tuple[int, tuple[str, ...]]]
+) -> tuple[str, ...]:
+    """The one confirmed name, when the label and the lines above it raise no doubt; else empty."""
+    names = {_folded(" ".join(words)) for words in (*labelled, *(words for _, words in sure))}
+    if sure and len(names) == 1:
+        first, words = sure[0]
+        if not (_unclear(lines[first], words) or any(map(_may_be_a_name, lines[:first]))):
+            return words
+    return ()
+
+
+def _account_names(source_text: str) -> list[str]:
+    links = [bare_link(trim_url_punctuation(source_text[start:end])) for start, end in url_spans(source_text)]
+    handles = [url.rpartition("/")[2] for url in links if _PROFILE.search(url)]
+    return [_folded(name) for name in (*(e.partition("@")[0] for e in EMAIL.findall(source_text)), *handles)]
+
+
 def find_name(source_text: str) -> tuple[tuple[str, ...], bool]:
     """The likely name and whether it is certain: an account name confirms one header line, and nothing that could be
     a name stands above it or after a "Candidate:" label."""
-    accounts = [_folded(email.partition("@")[0]) for email in EMAIL.findall(source_text)]
-    for start, end in url_spans(source_text):
-        url = bare_link(trim_url_punctuation(source_text[start:end]))
-        if _PROFILE.search(url):
-            accounts.append(_folded(url.rpartition("/")[2]))
+    accounts = _account_names(source_text)
     lines = [text for raw in source_text.splitlines() if (text := raw.strip().lstrip("#*_ ").strip("*_ "))]
     labelled = [words for line in lines if (m := _CANDIDATE.match(line)) and (words := _name_words(line[m.end():]))]
     found = [(i, words) for i, line in enumerate(lines[:_HEADER_LINES]) if (words := _name_words(line))]
     sure = [(i, words) for i, words in found if _confirmed(words, accounts)]
-    names = {_folded(" ".join(words)) for words in (*labelled, *(words for _, words in sure))}
-    if sure and len(names) == 1:
-        first, words = sure[0]
-        if not _unclear(lines[first], words) and not any(map(_may_be_a_name, lines[:first])):
-            return _titled(words), True
+    if words := _sure_name(lines, labelled, sure):
+        return _titled(words), True
     guess = labelled or [words for _, words in (*sure, *found)]
     return (_titled(guess[0]) if guess else ()), False
 

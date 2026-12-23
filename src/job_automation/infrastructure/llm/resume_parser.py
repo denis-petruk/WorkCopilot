@@ -184,28 +184,37 @@ def _sections(safe: str) -> list[tuple[type[ResumeExtraction], str]]:
     return [(schema, "\n".join(lines)) for schema, lines in buckets.items() if any(s.strip() for s in lines)]
 
 
-def _skill_lines(text: str) -> tuple[list[ExtractedSkill], str]:
-    """The skills written as "Category: a, b, c" under a skills heading, and the text without those lines.
-
-    Code reads them exactly; a model tends to list the category names instead. Planned and study lines give none.
-    """
-    blocks: list[tuple[bool, str]] = []  # (under a skills heading, one line with its wraps joined)
+def _whole_lines(text: str) -> list[tuple[bool, str]]:
+    """(under a skills heading, one line with a wrapped category joined back)."""
+    lines: list[tuple[bool, str]] = []
     skills_section = False
     for line in (raw.strip() for raw in text.splitlines()):
         heading = resume_heading(line)
         if heading and not (skills_section and heading["inline"]):  # inside skills, "Languages: …" is a category
             label = heading["label"].lower()
             skills_section = label == "programming languages" or HEADING_KEYS.get(label) == "skills"
-            blocks.append((skills_section and bool(heading["inline"]), line))
-            continue
-        wraps = blocks and blocks[-1][0] and _CATEGORY.match(blocks[-1][1]) and not blocks[-1][1].endswith(".")
-        if skills_section and line and wraps and not (_CATEGORY.match(line) or re.match(_BULLET, line)):
-            blocks[-1] = (True, f"{blocks[-1][1]} {line}")
+            lines.append((skills_section and bool(heading["inline"]), line))
+        elif skills_section and lines and _continues(lines[-1], line):
+            lines[-1] = (True, f"{lines[-1][1]} {line}")
         else:
-            blocks.append((skills_section, line))
+            lines.append((skills_section, line))
+    return lines
+
+
+def _continues(previous: tuple[bool, str], line: str) -> bool:
+    listed, before = previous
+    wraps = line and listed and _CATEGORY.match(before) and not before.endswith(".")
+    return bool(wraps) and not (_CATEGORY.match(line) or re.match(_BULLET, line))
+
+
+def _skill_lines(text: str) -> tuple[list[ExtractedSkill], str]:
+    """The skills written as "Category: a, b, c" under a skills heading, and the text without those lines.
+
+    Code reads them exactly; a model tends to list the category names instead. Planned and study lines give none.
+    """
     found: list[ExtractedSkill] = []
     rest: list[str] = []
-    for listed, line in blocks:
+    for listed, line in _whole_lines(text):
         match = _CATEGORY.match(line) if listed else None
         items = [i.strip().rstrip(". ") for i in _ITEM.split(match["items"]) if i.strip(" .")] if match else []
         label = match["category"].strip() if match else ""
@@ -216,6 +225,16 @@ def _skill_lines(text: str) -> tuple[list[ExtractedSkill], str]:
         elif stated_lines(f"{label}:"):
             found += [ExtractedSkill(name=i, source_category=label) for i in items if stated_lines(i)]
     return found, "\n".join(rest)
+
+
+def _fill(row: dict[str, object], more: dict[str, object]) -> None:
+    """Add to ``row`` what another reading of the same entry has: list items joined, the first value wins."""
+    for key, value in more.items():
+        prior = row.get(key)
+        if isinstance(prior, list) and isinstance(value, list):
+            row[key] = prior + [item for item in value if item not in prior]
+        elif not prior:
+            row[key] = value
 
 
 def _combined(answers: list[dict[str, object]]) -> ExtractedResume:
@@ -232,12 +251,8 @@ def _combined(answers: list[dict[str, object]]) -> ExtractedResume:
             for row in (dict(row) for value in values for row in cast(list[dict[str, object]], value)):
                 entry = tuple(match_text(_SUBTITLE.split(str(row.get(k) or ""))[0]) for k in _ENTRY_KEYS[field])
                 previous = found.setdefault(entry, row)
-                for key, value in row.items() if previous is not row else ():
-                    prior = previous.get(key)
-                    if isinstance(prior, list) and isinstance(value, list):
-                        previous[key] = prior + [item for item in value if item not in prior]
-                    elif not prior:
-                        previous[key] = value
+                if previous is not row:
+                    _fill(previous, row)
             result[field] = list(found.values())
         else:
             result[field] = values[0]
