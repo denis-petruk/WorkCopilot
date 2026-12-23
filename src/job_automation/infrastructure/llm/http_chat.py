@@ -40,21 +40,6 @@ from job_automation.shared.llm import (
     ToolCallItem,
     UsageSnapshot,
 )
-from job_automation.shared.llm_trace import AttemptBoundaryError, PostingAttempts
-
-
-class _MeteredDispatch(httpx.AsyncBaseTransport):
-    """Charge immediately before the transport attempt, after request preparation and auth."""
-
-    def __init__(self, inner: httpx.AsyncBaseTransport, attempts: PostingAttempts) -> None:
-        self.inner, self.attempts = inner, attempts
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.attempts.charge()
-        return await self.inner.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self.inner.aclose()
 
 
 class CloudLLMSettings(Protocol):
@@ -139,9 +124,7 @@ def _safe_error_detail(response: httpx.Response) -> str:
     return clean_detail(raw)
 
 
-def _classify_http_error(
-    response: httpx.Response, role: ModelRole, *, include_detail: bool = True
-) -> LLMError:
+def _classify_http_error(response: httpx.Response, role: ModelRole) -> LLMError:
     status = response.status_code
     detail = _safe_error_detail(response)
     lowered = detail.casefold()
@@ -154,7 +137,7 @@ def _classify_http_error(
     if status == 429:
         return LLMUnavailable("nvidia rate limit exceeded (status 429)", retry_after=_retry_after(response))
     message = f"nvidia returned error status {status}"
-    if detail and include_detail:
+    if detail:
         message = f"{message}: {detail}"
     if status >= 500:
         return LLMUnavailable(message, retry_after=_retry_after(response))
@@ -208,7 +191,7 @@ def _elapsed_ms(started: float) -> float:
 
 
 class NvidiaLLMAdapter(LLMPort, LLMToolPort):
-    """NVIDIA Build `/chat/completions` over httpx; ``attempts`` meters a bounded document run."""
+    """NVIDIA Build `/chat/completions` over httpx."""
 
     def __init__(
         self,
@@ -217,13 +200,11 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         *,
         async_transport: httpx.AsyncBaseTransport | None = None,
         sync_transport: httpx.BaseTransport | None = None,
-        attempts: PostingAttempts | None = None,
     ) -> None:
         self._settings = settings
         self._role = role
         self._async_transport = async_transport
         self._sync_transport = sync_transport
-        self._attempts = attempts
 
     def _endpoint(self) -> str:
         return self._settings.nvidia_base_url.strip().rstrip("/") + "/chat/completions"
@@ -303,10 +284,7 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         return payload
 
     async def _post_async(self, payload: dict[str, Any], timeout_s: float) -> httpx.Response:
-        transport = self._async_transport
-        if self._attempts is not None:
-            transport = _MeteredDispatch(transport or httpx.AsyncHTTPTransport(), self._attempts)
-        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=self._async_transport) as client:
             return await client.post(self._endpoint(), headers=self._headers(), json=payload)
 
     async def _send(
@@ -340,7 +318,7 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         if mapped is not None:  # raised outside the handler so no vendor exception is chained
             raise mapped
         if response.status_code >= 400:
-            raise _classify_http_error(response, self._role, include_detail=self._attempts is None)
+            raise _classify_http_error(response, self._role)
         elapsed_ms = _elapsed_ms(started)
         try:
             body = response.json()
@@ -402,8 +380,6 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         }
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        if self._attempts is not None:
-            raise AttemptBoundaryError("run:tools_not_permitted")
         require_role(self._role, request.model_role)
         payload = self._tool_payload(request)
         started = time.perf_counter()

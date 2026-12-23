@@ -29,7 +29,7 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.entrypoints import _intake, app
 from job_automation.entrypoints._web_run import NotAllowed, plain_error
-from job_automation.entrypoints.bootstrap import build_answer_store, build_intake_container
+from job_automation.entrypoints.bootstrap import build_answer_store, build_intake_container, search_country
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
@@ -208,7 +208,7 @@ def profile() -> dict[str, Any]:
         "skills": [s.name for s in candidate.skills],
         "pending": _pending(review),
         # no title is suggested: one phrase would narrow the search that an empty box does from the whole résumé
-        "search": {"location": app._start_location(candidate)},
+        "search": {"location": search_country(candidate)},
     }
 
 

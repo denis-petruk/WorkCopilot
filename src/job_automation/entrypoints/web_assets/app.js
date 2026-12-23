@@ -183,15 +183,16 @@ const views = {
       if (d.files.includes(`${name}.pdf`)) {
         paper.append(el("a", { href: `/files/${d.id}/${name}.pdf`, target: "_blank" }, `Open the PDF`));
       }
-      paper.append(el("pre", {}, d[name].replace(/^#+ /gm, "")));
+      const tags = { heading: "h4", strong: "strong", item: "li", text: "p" };
+      paper.append(el("div", { className: "paper" }, ...d[name].map(([kind, words]) => el(tags[kind], {}, words))));
       return paper;
     });
     nodes.push(el("div", { className: "papers" }, ...papers));
     const rewrite = (kind) => () => {
-      rewritten = { job: `${d.title}|${d.company}`, kind, text: d[kind] };
+      rewritten = { job: `${d.title}|${d.company}`, kind, text: String(d[kind]) };
       send(d.id, { action: "revise", kind });
     };
-    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === d[rewritten.kind]) {
+    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === String(d[rewritten.kind])) {
       nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is the version you "
         + "already saw. Use it, or skip this job."));
     }
@@ -233,19 +234,6 @@ const views = {
       el("div", { className: "buttons" },
         button("I didn’t send this one", () => send(d.id, { result: "not_submitted" }), "quiet"),
         button("I sent it, but nothing happened here", () => send(d.id, { result: "submitted" }), "quiet"))]];
-  },
-  select(d) {
-    const rows = d.parked.map((entry) => {
-      const choice = el("select", {}, el("option", { value: "" }, "Later"),
-        ...(entry.resumable ? [el("option", { value: "finish" }, "Finish now")] : []),
-        el("option", { value: "close" }, "Drop it"));
-      choice.dataset.key = entry.job_key;
-      return el("label", {}, `${entry.employer}: ${entry.reasons.join(", ")}`, choice);
-    });
-    const picked = (value) => rows.map((row) => row.querySelector("select"))
-      .filter((s) => s.value === value).map((s) => s.dataset.key);
-    return ["These aren’t finished", [...rows,
-      button("Continue", () => send(d.id, { finish: picked("finish"), close: picked("close") }))]];
   },
 };
 

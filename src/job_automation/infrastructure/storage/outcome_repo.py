@@ -44,11 +44,6 @@ def _documents(row: sqlite3.Row) -> tuple[DocRef, ...]:
     return tuple(cast(list[DocRef], json.loads(row["documents_json"])))
 
 
-def read_latest(database: SQLiteDatabase, applied_identity: Callable[[str], bool]) -> Mapping[str, SeenRecord]:
-    """The latest outcome per posting for a run that records nothing (the search filter of a bounded run)."""
-    return SQLiteOutcomeStore(database, applied_identity).latest()
-
-
 class SQLiteOutcomeStore:
     """OutcomeStore over ``posting_outcomes``; ``applied_identity`` reports a terminal APPLIED identity per key."""
 

@@ -106,7 +106,7 @@ _CERT_DATE = re.compile(r"^(?P<left>.*?), (?P<date>(?:[A-Z][a-z]{2,8} )?\d{4})(?
 
 def _inline(text: str) -> str:
     """Escape, then turn inline **x** runs into bold markup (no raw stars reach the page)."""
-    return _BOLD_RUN.sub(r"<b>\g<text></b>", _esc(text))
+    return _BOLD_RUN.sub(r"<b>\g<text></b>", _esc(text)).replace("**", "")
 
 
 def _row(left: str, right: str, width: float, styles: _Styles) -> Any:
@@ -119,10 +119,9 @@ def _row(left: str, right: str, width: float, styles: _Styles) -> Any:
     return table
 
 
-def _bullets(items: list[str], styles: _Styles, inline: bool = False) -> Any:
-    render = _inline if inline else _esc
+def _bullets(items: list[str], styles: _Styles) -> Any:
     return ListFlowable(
-        [ListItem(Paragraph(render(b), styles["body"]), leftIndent=12, value="•") for b in items],
+        [ListItem(Paragraph(_inline(b), styles["body"]), leftIndent=12, value="•") for b in items],
         bulletType="bullet", start="•", leftIndent=12, bulletFontName=_REG, bulletFontSize=10, spaceBefore=1,
     )  # fmt: skip
 
@@ -241,7 +240,7 @@ def _section_story(section: _Section, width: float, styles: _Styles) -> list[obj
         return [*story, Paragraph(_esc(" ".join(section.lines)), styles["body"])]
     for block_is_bullets, lines in groupby(section.lines, lambda line: line.startswith("- ")):
         if block_is_bullets:
-            story.append(_bullets([line[2:].strip() for line in lines], styles, inline=key == "projects"))
+            story.append(_bullets([line[2:].strip() for line in lines], styles))
         else:
             for line in lines:
                 story += _line_story(key, line, width, styles)

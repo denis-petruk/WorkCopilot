@@ -12,10 +12,10 @@ from job_automation.infrastructure.tracing.trace_sink import (
     TracingLLMPort,
     build_trace_publisher,
     build_trace_sink,
-    read_recent_traces,
 )
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMResult, UsageSnapshot
+from tests.support.traces import read_recent_traces
 
 
 def test_tracing_llm_port_records_completed_and_failed_calls(tmp_path: Path) -> None:

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -31,13 +29,6 @@ from job_automation.shared.llm import (
     ModelRole,
     ToolCallItem,
     ToolSpec,
-)
-from job_automation.shared.llm_trace import (
-    DRAFT_RETRY,
-    RUN_TRACE,
-    RUN_TRACE_KEYS,
-    AttemptBoundaryError,
-    PostingAttempts,
 )
 
 
@@ -231,95 +222,6 @@ def test_cloud_adapter_error_mapping_and_secret_redaction(
     with pytest.raises(error) as caught:
         asyncio.run(adapter.invoke(_request(), _SampleOut))
     assert secret not in str(caught.value)
-
-
-@contextmanager
-def _traced(node: str, run_id: str = "synthetic-run", ordinal: int = 1) -> Iterator[None]:
-    token, keys = RUN_TRACE.set((node, run_id)), RUN_TRACE_KEYS.set({"posting_ordinal": ordinal})
-    try:
-        yield
-    finally:
-        RUN_TRACE_KEYS.reset(keys)
-        RUN_TRACE.reset(token)
-
-
-def test_metered_dispatch_requires_attribution_and_durable_evidence(tmp_path: Path) -> None:
-    from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
-
-    rows: list[dict[str, Any]] = []
-    attempts = PostingAttempts("synthetic-run", 1, rows.append)
-    transport_log: list[str] = []
-
-    def endpoint(req: httpx.Request) -> httpx.Response:
-        transport_log.append(req.method)
-        if len(transport_log) == 1:
-            raise httpx.ReadTimeout("PRIVATE-REMOTE-DETAIL")
-        return httpx.Response(500, json={"error": {"message": "PRIVATE-REMOTE-DETAIL"}})
-
-    cfg = _settings(tmp_path, llm_provider="nvidia")
-    transport = httpx.MockTransport(endpoint)
-
-    def invoke(meter: PostingAttempts, settings: AppSettings = cfg) -> None:
-        adapter = NvidiaLLMAdapter(settings, "MODEL_EXTRACT", attempts=meter, async_transport=transport)
-        asyncio.run(adapter.invoke(_request(), _SampleOut))
-
-    with pytest.raises(AttemptBoundaryError, match="unattributed"):
-        invoke(attempts)
-    for node, run_id, ordinal in [("extract", "other-run", 1), ("tailor", "synthetic-run", 2),
-                                  ("form_fill", "synthetic-run", 1), ("extract", "synthetic-run", True)]:
-        with _traced(node, run_id, ordinal), pytest.raises(AttemptBoundaryError, match="unattributed"):
-            invoke(attempts)
-    with _traced("extract"):
-        with pytest.raises(LLMUnsupportedCapability):
-            invoke(attempts, _settings(tmp_path, nvidia_api_key=SecretStr("")))
-        sink = JsonlTraceSink(tmp_path)
-        sink.traces_dir.write_text("not a directory")
-        broken = PostingAttempts("synthetic-run", 1, lambda row: sink.record_direct(row, required=True))
-        with pytest.raises(AttemptBoundaryError, match="trace_unavailable"):
-            invoke(broken)
-        sink = JsonlTraceSink(tmp_path / "unsafe")
-        sink.traces_dir.mkdir(parents=True, mode=0o700)
-        visible = sink.traces_dir / (datetime.now(UTC).strftime("%Y-%m-%d") + ".jsonl")
-        visible.write_text("unchanged")
-        visible.chmod(0o644)
-        sink.record_direct({"event": "ordinary"})
-        with pytest.raises(AttemptBoundaryError, match="trace_unavailable"):
-            invoke(broken)
-        assert visible.read_text() == "unchanged"
-        assert not rows and broken.counts == attempts.counts == [0] and not transport_log
-        with pytest.raises(LLMTimeout):
-            invoke(attempts)
-        with pytest.raises(LLMError) as exc:
-            invoke(attempts)
-        assert "PRIVATE-REMOTE-DETAIL" not in str(exc.value)
-        assert transport_log == ["POST", "POST"] and attempts.counts == [2]
-        assert rows == [{"event": "model.dispatch", "provider": "nvidia", "run_id": "synthetic-run",
-                         "node": "extract", "posting_ordinal": 1, "attempt": n} for n in (1, 2)]
-
-
-def test_draft_retry_spends_its_own_slot_outside_the_four_regular_dispatches() -> None:
-    rows: list[dict[str, Any]] = []
-    attempts = PostingAttempts("synthetic-run", 1, rows.append)
-
-    def charge(node: str, *, retry: bool = False) -> None:
-        with _traced(node):
-            flag = DRAFT_RETRY.set(retry)
-            try:
-                attempts.charge()
-            finally:
-                DRAFT_RETRY.reset(flag)
-
-    for node, retry in [("extract", False), ("extract", False), ("tailor", False), ("tailor", True),
-                        ("tailor", False)]:  # extract + its fallback, failed draft, retry, revise
-        charge(node, retry=retry)
-    assert (attempts.counts, attempts.retries) == ([4], [1])
-    assert [(r["node"], r["attempt"]) for r in rows] == [
-        ("extract", 1), ("extract", 2), ("tailor", 3), ("tailor", 4), ("tailor", 5)]
-    with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
-        charge("tailor")  # a 5th regular dispatch
-    with pytest.raises(AttemptBoundaryError, match="posting_attempt_limit"):
-        charge("tailor", retry=True)  # a second retry for the same posting
-    assert len(rows) == 5 and (attempts.counts, attempts.retries) == ([4], [1])
 
 
 @pytest.mark.parametrize(("status", "body", "error"), [

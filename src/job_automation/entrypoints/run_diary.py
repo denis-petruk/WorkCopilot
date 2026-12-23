@@ -1,4 +1,4 @@
-"""Anonymized Markdown run diary: what each run did, what was expected and what actually happened.
+"""Anonymized Markdown run diary in the private data folder: what each run did, was expected to do and did.
 
 Entries are built from an allow-list only: typed codes, counts, enum values, version constants, posting labels
 (board slug + short hash) and scrubbed public field labels. Exception messages, values, paths, prompts and model
@@ -8,7 +8,6 @@ diary path can never change a run's outcome or exit status.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import hashlib
 import re
@@ -64,55 +63,9 @@ class Did:
         return " ".join((self.command, *self.flags))
 
 
-def expected_outcome(command: str, *, no_form: bool = False, no_submit: bool = False, resume: bool = False) -> str:
-    """The outcome a command is expected to reach when nothing goes wrong."""
-    if command == "load":
-        return "the profile is saved with no review stop"
-    if resume:
-        return "the paused run continues to its stop"
-    if no_form:
-        return "every eligible posting gets its documents and no form opens"
-    if no_submit:
-        return "every eligible posting reaches `NO_SUBMIT`: its form is filled and the run stops before Submit"
-    return "postings are filled up to the human Submit review; nothing is submitted without it"
-
-
-def _is_slug(value: object) -> bool:
-    return isinstance(value, str) and _SLUG.fullmatch(value) is not None
-
-
-def did_from_run_args(args: argparse.Namespace) -> Did:
-    """The ``run`` flags that shape a run; free-text and path values are never copied."""
-    flags: list[str] = []
-    board = getattr(args, "greenhouse_board", None)
-    if board == CATALOG_BOARDS:
-        flags.append("--greenhouse-board catalog")
-    elif isinstance(board, str) and board:
-        named = all(map(_is_slug, board.split(",")))
-        flags.append(f"--greenhouse-board {board}" if named else "--greenhouse-board=<set>")
-    for kind in getattr(args, "form_site", None) or ():
-        flags.append(f"--form-site {kind}" if _is_slug(kind) else "--form-site=<set>")
-    for name in ("title", "location"):
-        if getattr(args, name, None) is not None:
-            flags.append(f"--{name}=<set>")
-    no_form, no_submit = bool(getattr(args, "no_form", False)), bool(getattr(args, "no_submit", False))
-    if no_form:
-        flags.append("--no-form")
-    if no_submit:
-        flags.append("--no-submit")
-    limit = getattr(args, "max_postings", None)
-    if type(limit) is int:
-        flags.append(f"--max-postings {limit}")
-    resume = getattr(args, "resume", None) is not None
-    if resume:
-        flags.append("--resume")
-    expected = expected_outcome("run", no_form=no_form, no_submit=no_submit, resume=resume)
-    return Did("run", tuple(flags), expected)
-
-
 def did_for_load() -> Did:
-    """``load`` alone: the résumé path is never copied."""
-    return Did("load", (), expected_outcome("load"))
+    """``load`` with nothing else: the résumé path is never copied."""
+    return Did("load", expected="the profile is saved with no review stop")
 
 
 def posting_source(greenhouse_board: str | None) -> str:
@@ -461,7 +414,7 @@ class RunDiary:
             f"## {when} · `{did.command}` · {'load' if did.command == 'load' else 'run'} `{rid}`",
             "",
             f"- **Did:** `{did.text()}`",
-            f"- **Expected:** {did.expected or expected_outcome(did.command)}.",
+            f"- **Expected:** {did.expected or 'the run ends normally'}.",
         ]
 
     def _row(self, posting: PostingOutcome) -> str:
@@ -483,11 +436,11 @@ class RunDiary:
         month = datetime.now(UTC).strftime("%Y-%m")
         header = (
             f"# Run diary {month}\n\n"
-            "Anonymized entries appended by every `load` and `run`: what was done, what was expected and what"
+            "Anonymized entries appended by every `load` and search round: what was done, what was expected and what"
             " actually happened. Postings appear only as `<board>#<hash>`.\n\n"
         ).encode()
         append_private(
-            self.directory, f"{month}.md", block.encode("utf-8"), self._lock, tighten=True, header=header
+            self.directory, f"{month}.md", block.encode("utf-8"), self._lock, header=header
         )
 
 

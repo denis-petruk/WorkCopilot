@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Mapping
@@ -9,16 +10,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import pytest
-
-from job_automation.entrypoints import _job_search, app, bootstrap
+from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
     job_model_input_digest,
 )
-from job_automation.jobs.application.pipeline import PipelinePorts, posting_key
+from job_automation.jobs.application.pipeline import PipelinePorts, posting_key, run_pipeline
 from job_automation.jobs.domain.models import (
     JobAlias,
     JobLocation,
@@ -45,8 +44,8 @@ def _posting(number: int, country: str, summary: str, skill: str = "Python") -> 
     )
 
 
-def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+def test_a_run_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
+    tmp_path: Path,
 ) -> None:
     first = _posting(1, "CA", "A public role summary.")
     second = _posting(2, "US", "A different summary removed by the chunker.")
@@ -75,14 +74,11 @@ def test_cli_reuses_exact_chunks_only_and_keeps_each_eligibility_and_quote(
             extractor=LLMJobModelExtractor(recorded), tailor=fakes.tailor,
         )
 
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "app"))
-    monkeypatch.setattr(_job_search, "build_pipeline_ports", build)
-    assert app.main([
-        "run", "--greenhouse-board", "example", "--title", "Software Engineer",
-        "--location", "CA", "--form-site", "greenhouse", "--no-form",
-    ]) == 0
-    summary = json.loads(capsys.readouterr().out.splitlines()[-1])
-    report_file = Path(summary["report"])
+    settings = AppSettings(app_data_root=tmp_path / "app")
+    ports = build(settings, title="Software Engineer", location="CA", greenhouse_board="example",
+                  form_sites=frozenset({"greenhouse"}))  # fmt: skip
+    asyncio.run(run_pipeline(ports, max_requests=1, backoff=0))
+    [report_file] = settings.app_data_root.rglob("report.json")
     assert recorded.used == 2  # first+second reused; the changed qualification still extracts
     report = json.loads(report_file.read_text())
     assert report["counts"]["screened"] == 3 and report["counts"]["eligible"] == 2

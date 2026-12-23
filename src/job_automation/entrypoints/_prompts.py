@@ -37,8 +37,6 @@ class OwnerPrompts(Protocol):
         """A CAPTCHA or another check in the open browser window. True when the owner has completed it."""
         ...
 
-    async def select(self, parked: list[Any]) -> dict[str, list[str]]: ...
-
     async def ask(self, question: Any) -> str:
         """One question only the owner can answer. Blank leaves it unanswered."""
         ...
@@ -46,6 +44,12 @@ class OwnerPrompts(Protocol):
     async def handoff(self, job_key: str, submitted: Callable[[], bool]) -> HandoffResult:
         """The form is filled and open. Return when `submitted()` is true or the owner moves on. Never clicks."""
         ...
+
+
+class RunPrompts(OwnerPrompts, Protocol):
+    """What the run graph asks: ``auto`` picks what to reopen itself and passes the rest to the owner."""
+
+    async def select(self, parked: list[Any]) -> dict[str, list[str]]: ...
 
 
 class AutoRun(Protocol):

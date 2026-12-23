@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from job_automation.entrypoints import app, bootstrap
+from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
@@ -112,28 +112,15 @@ def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
     assert len(requests) == tries
 
 
-@pytest.mark.parametrize(("flags", "board"), [(["--greenhouse-board", "example"], "example"), ([], "*")])
-def test_cli_board_query_survives_restart_without_new_search_inputs(
-    tmp_path: Path, flags: list[str], board: str
-) -> None:
-    cli = app.build_parser().parse_args(
-        ["run", *flags, "--title", "Software Engineer", "--location", "CA", "--no-submit"]
-    )
+@pytest.mark.parametrize(("named", "board"), [("example", "example"), (None, "*")])
+def test_a_run_without_a_named_board_searches_the_catalog(tmp_path: Path, named: str | None, board: str) -> None:
     settings = AppSettings(app_data_root=tmp_path / "board")
-    ports = bootstrap.build_pipeline_ports(
-        settings, title=cli.title, location=cli.location, greenhouse_board=cli.greenhouse_board, no_submit=cli.no_submit
-    )
+    ports = bootstrap.build_pipeline_ports(settings, title="Software Engineer", location="CA", greenhouse_board=named)
     try:
         assert ports.query == _query(greenhouse_board=board)  # no board named: the catalog, never another site
-        assert ports.run_max_postings == 1 and ports.no_submit
-        ports.write("", "report.json", {})
+        assert ports.no_submit
     finally:
         ports.close()
-    restored = bootstrap.build_pipeline_ports(settings, title="", location="", run_id=ports.run_id, no_submit=True)
-    try:
-        assert restored.query == ports.query
-    finally:
-        restored.close()
 
 
 def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() -> None:

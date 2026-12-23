@@ -1,4 +1,4 @@
-"""The files of one tailored posting: the use case shared by the ``run`` command and its benchmark."""
+"""The files of one tailored posting: the use case shared by the run graph and its benchmark."""
 
 from __future__ import annotations
 

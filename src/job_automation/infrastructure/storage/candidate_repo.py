@@ -13,12 +13,10 @@ from job_automation.candidate.domain.intake import IntakeReviewState, PendingArt
 from job_automation.candidate.domain.models import Candidate, IntakeGap
 from job_automation.candidate.domain.review import build_review_readiness_snapshot, validate_review_state
 from job_automation.candidate.ports import ArtifactStorePort
-from job_automation.forms.ports import ProfileWriteError
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     CandidateInvariantError,
     CandidateNotReadyError,
-    DomainError,
     PersistenceError,
     SchemaVersionMismatchError,
     SingleActiveCandidateError,
@@ -205,20 +203,13 @@ def _write_review(
 
 
 class SQLiteCandidateRepository:
-    def __init__(
-        self, database: SQLiteDatabase, *, grace_seconds: int = 3600, expected_active: tuple[str, int] | None = None
-    ) -> None:
-        self._expected_active = expected_active
+    def __init__(self, database: SQLiteDatabase, *, grace_seconds: int = 3600) -> None:
         self._database = database
         self._grace_seconds = grace_seconds
 
     def get_active_candidate(self) -> tuple[Candidate, IntakeReviewState | None] | None:
         with self._database.transaction(write=False) as connection:
             row = _active_row(connection)
-            if self._expected_active is not None and (
-                row is None or (row["candidate_id"], row["revision"]) != self._expected_active
-            ):
-                raise StaleRevisionError("start:candidate_changed")
             if row is None or row["schema_version"] in _OUTDATED:
                 return None
             return _load_state(connection, row)
@@ -355,28 +346,3 @@ class SQLiteCandidateRepository:
                     now=now,
                 )
             return removed
-
-
-class CandidateProfileWriter:
-    """ProfileWriter over the candidate repository: pronouns are written only while unset, through the save path."""
-
-    def __init__(self, repo: SQLiteCandidateRepository) -> None:
-        self._repo = repo
-
-    def save_pronouns(self, pronouns: str) -> None:
-        try:
-            state = self._repo.get_active_candidate()
-            if state is None:
-                raise ProfileWriteError("profile:no_active_candidate")
-            candidate, review = state
-            if review is None:
-                raise ProfileWriteError("profile:no_review_state")
-            profile = candidate.application_profile
-            if profile.pronouns is not None:
-                return
-            updated = candidate.model_copy(
-                update={"application_profile": profile.model_copy(update={"pronouns": pronouns})}
-            )
-            self._repo.save_review_update(candidate=updated, review=review, expected_revision=candidate.revision)
-        except DomainError as error:
-            raise ProfileWriteError("profile:save_failed") from error

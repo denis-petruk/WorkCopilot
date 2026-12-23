@@ -54,11 +54,11 @@ flowchart TD
     C -->|no| L
 ```
 
-The loop talks to the person through one protocol, `OwnerPrompts`, with five methods: `review`, `ask`, `pause`, `select` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
+The loop talks to the person through one protocol, `OwnerPrompts`, with four methods: `review`, `ask`, `pause` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
 
 ## The run graph
 
-`orchestration/run_graph.py` assembles 12 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its checkpoint. Orange nodes make model calls and green nodes stop for the person.
+`orchestration/run_graph.py` assembles 12 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its graph state. Orange nodes make model calls and green nodes stop for the person.
 
 ```mermaid
 flowchart TD
@@ -109,7 +109,7 @@ flowchart TD
 
 **Interrupts.** `doc_review`, `captcha` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
-**Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` holds its state in memory for one round only: recorded outcomes already stop a posting from being offered twice.
+**State.** The run graph keeps its state in memory for one round only: nothing is resumed from disk, and recorded outcomes already stop a posting from being offered twice. Before an upload, each document is compared with its recorded hash.
 
 A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. From then on a crash, an error or a stop leaves that record, so the posting is never retried by itself; the owner is asked whether they submitted it (`entrypoints/_set_aside.py`, which also feeds the web page's set-aside list).
 
@@ -132,7 +132,7 @@ flowchart LR
 ```
 
 - Limits: 8 model calls, 12 tool steps, 3 empty answers. A posting may spend at most 10 model calls on its form.
-- It has 11 tools. None submits, and Python checks each one before it touches the page.
+- It has 5 tools. None submits, and Python checks each one before it touches the page.
 - Page text returns to the model inside `<untrusted_dom>` marks.
 - It has no checkpointer, so page text and tool results are never written to disk.
 

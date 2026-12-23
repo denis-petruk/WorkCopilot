@@ -68,20 +68,6 @@ class PagePort(Protocol):
     async def wait_settle(self, timeout_ms: int = 4000) -> None: ...
 
 
-class ProfileWriteError(Exception):
-    """The only error ``ProfileWriter.save_pronouns`` may raise."""
-
-
-class PronounPrompt(Protocol):
-    def ask_pronouns(self, options: tuple[str, ...]) -> str | None: ...
-
-
-class ProfileWriter(Protocol):
-    def save_pronouns(self, pronouns: str) -> None:
-        """Idempotent: writes only when unset. Raises: ProfileWriteError"""
-        ...
-
-
 class ParkStore(Protocol):
     def begin_posting(self, job_id: str) -> None: ...
     def park(self, job_id: str, record: dict[str, object]) -> None: ...

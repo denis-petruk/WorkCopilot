@@ -37,10 +37,10 @@ def test_a_call_row_names_only_registered_schemas_and_drops_unknown_counts() -> 
 
 
 def test_run_keys_reach_a_row_only_when_they_are_enums_or_small_numbers() -> None:
-    with run_trace("extract", "run-1", {"posting_ordinal": 2, "form_site_kind": "greenhouse", "url": "https://x"}):
+    with run_trace("extract", "run-1", {"form_site_kind": "greenhouse", "url": "https://x"}):
         assert run_trace_fields() == {
-            "node": "extract", "run_id": "run-1", "posting_ordinal": 2, "form_site_kind": "greenhouse",
+            "node": "extract", "run_id": "run-1", "form_site_kind": "greenhouse",
         }  # fmt: skip
-    with run_trace("form", "run-1", {"posting_ordinal": 4, "form_site_kind": "me@example.test"}):
+    with run_trace("form", "run-1", {"form_site_kind": "me@example.test"}):
         assert run_trace_fields() == {"node": "form", "run_id": "run-1"}
     assert run_trace_fields() == {}
