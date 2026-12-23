@@ -39,7 +39,7 @@ _NEGATIVE = re.compile(
 )
 _AFFIRMATIVE = re.compile(r"^yes\b|^(i|we) (will|do|have|am|would|did|require)\b|\brequire\b")
 _LEGAL_SUFFIX = {"inc", "llc", "ltd", "corp", "gmbh"}
-_JOB_BOARD_WORDS = ("job board", "website", "online")
+_JOB_BOARD = re.compile(r"\bjob ?(?:board|site)|\bonline (?:job|search)")  # "Company website" would not be true
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +150,7 @@ def _country(field: FormField, value: str | None) -> str | None:
 def _learn_source(field: FormField, posting: PostingContext) -> str | None:
     if not field.options:
         return _fit(field, posting.source)
-    boards = (o for o in field.options if any(word in o.casefold() for word in _JOB_BOARD_WORDS))
+    boards = (o for o in field.options if _JOB_BOARD.search(o.casefold()))
     return match_option(posting.source, field.options) or next(boards, None) or match_option("other", field.options)
 
 

@@ -377,3 +377,12 @@ def test_a_form_that_asks_about_another_country_leaves_the_open_question(other: 
     fields = [FormField(id=key, kind="select", label=label, options=_YN) for key, label in labels.items()]
     answers = page_answers(fields, candidate, PostingContext("Example US", "CA", "Greenhouse"))
     assert answers["open"] == expected and answers["named"] == "No"
+
+
+def test_a_job_found_on_a_job_board_is_never_said_to_come_from_the_company_website() -> None:
+    field = FormField(id="heard", kind="select", label="How did you hear about this job?")
+    candidate, posting = build_candidate(sample_forms_candidate()), PostingContext("Acme", "CA", "Greenhouse")
+    cases = {("Company website", "Job board", "A friend"): "Job board", ("Our website", "LinkedIn", "Other"): "Other",
+             ("Our website", "A friend"): None}
+    for options, expected in cases.items():
+        assert confirmed_answer(field.model_copy(update={"options": options}), candidate, posting) == expected
