@@ -62,7 +62,7 @@ class FormNodes:
         return {"last_decision": "eof" if answer == "stop" else "cancel"}
 
     def form(self, state: RunState) -> dict[str, Any]:
-        """A run without the step-by-step form stage opens no form. The node name is kept for saved checkpoints."""
+        """A run without the step-by-step form stage opens no form."""
         return {"last_decision": None}
 
     def form_fill(self, state: RunState) -> dict[str, Any]:

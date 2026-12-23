@@ -25,13 +25,12 @@ The page shows one decision at a time, and **Stop** ends the run. Filling a form
 ```bash
 uv sync --locked --extra test --extra browser
 cp .env.example .env                                         # add NVIDIA_API_KEY
-.venv/bin/python -m job_automation load /path/to/resume.pdf
-.venv/bin/python -m job_automation profile                   # correct the facts
-.venv/bin/python -m job_automation confirm
-.venv/bin/python -m job_automation auto                      # or: web
+.venv/bin/python -m job_automation                           # opens the local page
 ```
 
-`job_automation` is the name of the Python package inside WorkCopilot. To stop at the PDFs and open no form, use `run --no-form`. The [runbook](docs/runbook.md) covers the rest.
+On the page, upload your résumé, correct and confirm the facts, and press Start. To work in the terminal instead, run `load /path/to/resume.pdf`, confirm on the page, then run `auto`.
+
+`job_automation` is the name of the Python package inside WorkCopilot. The other commands are `load`, `auto`, `web` and `reset`. The [runbook](docs/runbook.md) covers the rest.
 
 ## How it works
 

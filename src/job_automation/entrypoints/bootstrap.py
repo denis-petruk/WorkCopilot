@@ -396,7 +396,7 @@ def _prescreen_profile(
 def _ready(
     candidates: SQLiteCandidateRepository, skills: SQLiteSkillRepository
 ) -> Callable[[], str | None]:
-    """Why ``run`` cannot start yet: no candidate loaded or an empty skill catalog."""
+    """Why a run cannot start yet: no candidate loaded or an empty skill catalog."""
 
     def ready() -> str | None:
         found = candidates.get_active_candidate()

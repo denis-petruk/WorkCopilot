@@ -491,7 +491,7 @@ class LangGraphFormToolLoop(FormToolLoopPort):
         builder.add_conditional_edges("model", route_after_model, ["tools", "model", END])
         builder.add_conditional_edges("tools", route_after_tools, ["model", END])
         # No checkpointer: inside a run this loop would inherit the run's one, which is sync only
-        # (this loop is async) and would write page text and tool results into run-state.db.
+        # (this loop is async) and would keep page text and tool results in the run state.
         return builder.compile(checkpointer=False)
 
     async def run(

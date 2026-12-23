@@ -54,11 +54,11 @@ flowchart TD
     C -->|no| L
 ```
 
-The loop talks to the person through one protocol, `OwnerPrompts`, with five methods: `review`, `ask`, `pause`, `select` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
+The loop talks to the person through one protocol, `OwnerPrompts`, with four methods: `review`, `ask`, `pause` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
 
 ## The run graph
 
-`orchestration/run_graph.py` assembles 13 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its checkpoint. Orange nodes make model calls and green nodes stop for the person.
+`orchestration/run_graph.py` assembles 13 nodes, defined beside it in `posting_nodes.py`, `document_nodes.py`, `form_nodes.py`, `record_nodes.py` and `resolve_nodes.py`; `run_context.py` holds what a run keeps outside its graph state. Orange nodes make model calls and green nodes stop for the person.
 
 ```mermaid
 flowchart TD
@@ -103,7 +103,7 @@ flowchart TD
     class doc_review,captcha,final_review,submit,resolve person
 ```
 
-**No node can click Submit.** `final_review` and `submit` only hand the open form to the person, and the form port the graph calls has no submit step. Both node names are kept so saved checkpoints still resume.
+**No node can click Submit.** `final_review` and `submit` only hand the open form to the person, and the form port the graph calls has no submit step.
 
 **State.** `RunState` in `run_edges.py` carries keys, counters, document hashes and the last decision. Postings, documents and page objects stay outside it. The form cursor stores page numbers and a phase, not field values.
 
@@ -111,7 +111,7 @@ flowchart TD
 
 **Interrupts.** `doc_review`, `captcha` and `resolve` call LangGraph's `interrupt`. The driver asks the person and resumes with a plain value. Answers are saved separately and never placed in the resume value.
 
-**Checkpoints.** `run` saves state in a private `run-state.db`, so `run --resume` continues without repeating finished searches or writing. Before an upload, each document is compared with its recorded hash. `auto` holds its state in memory for one round only: recorded outcomes already stop a posting from being offered twice.
+**State.** The run graph keeps its state in memory for one round only: nothing is resumed from disk, and recorded outcomes already stop a posting from being offered twice. Before an upload, each document is compared with its recorded hash.
 
 A posting handed to the person is recorded as `SUBMIT_UNCONFIRMED` before they can click. From then on a crash, an error or a stop leaves that record, so the posting is never retried by itself; the owner is asked whether they submitted it (`entrypoints/_set_aside.py`, which also feeds the web page's set-aside list).
 

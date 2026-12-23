@@ -1,4 +1,4 @@
-"""What one run knows outside its checkpoint, and the helpers its nodes share.
+"""What one run knows outside its graph state, and the helpers its nodes share.
 
 Graph state carries keys and counters only. Postings, documents and page objects live here for this process;
 what a restart needs is read back from stored files and checked by sha256.

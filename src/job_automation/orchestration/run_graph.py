@@ -1,4 +1,4 @@
-"""The compiled run graph behind ``run_pipeline``: assembly, checkpoint storage and the driver.
+"""The compiled run graph behind ``run_pipeline``: assembly and the driver.
 
 The nodes live beside this file, grouped by what they do:
 

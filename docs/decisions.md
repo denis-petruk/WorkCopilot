@@ -25,10 +25,10 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 4. LangGraph for runs, no saved state for forms
 
-**What:** The run is a LangGraph graph with interrupts and SQLite checkpoints. The form graph saves nothing.
+**What:** The run is a LangGraph graph with interrupts, its state held in memory. The form graph saves nothing. Saved checkpoints went away with the `run` command: recorded outcomes are what recovery needs.
 **Why:** A plain loop handles human pauses and crashes badly. Form pages hold personal text that should not reach disk.
 **Rejected:** A hand-written resume mechanism, and saving form conversations.
-**Costs:** A state version to maintain. A crash in the middle of a form starts that form again.
+**Costs:** A crash in the middle of a round starts that posting again, unless it was already handed to the person.
 
 ## 5. Patchright with a visible Chrome window
 
