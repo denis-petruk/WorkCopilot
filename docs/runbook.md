@@ -67,6 +67,8 @@ Without `--greenhouse-board`, `run` searches the whole catalog; pick a board onl
 
 The commands below are for verified deployments only. `--no-form` stops browser filling, not inference.
 
+Loading a changed résumé replaces what was read from the old one (work history, projects, skills, education, credentials, languages, links and summary), including any change made to those entries. Your answers stay, and so does every contact detail you typed or confirmed; the new résumé only fills the empty ones, so check them on the profile page. Confirm the profile again before a run. Loading the same file and sending the same lines changes nothing. A profile saved in an older format is not read (`candidate:resume_upload_required`): load the résumé again.
+
 If a command stops with `candidate:resume_review_required`, the profile was made before lines were checked: run `load` on your résumé again. Replace the path with a synthetic résumé. If `load` stops with `candidate:owner_name_required`, nothing was sent: give the name as the résumé writes it (`--name "Full Name"`). Then `load` lists the lines it keeps back and the lines it will send; type the numbers of any that are personal, `+` and a number to release a kept line (the lists are then shown again), press Enter to send, or `q` to stop. Review the profile summary after `load`; its `Missing:` line lists what to add with `review`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
 
 ```bash
