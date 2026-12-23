@@ -32,7 +32,7 @@ _SCRIPT: dict[str, dict[str, object]] = {
         "skills": [{"name": "Python", "source_category": None}], "education": [], "credentials": [],
         "languages": [], "interests": [], "links": [],
     },
-    "_DraftDTO": {
+    "Draft": {
         "resume": {"summary": "Python developer.", "positions": []},
         "letter": "Dear Example Corp, I build Python software.",
     },

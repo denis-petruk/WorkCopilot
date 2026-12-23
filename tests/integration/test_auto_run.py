@@ -300,18 +300,14 @@ def test_a_question_is_asked_once_during_the_run(
         assert len(first_round) == len(set(first_round)), "a progress line is said once per round"
 
 
-def test_failed_tailoring_offers_the_flagged_master_resume_and_no_invented_letter(
+def test_a_letter_that_stays_too_short_costs_the_job_and_nothing_is_shown_in_its_place(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = _rig(monkeypatch, tmp_path, jobs=1)
     rig.wire.letter_too_short = True
     assert rig.run() == 0
-    (pair,) = rig.owner.reviews
-    assert pair.resume.flags == ("fallback_master_resume",) and "## " in pair.resume.text
-    assert pair.letter.text == "" and pair.letter.flags == ("fallback_no_letter",)
-    assert any("your full one" in event.text for event in rig.events)
-    folder = rig.settings.app_data_root / "output"
-    assert list(folder.rglob("resume.pdf")) and not list(folder.rglob("letter.pdf"))
+    assert rig.owner.reviews == [] and rig.owner.handoffs == 0
+    assert any("Skipped" in event.text and "too short" in event.text for event in rig.events)
 
 
 def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

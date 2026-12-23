@@ -65,7 +65,7 @@ class SyntheticExtract:
 def pair() -> DocumentPair:
     return DocumentPair(
         job_id="j1",
-        resume=Document(kind="resume", revision=1, text=RESUME, flags=("unsupported_number",)),
+        resume=Document(kind="resume", revision=1, text=RESUME, flags=("bullet_dropped",)),
         letter=Document(kind="letter", revision=1, text=LETTER, flags=()),
     )
 

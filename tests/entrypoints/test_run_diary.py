@@ -234,7 +234,7 @@ def test_run_appends_one_entry_with_did_expected_actual(
 def test_an_error_that_stops_the_run_is_one_issue_with_its_source(
     boom: Exception, code: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:  # S44D-01, S44D-02
-    diary = _rig(monkeypatch, tmp_path, HtmlPage([]))
+    diary = _rig(monkeypatch, tmp_path, HtmlPage([]), birch="valid")
 
     @asynccontextmanager
     async def broken(settings: object, job: object, *, resume_pdf: Path | None = None

@@ -49,8 +49,8 @@ reported as a failure and stays in the denominator.
 - There is no model judge. Nothing here says whether a letter is persuasive, well written or truthful in meaning.
 - The letter minimum went from 170 to 90 to 60 words, and the length check uses that limit. Every baseline letter
   would pass today, so a better length figure says nothing about quality.
-- `graders.soft_inventions` counts summary and letter sentences holding a word the profile does not. The app repairs
-  (it flagged 61 of 155 sentences, 0.39, before that repair existed) by the same kind of word check (written separately), so a low rate is largely by construction. It cannot see a
+- `graders.soft_inventions` counts summary and letter sentences holding a word the profile does not. The app drops
+  such sentences (it flagged 61 of 155, 0.39, before that) by the same kind of word check, written separately, so a low rate is largely by construction. It cannot see a
   false link built from profile words. It is not yet a stage metric; call it on the saved documents.
 - The claim check only sees numbers, years, tools from a fixed list, `at/for/with/from <Name>` employers and a few
   credentials. A false sentence with none of these passes. A truthful "I want to learn Kafka" is flagged.

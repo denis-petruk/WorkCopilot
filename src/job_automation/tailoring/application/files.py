@@ -1,13 +1,13 @@
-"""The files of one tailored posting: the use case shared by the run graph and its benchmark."""
+"""The files of one tailored posting."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 
 from job_automation.jobs.domain.models import Job
-from job_automation.tailoring.domain.documents import DocumentPair, WriterRaw
+from job_automation.tailoring.domain.documents import DocumentPair
 
 ResumeRenderer = Callable[[str], bytes]
 LetterRenderer = Callable[..., bytes]  # (letter, resume, *, company, role, today) -> PDF bytes
@@ -16,24 +16,17 @@ LetterRenderer = Callable[..., bytes]  # (letter, resume, *, company, role, toda
 def document_files(
     pair: DocumentPair, job: Job, *, render_resume: ResumeRenderer, render_letter: LetterRenderer, today: date | None
 ) -> dict[str, str | bytes]:
-    """The files of one tailored posting: the text of each document and its PDF. No letter text, no letter file."""
-    resume: dict[str, str | bytes] = {"resume.txt": pair.resume.text, "resume.pdf": render_resume(pair.resume.text)}
-    if not pair.letter.text.strip():
-        return resume
+    """The text of each document and its PDF."""
     letter = render_letter(
         pair.letter.text, pair.resume.text, company=job.posting.company, role=job.posting.title,
         today=today or date.today(),
     )  # fmt: skip
-    return {**resume, "letter.txt": pair.letter.text, "letter.pdf": letter}
+    return {
+        "resume.txt": pair.resume.text, "resume.pdf": render_resume(pair.resume.text),
+        "letter.txt": pair.letter.text, "letter.pdf": letter,
+    }  # fmt: skip
 
 
-def writer_raw_files(raw: WriterRaw | None) -> dict[str, str]:
-    """``writer_raw.json``: the unmodified draft, the gate revision and the dropped bullets; none on a cache hit."""
-    if raw is None:
-        return {}
-    body = {
-        "draft": raw.draft,
-        "revision": raw.revision,
-        "bullet_drops": [{"position": d.position, "index": d.index, "reason": d.reason} for d in raw.bullet_drops],
-    }
-    return {"writer_raw.json": json.dumps(body, ensure_ascii=False, indent=2)}
+def writer_raw_files(raw: Mapping[str, object] | None) -> dict[str, str]:
+    """``writer_raw.json``: the unmodified answers of the writer; none when stored documents were reused."""
+    return {"writer_raw.json": json.dumps(raw, ensure_ascii=False, indent=2)} if raw is not None else {}

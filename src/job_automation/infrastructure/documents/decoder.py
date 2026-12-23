@@ -163,51 +163,19 @@ def _deref(obj: Any) -> Any:
     return obj.get_object() if hasattr(obj, "get_object") else obj
 
 
-def _extract_page_uris(page: Any, *, collected: list[str], seen: set[str]) -> bool:
-    """Best-effort extraction of http(s) URI annotations from one PDF page."""
-    found_on_page = False
+def _page_links(page: PageObject) -> list[str]:
+    """The web links a page's annotations carry. A broken annotation never fails a readable page."""
+    found: list[str] = []
     try:
-        raw_annots = page.get("/Annots")
-        if raw_annots is None:
-            return False
-        annots = _deref(raw_annots)
-        if not isinstance(annots, (list, tuple)):
-            return False
-        for item in annots:
-            try:
-                annot = _deref(item)
-                if not isinstance(annot, Mapping):
-                    continue
-                action = _deref(annot.get("/A"))
-                if not isinstance(action, Mapping):
-                    continue
-                if str(action.get("/S")) != "/URI":
-                    continue
-                raw_uri = _deref(action.get("/URI"))
-                if not isinstance(raw_uri, str):
-                    continue
-                uri = raw_uri.strip()
-                if (
-                    not uri
-                    or len(uri) > _MAX_PDF_URI_LENGTH
-                    or any(
-                        ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"}
-                        for ch in uri
-                    )
-                    or not uri.lower().startswith(("http://", "https://"))
-                ):
-                    continue
-                found_on_page = True
-                if uri not in seen and len(collected) < _MAX_PDF_URI_LINKS:
-                    seen.add(uri)
-                    collected.append(uri)
-                    if len(collected) >= _MAX_PDF_URI_LINKS:
-                        break
-            except (PdfReadError, KeyError, TypeError, ValueError):
-                continue
-    except (PdfReadError, KeyError, TypeError, ValueError):
-        return found_on_page
-    return found_on_page
+        for item in _deref(page.get("/Annots")) or ():
+            action = _deref(_deref(item).get("/A")) or {}
+            link = str(_deref(action.get("/URI", ""))).strip() if action.get("/S") == "/URI" else ""
+            plain = not any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in link)
+            if plain and len(link) <= _MAX_PDF_URI_LENGTH and link.lower().startswith(("http://", "https://")):
+                found.append(link)
+    except (PdfReadError, AttributeError, KeyError, TypeError, ValueError):
+        pass
+    return found
 
 
 class LocalDocumentDecoder:
@@ -226,16 +194,16 @@ class LocalDocumentDecoder:
             raise ArtifactSizeLimitError("resume:page_limit")
         pages: list[str] = []
         uris: list[str] = []
-        seen_uris: set[str] = set()
         for number, page in enumerate(reader.pages):
             page_text = _extract_pdf_text(page, header=number == 0)
-            page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
-            if not page_text.strip() and not page_has_uri and len(page.images):
+            links = _page_links(page)
+            if not page_text.strip() and not links and len(page.images):
                 raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
             pages.append(page_text)
+            uris += links
         text = "\n".join(pages)
         if uris:
-            link_block = "Links:\n" + "\n".join(uris)
+            link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_PDF_URI_LINKS])
             text = f"{text}\n\n{link_block}" if text.strip() else link_block
         if not text.strip():
             raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
