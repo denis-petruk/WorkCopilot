@@ -66,7 +66,7 @@ def build_candidate(data: dict[str, Any]) -> Candidate:
 def build_job(job_id: str, spec: dict[str, Any]) -> Job:
     """A stored-shape ``Job`` with cached requirements built from plain term lists."""
     source = JobSourceKey(provider="indeed", provider_job_id=job_id)
-    terms = tuple(ProfessionalTerm(kind="skill", name=name) for name in spec["terms"])
+    terms = tuple(ProfessionalTerm(name=name) for name in spec["terms"])
     group = ProfessionalGroup(importance="required", terms=terms)
     asks = PostingAsks(
         requirement_lines=tuple(spec.get("requirement_lines", ())),

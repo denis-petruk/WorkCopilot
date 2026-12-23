@@ -67,7 +67,7 @@ def test_what_is_offered_never_widens_what_may_be_claimed(tmp_path: Path) -> Non
         assert specific.casefold() not in kin[general.casefold()]
         assert service.term_expander(_candidate(specific), [general]) == (general,)
     facts = bootstrap.candidate_facts(_candidate("PyTorch"), stored, ["Machine Learning"], date(2026, 1, 1))
-    assert facts.evidence[0](Qualification("skill", "Machine Learning", "required"))  # the same profile is offered it
+    assert facts.evidence[0](Qualification("Machine Learning"))  # the same profile is offered it
     assert "machine learning" in facts.skills.skills
     assert expand_terms(offer_catalog(stored), ["Machine Learning"], ["PyTorch"]) != ("Machine Learning",)
     assert build_seed_catalog() == stored  # offering builds a copy

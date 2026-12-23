@@ -9,8 +9,6 @@ from pydantic import BaseModel
 
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
-from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
 from job_automation.shared.llm import (
     LLMError,
     LLMRequest,
@@ -50,31 +48,6 @@ class ScriptedLLM:
             model_name="offline",
             usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
         )
-
-
-class FakeJobSearch:
-    """One synthetic posting whose apply page is ``apply_url``."""
-
-    def __init__(self, apply_url: str) -> None:
-        self.apply_url = apply_url
-
-    async def search(self, query: SearchQuery) -> BoardSearchResult:
-        posting = ProviderPosting(
-            alias=JobAlias(
-                source=JobSourceKey(provider="indeed", provider_job_id="offline-1"),
-                url="https://www.indeed.com/viewjob?jk=offline-1",
-            ),
-            facts=JobPostingFacts(
-                title="Python Developer", company="Example Corp", work_mode="remote", remote_country_codes=("CA",)
-            ),
-            description="Required: Python.",
-            apply_url=self.apply_url,
-        )
-        coverage = tuple(
-            LookupCoverage(query_ordinal=query.query_ordinal, provider=p, status="exhausted_supported_search")
-            for p in query.providers
-        )
-        return BoardSearchResult(postings=(posting,), coverage=coverage)
 
 
 _CANDIDATE = sample_forms_candidate()

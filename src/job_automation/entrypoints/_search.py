@@ -96,9 +96,9 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
         return settings.daily_application_cap - store.applied_since(midnight)
 
     while room() > 0:
-        with open_run(settings, person, title=title, location=location, say=say, room=room, diary=diary,
-                      plan=plan, listings=listings) as ports:
-            report = await _round(ports, diary)
+        ports = open_run(settings, person, title=title, location=location, say=say, room=room, diary=diary,
+                         plan=plan, listings=listings)  # fmt: skip
+        report = await _round(ports, diary)
         missed = report.search.boards_failed
         note = f" {missed} job boards didn’t load, so try again later." if missed else ""
         if report.stopped == "nothing_left":

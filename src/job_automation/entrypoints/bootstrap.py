@@ -6,8 +6,8 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -62,7 +62,6 @@ from job_automation.jobs.domain.policies import (
     PostingPrint,
     Qualification,
     degree_level,
-    normalize_label,
     place_of,
     posting_print,
 )
@@ -277,19 +276,7 @@ def _months_by_title(candidate: Candidate, today: date) -> tuple[tuple[str, int]
 def candidate_facts(candidate: Candidate, catalog: SkillCatalog, names: Iterable[str], today: date) -> CandidateFacts:
     """Confirmed facts only: the owned skills, experience, education and where the owner may work."""
     catalog = offer_catalog(catalog)
-    held = {
-        normalize_label(value)
-        for value in (
-            *(item.credential for item in candidate.education),
-            *(item.program for item in candidate.education),
-            *(item.name for item in candidate.credentials),
-        )
-        if value
-    }
-
     def supported(item: Qualification) -> bool:
-        if item.kind in ("degree", "license"):
-            return normalize_label(item.name) in held
         result = resolve_skill_qualification(candidate, catalog, item.name, reference_date=today)
         if result.status not in HELD:
             return False
@@ -341,9 +328,8 @@ def search_query(title: str, location: str, boards: str) -> SearchQuery:
         raise ValueError("run:location_required")
     onsite = len(parts) == 3
     return SearchQuery(
-        query_ordinal=0, title=title.strip() or PROFILE_TITLE, country_code=parts[-1].upper(),
-        city=parts[0] if onsite else None, region=parts[1] if onsite else None,
-        work_mode="onsite" if onsite else "remote", providers=("greenhouse",), greenhouse_board=boards,
+        title=title.strip() or PROFILE_TITLE, country_code=parts[-1].upper(),
+        city=parts[0] if onsite else None, region=parts[1] if onsite else None, greenhouse_board=boards,
     )  # fmt: skip
 
 
@@ -373,7 +359,7 @@ def near_home(
 async def search_boards(adapter: GreenhouseAdapter, query: SearchQuery) -> tuple[ProviderPosting, ...]:
     """One bounded reading of the boards; a search that found nothing because boards failed is an error."""
     result = await adapter.search(query)
-    incomplete = sorted({item.status for item in result.coverage} - {"exhausted_supported_search"})
+    incomplete = sorted({*result.coverage} - {"exhausted_supported_search"})
     if incomplete and not result.matched:
         raise ValueError(f"run:greenhouse_search_incomplete:{','.join(incomplete)}")
     return result.postings
@@ -491,12 +477,11 @@ def _job_extractor(settings: AppSettings) -> LLMJobModelExtractor:
     return LLMJobModelExtractor(port, max_tokens=settings.job_extraction_max_tokens, **_extraction_options(settings))
 
 
-@contextmanager
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
     room: Callable[[], int], diary: RunDiary, plan: SearchPlan | None = None,
     listings: Listings | None = None,
-) -> Iterator[RunPorts]:
+) -> RunPorts:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
     active = ready_candidate(database)
@@ -532,32 +517,29 @@ def open_run(
         save("", "report.json", report.model_dump(mode="json"))
         diary.record_run(report)
 
-    try:
-        yield RunPorts(
-            run_id=run_id,
-            search=lambda: search_boards(adapter, query),
-            search_stats=adapter.stats,
-            describe=adapter.describe,
-            applied=applied,
-            outcomes=outcomes,
-            older_print=_older_print(database, output),
-            versions=lambda: versions,
-            facts=lambda: candidate_facts(active, catalog, names, utc_now().date()),
-            chunk=lambda text: chunk_jd(text, names),
-            extractor=_job_extractor(settings),
-            cache=SQLiteJobModelCache(database),
-            cache_key=job_model_input_digest,
-            cache_version=_cache_version(settings),
-            writer=DocumentWriter(build_tailoring_service(settings, database)),
-            open_form=lambda url: open_chrome(settings, url),
-            fill_form=fill,
-            save=save,
-            person=person,
-            say=say,
-            room=room,
-            trace=trace,
-            finish=finish,
-            on_failure=diary.collect,
-        )
-    finally:
-        adapter.close()
+    return RunPorts(
+        run_id=run_id,
+        search=lambda: search_boards(adapter, query),
+        search_stats=adapter.stats,
+        describe=adapter.describe,
+        applied=applied,
+        outcomes=outcomes,
+        older_print=_older_print(database, output),
+        versions=lambda: versions,
+        facts=lambda: candidate_facts(active, catalog, names, utc_now().date()),
+        chunk=lambda text: chunk_jd(text, names),
+        extractor=_job_extractor(settings),
+        cache=SQLiteJobModelCache(database),
+        cache_key=job_model_input_digest,
+        cache_version=_cache_version(settings),
+        writer=DocumentWriter(build_tailoring_service(settings, database)),
+        open_form=lambda url: open_chrome(settings, url),
+        fill_form=fill,
+        save=save,
+        person=person,
+        say=say,
+        room=room,
+        trace=trace,
+        finish=finish,
+        on_failure=diary.collect,
+    )

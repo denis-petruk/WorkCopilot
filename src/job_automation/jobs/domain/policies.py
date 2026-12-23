@@ -232,9 +232,7 @@ def same_application(one: PostingPrint, other: PostingPrint) -> bool:
 class Qualification:
     """One scorable requirement handed to the evidence callback."""
 
-    kind: str
     name: str
-    importance: str | None
     minimum_years: Decimal | None = None
 
 
@@ -316,8 +314,8 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
     absent: list[str] = []
     met_required = required_total = 0
     for group in requirement_groups(model):
-        full = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance, t.minimum_years))]
-        bare = [t for t in group.terms if supported(Qualification(t.kind, t.name, group.importance))]
+        full = [t for t in group.terms if supported(Qualification(t.name, t.minimum_years))]
+        bare = [t for t in group.terms if supported(Qualification(t.name))]
         mark = GroupMark(label=" | ".join(t.name for t in group.terms)[:200], importance=group.importance)
         (matched if full else missing).append(mark)
         if group.importance == "required":
@@ -756,7 +754,6 @@ def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
         stated = _naming_any(names)
         line = shortest(model.requirements, stated) or shortest(model.duties, stated)
         term = ProfessionalTerm(
-            kind="skill",
             name=names[0],
             minimum_years=Decimal(str(max(asked))) if asked else None,
         )

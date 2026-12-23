@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard, get_args
 
@@ -108,18 +108,6 @@ def precheck_route(
     if applied(posting):
         return PrecheckResult("applied", None)
     return PrecheckResult("proceed" if record is None else "reevaluate", None)
-
-
-async def resolve_jd(
-    posting: ProviderPosting,
-    describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None,
-) -> str | SkipReason:
-    """The posting's own description, or a skip reason."""
-    if posting.description_issue in ("needs_human", "oversize"):
-        return "jd_blocked"
-    if posting.description_issue == "deferred":  # D3: the one detail GET runs here, after every pre-JD filter
-        return "jd_not_found" if describe is None else await describe(posting)  # no describe: fail closed
-    return posting.description or "jd_not_found"  # an inline row is the full post
 
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))

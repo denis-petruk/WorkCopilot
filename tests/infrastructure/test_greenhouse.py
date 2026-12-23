@@ -13,8 +13,8 @@ from job_automation.entrypoints import bootstrap
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
-from job_automation.jobs.application.pipeline import posting_key, resolve_jd, tailoring_job
-from job_automation.jobs.domain.models import JobModel, ProviderPosting
+from job_automation.jobs.application.pipeline import posting_key, tailoring_job
+from job_automation.jobs.domain.models import JobModel
 from job_automation.jobs.ports import BoardSearchResult, SearchQuery
 from tests.unit.jobs.builders import database, no_sleep
 
@@ -43,17 +43,14 @@ def _search(adapter: GreenhouseAdapter, **changes: object) -> BoardSearchResult:
 
 def _query(**changes: object) -> SearchQuery:
     return SearchQuery.model_validate({
-        "query_ordinal": 0,
         "title": "Software Engineer",
         "country_code": "CA",
-        "work_mode": "remote",
-        "providers": ("greenhouse",),
         "greenhouse_board": "example",
         **changes,
     })
 
 
-def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
+def test_board_filters_and_never_follows_external_urls() -> None:
     requests: list[httpx.Request] = []
 
     def board(request: httpx.Request) -> httpx.Response:
@@ -68,16 +65,16 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
             _job(8, "Toronto, Ontario, Canada"),
         ]})
 
-    adapter = _adapter(board, page_size=1)
-    pages = [_search(adapter, offset=n).postings for n in range(5)]
+    adapter = _adapter(board, page_size=4)
+    found = _search(adapter).postings
     assert [r.method for r in requests] == ["GET"]
     assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
     # an employer-domain link is replaced by the hosted page; a country search also keeps onsite Toronto
     hosted = "https://job-boards.greenhouse.io/"
-    assert [page[0].apply_url for page in pages if page] == [
+    assert [item.apply_url for item in found] == [
         f"{hosted}embed/job_app?for=example&token=3", *(f"{hosted}example/jobs/{n}" for n in (6, 7, 8))
     ]
-    a, b = pages[1][0], pages[2][0]
+    a, b = found[1], found[2]
     assert a.apply_url == a.alias.url
     assert a.alias.source.provider == "greenhouse" and posting_key(a) != posting_key(b)
     assert a.facts.company == "Example Inc." and a.facts.remote_country_codes == ("CA",)
@@ -85,10 +82,10 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     assert not any(s in a.description for s in ("<p>", "ignored", "hr@example.com"))
     assert asyncio.run(adapter.describe(a)) == a.description and len(requests) == 1  # inline content: no detail GET
     assert tailoring_job(a, a.description, JobModel()).apply_page == a.alias.url  # the form opens on Greenhouse
-    toronto = next(p for page in pages for p in page if p.alias.url.endswith("/8"))
+    toronto = found[3]
     # a country search: the form still has to know that the office is in Toronto
     assert tailoring_job(toronto, "Build tools.", JobModel()).posting.place == "Toronto, Ontario, Canada"
-    local = _search(adapter, city="Toronto", region="ON", work_mode="onsite")
+    local = _search(adapter, city="Toronto", region="ON")
     assert [p.apply_url for p in local.postings] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 
 
@@ -108,7 +105,7 @@ def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
         return httpx.Response(status, headers=headers, json={"jobs": None})
 
     result = _search(_adapter(respond))
-    assert not result.postings and result.coverage[0].status == expected
+    assert not result.postings and result.coverage == (expected,)
     assert len(requests) == tries
 
 
@@ -126,7 +123,7 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() 
     result = _search(adapter, greenhouse_board="example,offline,other,other")
     assert sorted(requests) == ["example", "offline", "offline", "other"]
     assert [p.alias.source.provider_job_id for p in result.postings] == ["example:1", "other:1"]
-    assert result.coverage[1].status == "unavailable"
+    assert result.coverage[1] == "unavailable"
     assert adapter.stats().model_dump() == {"boards_listed": 2, "boards_failed": 1, "descriptions_fetched": 0}
 
 
@@ -225,7 +222,7 @@ def test_a_busy_server_is_asked_once_more_after_a_bounded_wait(header: str | Non
         sleeps.append(seconds)
 
     result = _search(_adapter(lambda request: httpx.Response(429, headers=headers), sleep=sleep))
-    assert result.coverage[0].status == "rate_limited" and sleeps == [waited]
+    assert result.coverage == ("rate_limited",) and sleeps == [waited]
 
 
 def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,7 +240,7 @@ def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest
     catalog = _catalog(tmp_path, monkeypatch, ("alive", "ghost"))
     adapter = _adapter(board, catalog=catalog)
     first = _search(adapter, greenhouse_board="*")
-    assert [c.status for c in first.coverage] == ["exhausted_supported_search", "bad_response"]
+    assert first.coverage == ("exhausted_supported_search", "bad_response")
     reasons = [asyncio.run(adapter.describe(posting)) for posting in first.postings]
     assert reasons == ["jd_blocked", "jd_not_found", "jd_unavailable"]
     assert catalog.active() == ("alive",) and adapter.stats().descriptions_fetched == 0
@@ -266,13 +263,3 @@ def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monk
     for given, error in ((None, "unavailable"), (catalog, "empty")):
         with pytest.raises(ValueError, match=f"jobs:board_catalog_{error}"):
             asyncio.run(GreenhouseAdapter(catalog=given).search(_query(greenhouse_board="*")))
-
-
-def test_a_listed_posting_without_a_detail_reader_fails_closed() -> None:
-    posting = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]}))).postings[0]
-    assert asyncio.run(resolve_jd(posting)) == "jd_not_found"  # never an empty description
-
-    async def describe(item: ProviderPosting) -> str:
-        return "Full description."
-
-    assert asyncio.run(resolve_jd(posting, describe)) == "Full description."

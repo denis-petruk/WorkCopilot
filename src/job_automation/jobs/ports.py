@@ -30,15 +30,11 @@ PROFILE_TITLE = "@profile"  # ``SearchQuery.title``: match the profile's search 
 
 
 class SearchQuery(DomainModel):
-    query_ordinal: int = Field(ge=0)
     title: str
     country_code: str
     region: str | None = None
     city: str | None = None
-    work_mode: Literal["onsite", "hybrid", "remote"]
-    providers: tuple[str, ...]
-    offset: int = Field(0, ge=0)
-    greenhouse_board: GreenhouseBoards | None = None
+    greenhouse_board: GreenhouseBoards
 
 
 CoverageStatus = Literal[
@@ -50,12 +46,6 @@ CoverageStatus = Literal[
     "bad_response",
     "coverage_unknown",
 ]
-
-
-class LookupCoverage(DomainModel):
-    query_ordinal: int = Field(ge=0)
-    provider: str
-    status: CoverageStatus
 
 
 class BoardListing(DomainModel):
@@ -83,7 +73,7 @@ class BoardCatalogPort(Protocol):
 
 class BoardSearchResult(DomainModel):
     postings: tuple[ProviderPosting, ...]
-    coverage: tuple[LookupCoverage, ...]
+    coverage: tuple[CoverageStatus, ...]  # one per board
     matched: int = 0  # postings that passed location and title, before handled ones were removed
 
 

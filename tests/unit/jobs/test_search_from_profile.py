@@ -107,10 +107,7 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
         return httpx.Response(200, json={"jobs": rows})
 
     handled: dict[str, SeenRecord] = {}
-    query = SearchQuery(
-        query_ordinal=0, title=PROFILE_TITLE, country_code="CA", work_mode="remote", providers=("greenhouse",),
-        greenhouse_board="example",
-    )
+    query = SearchQuery(title=PROFILE_TITLE, country_code="CA", greenhouse_board="example")
 
     def search() -> list[str]:
         adapter = GreenhouseAdapter(

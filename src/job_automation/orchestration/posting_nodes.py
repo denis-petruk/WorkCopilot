@@ -13,7 +13,6 @@ from job_automation.jobs.application.pipeline import (
     posting_key,
     prescreen,
     rank,
-    resolve_jd,
     unhandled,
     with_posting_facts,
 )
@@ -107,7 +106,7 @@ class PostingNodes:
         country = posting_country(posting.facts)
         if country is not None and country not in self.run.facts.countries:
             raise _Ruled("form:COUNTRY_NOT_ANSWERED")  # its form asks what the owner has not said for that country
-        text = await resolve_jd(posting, self.run.ports.describe)
+        text = await self.run.ports.describe(posting)
         if text == "jd_unavailable":  # the board did not answer: tried again on a later run
             raise _Ruled(text, status="failed")
         if is_skip(text):

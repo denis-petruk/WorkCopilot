@@ -33,7 +33,6 @@ from job_automation.jobs.ports import (
     BoardListing,
     BoardSearchResult,
     CoverageStatus,
-    LookupCoverage,
     SearchQuery,
     SearchStats,
 )
@@ -41,6 +40,7 @@ from job_automation.jobs.ports import (
 _API = "https://boards-api.greenhouse.io/v1/boards"
 _MAX_BOARD_BYTES = 32 * 1024 * 1024
 _MAX_DETAIL_BYTES = 2 * 1024 * 1024
+_MAX_DESCRIPTION_BYTES = 131_072
 _MAX_REQUEST_S = 30.0
 _BACKOFF_S = 2.0  # wait before the one retry when Retry-After is not a number of seconds
 _MAX_WAIT_S = 10.0
@@ -71,8 +71,13 @@ def _title_wanted(title: str, query: SearchQuery, plan: SearchPlan | None) -> bo
     return term == "*" or re.search(r"(?<!\w)" + pattern + r"(?!\w)", normalize_label(title)) is not None
 
 
+def _described(content: object) -> tuple[str | None, _Issue | None]:
+    raw = html.unescape(content) if isinstance(content, str) else None
+    return sanitize_description(raw, max_bytes=_MAX_DESCRIPTION_BYTES)
+
+
 def _posting(
-    row: Mapping[str, object], query: SearchQuery, board: str, max_bytes: int, plan: SearchPlan | None
+    row: Mapping[str, object], query: SearchQuery, board: str, plan: SearchPlan | None
 ) -> ProviderPosting | None:
     number, url, location = row.get("id"), row.get("absolute_url"), row.get("location")
     if type(number) is not int or number <= 0:
@@ -100,10 +105,7 @@ def _posting(
     description: str | None = None
     issue: _Issue | None = "deferred"  # a listing without content: describe() fetches it for survivors only
     if "content" in row:
-        content = row["content"]
-        description, issue = sanitize_description(
-            html.unescape(content) if isinstance(content, str) else None, max_bytes=max_bytes
-        )
+        description, issue = _described(row["content"])
     return ProviderPosting(
         alias=alias,
         facts=JobPostingFacts(
@@ -137,28 +139,19 @@ class GreenhouseAdapter:
     """List each board once per adapter (run); interleave filtered postings so no board monopolizes ranking."""
 
     def __init__(
-        self, *, timeout_s: float = 30, max_description_bytes: int = 131_072,
-        page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
+        self, *, page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
         concurrency: int = 8, catalog: BoardCatalogPort | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         plan: SearchPlan | None = None,
         unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
         listings: Listings | None = None,
     ) -> None:
-        if page_size <= 0 or timeout_s <= 0 or max_description_bytes <= 0 or concurrency <= 0:
-            raise ValueError("jobs:invalid_adapter_bounds")
-        self.timeout_s, self.max_bytes = min(timeout_s, _MAX_REQUEST_S), min(max_description_bytes, 131_072)
         self.page_size, self.transport, self.concurrency = page_size, transport, concurrency
         self.catalog, self.sleep = catalog, sleep
         self.plan, self.unhandled = plan, unhandled
-        self._matched = 0
         # shared by the rounds of one search: reading every board again each round got "too many requests"
         self._listings: Listings = {} if listings is None else listings
         self._fetched = 0
-        self._snapshot: tuple[SearchQuery, tuple[ProviderPosting, ...], tuple[LookupCoverage, ...]] | None = None
-
-    def close(self) -> None:
-        self._snapshot = None
 
     def stats(self) -> SearchStats:
         listed = sum(listing.status in _LISTED for listing, _ in self._listings.values())
@@ -167,12 +160,12 @@ class GreenhouseAdapter:
         )
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=self.timeout_s, follow_redirects=False, transport=self.transport)
+        return httpx.AsyncClient(timeout=_MAX_REQUEST_S, follow_redirects=False, transport=self.transport)
 
     async def _get(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
         """One GET, retried once on 429/5xx; the body is read only from a 2xx and capped at ``limit``."""
         for attempt in (1, 2):
-            async with asyncio.timeout(self.timeout_s), client.stream("GET", url) as response:
+            async with asyncio.timeout(_MAX_REQUEST_S), client.stream("GET", url) as response:
                 code = response.status_code
                 if not (code == 429 or code >= 500) or attempt == 2:
                     response.raise_for_status()
@@ -214,7 +207,7 @@ class GreenhouseAdapter:
             raise ValueError("jobs:board_catalog_empty")
         return boards, True
 
-    def _filter(self, query: SearchQuery, board: str) -> tuple[LookupCoverage, tuple[ProviderPosting, ...]]:
+    def _filter(self, query: SearchQuery, board: str) -> tuple[CoverageStatus, tuple[ProviderPosting, ...]]:
         listing, rows = self._listings[board]
         status = listing.status
         unique: dict[JobSourceKey, ProviderPosting] = {}
@@ -223,42 +216,32 @@ class GreenhouseAdapter:
                 status = "coverage_unknown"
                 continue
             try:
-                posting = _posting(row, query, board, self.max_bytes, self.plan)
+                posting = _posting(row, query, board, self.plan)
             except (ValueError, RecursionError):  # field validation, unsupported apply URL, or malformed text
                 status = "coverage_unknown"
                 continue
             if posting is not None:
                 unique.setdefault(posting.alias.source, posting)
-        coverage = LookupCoverage(query_ordinal=query.query_ordinal, provider="greenhouse", status=status)
-        return coverage, tuple(unique.values())
+        return status, tuple(unique.values())
 
     async def search(self, query: SearchQuery) -> BoardSearchResult:
-        if not query.greenhouse_board or query.providers != ("greenhouse",):
-            raise ValueError("jobs:greenhouse_board_required")
-        key = query.model_copy(update={"offset": 0})
-        if self._snapshot is None or self._snapshot[0] != key:
-            boards, catalog_mode = self._boards(query.greenhouse_board)
-            if todo := [
-                board for board in boards
-                if board not in self._listings or self._listings[board][0].status not in _LISTED
-            ]:
-                gate = asyncio.Semaphore(self.concurrency)  # per call: the graph may run each call on its own loop
-                async with self._client() as client:
-                    listings = await asyncio.gather(*(self._list(client, gate, board) for board in todo))
-                if catalog_mode and self.catalog is not None:  # a typed debug list never mutates stored state
-                    self.catalog.record(listings, datetime.now(UTC))
-            results = [self._filter(query, board) for board in boards]
-            coverage = tuple(result[0] for result in results)
-            rows = zip_longest(*(result[1] for result in results))
-            postings = tuple(post for group in rows for post in group if post is not None)
-            self._matched = len(postings)
-            if self.unhandled is not None:  # handled postings leave before the page is cut
-                postings = tuple(self.unhandled(postings))
-            self._snapshot = key, postings, coverage
+        boards, catalog_mode = self._boards(query.greenhouse_board)
+        if todo := [
+            board for board in boards
+            if board not in self._listings or self._listings[board][0].status not in _LISTED
+        ]:
+            gate = asyncio.Semaphore(self.concurrency)  # per call: the graph may run each call on its own loop
+            async with self._client() as client:
+                listings = await asyncio.gather(*(self._list(client, gate, board) for board in todo))
+            if catalog_mode and self.catalog is not None:  # a typed debug list never mutates stored state
+                self.catalog.record(listings, datetime.now(UTC))
+        results = [self._filter(query, board) for board in boards]
+        rows = zip_longest(*(result[1] for result in results))
+        found = tuple(post for group in rows for post in group if post is not None)
+        # handled postings leave before the page is cut
+        fresh = found if self.unhandled is None else tuple(self.unhandled(found))
         return BoardSearchResult(
-            postings=self._snapshot[1][query.offset : query.offset + self.page_size],
-            coverage=self._snapshot[2],
-            matched=self._matched,
+            postings=fresh[: self.page_size], coverage=tuple(result[0] for result in results), matched=len(found)
         )
 
     async def describe(self, posting: ProviderPosting) -> str | SkipReason:
@@ -290,9 +273,7 @@ class GreenhouseAdapter:
         except (ValueError, RecursionError):
             return "jd_not_found"
         content = payload.get("content") if isinstance(payload, dict) else None
-        text, issue = sanitize_description(
-            html.unescape(content) if isinstance(content, str) else None, max_bytes=self.max_bytes
-        )
+        text, issue = _described(content)
         if text is None:
             return "jd_blocked" if issue in ("needs_human", "oversize") else "jd_not_found"
         self._fetched += 1

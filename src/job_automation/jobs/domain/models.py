@@ -117,7 +117,6 @@ class ProviderPosting(DomainModel):
 
 
 class ProfessionalTerm(DomainModel):
-    kind: Literal["skill", "role_experience", "domain_experience"]
     name: str = Field(min_length=1)
     minimum_years: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
 
