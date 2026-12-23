@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -15,24 +14,21 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     PathTraversalError,
-    PersistenceError,
-    SchemaVersionMismatchError,
     SingleActiveCandidateError,
     StaleRevisionError,
 )
 
 _NOW = datetime(2026, 12, 5, tzinfo=UTC)
-_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "before_replace"
 _PRAGMAS = ("journal_mode", "foreign_keys", "busy_timeout")
 _Storage = tuple[SQLiteDatabase, SQLiteCandidateRepository]
 
 
 def _draft() -> Candidate:
-    position = Position(position_id="pos-old", title="Builder", start_date="2023")
+    position = Position(title="Builder", start_date="2023")
     return Candidate(
         candidate_id="candidate-fixture",
         personal_info=PersonalInfo(first_name="Mina", last_name="Example", location=Location(country="Canada")),
-        employment=[Employment(employment_id="emp-fixture", company="Synthetic Studio", positions=[position])],
+        employment=[Employment(company="Synthetic Studio", positions=[position])],
     )
 
 
@@ -51,14 +47,14 @@ def _reload(db: SQLiteDatabase) -> Candidate:
 
 
 def test_migration_is_atomic_idempotent_and_configures_each_connection(tmp_path: Path) -> None:
-    database = SQLiteDatabase(tmp_path / "application.db", busy_timeout_ms=4000)
+    database = SQLiteDatabase(tmp_path / "application.db")
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(database.apply_migrations)
         second = pool.submit(database.apply_migrations)
         assert sorted((first.result(), second.result())) == [(), (1, 2, 3, 4, 5, 6, 7, 8)]
     with database.transaction(write=False) as connection:
         pragmas = [connection.execute(f"PRAGMA {p}").fetchone()[0] for p in _PRAGMAS]
-        assert pragmas == ["wal", 1, 4000]
+        assert pragmas == ["wal", 1, 5000]
     assert database.path.stat().st_mode & 0o777 == 0o600
 
 
@@ -110,40 +106,16 @@ def test_an_older_format_is_left_alone_until_a_new_upload_supersedes_it(storage:
     assert (kept["payload_json"], kept["schema_version"], kept["is_active"]) == (old_payload, version, 0)
 
 
-def test_a_profile_saved_by_the_merging_build_loads_without_its_merge_fields(tmp_path: Path) -> None:
-    """The fixture was written by the code at 47307a9: it holds conflicts, open questions and deleted entries."""
-    fixture = json.loads((_FIXTURES / "schema3_profile.json").read_text(encoding="utf-8"))
-    row, review_row = fixture["candidate"], fixture["review"]
-    payload = json.loads(row["payload_json"])
-    assert payload["cleared_fields"] and payload["deleted_entity_keys"] and payload["typed_ids"]
-    assert json.loads(review_row["ambiguities_json"]) and json.loads(review_row["conflicts_json"])
-    database = SQLiteDatabase(tmp_path / "application.db")
-    database.apply_migrations()
-    with database.transaction() as connection:
-        for table, values in (("candidates", row), ("intake_reviews", review_row)):
-            columns, marks = ", ".join(values), ", ".join("?" * len(values))
-            connection.execute(f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(values.values()))
-
-    candidate = _reload(database)
-
-    assert candidate.personal_info.phone_number == "416-555-0199"  # the owner's correction
-    assert candidate.application_profile.pronouns == "they/them"
-    assert [p.name for p in candidate.projects] == ["Hand Added"]
-    assert SQLiteCandidateRepository(database).save(candidate, expected_revision=candidate.revision)
-
-
-def test_an_unreadable_or_future_profile_is_refused_without_its_content(storage: _Storage) -> None:
+def test_an_unreadable_or_future_profile_counts_as_outdated_and_is_kept(storage: _Storage) -> None:
     db, repo = storage
     repo.save(_draft(), expected_revision=None)
-    with db.transaction() as connection:
-        connection.execute("UPDATE candidates SET payload_json = ?", ('{"links": "SYNTHETIC_INVALID"}',))
-    with pytest.raises(PersistenceError, match="invalid_persisted_payload") as invalid:
-        repo.get_active_candidate()
-    assert "SYNTHETIC_INVALID" not in str(invalid.value)
-    with db.transaction() as connection:
-        connection.execute("UPDATE candidates SET schema_version = ?", (4,))
-    with pytest.raises(SchemaVersionMismatchError):
-        repo.get_active_candidate()
+    for statement in (
+        """UPDATE candidates SET payload_json = '{"links": "SYNTHETIC_INVALID"}'""",
+        "UPDATE candidates SET schema_version = 4",
+    ):
+        with db.transaction() as connection:
+            connection.execute(statement)
+        assert repo.get_active_candidate() is None and repo.has_outdated_profile()
 
 
 def test_database_rejects_unsafe_sidecar(tmp_path: Path) -> None:

@@ -9,24 +9,19 @@ from typing import Final, NamedTuple
 
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.facts import facts_for_matching
-from job_automation.entrypoints.bootstrap import (
-    app_database,
-    build_outcome_store,
-    build_search_planner,
-    held_titles,
-    open_run,
-    ready_candidate,
-)
+from job_automation.entrypoints.bootstrap import app_database, model_port, open_run, ready_candidate
 from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.llm.search_planner import SearchPlanner
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.search.greenhouse import Listings
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.jobs.domain.search_plan import SearchPlan, plan_from_titles
 from job_automation.orchestration.run_graph import run_round
-from job_automation.orchestration.run_ports import Person, RunEvent, RunReport
+from job_automation.orchestration.run_ports import Person, RunEvent
 from job_automation.shared.llm import LLMError
 
 BUSY_WAIT_S: Final = 300.0  # one pause when NVIDIA or the job boards are still busy after the retries
-_BUSY: Final = "run:greenhouse_search_incomplete:"
+_BOARDS_FAILED: Final = "run:greenhouse_search_failed"
 _WIDER: Final = 3  # new ideas asked for when a search runs dry
 
 
@@ -35,19 +30,15 @@ class Ending(NamedTuple):
     ok: bool = True
 
 
-def _summary(report: RunReport) -> str:
-    text = f"This round: {report.count('applied')} sent, {report.count('skipped') + report.count('parked')} skipped"
-    tries = report.count("failed")
-    return text + (f", {tries} to try again." if tries else ".")
-
-
 class _Ideas:
     """What to look for, asked of the model at the start and again whenever a search runs dry."""
 
     def __init__(self, settings: AppSettings, say: Callable[[RunEvent], None]) -> None:
-        self._planner, self._say = build_search_planner(settings), say
+        port = model_port(settings, "MODEL_WRITER", traced_as="search_plan")
+        self._planner = SearchPlanner(port, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
         profile = ready_candidate(app_database(settings))
-        self._facts, self._held = facts_for_matching(profile, utc_now().date()), held_titles(profile)
+        self._facts, self._say = facts_for_matching(profile, utc_now().date()), say
+        self._held = [position.title for employer in profile.employment for position in employer.positions]
         self._tried: list[str] = []
         self._left = 1 + _WIDER
 
@@ -72,7 +63,7 @@ class _Ideas:
 
 async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent], None],
                   title: str, location: str) -> Ending:
-    store = build_outcome_store(app_database(settings))
+    store = SQLiteOutcomeStore(app_database(settings))
     waited, listings = False, Listings()
     ideas = None if title else _Ideas(settings, say)
     plan = await ideas.next() if ideas else plan_from_titles([title])
@@ -87,14 +78,12 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
         report = await run_round(open_run(
             settings, person, plan=plan, location=location, say=say, room=room, listings=listings
         ))  # fmt: skip
-        missed = report.search.boards_failed
-        note = f" {missed} job boards didn’t load, so try again later." if missed else ""
         if report.stopped == "nothing_left":
             if ideas is not None and (wider := await ideas.next()) is not None:
                 plan = wider
                 continue
-            return Ending(f"That’s all of them. No matching jobs left.{note}")
-        if report.stopped == "model_unavailable" or report.error.startswith(_BUSY):
+            return Ending("That’s all of them. No matching jobs left.")
+        if report.stopped == "model_unavailable" or report.error == _BOARDS_FAILED:
             if waited:
                 return Ending("Still no answer from the other end. Try again later. No job is lost.", ok=False)
             waited = True
@@ -104,8 +93,7 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
         waited = False
         if report.stopped == "error":
             return Ending(f"It couldn’t go on ({report.error}).", ok=False)
-        say(RunEvent("note", _summary(report)))
-        if all(posting.status == "failed" for posting in report.postings):  # the next round would be the same
+        if all(status == "failed" for status in report.statuses):  # the next round would be the same
             return Ending("That’s it for now. The jobs that are left couldn’t be read. Try again later.")
     return Ending(f"That’s {settings.daily_application_cap} sent today, which is the daily limit.")
 

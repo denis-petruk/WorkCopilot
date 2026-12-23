@@ -212,20 +212,12 @@ def test_stop_during_a_model_call_ends_the_search_at_once(monkeypatch: pytest.Mo
     assert rig.run().ok and rig.latest() == [SENT]
 
 
-def test_every_step_leaves_one_trace_line_of_codes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_every_model_call_is_traced_under_its_step_and_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)
     assert rig.run().ok
-    steps = [row for row in rig.traces() if row["event"] == "step"]
-    ended = [(row["node"], row["outcome"]) for row in steps[:9]]
-    assert ended == [
-        ("search", "ok"), ("match", "ok"), ("write", "ok"), ("approve", "waiting_for_owner"), ("approve", "ok"),
-        ("fill", "ok"), ("hand_over", "waiting_for_owner"), ("hand_over", "applied:OWNER_SUBMITTED"),
-        ("record", "applied:OWNER_SUBMITTED"),
-    ]  # fmt: skip
-    assert len({row["run_id"] for row in steps[:9]}) == 1 and all(row["posting"] for row in steps[2:9])
-    assert all(set(row) >= {"seconds"} and "Example Corp" not in str(row) for row in steps)
     models = [row for row in rig.traces() if str(row["event"]).startswith("call.")]
-    assert models and all(row["run_id"] == steps[0]["run_id"] for row in models)
+    assert {row["node"] for row in models} == {"match", "write", "fill"}
+    assert len({row["run_id"] for row in models}) == 1 and all("Example Corp" not in str(row) for row in models)
 
 
 def test_a_failed_rewrite_keeps_what_the_owner_already_saw(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -40,52 +40,37 @@ def _rendered(candidate: Candidate) -> str:
     return render_resume(evidence, "", [() for _ in evidence.positions])
 
 
-def test_contact_details_and_internal_ids_are_printed_by_code_and_never_told_to_the_writer() -> None:
+def test_contact_details_are_printed_by_code_and_never_told_to_the_writer() -> None:
     candidate = _candidate()
     evidence = select_evidence(candidate, frozenset(), TODAY)
-    told = writer_facts(evidence, frozenset())[0] + context_block(TODAY, credential_status(candidate, TODAY))
+    told = writer_facts(evidence)[0] + context_block(TODAY, credential_status(candidate, TODAY))
     info = candidate.personal_info
     private = [info.last_name, info.email, info.phone_number, *(link.url for link in candidate.links)]
-    ids = [p.position_id for e in candidate.employment for p in e.positions]
-    assert all(private) and not any(str(value) in told for value in (*private, *ids))
+    assert all(private) and not any(str(value) in told for value in private)
     printed = render_resume(evidence, "", [() for _ in evidence.positions])
     assert all(str(value) in printed.split("\n## ")[0] for value in private)
 
 
-def test_a_profile_link_is_printed_without_the_repositories_under_it() -> None:
-    urls = ("https://github.com/zed", "https://github.com/zed/", "https://github.com/zed/tide-clock",
-            "https://github.com/zedekiah", "https://zed.example/work")  # fmt: skip
-    links = [{"link_id": f"l{n}", "type": "GitHub", "url": url} for n, url in enumerate(urls)]
-    evidence = select_evidence(_candidate(links=links), frozenset(), TODAY)
-    assert evidence.contact is not None and evidence.contact.links == (urls[0], urls[3], urls[4])
-
-
-def test_facts_are_numbered_under_their_job_and_the_best_fit_comes_first() -> None:
+def test_facts_are_numbered_under_their_job() -> None:
     evidence = facts()
-    text, told = writer_facts(evidence, frozenset())
+    text, told = writer_facts(evidence)
     assert text.startswith("[P1] Developer at Northwind Ledger (Mar 2024 – Present)\nF1: Built a retrieval assistant")
     assert [fact.position for fact in told] == [0, 0, 0, 0, 1, None, None]
-    job = candidates()["software"]["employment"][0]
-    lines = ["Ran a book club", "Wrote Python services"]
-    changed = [job | {"positions": [job["positions"][0] | {"highlights": lines}]}]
-    chosen = select_evidence(_candidate(employment=changed, skills=[]), content_words(["Python"]), TODAY)
-    assert chosen.positions[0].highlights == ("Wrote Python services", "Ran a book club")
 
 
-def test_too_many_facts_lose_the_least_fitting_ones_but_no_job_loses_all() -> None:
+def test_too_many_facts_lose_the_last_ones_but_no_job_loses_all() -> None:
     first, second = facts().positions
     long = tuple(f"Wrote {word} services " + "for the team " * 100 for word in ("Python", *"abcdefgh"))
     evidence = facts(positions=(first.model_copy(update={"highlights": long}), second))
-    text, told = writer_facts(evidence, content_words(["Python"]))
+    text, told = writer_facts(evidence)
     assert len(text) < 10_000 and told[0].text == long[0] and any(fact.position == 1 for fact in told)
 
 
-def test_the_posting_is_told_without_pay_benefits_or_equal_opportunity_text() -> None:
-    lines = ["Dental benefits and a $90,000 salary", "We are an equal opportunity employer", "Write Python services"]
+def test_the_posting_is_told_from_its_extracted_lines_and_is_capped() -> None:
+    lines = ["Write Python services"]
     job = _job(duties=lines, requirement_lines=[f"Requirement {n} " + "word " * 60 for n in range(30)])
     text = posting_text(job)
-    assert text.startswith("Dev - Zed\nMust have: Python") and "Write Python services" in text
-    assert not any(word in text for word in ("Dental", "$", "equal opportunity")) and len(text) <= 2_200
+    assert text.startswith("Dev - Zed\nMust have: Python") and len(text) <= 2_200
 
 
 def test_education_that_has_not_ended_is_told_as_expected() -> None:
@@ -117,7 +102,7 @@ def _held(*names: str) -> list[dict[str, str]]:
 
 def _printed_skills(names: tuple[str, ...], *asked: str, **changes: object) -> list[str]:
     candidate = _candidate(skills=_held(*names), **changes)
-    lines = select_evidence(candidate, content_words(asked), TODAY, asked).skill_lines
+    lines = select_evidence(candidate, content_words(asked), TODAY).skill_lines
     assert len(lines) <= 5 and sum(map(printed_lines, lines)) <= 5
     return [name for line in lines for name in line.partition(": ")[2].split(", ")]
 
@@ -136,14 +121,8 @@ def test_a_long_profile_prints_what_is_asked_then_what_its_work_shows() -> None:
 
 
 def test_a_skill_is_a_name_and_is_said_once() -> None:
-    names = (
-        "Python", "Python integration", "Python microservices", "python", "REST", "REST APIs", "Azure",
-        "Microsoft Azure", "Azure OpenAI", "LLM-powered website generation pipeline", "Google Cloud Vertex AI",
-        "structured extraction and exception handling", "Infection prevention and control",
-    )  # fmt: skip
-    kept = {"python", "REST", "Azure", "Azure OpenAI", "Google Cloud Vertex AI"}
-    assert set(_printed_skills(names)) == kept
-    assert set(_printed_skills(names, "infection prevention and control")) == {*kept, names[-1]}
+    names = ("Python", "python", "REST APIs", "LLM powered website generation pipeline")
+    assert set(_printed_skills(names)) == {"python", "REST APIs"}
 
 
 def _large(jobs: int, bullets: int, words: int, projects: int, names: int) -> Candidate:
@@ -213,7 +192,7 @@ def test_an_expected_education_without_a_date_is_told_and_printed_as_expected() 
 def test_what_was_not_done_is_never_told_to_the_writer() -> None:
     first, second = facts().positions
     lines = ("Tested a pricing model but did not design it", "Moved a site without downtime", "Never missed a release")
-    text, told = writer_facts(facts(positions=(first.model_copy(update={"highlights": lines}), second)), frozenset())
+    text, told = writer_facts(facts(positions=(first.model_copy(update={"highlights": lines}), second)))
     assert not [line for line in lines if line in text] and told[0].position == 1
 
 

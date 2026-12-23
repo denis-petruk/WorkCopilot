@@ -5,14 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 
-from job_automation.candidate.domain.dates import parse_partial_date
 from job_automation.candidate.domain.models import Candidate, Position
 
 
 def _month(raw: str | None) -> int | None:
     """A date as a count of months; the middle of the year when only that is known."""
-    at = parse_partial_date(raw)
-    return at.year * 12 + (at.month or 7) - 1 if at.year else None
+    return int(raw[:4]) * 12 + int(raw[5:7] or 7) - 1 if raw else None
 
 
 def _months(positions: Sequence[Position], today: date) -> int | None:

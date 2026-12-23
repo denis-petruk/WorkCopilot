@@ -160,36 +160,13 @@ _APPLICATION = '<label for="fn">First name</label><input id="fn">'
         (_APPLICATION + "<button>Submit application</button>", False),
         (_APPLICATION + '<input type="password" style="display:none"><button>Submit application</button>', False),
         (_APPLICATION + '<label for="z">Postal/Zip Code*</label><input id="z">', False),
-        ('<label for="c">Security code</label><input id="c"><button>Go</button>', True),
         ('<input type="email"><input type="password"><button>Go</button>', True),
-        ('<input type="email"><button>Sign in</button>', True),
         ('<p>Enter the code</p><input autocomplete="one-time-code">', True),
-        ('<h1>Log in</h1><input type="email"><button>Continue</button>', True),
-        ("<p>Approve the sign-in push notification on your phone.</p>", True),
     ],
 )
 def test_a_sign_in_page_is_recognised(html: str, sign_in: bool) -> None:
     async def scenario(tab: Any, page: ChromePage) -> None:
         assert (await page.snapshot()).auth is sign_in
-
-    _run(scenario, html)
-
-
-def test_navigation_only_accepts_unique_non_submit_button() -> None:
-    html = """
-    <form onsubmit="window.submitEvents++; event.preventDefault()">
-      <button type="submit">Continue</button>
-      <button type="button" onclick="window.nextEvents++">Next step</button>
-    </form>
-    <script>window.nextEvents = 0; window.submitEvents = 0;</script>
-    """
-
-    async def scenario(tab: Any, page: ChromePage) -> None:
-        await page.advance()
-        await tab.locator('button[type="button"]').evaluate("e => e.remove()", isolated_context=False)
-        with pytest.raises(PageError):
-            await page.advance()
-        assert await tab.evaluate("() => [window.nextEvents, window.submitEvents]", isolated_context=False) == [1, 0]
 
     _run(scenario, html)
 
@@ -442,13 +419,11 @@ def test_boxes_that_share_a_name_are_one_question_and_other_boxes_are_not() -> N
     ]
 
 
-def test_a_list_with_one_box_and_a_question_that_goes_on_below_are_read_whole() -> None:
+def test_a_list_with_one_box_is_still_one_question() -> None:
     html = (
         "<form><fieldset><legend>Applicant Privacy Policy *</legend>"
         "<input type='checkbox' id='p' name='q1[]' required><label for='p'>Acknowledge/Confirm</label></fieldset>"
-        "<label for='r'>Please rate your proficiency: *</label>"
-        "<textarea id='r' required aria-describedby='r-description r-error'></textarea>"
-        "<div id='r-description'><p>Python:</p><p>SQL:</p></div><div id='r-error'>Required</div></form>"
+        "</form>"
     )
 
     async def scenario(tab: Any, page: ChromePage) -> tuple[FormField, ...]:
@@ -456,9 +431,8 @@ def test_a_list_with_one_box_and_a_question_that_goes_on_below_are_read_whole() 
         await page.fill(first[0].id, "true")
         return (await page.snapshot()).fields
 
-    box, rating = _run(scenario, html)
+    (box,) = _run(scenario, html)
     assert (box.label, box.group, box.value) == ("Applicant Privacy Policy * — Acknowledge/Confirm", "q1[]", "true")
-    assert rating.label == "Please rate your proficiency: * Python: SQL:"
 
 
 def _open_embed(landed: str) -> None:

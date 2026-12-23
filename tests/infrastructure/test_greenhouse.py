@@ -1,4 +1,4 @@
-"""Offline checks for the public board path, from CLI selection to sanitized postings."""
+"""Offline checks for the public board path, from the board list to sanitized postings."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from typing import Any
 import httpx
 import pytest
 
-from job_automation.entrypoints import bootstrap
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
+from job_automation.infrastructure.storage.board_catalog import active_boards
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.application.pipeline import posting_key
+from job_automation.jobs.domain.models import ProviderPosting
 from job_automation.jobs.domain.search_plan import plan_from_titles
-from job_automation.jobs.ports import BoardSearchResult, SearchQuery
+from job_automation.jobs.ports import SearchQuery
 from tests.unit.jobs.builders import database, no_sleep
 
 
@@ -36,7 +37,7 @@ def _adapter(handler: Any, **options: Any) -> GreenhouseAdapter:
     return GreenhouseAdapter(transport=httpx.MockTransport(handler), **options)
 
 
-def _search(adapter: GreenhouseAdapter, **changes: object) -> BoardSearchResult:
+def _search(adapter: GreenhouseAdapter, **changes: object) -> tuple[ProviderPosting, ...]:
     return asyncio.run(adapter.search(_query(**changes)))
 
 
@@ -66,7 +67,7 @@ def test_board_filters_and_never_follows_external_urls() -> None:
         ]})
 
     adapter = _adapter(board, page_size=4)
-    found = _search(adapter).postings
+    found = _search(adapter)
     assert [r.method for r in requests] == ["GET"]
     assert str(requests[0].url) == "https://boards-api.greenhouse.io/v1/boards/example/jobs"
     # an employer-domain link is replaced by the hosted page; a country search also keeps onsite Toronto
@@ -80,26 +81,19 @@ def test_board_filters_and_never_follows_external_urls() -> None:
     toronto = found[3]
     assert toronto.place == "Toronto, Ontario, Canada"
     local = _search(adapter, city="Toronto", region="ON")
-    assert [p.url for p in local.postings][-1:] == ["https://job-boards.greenhouse.io/example/jobs/8"]
+    assert [p.url for p in local][-1:] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 
 
-@pytest.mark.parametrize(
-    ("status", "expected", "tries"),
-    [(429, "rate_limited", 2), (503, "unavailable", 2), (401, "needs_human", 1), (302, "bad_response", 1),
-     (200, "bad_response", 1)],
-)  # fmt: skip
-def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
-    status: int, expected: str, tries: int
-) -> None:
+@pytest.mark.parametrize(("status", "tries"), [(429, 2), (503, 2), (401, 1), (302, 1), (200, 1)])
+def test_bad_board_response_is_not_reported_as_a_successful_empty_search(status: int, tries: int) -> None:
     requests: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        headers = {"Location": "https://invalid.example/", "Retry-After": "0"}
-        return httpx.Response(status, headers=headers, json={"jobs": None})
+        return httpx.Response(status, headers={"Location": "https://invalid.example/"}, json={"jobs": None})
 
-    result = _search(_adapter(respond))
-    assert not result.postings and result.coverage == (expected,)
+    with pytest.raises(ValueError, match="^run:greenhouse_search_failed$"):
+        _search(_adapter(respond))
     assert len(requests) == tries
 
 
@@ -113,48 +107,18 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() 
             return httpx.Response(503)
         return httpx.Response(200, json={"jobs": [_listed(n, token, title="Software Developer") for n in (1, 2)]})
 
-    adapter = _adapter(board, page_size=2)
-    result = _search(adapter, greenhouse_board="example,offline,other,other")
+    result = _search(_adapter(board, page_size=2), greenhouse_board="example,offline,other,other")
     assert sorted(requests) == ["example", "offline", "offline", "other"]
-    assert [p.source_id for p in result.postings] == ["example:1", "other:1"]
-    assert result.coverage[1] == "unavailable"
-    assert adapter.stats().model_dump() == {"boards_listed": 2, "boards_failed": 1, "descriptions_fetched": 0}
-
-
-@pytest.mark.parametrize(
-    ("second_status", "rows", "issue"),
-    [
-        (200, [_job(1, title="Analyst")], None),
-        (429, [], "rate_limited"),
-        (200, [{"id": 1, "title": "Software Engineer"}], "coverage_unknown"),
-    ],
-)
-def test_an_empty_search_is_not_the_same_as_boards_that_failed(
-    monkeypatch: pytest.MonkeyPatch, second_status: int, rows: list[object], issue: str | None,
-) -> None:
-    async def response(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
-        first = "/example/" in request.url.path
-        body = {"jobs": [] if first else rows}
-        return httpx.Response(200 if first else second_status, headers={"Retry-After": "0"}, json=body)
-
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", response)
-    query = _query(greenhouse_board="example,other")
-    adapter = GreenhouseAdapter(sleep=no_sleep)
-    if issue:
-        with pytest.raises(ValueError, match=f"run:greenhouse_search_incomplete:{issue}"):
-            asyncio.run(bootstrap.search_boards(adapter, query))
-    else:
-        assert asyncio.run(bootstrap.search_boards(adapter, query)) == ()
+    assert [p.source_id for p in result] == ["example:1", "other:1"]
 
 
 def _listed(number: int, board: str, title: str = "Senior Software Engineer") -> dict[str, object]:
     return _job(number, absolute_url=f"https://job-boards.greenhouse.io/{board}/jobs/{number}", title=title)
 
 
-def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteBoardCatalog:
-    db = database(tmp_path)
+def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteDatabase:
     monkeypatch.setattr(greenhouse, "shipped_boards", lambda: slugs)  # synthetic seed, not the shipped list
-    return SQLiteBoardCatalog(db)
+    return database(tmp_path)
 
 
 class _Boards:
@@ -193,29 +157,27 @@ def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_a
         return boards(request)
 
     catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
-    adapter = _adapter(handle, catalog=catalog, page_size=50, concurrency=4)
+    adapter = _adapter(handle, database=catalog, page_size=50)
     result = _search(adapter, greenhouse_board="*")
-    assert len(boards.listings) == 300 and len(set(boards.listings)) == 300 and peak == 4
+    assert len(boards.listings) == 300 and len(set(boards.listings)) == 300 and peak == 8
     assert not any("content" in url or "?" in url for url in boards.listings)
-    assert boards.details == [] and len(result.postings) == 12
-    text = asyncio.run(adapter.describe(result.postings[0]))
+    assert boards.details == [] and len(result) == 12
+    text = asyncio.run(adapter.describe(result[0]))
     assert "Build tools." in text and not any(s in text for s in ("<p>", "ignored", "hr@example.com"))
     assert boards.details == ["https://boards-api.greenhouse.io/v1/boards/board000/jobs/1"]
-    assert adapter.stats().model_dump() == {"boards_listed": 300, "boards_failed": 0, "descriptions_fetched": 1}
-    assert {p.title for p in _search(adapter, greenhouse_board="*", title="Designer").postings} == {"Designer"}
+    assert {p.title for p in _search(adapter, greenhouse_board="*", title="Designer")} == {"Designer"}
     assert len(boards.listings) == 300  # a second search reuses the listings
 
 
-@pytest.mark.parametrize(("header", "waited"), [(None, 2.0), ("99999", 10.0), ("3", 3.0), ("soon", 2.0)])
-def test_a_busy_server_is_asked_once_more_after_a_bounded_wait(header: str | None, waited: float) -> None:
+def test_a_busy_server_is_asked_once_more_after_a_wait() -> None:
     sleeps: list[float] = []
-    headers = {} if header is None else {"Retry-After": header}
 
     async def sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    result = _search(_adapter(lambda request: httpx.Response(429, headers=headers), sleep=sleep))
-    assert result.coverage == ("rate_limited",) and sleeps == [waited]
+    with pytest.raises(ValueError):
+        _search(_adapter(lambda request: httpx.Response(429), sleep=sleep))
+    assert sleeps == [2.0]
 
 
 def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,19 +193,15 @@ def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest
         return httpx.Response(200, json={"jobs": [_listed(n, "alive") for n in (401, 404, 503)]})
 
     catalog = _catalog(tmp_path, monkeypatch, ("alive", "ghost"))
-    adapter = _adapter(board, catalog=catalog)
+    adapter = _adapter(board, database=catalog)
     first = _search(adapter, greenhouse_board="*")
-    assert first.coverage == ("exhausted_supported_search", "bad_response")
-    for posting, reason in zip(first.postings, ("jd_blocked", "jd_not_found", "jd_unavailable"), strict=True):
+    for posting, reason in zip(first, ("jd_not_found", "jd_not_found", "jd_unavailable"), strict=True):
         with pytest.raises(ValueError, match=f"^{reason}$"):
             asyncio.run(adapter.describe(posting))
-    assert catalog.active() == ("alive",) and adapter.stats().descriptions_fetched == 0
+    assert active_boards(catalog, ()) == ("alive",)
     requests.clear()
-    assert len(_search(_adapter(board, catalog=catalog), greenhouse_board="*").coverage) == 1
+    assert len(_search(_adapter(board, database=catalog), greenhouse_board="*")) == 3
     assert requests == ["alive"]
-    catalog.seed(("typed",))
-    _search(_adapter(lambda request: httpx.Response(404), catalog=catalog), greenhouse_board="typed")
-    assert catalog.active() == ("alive", "typed")  # a typed debug list never changes the catalog
 
 
 @pytest.mark.parametrize("board", ["*,affirm", "first,second,third,fourth,fifth,sixth", "../x", "**", ""])
@@ -252,16 +210,14 @@ def test_board_list_rules(board: str) -> None:
         _query(greenhouse_board=board)
 
 
-def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    catalog = _catalog(tmp_path, monkeypatch, ())
-    for given, error in ((None, "unavailable"), (catalog, "empty")):
-        with pytest.raises(ValueError, match=f"jobs:board_catalog_{error}"):
-            asyncio.run(GreenhouseAdapter(catalog=given).search(_query(greenhouse_board="*")))
+def test_catalog_mode_fails_closed_without_a_database() -> None:
+    with pytest.raises(ValueError, match="jobs:board_catalog_unavailable"):
+        asyncio.run(GreenhouseAdapter().search(_query(greenhouse_board="*")))
 
 
 @pytest.mark.parametrize("stored", ["../users:1", "example/x:1", "example:0", "example:1?x=2", "example:", "1"])
 def test_only_a_board_name_and_a_number_become_an_address(stored: str) -> None:
-    listed = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]}))).postings[0]
+    listed = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]})))[0]
     posting = listed.model_copy(update={"source_id": stored})
 
     def refuse(request: httpx.Request) -> httpx.Response:

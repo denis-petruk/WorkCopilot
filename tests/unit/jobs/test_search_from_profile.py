@@ -60,10 +60,9 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
             transport=httpx.MockTransport(board), page_size=20, unhandled=lambda found: unhandled(found, handled, now)
         )
         result = asyncio.run(adapter.search(query))
-        assert result.matched == 30
-        for item in result.postings:
+        for item in result:
             handled.setdefault(posting_key(item), SeenRecord("skipped", "jd_not_found", now))
-        return [item.source_id for item in result.postings]
+        return [item.source_id for item in result]
 
     assert len(search()) == 20
     assert search() == [f"example:{n}" for n in range(21, 31)]

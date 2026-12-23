@@ -242,14 +242,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _act(self, path: str, data: dict[str, Any]) -> None:
         server = self.server
-        if path == "/api/key":
-            return self._change(lambda owner: owner.key.save(str(data["key"]).strip()))
-        if path == "/api/name":
-            return self._change(lambda owner: owner.name(str(data["name"])))
-        if path == "/api/details":
-            return self._change(lambda owner: owner.change(data))
-        if path == "/api/begin":
-            return self._change(lambda _owner: server.begin(data))
+        changes: dict[str, Callable[[Owner], None]] = {
+            "/api/key": lambda owner: owner.key.save(str(data["key"]).strip()),
+            "/api/name": lambda owner: owner.name(str(data["name"])),
+            "/api/details": lambda owner: owner.change(data),
+            "/api/begin": lambda _owner: server.begin(data),
+        }
+        if path in changes:
+            return self._change(changes[path])
         if path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":

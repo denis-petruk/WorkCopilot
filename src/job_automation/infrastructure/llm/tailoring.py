@@ -46,9 +46,8 @@ adds the opening line naming the role and company and the closing line, so write
     f"Aim for 120-220 words; the whole letter must stay within {LETTER_WORDS[0]}-{LETTER_WORDS[1]} words.\n"
     """Write it the way a person tells someone about their work, in first person. Start with the work closest to the
 posting and say at which employer it was: a job whose own title names the kind of work in the posting's title comes
-first, even when it is not the latest. Join facts that belong together with plain words such as while, so, then or
-there, and do not begin every sentence with "I". Name only one employer or project in a sentence.
-Say each fact once; a short letter is better than a repeated one. Do not copy a bullet word for word.
+first, even when it is not the latest. Each sentence retells ONE fact, names the employer or project when it changes,
+and never points back with it, this, that, they or there. Say each fact once. Do not copy a bullet word for word.
 Do not mention the posting, its requirements or the company being applied to.
 Leave out what is missing: no contrasts, apologies or gaps. Say nothing about location, working arrangements,
 availability or start dates. No praise of yourself and no closing comments on what the work shows."""
@@ -59,13 +58,6 @@ _RULES: Final[Mapping[str, str]] = {
     "letter": f'Return only {{"letter":str}}. No other keys.\n{_FACT_RULES}\n{_LETTER_RULES}',
     "resume": f"Return only the unwrapped object: {_RESUME_SHAPE}.\n{_FACT_RULES}\n{_RESUME_RULES}",
 }  # fmt: skip
-_REQUESTS: Final[Mapping[str, str]] = {
-    "draft": "Write the resume summary, bullets for every position, and the cover letter.",
-    "letter": "Rewrite only the letter, applying the feedback.",
-    "resume": "Rewrite only the resume, applying the feedback.",
-}
-
-
 class _Letter(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     letter: str
@@ -84,7 +76,7 @@ class LLMTailoringWriter:
         user = "\n".join(tag(name, text) for name, text in parts)
         messages = (
             LLMMessage(role="system", content=_RULES[key], cacheable=True),
-            LLMMessage(role="user", content=f"{_REQUESTS[key]}\n\n{user}"),
+            LLMMessage(role="user", content=user),
         )
         budget = output_budget(
             messages, max_tokens=self.max_tokens, context_limit=self.context_limit,

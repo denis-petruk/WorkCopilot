@@ -6,6 +6,7 @@ asked, and until then nothing is sent.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from itertools import chain
 import pycountry
 
 from job_automation.candidate.domain.contact_block import ROLE, Private, classify, private_values, releasable
-from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.intake import ExtractedLink, ExtractedResume
 from job_automation.candidate.domain.models import Candidate, Link, PersonalInfo, plausible_person_name
 from job_automation.candidate.domain.privacy import (
     PLACEHOLDER_HARD_PII,
@@ -386,29 +387,12 @@ def _link_type(url: str) -> str:
 
 def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> ExtractedResume:
     """Swap the tokens back for the real URLs and add the profile links the model was not shown."""
-    urls = dict(held.urls)
-
-    def back(value: object) -> object:
-        if isinstance(value, str):
-            # A model sometimes drops the brackets.
-            return re.sub(r"\[?\bURL_(\d+)\b\]?", lambda m: urls.get(f"[URL_{m[1]}]", m[0]), value)
-        if isinstance(value, list):
-            return [back(item) for item in value]
-        if isinstance(value, dict):
-            return {k: back(v) for k, v in value.items()}
-        return value
-
-    data = extracted.model_dump(exclude_unset=True)
-    restored = {key: back(value) for key, value in data.items()}
-    listed = restored.get("links")
-    found = list(listed) if isinstance(listed, list) else []
-    seen = {bare_link(str(link.get("url", ""))).casefold() for link in found if isinstance(link, dict)}
-    for u in held.links:  # the text and the PDF's own annotations may both write the same address
-        if bare_link(u).casefold() not in seen:
-            seen.add(bare_link(u).casefold())
-            found.append({"type": _link_type(u), "url": u if "://" in u else f"https://{u}"})  # a link needs a scheme
-    if found:
-        restored["links"] = found
-    if restored == data:
-        return extracted
-    return ExtractedResume.model_validate(restored)
+    text = extracted.model_dump_json(exclude_unset=True)
+    for token, url in held.urls:  # a model sometimes drops the brackets
+        text = re.sub(rf"\[?\b{token[1:-1]}\b\]?", json.dumps(url)[1:-1].replace("\\", r"\\"), text)
+    restored = ExtractedResume.model_validate_json(text)
+    links = {bare_link(link.url).casefold(): link for link in restored.links}
+    for url in held.links:  # the text and the PDF's own annotations may both write the same address
+        whole = url if "://" in url else f"https://{url}"
+        links.setdefault(bare_link(url).casefold(), ExtractedLink(type=_link_type(url), url=whole))
+    return restored.model_copy(update={"links": list(links.values())})

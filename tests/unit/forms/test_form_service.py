@@ -20,10 +20,10 @@ def rig(tmp_path: Path) -> _Rig:
 
 
 @_sync
-async def test_known_values_fill_every_page_up_to_the_last_with_no_model_call(rig: _Rig) -> None:
-    page = HtmlPage([_form(*_KNOWN), _form(*_KNOWN, _field("nt", "Notice period (days)"), final=True)])
+async def test_contact_values_fill_every_page_up_to_the_last_with_no_model_call(rig: _Rig) -> None:
+    page = HtmlPage([_form(*_KNOWN), _form(*_KNOWN, _field("ct", "City"), final=True)])
     assert await rig.fill(page) == () and page.advanced == 1 and rig.writer.requests == []
-    assert await _values(page) == {"fn": "Mina", "em": "mina@example.test", "ph": "555-0100", "nt": "0"}
+    assert await _values(page) == {"fn": "Mina", "em": "mina@example.test", "ph": "555-0100", "ct": "Toronto"}
 
 
 @_sync

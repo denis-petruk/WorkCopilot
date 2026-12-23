@@ -18,7 +18,6 @@ from job_automation.candidate.domain.identity import (
 from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION, ExtractedResume
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
 from job_automation.candidate.domain.review import confirm_details, replace_resume
-from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
 from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
@@ -94,14 +93,12 @@ def _send_review(held: WithheldIdentity) -> SendReviewRequiredError:
     return SendReviewRequiredError(shown, held.withheld, held.releasable)
 
 
-def _read_profile(extracted: ExtractedResume, names: SkillNames, back: _HeldBack) -> Candidate:
+def _read_profile(extracted: ExtractedResume, back: _HeldBack) -> Candidate:
     """The profile the newly read résumé gives."""
     stored, approved = back.candidate, back.held.approved
     linked = "\n".join((approved, *back.held.links))  # the header links code itself read and added back
-    checked = checked_extraction(extracted, source_text=linked, names=names)
-    read = map_extracted_resume(
-        checked, back.held.local, candidate_id=stored.candidate_id if stored else None, names=names
-    )
+    checked = checked_extraction(extracted, source_text=linked)
+    read = map_extracted_resume(checked, back.held.local, candidate_id=stored.candidate_id if stored else None)
     read = read.model_copy(update={
         "personal_info": read.personal_info.model_copy(update=dict(name_fields(back.words))),  # never from the model
         "extraction_version": RESUME_EXTRACTION_VERSION,
@@ -131,13 +128,11 @@ class CandidateIntakeService:
         extractor: ResumeExtractionPort,
         repository: CandidateRepository,
         clock: Callable[[], datetime] = utc_now,
-        skill_names: Callable[[], SkillNames] = PlainSkillNames,
     ) -> None:
         self._decoder = decoder
         self._extractor = extractor
         self._repository = repository
         self._clock = clock
-        self._skill_names = skill_names
 
     def active_candidate(self) -> Candidate | None:
         return self._repository.get_active_candidate()
@@ -168,7 +163,7 @@ class CandidateIntakeService:
             return stored  # the same lines read again would change nothing
         with known_identifiers(back.held.identifiers):  # only the held-back text is sent
             extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
-        profile = _read_profile(extracted, self._skill_names(), back)
+        profile = _read_profile(extracted, back)
         final = _finalize(profile, back, owner_named=bool(owner_name))
         return self._repository.save(final, expected_revision=stored.revision if stored else None)
 

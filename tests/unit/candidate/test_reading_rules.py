@@ -5,18 +5,17 @@ import pytest
 from job_automation.candidate.domain.extraction import (
     checked_extraction,
     map_extracted_resume,
-    normalize_position_location,
+    position_location,
+    stated_lines,
 )
-from job_automation.candidate.domain.grounding import stated_lines
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Location
-from job_automation.candidate.domain.skill_names import PlainSkillNames
 
 
 def _checked(source: str, **sections: object) -> ExtractedResume:
     """What is left of the model's answer once it is checked against the source."""
     payload = ExtractedResume.model_validate(sections)
-    return checked_extraction(payload, source_text=source, names=PlainSkillNames())
+    return checked_extraction(payload, source_text=source)
 
 
 def _role(title: str, company: str, start: str | None = None, end: str | None = None) -> dict[str, object]:
@@ -60,73 +59,6 @@ Intro Workshop - Example Institute, expected 2027"""
     redacted = _role("Developer", "[REDACTED_CONTACT]")
     result = _checked("Developer\nSkills\nPython", experience=[redacted], skills=[{"name": "Python"}])
     assert not result.experience and [s.name for s in result.skills or []] == ["Python"]
-
-
-def test_role_dates_following_multiline_headings_do_not_leak_across_entries() -> None:
-    source = """Professional Experience
-Developer — Coast Labs (contract)
-Toronto, Canada | 2021 – 2022
-Lead — Coast Labs
-2023 – Present | On-site
-Technical Leadership
-Maintainer
-Valley Software
-Canada | 2020 – 2021
-Education
-Example College
-2015 to 2019
-"""
-    stated = [
-        _role("Developer", "Coast Labs", "2021", "2022"), _role("Lead", "Coast Labs", "2023", "Present"),
-        _role("Maintainer", "Valley Software", "2020", "2021"),
-    ]  # fmt: skip
-    result = _checked(source, experience=stated)
-    assert _roles(result) == [("Developer", "Coast Labs", "2021", "2022"), ("Lead", "Coast Labs", "2023", "Present")]
-    assert _names(result) == ["Maintainer"]  # listed under leadership, so never a job
-
-
-# Leadership and community entries are projects, never roles (owner decision, resume-extraction-v14).
-def test_leadership_headings_duties_and_echoes_are_never_roles() -> None:
-    heading = "Technical Leadership & Community Involvement"
-    source = f"""Professional Experience
-Coast Labs — Platform Developer, Backend Systems (Contract)
-Toronto, Canada | 2021 – 2022
-{heading}
-Maintainer — Valley Software
-Toronto, Canada | 2020 – 2021
-Program Mentor — Lantern Club | 2021 – Present
-Contributions
-Documented a workshop recipe and prepared a short note on the alternatives
-so the workshop team could discuss.
-- Shared notes — revised in 2024
-Education
-Example College
-"""
-    result = _checked(source, experience=[
-        _role("Platform Developer, Backend Systems", "Coast Labs", "2021", "2022"),
-        _role("Maintainer", "Valley Software", "2020", "2021"),
-        _role("Program Mentor", "Lantern Club", "2021", "Present"),
-        _role(heading, "Valley Software"),
-        _role("Maintainer", heading),
-    ])  # fmt: skip
-    assert _roles(result) == [("Platform Developer, Backend Systems", "Coast Labs", "2021", "2022")]
-    assert [p[:2] for p in _projects(result)] == [
-        ("Maintainer", "Valley Software · 2020 – 2021"),
-        ("Program Mentor", "Lantern Club · 2021 – Present"),
-    ]
-
-
-def test_leadership_entry_returned_with_a_subtitle_is_not_duplicated() -> None:
-    source = """Experience
-Data Developer — Harbor Mills | 2022 – Present
-Technical Leadership & Community Involvement
-Workshop Mentor — Lakeview Code Club
-Lakeview, ON | 2023 – Present
-- Ran monthly sessions.
-"""
-    subtitled = {"name": "Workshop Mentor — Lakeview Code Club", "highlights": ["Ran monthly sessions."]}
-    result = _checked(source, experience=[_DATA], projects=[subtitled])
-    assert [p.highlights for p in result.projects or []] == [["Ran monthly sessions."]]
 
 
 def test_only_explicitly_planned_entries_are_dropped_not_completed_study_named_ones() -> None:
@@ -200,7 +132,7 @@ def test_planned_and_study_skills_are_never_the_owners_skills() -> None:
     ],
 )
 def test_a_position_location_is_read_as_written(raw: str | None, stored: object) -> None:
-    assert normalize_position_location(raw) == stored
+    assert position_location(raw) == stored
 
 
 def test_a_project_keeps_its_skills_as_its_tool_line() -> None:

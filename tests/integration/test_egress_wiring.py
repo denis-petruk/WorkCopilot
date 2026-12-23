@@ -75,7 +75,7 @@ def test_every_port_is_guarded_and_guarded_again_on_the_retry(
         database = bootstrap.app_database(settings)
         guard = bootstrap.build_tailoring_service(settings, database, llm_port=given).port.llm  # type: ignore[attr-defined]
     elif builder == "resume":
-        guard = bootstrap.build_intake_container(settings, llm_port=given).service._extractor.llm  # type: ignore[attr-defined]
+        guard = bootstrap.build_intake_container(settings, llm_port=given).service._extractor._llm  # type: ignore[attr-defined]
     else:
         guard = bootstrap.model_port(settings, "MODEL_EXTRACT", given=given)
     request = LLMRequest(

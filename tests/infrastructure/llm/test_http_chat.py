@@ -167,7 +167,7 @@ def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Pat
     with pytest.raises(LLMSchemaError) as caught:
         asyncio.run(adapter.invoke(_request(), _SampleOut))
     assert caught.value.__context__ is None and caught.value.__cause__ is None
-    assert "PRIVATE-FIXTURE" not in str(caught.value) and caught.value.raw_text is None
+    assert "PRIVATE-FIXTURE" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

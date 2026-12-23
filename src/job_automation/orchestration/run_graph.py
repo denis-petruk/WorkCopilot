@@ -10,19 +10,17 @@ reached Submit is never offered again.
 from __future__ import annotations
 
 import asyncio
-import time
-from collections.abc import Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from typing import Any, Protocol
 
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.errors import GraphInterrupt
 from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
-from job_automation.orchestration.document_nodes import DocumentNodes
-from job_automation.orchestration.form_nodes import FormNodes
-from job_automation.orchestration.posting_nodes import PostingNodes
+from job_automation.orchestration.document_nodes import approve, write
+from job_automation.orchestration.form_nodes import fill, hand_over, record
+from job_automation.orchestration.posting_nodes import match, search
 from job_automation.orchestration.run_context import RunContext, error_code
 from job_automation.orchestration.run_edges import (
     RunState,
@@ -42,47 +40,29 @@ _START: RunState = {"queue": [], "ranked": [], "answer": None, "rewrites": 0, "r
 _MAX_STEPS = 1000  # far above what one page of postings can take
 
 
-class Node(Protocol):
+Node = Callable[[RunContext, RunState], Coroutine[Any, Any, Mapping[str, Any]]]
+_NODES: tuple[Node, ...] = (search, match, write, approve, fill, hand_over, record)
+
+
+class _Step(Protocol):
+    """What LangGraph takes as a node."""
+
     async def __call__(self, state: RunState) -> Mapping[str, Any]: ...
 
 
-def _traced(run: RunContext, name: str, node: Node) -> Node:
-    """Leave one trace line per step: which posting, how long and how it ended, in codes only."""
+def _traced(run: RunContext, name: str, node: Node) -> _Step:
+    """The model calls of a step are traced under its name and this run."""
     async def step(state: RunState) -> Mapping[str, Any]:
-        posting = next(iter(state["ranked"]), "")  # empty while many are matched
-        started, reported, ended = time.perf_counter(), len(run.outcomes), "ok"
-        try:
-            with run_trace(name, run.ports.run_id):
-                result = await node(state)
-            if outcome := result.get("outcome"):
-                ended = ":".join(outcome)
-            elif name == "record" and len(run.outcomes) > reported:
-                ended = f"{run.outcomes[-1].status}:{run.outcomes[-1].reason}"
-            return result
-        except GraphInterrupt:
-            ended = "waiting_for_owner"
-            raise
-        except BaseException as exc:
-            ended = type(exc).__name__
-            raise
-        finally:
-            seconds = round(time.perf_counter() - started, 1)
-            run.ports.trace({"event": "step", "node": name, "run_id": run.ports.run_id, "posting": posting,
-                             "seconds": seconds, "outcome": ended})
+        with run_trace(name, run.ports.run_id):
+            return await node(run, state)
 
     return step
 
 
 def build_graph(run: RunContext) -> CompiledStateGraph[Any, Any, Any, Any]:
-    postings, documents, form = PostingNodes(run), DocumentNodes(run), FormNodes(run)
     graph = StateGraph(RunState)
-    graph.add_node("search", _traced(run, "search", postings.search))
-    graph.add_node("match", _traced(run, "match", postings.match))
-    graph.add_node("write", _traced(run, "write", documents.write))
-    graph.add_node("approve", _traced(run, "approve", documents.approve))
-    graph.add_node("fill", _traced(run, "fill", form.fill))
-    graph.add_node("hand_over", _traced(run, "hand_over", form.hand_over))
-    graph.add_node("record", _traced(run, "record", form.record))
+    for node in _NODES:
+        graph.add_node(node.__name__, _traced(run, node.__name__, node))
     graph.add_edge(START, "search")
     graph.add_conditional_edges("search", after_search)
     graph.add_conditional_edges("match", after_match)
@@ -118,15 +98,6 @@ async def _drive(run: RunContext) -> None:
 async def run_round(ports: RunPorts) -> RunReport:
     """Run the graph to its end. Cancelling the task stops it at any point; a form left at Submit stays recorded."""
     run = RunContext(ports)
-
-    def report(stopped: Any, error: str = "") -> RunReport:
-        made = RunReport(
-            run_id=ports.run_id, stopped=stopped, error=error, postings=tuple(run.outcomes),
-            search=ports.search_stats(),
-        )  # fmt: skip
-        ports.finish(made)
-        return made
-
     try:
         await _drive(run)
     except asyncio.CancelledError:
@@ -136,12 +107,11 @@ async def run_round(ports: RunPorts) -> RunReport:
                 run.say("submitted", "You sent it.", item)
             else:
                 run.say("waiting", "Stopped before it was clear if you sent this one. It won’t come up again.", item)
-        report("stopped")
         raise
     except LLMUnavailable as exc:
-        return report("model_unavailable", error_code(exc))
+        return RunReport("model_unavailable", error_code(exc), tuple(run.statuses))
     except (DomainError, ValueError, OSError) as exc:  # the search failed, or an answer could not be stored
-        return report("error", error_code(exc))
+        return RunReport("error", error_code(exc), tuple(run.statuses))
     finally:
         await run.close_form()
-    return report("finished" if run.found else "nothing_left")
+    return RunReport("finished" if run.found else "nothing_left", statuses=tuple(run.statuses))

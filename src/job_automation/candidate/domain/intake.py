@@ -1,54 +1,52 @@
-"""What a résumé file and the model's reading of it look like."""
+"""What the model's reading of a résumé looks like."""
 
 from __future__ import annotations
 
-from pydantic import ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import NonBlank
-from job_automation.skills.domain.models import ClosedModel
 
-# Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
-RESUME_EXTRACTION_VERSION = "resume-extraction-v20"
-
-
-class _ExtractionDTO(ClosedModel):
-    model_config = ConfigDict(strict=True)
+# Bump when the prompt, the check or the mapping changes: the same file is then read again.
+RESUME_EXTRACTION_VERSION = "resume-extraction-v21"
 
 
-class ExtractedSkill(_ExtractionDTO):
+class _Read(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
+
+class ExtractedSkill(_Read):
     name: NonBlank
     source_category: str | None = None
 
 
-class ExtractedLink(_ExtractionDTO):
+class ExtractedLink(_Read):
     type: NonBlank
     url: NonBlank
 
 
-class _ExtractedEntry(_ExtractionDTO):
-    start_date: str | None = None
-    end_date: str | None = None
-    skills: list[NonBlank] | None = None
-    highlights: list[str] | None = None
+class _Entry(_Read):
+    skills: list[NonBlank] = []
 
 
-class ExtractedExperience(_ExtractedEntry):
+class ExtractedExperience(_Entry):
     company: NonBlank
     title: NonBlank
     location: str | None = None
     employment_type: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    highlights: list[str] = []
 
 
-class ExtractedProject(_ExtractionDTO):
+class ExtractedProject(_Entry):
     name: NonBlank
     description: str | None = None
-    skills: list[NonBlank] | None = None
-    highlights: list[str] | None = None
-    links: list[ExtractedLink] | None = None
+    highlights: list[str] = []
+    links: list[ExtractedLink] = []
 
 
-class ExtractedEducation(_ExtractionDTO):
+class ExtractedEducation(_Entry):
     institution: NonBlank
     program: str | None = None
     credential: str | None = None
@@ -56,37 +54,32 @@ class ExtractedEducation(_ExtractionDTO):
     start_date: str | None = None
     end_date: str | None = None
     end_date_status: EducationEndStatus | None = None
-    coursework: list[str] | None = None
-    skills: list[NonBlank] | None = None
+    coursework: list[str] = []
 
 
-class ExtractedCredential(_ExtractionDTO):
+class ExtractedCredential(_Read):
     name: NonBlank
     issuer: str | None = None
     date: str | None = None
     description: str | None = None
-    skills: list[NonBlank] | None = None
 
 
-class ExtractedLanguage(_ExtractionDTO):
+class ExtractedLanguage(_Read):
     name: NonBlank
     proficiency: str | None = None
 
 
-class ExtractedResume(_ExtractionDTO):
-    first_name: str | None = None
-    middle_name: str | None = None
-    last_name: str | None = None
+class ExtractedResume(_Read):
     location_country: str | None = None
     professional_summary: str | None = None
-    experience: list[ExtractedExperience] | None = None
-    projects: list[ExtractedProject] | None = None
-    skills: list[ExtractedSkill] | None = None
-    education: list[ExtractedEducation] | None = None
-    credentials: list[ExtractedCredential] | None = None
-    languages: list[ExtractedLanguage] | None = None
-    interests: list[str] | None = None
-    links: list[ExtractedLink] | None = None
+    experience: list[ExtractedExperience] = []
+    projects: list[ExtractedProject] = []
+    skills: list[ExtractedSkill] = []
+    education: list[ExtractedEducation] = []
+    credentials: list[ExtractedCredential] = []
+    languages: list[ExtractedLanguage] = []
+    interests: list[str] = []
+    links: list[ExtractedLink] = []
 
 
 def without_invalid(payload: dict[str, object]) -> ExtractedResume:

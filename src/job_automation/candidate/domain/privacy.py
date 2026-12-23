@@ -16,50 +16,27 @@ from job_automation.shared.egress import Identifiers, mask, strip_placeholders
 
 PLACEHOLDER_HARD_PII = "[REDACTED_HARD_PII]"
 
-SECTION_ALIASES = {
-    "experience": (
-        "experience", "work experience", "professional experience", "relevant experience",
-        "employment", "employment history", "work history", "career history", "internships",
-    ),
-    "projects": (
-        "projects", "selected projects", "personal projects", "academic projects", "technical projects",
-        "engineering projects", "software projects", "software engineering projects",
-        *(
-            f"software engineering {conjunction} {specialty} projects"
-            for conjunction in ("&", "and")
-            for specialty in ("ai", "data", "machine learning")
-        ),
-    ),
-    "skills": ("skills", "technical skills", "core skills", "core competencies", "competencies"),
-    "education": ("education", "educational background", "academic background"),
-    "languages": ("languages",),
-    "interests": ("interests", "interests and hobbies", "hobbies", "professional interests", "areas of interest"),
-    "credentials": (
-        "credentials", "certifications", "licenses", "licences", "licenses and certifications",
-        "certifications and licenses", "licenses & certifications", "certifications & licenses",
-        "professional certifications",
-    ),
-    "leadership": (
-        "leadership",
-        "technical leadership",
-        "leadership & community involvement",
-        "leadership and community involvement",
-        "technical leadership & community involvement",
-        "technical leadership and community involvement",
-        "community involvement",
-    ),
+_HEADINGS = {  # what a heading opens -> its names
+    "skills": "skills|technical skills|core skills|core competencies|competencies",
+    "languages": "languages",
+    "work": "experience|work experience|professional experience|relevant experience|employment|employment history|"
+    "work history|career history|internships|projects|selected projects|personal projects|academic projects|"
+    "technical projects|engineering projects|software projects|software engineering projects|"
+    "software engineering & ai projects|software engineering & data projects|"
+    "software engineering & machine learning projects|software engineering and ai projects|"
+    "software engineering and data projects|software engineering and machine learning projects|education|"
+    "educational background|academic background|interests|interests and hobbies|hobbies|professional interests|"
+    "areas of interest|credentials|certifications|licenses|licences|licenses and certifications|"
+    "certifications and licenses|licenses & certifications|certifications & licenses|professional certifications|"
+    "leadership|technical leadership|leadership & community involvement|leadership and community involvement|"
+    "technical leadership & community involvement|technical leadership and community involvement|"
+    "community involvement",
+    "": "about me|achievements|awards|contact|contact information|contact & profile|links|continuing education|"
+    "continuing professional development|continuing professional development (cpd)|cpd|portfolio|"
+    "continuous professional development|professional development|profile|programming languages|publications|"
+    "references|summary|professional summary|volunteering|volunteer experience|objective",
 }
-_OTHER_HEADINGS = (
-    "about me", "achievements", "awards", "contact", "contact information", "contact & profile",
-    "links",
-    "continuing education", "continuing professional development", "continuing professional development (cpd)",
-    "continuous professional development", "cpd", "portfolio", "professional development", "profile",
-    "programming languages", "publications",
-    "references", "summary", "professional summary", "volunteering", "volunteer experience", "objective",
-)
-HEADING_KEYS = {
-    alias: key for key, aliases in SECTION_ALIASES.items() for alias in aliases
-} | dict.fromkeys(_OTHER_HEADINGS)
+HEADING_KEYS = {name: kind or None for kind, names in _HEADINGS.items() for name in names.split("|")}
 _HEADING = re.compile(
     r"^(?P<label>" + "|".join(re.escape(alias) for alias in sorted(HEADING_KEYS, key=len, reverse=True))
     + r")(?:[ \t]*[:|][ \t]*|[ \t]+[-–—][ \t]+|$)(?P<inline>.*)$",
@@ -124,6 +101,19 @@ _URL = re.compile(
     re.IGNORECASE,
 )
 _UNCERTAIN_IDENTIFIER = re.compile(r"(?<![\w.])[0-9]{9}(?!\w|%|\.\w)")
+_CONTROL_OR_PRIVATE_USE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
+
+
+def strip_control_glyphs(value: str) -> str:
+    """Remove control characters and the icons a PDF font keeps in the private use area."""
+    return _CONTROL_OR_PRIVATE_USE.sub("", value)
+
+
+def match_text(value: str) -> str:
+    """A name as a key: case, spaces and outer punctuation do not count."""
+    return " ".join(strip_control_glyphs(value).casefold().split()).strip(" .,:;–—-")
+
+
 def recognize_country_name(value: str) -> str | None:
     """Recognize a full country name or alpha-3 code, never a bare state code."""
     candidate = value.strip()
@@ -175,36 +165,6 @@ def url_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _protected_url_match(match: re.Match[str], value: str, spans: list[tuple[int, int]]) -> bool:
-    for start, end in spans:
-        if start <= match.start() and match.end() <= end:
-            token = value[start:end]
-            offset = match.start() - start
-            # Query and fragment values may be identifiers, even on a recognized URL.
-            if any(char in token[:offset] for char in "?#"):
-                return False
-            left = max((token.rfind(char, 0, offset) for char in "/?#=&"), default=-1) + 1
-            right = min((pos for char in "/?#=&" if (pos := token.find(char, offset)) >= 0),
-                        default=len(token))
-            # Protect profile slugs only; an all-numeric path component is sensitive.
-            return any(char.isalpha() for char in token[left:right])
-    return False
-
-
-def _sub_outside_urls(pattern: re.Pattern[str], value: str, replacement: str) -> tuple[str, int]:
-    spans = url_spans(value)
-    count = 0
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal count
-        if _protected_url_match(match, value, spans):
-            return match.group()
-        count += 1
-        return replacement
-
-    return pattern.sub(replace, value), count
-
-
 _URL_LONG_NUMERIC = re.compile(r"(?<![0-9])[0-9](?:[ .()\-]*[0-9]){8,}(?![0-9])")
 
 
@@ -248,33 +208,15 @@ def _fully_decoded(value: str, decode: Callable[[str], str] = unquote_plus) -> s
 
 
 def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
-    """Remove URLs carrying sensitive numeric sequences, including encoded forms."""
-    pieces: list[str] = []
-    previous = 0
+    """Remove URLs that carry a private label, a contact or a long number, also when it is encoded."""
     changed = False
-    for start, end in url_spans(text):
-        token = text[start:end]
-        scheme_end = token.find("://")
-        authority_start = scheme_end + 3 if scheme_end >= 0 else 0
-        authority_end = next(
-            (i for i in range(authority_start, len(token)) if token[i] in "/?#"), len(token)
-        )
-        authority = _fully_decoded(token[authority_start:authority_end])
-        decoded = _fully_decoded(token, unquote)
-        views = (decoded, unquote_plus(decoded))
-        pieces.append(text[previous:start])
-        if (
-            _URL_LONG_NUMERIC.search(authority)
-            or _PHONE.search(authority)
-            or any(_url_view_is_sensitive(view) for view in views)
-        ):
-            pieces.append(PLACEHOLDER_HARD_PII)
-            changed = True
-        else:
-            pieces.append(token)
-        previous = end
-    pieces.append(text[previous:])
-    return "".join(pieces), changed
+    for start, end in reversed(url_spans(text)):
+        url = text[start:end]
+        decoded = _fully_decoded(url, unquote)
+        host = _fully_decoded(re.split("[/?#]", url.partition("://")[2] or url, maxsplit=1)[0])
+        if _URL_LONG_NUMERIC.search(host) or any(map(_url_view_is_sensitive, (decoded, unquote_plus(decoded)))):
+            text, changed = text[:start] + PLACEHOLDER_HARD_PII + text[end:], True
+    return text, changed
 
 
 def _decoded_label(label_text: str) -> str:
@@ -378,8 +320,11 @@ def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
     flags: list[str] = []
     if value != text:
         flags.append("hard_pii_redacted")
-    value, count = _sub_outside_urls(_UNCERTAIN_IDENTIFIER, value, PLACEHOLDER_HARD_PII)
-    if count or uncertain or url_redacted:
+    urls = url_spans(value)  # those left hold no identifier
+    loose = [m.span() for m in _UNCERTAIN_IDENTIFIER.finditer(value) if not any(a <= m.start() < b for a, b in urls)]
+    for start, end in reversed(loose):
+        value = value[:start] + PLACEHOLDER_HARD_PII + value[end:]
+    if loose or uncertain or url_redacted:
         flags.append("uncertain_sensitive_content_redacted")
     return value, tuple(flags)
 

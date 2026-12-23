@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Final, Literal, Protocol
+from typing import Annotated, Final, Protocol
 
 from pydantic import Field
 
-from job_automation.jobs.domain.models import (
-    DomainModel,
-    JobModel,
-    ProviderPosting,
-)
+from job_automation.jobs.domain.models import DomainModel, JobModel
 from job_automation.jobs.domain.search_plan import SearchPlan
 
 CATALOG_BOARDS: Final = "*"
@@ -27,38 +23,6 @@ class SearchQuery(DomainModel):
     region: str | None = None
     city: str | None = None
     greenhouse_board: GreenhouseBoards
-
-
-CoverageStatus = Literal[
-    "exhausted_supported_search",
-    "timeout",
-    "rate_limited",
-    "needs_human",
-    "unavailable",
-    "bad_response",
-    "coverage_unknown",
-]
-
-
-class BoardListing(DomainModel):
-    """One board's listing outcome in a run; ``http_status`` 404 disables the board."""
-
-    slug: str
-    status: CoverageStatus
-    http_status: int | None
-    jobs: int = Field(0, ge=0)
-
-
-class SearchStats(DomainModel):
-    boards_listed: int = Field(0, ge=0)
-    boards_failed: int = Field(0, ge=0)
-    descriptions_fetched: int = Field(0, ge=0)
-
-
-class BoardSearchResult(DomainModel):
-    postings: tuple[ProviderPosting, ...]
-    coverage: tuple[CoverageStatus, ...]  # one per board
-    matched: int = 0  # postings that passed location and title, before handled ones were removed
 
 
 class JobModelCache(Protocol):

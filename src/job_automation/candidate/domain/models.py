@@ -9,15 +9,10 @@ from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
 import pycountry
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from job_automation.candidate.domain.dates import (
-    EducationEndStatus,
-    PartialDateStr,
-    parse_iso_partial_date,
-)
+from job_automation.candidate.domain.dates import EducationEndStatus, PartialDateStr, in_order
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
-from job_automation.skills.domain.models import CandidateSkill, ClosedModel
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _PERSON_NAME = re.compile(r"[^\W\d_](?:[^\W\d_]|[ '\u2019.\-])*")
@@ -44,8 +39,10 @@ def is_http_url(value: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
-class CandidateModel(ClosedModel):
-    """A stored candidate value: unknown fields are refused and input is never echoed."""
+class CandidateModel(BaseModel):
+    """A stored candidate value: fields that an older version wrote are ignored, and input is never echoed."""
+
+    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
 
 
 class Location(CandidateModel):
@@ -87,7 +84,6 @@ class WorkAuthorization(CandidateModel):
     authorized: bool
     requires_sponsorship: bool | None = None
     authorization_type: str | None = None
-    valid_until: PartialDateStr | None = None
     source: Literal["human_confirmed", "resume_default"] = "human_confirmed"
     confirmed_at: datetime
 
@@ -115,7 +111,6 @@ class ApplicationProfile(CandidateModel):
 
 
 class Link(CandidateModel):
-    link_id: NonBlank
     type: NonBlank
     url: NonBlank
 
@@ -133,7 +128,7 @@ class _DatedRange(CandidateModel):
 
     @model_validator(mode="after")
     def _chronological(self) -> Self:
-        if not parse_iso_partial_date(self.start_date).precedes_or_equals(parse_iso_partial_date(self.end_date)):
+        if not in_order(self.start_date, self.end_date):
             raise CandidateInvariantError("date_range:invalid_order")
         return self
 
@@ -142,7 +137,6 @@ PositionLocation = Literal["remote"] | Location
 
 
 class Position(_DatedRange):
-    position_id: NonBlank
     title: NonBlank
     employment_type: str | None = None
     location: PositionLocation | None = None
@@ -164,22 +158,19 @@ class Position(_DatedRange):
 
 
 class Employment(CandidateModel):
-    employment_id: NonBlank
     company: NonBlank
     positions: list[Position] = Field(default_factory=list)
 
 
 class Project(CandidateModel):
-    project_id: NonBlank
     name: NonBlank
     description: str | None = None
     highlights: list[str] = Field(default_factory=list)
     links: list[Link] = Field(default_factory=list)
-    tech_stack: str | None = None  # D8; no schema_version bump (stays 3)
+    tech_stack: str | None = None
 
 
 class Education(_DatedRange):
-    education_id: NonBlank
     institution: NonBlank
     program: str | None = None
     credential: str | None = None
@@ -189,15 +180,18 @@ class Education(_DatedRange):
 
 
 class Credential(CandidateModel):
-    credential_id: NonBlank
     name: NonBlank
     issuer: str | None = None
     date: PartialDateStr | None = None
     description: str | None = None
 
 
+class CandidateSkill(CandidateModel):
+    name: NonBlank
+    source_category: str | None = None
+
+
 class Language(CandidateModel):
-    language_id: NonBlank
     name: NonBlank
     proficiency: str | None = None
 
@@ -233,7 +227,7 @@ class Candidate(CandidateModel):
     @property
     def needs_resume_review(self) -> bool:
         """A résumé was loaded by a version that could keep lines the owner never saw."""
-        was_read = self.master_artifact_id is not None or any((
+        was_read = any((
             any(employer.positions for employer in self.employment), self.projects, self.education, self.credentials,
             self.skills, self.interests, self.professional_summary,
         ))  # fmt: skip
@@ -243,29 +237,6 @@ class Candidate(CandidateModel):
     def review_stamp(self) -> str:
         """Which checked résumé a document is written from."""
         return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
-
-    @model_validator(mode="after")
-    def _valid_entity_references(self) -> Self:
-        held = {
-            "position_ids": [p.position_id for e in self.employment for p in e.positions],
-            "project_ids": [p.project_id for p in self.projects],
-            "education_ids": [e.education_id for e in self.education],
-            "credential_ids": [c.credential_id for c in self.credentials],
-        }
-        links = [*self.links, *(link for project in self.projects for link in project.links)]
-        ids = [
-            *(i for group in held.values() for i in group), *(e.employment_id for e in self.employment),
-            *(s.candidate_skill_id for s in self.skills), *(x.language_id for x in self.languages),
-            *(link.link_id for link in links),
-        ]  # fmt: skip
-        if len(set(ids)) != len(ids):
-            raise CandidateInvariantError("candidate.entities:duplicate_id")
-        for skill in self.skills:
-            for field, known in held.items():
-                linked: list[str] = getattr(skill, field)
-                if len(set(linked)) != len(linked) or not set(linked) <= set(known):
-                    raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
-        return self
 
     def missing_required_fields(self) -> tuple[str, ...]:
         facts = self.personal_info

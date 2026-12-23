@@ -59,7 +59,6 @@ class _Work:
     facts: tuple[Fact, ...]
     known: Grounding
     basis: str
-    digest: str
 
 
 @dataclass(kw_only=True, eq=False)
@@ -83,21 +82,15 @@ class TailoringService:
 
     def _prepare(self, job: Job) -> _Work:
         profile = self._profile()
-        terms = requirement_terms(job.asks)
-        wanted = content_words((*terms, *job.asks.requirements, *job.asks.duties))
-        evidence = select_evidence(profile, wanted, self.today(), terms)
-        text, facts = writer_facts(evidence, wanted)
+        wanted = content_words((*requirement_terms(job.asks), *job.asks.requirements, *job.asks.duties))
+        evidence = select_evidence(profile, wanted, self.today())
+        text, facts = writer_facts(evidence)
         credentials = credential_status(profile, self.today())
         request = TailorInput(
             job_id=job.job_id, posting=posting_text(job), facts=text,
             context=context_block(self.today(), credentials),
         )  # fmt: skip
-        inputs = (TAILORING_VERSION, RESUME_RENDERER_VERSION, evidence, credentials, request.posting, text)
-        return _Work(
-            job=job, request=request, evidence=evidence, facts=facts,
-            known=grounding(evidence, terms, credentials), basis=profile.review_stamp,
-            digest=hashlib.sha256(repr(inputs).encode("utf-8")).hexdigest(),
-        )  # fmt: skip
+        return _Work(job, request, evidence, facts, grounding(evidence, credentials), profile.review_stamp)
 
     def _letter(self, work: _Work, answer: str, revision: int, *, last: bool = False) -> tuple[Document, str]:
         """The checked letter, and what to tell the writer when it has to be written again. The ``last`` attempt may be
@@ -117,11 +110,10 @@ class TailoringService:
     def _resume(self, work: _Work, answer: ResumeParts, revision: int) -> Document:
         """The checked résumé. A job without one usable line shows the person's own lines, and the review says so."""
         checked = check_bullets(answer, work.facts, len(work.evidence.positions), work.known)
-        lines = list(checked.lines)
-        for i, position in enumerate(work.evidence.positions):
-            if not lines[i]:
-                offered = tuple(fact.text for fact in work.facts if fact.position == i)
-                lines[i] = tuple(map(plain, (offered or position.highlights)[:MAX_BULLETS]))
+        lines = [
+            own or tuple(map(plain, position.highlights[:MAX_BULLETS]))
+            for own, position in zip(checked.lines, work.evidence.positions, strict=True)
+        ]
         summary = [s for p in check_prose(answer.summary, work.known).lines for s in p][:2]
         flags = [flag for flag, on in (("bullet_dropped", checked.removed), ("own_words", () in checked.lines)) if on]
         text = render_resume(work.evidence, " ".join(summary), lines)
@@ -130,9 +122,11 @@ class TailoringService:
     async def gated(self, job: Job) -> GateResult:
         """One draft; a letter that fails its check is written once more. Still failing means the job is skipped."""
         work = self._prepare(job)
+        inputs = (TAILORING_VERSION, RESUME_RENDERER_VERSION, work.basis, work.evidence, work.request.posting)
+        digest = hashlib.sha256(repr(inputs).encode("utf-8")).hexdigest()
         stored = self.repository.latest(job.job_id)
-        if stored is not None and stored[1] == work.digest and not self.outdated(stored[0]):
-            if not NO_PDF & set(stored[0].resume.flags) and not self.unprintable(job, stored[0]):
+        if stored is not None and stored[1] == digest and not NO_PDF & set(stored[0].resume.flags):
+            if not self.unprintable(job, stored[0]):
                 return GateResult(stored[0], 0, None)
         draft = await self.port.draft(work.request)
         raw: dict[str, object] = {"draft": draft.model_dump(mode="json")}
@@ -153,7 +147,7 @@ class TailoringService:
         pair = DocumentPair(job_id=job.job_id, resume=resume, letter=letter)
         if reason := self.unprintable(job, pair):
             pair = pair.model_copy(update={"resume": resume.model_copy(update={"flags": (*resume.flags, reason)})})
-        self.repository.save(job.job_id, (pair.resume, pair.letter), work.digest)
+        self.repository.save(job.job_id, (pair.resume, pair.letter), digest)
         return GateResult(pair, rewrites, raw)
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:

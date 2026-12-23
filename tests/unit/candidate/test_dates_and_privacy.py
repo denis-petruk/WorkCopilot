@@ -2,85 +2,37 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from job_automation.candidate.domain.contacts import read_contacts
-from job_automation.candidate.domain.dates import (
-    PartialDate,
-    calculate_experience_bounds,
-    format_partial_date,
-    parse_education_end_date,
-    parse_iso_partial_date,
-    parse_partial_date,
-)
+from job_automation.candidate.domain.dates import in_order, iso_date
 from job_automation.candidate.domain.privacy import PLACEHOLDER_HARD_PII as H
 from job_automation.candidate.domain.privacy import (
+    match_text,
     redact_hard_pii,
     sanitize_redacted_values,
     scrub_pii,
 )
-from job_automation.candidate.domain.skill_names import match_text
 from job_automation.entrypoints.config import AppSettings, ConfigurationError
-from job_automation.shared.errors import CandidateInvariantError
 
 
 @pytest.mark.parametrize(
-    ("raw", "kind", "key"),
+    ("raw", "iso"),
     [
-        ("2024", "year", "2024"), ("2024-02", "year_month", "2024-02"), ("2024-02-29", "full_date", "2024-02-29"),
-        ("February 2024", "year_month", "2024-02"), ("present", "ongoing", "ongoing"),
-        ("Current", "ongoing", "ongoing"), ("sometime", "unknown", "unknown"), (None, "unknown", "unknown"),
+        ("2024", "2024"), ("2024-02", "2024-02"), ("2024-02-29", "2024-02-29"), ("February 2024", "2024-02"),
+        ("Sept. 2024", "2024-09"), ("6/2024", "2024-06"), ("2023-02-29", None), ("2024-13", None),
+        ("1899", None), ("present", None), ("sometime", None), ("not-a-date", None), (None, None),
     ],
 )  # fmt: skip
-def test_parse_partial_date_preserves_precision(raw: str | None, kind: str, key: str) -> None:
-    parsed = parse_partial_date(raw)
-    assert (parsed.kind, format_partial_date(parsed) or parsed.kind) == (kind, key)
+def test_a_date_keeps_its_precision_and_an_impossible_one_is_none(raw: str | None, iso: str | None) -> None:
+    assert iso_date(raw) == iso
 
 
-def test_impossible_dates_are_refused_and_only_known_fields_are_compared() -> None:
-    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_precision"):
-        PartialDate(kind="year", year=2024, month=2)
-    with pytest.raises(CandidateInvariantError, match="invalid_calendar_date"):
-        parse_partial_date("2023-02-29")
-    with pytest.raises(ValidationError):
-        PartialDate(kind="year", year=1899)
-    assert format_partial_date(PartialDate(kind="ongoing")) is None
-    assert parse_iso_partial_date(None).kind == "unknown"
-    with pytest.raises(CandidateInvariantError, match="partial_date:invalid_iso_date"):
-        parse_iso_partial_date("not-a-date")
-    assert parse_partial_date("2024").precedes_or_equals(parse_partial_date("January 2024"))
-    assert parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02"))
-    assert not parse_partial_date("2024-02-29").precedes_or_equals(parse_partial_date("2024-02-28"))
-    assert parse_partial_date(None).precedes_or_equals(parse_partial_date("2024"))
-    with pytest.raises(CandidateInvariantError, match="ongoing_start"):
-        parse_partial_date("Current").precedes_or_equals(parse_partial_date("2024"))
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("Expected Sep 2027", ("2027-09", "expected")),
-        ("expected 2027", ("2027", "expected")),
-        ("Sep 2027", ("2027-09", "completed")),
-        ("2027-09", ("2027-09", "completed")),
-        ("Present", (None, None)),
-        ("", (None, None)),
-        ("graduating soon", (None, None)),
-        (None, (None, None)),
-    ],
-)
-def test_parse_education_end_date(raw: str | None, expected: tuple[str | None, str | None]) -> None:
-    assert parse_education_end_date(raw) == expected
-
-
-def test_experience_bounds_reject_reversed_interval() -> None:
-    reversed_range = (parse_partial_date("2025-01"), parse_partial_date("2024-01"))
-    with pytest.raises(CandidateInvariantError, match="partial_date:reversed_interval"):
-        calculate_experience_bounds([reversed_range], reference_date=date(2026, 12, 6))
+def test_only_the_part_both_dates_state_is_compared() -> None:
+    assert in_order("2024", "2024-01") and in_order("2024-02-29", "2024-02") and in_order(None, "2024")
+    assert not in_order("2024-02-29", "2024-02-28") and not in_order("2025-01", "2024")
 
 
 _HARD = ("hard_pii_redacted",)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import AsyncExitStack
@@ -16,16 +15,11 @@ from job_automation.jobs.application.pipeline import Scored
 from job_automation.jobs.domain.models import Job, ProviderPosting
 from job_automation.jobs.domain.policies import posting_print, same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, RunState, maybe_sent
-from job_automation.orchestration.run_ports import Documents, PostingOutcome, RunEvent, RunPorts, Step
+from job_automation.orchestration.run_ports import Documents, RunEvent, RunPorts
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
 
 _CODE: Final = re.compile(r"[A-Za-z0-9_]{1,40}(:[A-Za-z0-9_.,-]{1,80}){0,3}")
-
-
-def folder_key(identity: str) -> str:
-    """The short hashed name a posting's files are stored under."""
-    return hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
 @dataclass
@@ -35,8 +29,7 @@ class RunContext:
     ports: RunPorts
     found: dict[str, ProviderPosting] = field(default_factory=dict)
     scored: dict[str, Scored] = field(default_factory=dict)
-    outcomes: list[PostingOutcome] = field(default_factory=list)
-    step: Step = "search"
+    statuses: list[OutcomeStatus] = field(default_factory=list)
     job: Job | None = None
     documents: Documents | None = None
     page: PagePort | None = None
@@ -66,15 +59,6 @@ class RunContext:
             seen_as=posting_print(posting.company, posting.title, item.jd), url=posting.url,
         ))  # fmt: skip
 
-    def report(self, key: str, status: OutcomeStatus, reason: str) -> None:
-        documents = self.documents
-        pair = documents.pair if documents else None
-        self.outcomes.append(PostingOutcome(
-            key=key, last_step=self.step, status=status, reason=reason,
-            flags=(*pair.resume.flags, *pair.letter.flags) if pair else (),
-            documents=tuple(sorted(documents.files)) if documents else (),
-        ))  # fmt: skip
-
     async def submitted(self) -> bool:
         """Whether the open page shows a confirmation that appeared after the handover."""
         try:
@@ -96,18 +80,16 @@ def error_code(exc: BaseException) -> str:
 Node = TypeVar("Node", bound=Callable[..., Coroutine[Any, Any, Mapping[str, Any]]])
 
 
-def ends_this_job(step: Step, prefix: Literal["docs", "form"]) -> Callable[[Node], Node]:
+def ends_this_job(prefix: Literal["docs", "form"]) -> Callable[[Node], Node]:
     """A step that cannot be done ends this job with a reason, and the run goes on with the next one.
 
     An outage of the model service is not the job's fault: it ends the run and records nothing.
     """
     def wrap(node: Node) -> Node:
         @wraps(node)
-        async def guarded(self: Any, state: RunState) -> Mapping[str, Any]:
-            run: RunContext = self.run
-            run.step = step
+        async def guarded(run: RunContext, state: RunState) -> Mapping[str, Any]:
             try:
-                return await node(self, state)
+                return await node(run, state)
             except LLMUnavailable:
                 raise
             except FormUnusable as exc:

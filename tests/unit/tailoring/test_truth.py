@@ -7,7 +7,6 @@ import pytest
 from job_automation.tailoring.domain.documents import FactBullet, PositionBullets, ResumeParts
 from job_automation.tailoring.domain.evidence import Fact
 from job_automation.tailoring.domain.truth import (
-    Grounding,
     check_bullets,
     check_prose,
     excess,
@@ -15,10 +14,10 @@ from job_automation.tailoring.domain.truth import (
     has_word,
     letter_text,
 )
-from tests.unit.tailoring.builders import EARLIER, HIGHLIGHTS, facts, known
+from tests.unit.tailoring.builders import EARLIER, HIGHLIGHTS, known
 
 TRUE = "I wrote pytest suites for a billing API in Python."
-PLACED = f"At Northwind Ledger, {TRUE}"  # as the letter prints it: only one employer's facts say it
+PLACED = f"At Northwind Ledger, {TRUE}"
 
 
 def _letter(text: str) -> str:
@@ -64,7 +63,7 @@ def _bullets(*bullets: tuple[str, str]) -> tuple[tuple[tuple[str, ...], ...], tu
 )
 def test_an_untrue_or_forbidden_sentence_is_dropped_and_the_rest_stays(sentence: str) -> None:
     for text in (sentence, f"{TRUE} {sentence}", f"{sentence} {TRUE}"):
-        assert _letter(text) == (PLACED if TRUE in text else "")
+        assert _letter(text) == (TRUE if TRUE in text else "")
     assert check_prose(sentence, known()).lines == ()  # the same for a résumé summary
     assert check_prose(sentence, known()).removed
 
@@ -74,7 +73,7 @@ def test_an_untrue_or_forbidden_sentence_is_dropped_and_the_rest_stays(sentence:
     [
         PLACED,
         "At Northwind Ledger, I built a retrieval assistant that 30 support staff use.",
-        "At Northwind Ledger, I created a retrieval assistant with FastAPI and cut deploy time from 40 to 8 minutes.",
+        "At Northwind Ledger, I moved services to Docker on AWS and cut deploy time from 40 to 8 minutes.",
         "While I worked at Lakeside Systems, I maintained REST endpoints for three regional offices.",
         "My own project Shelfwise is a stock app with automated tests.",
         "I am a Python developer with five years of experience.",
@@ -86,21 +85,9 @@ def test_a_true_sentence_in_other_words_stays_as_the_writer_wrote_it(sentence: s
     assert _letter(sentence) == sentence
 
 
-def test_an_unsupported_ending_is_cut_and_the_true_part_stays() -> None:
-    unsupported = (
-        ", ensuring reliable releases", ", which delights customers", " to improve quality", " so that users wait less",
-        ", and that helps", " but, so that all is well",
-    )  # fmt: skip
-    for tail in unsupported:
-        assert _letter(TRUE.replace(".", f"{tail}.")) == PLACED
-    lines, removed = _bullets(("F1", f"{HIGHLIGHTS[0]}, reducing manual work"))
-    assert lines[0] == (HIGHLIGHTS[0],) and not removed
-
-
 def test_each_thing_is_said_once_and_courtesies_are_left_to_code() -> None:
     noisy = f"Dear team, I am applying. {TRUE} {TRUE}\n\nWrote pytest suites for a billing API.\n\nThank you."
-    assert _letter(noisy) == PLACED
-    assert _letter("Wrote pytest suites for a billing API.").endswith(", I wrote pytest suites for a billing API.")
+    assert _letter(noisy) == f"{TRUE}\n\nI wrote pytest suites for a billing API."
 
 
 def test_the_letter_is_the_writers_paragraphs_between_an_opening_and_a_closing() -> None:
@@ -127,18 +114,6 @@ def test_a_bullet_may_say_only_what_the_fact_it_cites_says() -> None:
     assert [reason.split(":")[0] for reason in removed] == ["[P1] F3", "[P1] F4", "[P2] F5"]
 
 
-def test_aliases_of_a_fact_are_the_same_fact() -> None:
-    fact = "Ran Kubernetes and JavaScript builds with Spring Boot, cutting failures 45%"
-    family = known(facts(skills=("Spring Boot",)))
-    assert not excess("Ran k8s and JS builds with Spring Boot, cutting failures 45 percent", fact, family)
-    assert excess("Ran Kubernetes builds, cutting failures 4.5%", fact, family) == {"4.5%", "4", "5%"}
-
-
-def test_go_is_a_tool_only_as_the_capitalised_language() -> None:
-    assert has_word("Go", "Wrote services in Go")
-    assert not has_word("Go", "Helped teams go to market") and not has_word("Go", "The Go-to-market launch")
-
-
 def test_a_cut_sentence_that_no_longer_stands_is_dropped() -> None:
     assert _letter("While I worked at Lakeside Systems, delighting customers, I led it.") == ""
     assert _letter("I wrote pytest suites, thrilling everyone.") == ""
@@ -163,17 +138,8 @@ def test_an_invisible_character_cannot_hide_a_changed_number() -> None:
 
 
 def test_a_sentence_leaning_on_a_dropped_one_goes_with_it() -> None:
-    assert _letter(f"I ran Kafka clusters. It served a billing API in Python. {TRUE}") == PLACED
-    assert _letter(f"I ran Kafka clusters. There I wrote pytest suites for a billing API. {TRUE}") == PLACED
-
-
-def test_there_means_the_employer_of_the_sentence_before() -> None:
-    first = "At Lakeside Systems, I maintained REST endpoints for 3 regional offices."
-    assert _letter(f"{first} There, I also moved services to Docker on AWS.") == first
-    here = "At Northwind Ledger, I moved services to Docker on AWS."
-    both = f"{here} While there, I also wrote pytest suites."
-    assert _letter(both) == both
-    assert _letter("There I moved services to Docker on AWS.") == ""
+    assert _letter(f"I ran Kafka clusters. It served a billing API in Python. {TRUE}") == TRUE
+    assert _letter(f"I ran Kafka clusters. There I wrote pytest suites for a billing API. {TRUE}") == TRUE
 
 
 def test_the_check_counts_the_sentences_that_retell_work() -> None:
@@ -182,45 +148,28 @@ def test_the_check_counts_the_sentences_that_retell_work() -> None:
     assert not check_prose(TRUE, known()).named
 
 
-def _first_job(*lines: str) -> Grounding:
-    first, second = facts().positions
-    return known(facts(positions=(first.model_copy(update={"highlights": lines}), second)))
+def test_a_sentence_pointing_back_at_another_one_is_dropped() -> None:
+    here = "At Northwind Ledger, I moved services to Docker on AWS."
+    for back in ("There I wrote pytest suites for a billing API.", "It cut deploy time from 40 to 8 minutes."):
+        assert _letter(f"{here} {back}") == here
 
 
-def test_code_names_the_employer_when_only_one_can_be_meant() -> None:
-    moved, kept = "I moved services to Docker on AWS.", "I maintained REST endpoints for 3 regional offices."
-    assert _letter(f"{moved} {TRUE}\n\nEarlier, {kept}") == (
-        f"At Northwind Ledger, {moved} {TRUE}\n\nEarlier, at Lakeside Systems, {kept}"
-    )
-    assert _letter(f"Earlier, {moved}") == f"At Northwind Ledger, {moved}"  # a job held today is not earlier
-    assert _letter("My pytest suites are for a billing API.").startswith("At Northwind Ledger, my pytest suites")
-    assert _letter("I built a stock app with automated tests.").startswith("In my project Shelfwise, I built")
-    assert check_prose(TRUE, known(), voice=first_person).named
-    started = _first_job("Co-founded a firm that makes tide clocks")
-    assert check_prose("I co-founded a firm that makes tide clocks.", started, voice=first_person).lines == (
-        ("I co-founded Northwind Ledger, a firm that makes tide clocks.",),
-    )
+def test_a_sentence_naming_no_employer_belongs_to_the_one_named_before_it() -> None:
+    here, kept = "At Northwind Ledger, I moved services to Docker on AWS.", "maintained REST endpoints."
+    assert _letter(f"{here} I {kept}") == here
+    assert _letter(f"{here} At Lakeside Systems, I {kept}") == f"{here} At Lakeside Systems, I {kept}"
 
 
-def test_a_letter_does_not_open_with_also_when_the_sentence_before_it_is_gone() -> None:
-    also = TRUE.replace("I ", "I also ", 1)
-    body = check_prose(f"I led a team of 40. {also} {also.replace('wrote pytest suites', 'moved services to Docker')}",
-                       known(), voice=first_person)  # fmt: skip
-    assert PLACED in letter_text(body, title="Developer", company="Zed")
+def test_two_facts_are_not_joined_into_one_sentence() -> None:
+    assert _letter("I built a billing API with Python and FastAPI used by 30 support staff.") == ""
 
 
-def test_code_names_no_employer_when_two_could_be_meant_or_none_is() -> None:
-    first, second = facts().positions
-    shared = known(facts(positions=(first, second.model_copy(update={"highlights": (HIGHLIGHTS[2],)}))))
-    checked = check_prose(TRUE, shared, voice=first_person)
-    assert checked.lines == ((TRUE,),) and not checked.named
-    assert _letter("I use MongoDB and Git.") == "I use MongoDB and Git."
+def test_aliases_of_a_fact_are_the_same_fact() -> None:
+    fact = "Ran Kubernetes and JavaScript builds with Spring Boot, cutting failures 45%"
+    assert not excess("Ran k8s and JS builds with Spring Boot, cutting failures 45 percent", fact)
+    assert excess("Ran Kubernetes builds, cutting failures 4.5%", fact)
 
 
-def test_this_work_did_only_what_its_own_fact_says() -> None:
-    tools = ("Built an evaluation suite in Python", "Built a stock tool that 30 stores use")
-    work = _first_job(*tools, "Cut costs by 39%")
-    said = "At Northwind Ledger, I built an evaluation suite in Python."
-    assert check_prose(f"{said} This work cut costs by 39%.", work).lines == ((said,),)
-    tool = ("At Northwind Ledger, I built a stock tool.", "It is used by 30 stores.")
-    assert check_prose(" ".join(tool), work).lines == (tool,)
+def test_go_is_a_tool_only_as_the_capitalised_language() -> None:
+    assert has_word("Go", "Wrote services in Go")
+    assert not has_word("Go", "Helped teams go to market") and not has_word("Go", "The Go-to-market launch")

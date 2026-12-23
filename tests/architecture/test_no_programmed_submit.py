@@ -9,11 +9,8 @@ from collections.abc import Iterator
 from tests.support.import_scan import SOURCE
 
 _ACTS = {"click", "dblclick", "tap", "press", "dispatch_event", "set_checked", "check", "submit"}
-# (function, method) in the Chrome page adapter. `advance` refuses the final page and any submit-named button.
-_ALLOWED = {
-    ("_dismiss_cookie_banner", "click"), ("_probe_options", "click"), ("_pick_once", "click"), ("advance", "click"),
-    ("_escape", "press"), ("fill", "set_checked"),
-}  # fmt: skip
+# (function, method) in the Chrome page adapter: opening a dropdown, choosing in it, closing it, ticking a box.
+_ALLOWED = {("_options", "click"), ("_pick", "click"), ("_escape", "press"), ("fill", "set_checked")}
 _IN_PAGE = re.compile(r"\.click\(|\.submit\(|requestSubmit|dispatchEvent\(")  # the same from a script in the page
 
 

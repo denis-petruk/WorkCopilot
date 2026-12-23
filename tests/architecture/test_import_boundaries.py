@@ -13,7 +13,7 @@ from pathlib import Path
 
 from tests.support.import_scan import SOURCE, absolute_modules, import_names, is_under, package_of
 
-_CONTEXTS = ("candidate", "jobs", "skills", "tailoring", "forms")
+_CONTEXTS = ("candidate", "jobs", "tailoring", "forms")
 _STORAGE_AND_FRAMEWORKS = (
     "job_automation.infrastructure", "sqlite3", "langchain", "langgraph", "patchright"
 )
@@ -24,11 +24,8 @@ _DOMAIN_BLOCKED = (
 # what a file may not import, by the leading parts of its path under src/job_automation
 _BLOCKED: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("candidate",), (*_STORAGE_AND_FRAMEWORKS, "langchain_core", "pypdf", "docx")),
-    (("skills",), _STORAGE_AND_FRAMEWORKS),
     (("jobs",), ("sqlite3", "pandas", "jobspy", "requests", "httpx",
                  "job_automation.infrastructure", "job_automation.candidate")),
-    (("skills", "domain", "models.py"), ("job_automation.candidate",)),
-    (("skills", "domain", "seed.py"), ("job_automation.candidate",)),
     (("candidate", "domain", "models.py"), ("job_automation.candidate.ports",)),
     (("candidate", "domain", "privacy.py"), ("job_automation.candidate.domain.models",)),
     (("infrastructure", "llm"), ("job_automation.candidate.domain.models",

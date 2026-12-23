@@ -39,6 +39,6 @@ def facts(**changes: Any) -> TailoringFacts:
 def known(evidence: TailoringFacts | None = None) -> Grounding:
     """What the tests' facts allow."""
     return grounding(
-        evidence or facts(), ("Kafka",),
+        evidence or facts(),
         (CredentialStatus(("BSc", "Computing", "Harbor College"), end="2027-04", expected=True),),
     )  # fmt: skip

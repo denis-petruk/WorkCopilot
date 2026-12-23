@@ -8,23 +8,10 @@ from dataclasses import dataclass, field
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
-from job_automation.forms.domain.fill import (
-    is_education,
-    may_ask,
-    needs_thought,
-    question_text,
-    still_empty,
-    text_refused,
-)
+from job_automation.forms.domain.fill import may_ask, question_text, still_empty, text_refused
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
 from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
-from job_automation.forms.domain.profile_answers import (
-    PostingContext,
-    is_school,
-    match_option,
-    page_answers,
-    shown_to_owner,
-)
+from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers, shown_to_owner
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError
@@ -35,9 +22,10 @@ FORM_VERSION = "form-v2"
 MAX_PAGES = 15
 _STUCK_AFTER = 2  # the same page came back this often after Next
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
+_POSTING_CHARS = 6_000
 _ABOUT_PLACE = re.compile(  # the model is told the home city only when a question is about one
-    r"\b(?:offices?|hubs?|work ?sites?|locat(?:ed|ions?)|live|reside|based (?:in|near)|relocat\w*|"
-    r"commut\w*|time ?zone)\b",
+    r"\b(?:offices?|hubs?|work ?sites?|locat(?:ed|ions?)|live|reside|based|relocat\w*|commut\w*|time ?zone|"
+    r"countr(?:y|ies)|city|region|province|which state)\b|state/",
     re.IGNORECASE,
 )
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
@@ -89,7 +77,8 @@ def _pay_hint(run: _Filling) -> str:
     if run.posting.pay:
         return f"ask for {run.posting.pay}, the top of the posted range"
     place = run.candidate.personal_info.location
-    where = ", ".join(filter(None, (place.city, place.region, run.posting.country))) if place else run.posting.country
+    city, region = (place.city, place.region) if place else (None, None)
+    where = ", ".join(filter(None, (city, region, run.posting.country)))
     return f"no range is posted; estimate the median yearly base pay for this role in {where or 'its country'}"
 
 
@@ -113,11 +102,8 @@ class FormService:
         text = without_contact_header(pair.resume.text)
         if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
             text = ""
-        posting = PostingContext(
-            job.posting.company, job.posting.country, "Greenhouse",
-            job.posting.place,
-            top_of_range(job.text, job.posting.country),
-        )
+        country = job.posting.country
+        posting = PostingContext(job.posting.company, country, "Greenhouse", top_of_range(job.text, country))
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
         previous, repeats = None, 0
         for _ in range(MAX_PAGES):
@@ -169,7 +155,6 @@ class FormService:
         questions = _questions([
             f for f in snap.fields
             if may_ask(f) and run.wanted.get(f.id) is None and f.id not in run.left and f.group not in ticked
-            and (run.candidate.education or not is_education(f.label))  # nothing to answer from: it would invent
         ])
         if questions and self.open_writer is not None and run.resume_text:
             await self._ask(run, self.open_writer, questions, snap)
@@ -198,14 +183,9 @@ class FormService:
         try:
             await run.page.fill(item.id, value)
         except PageError as exc:
-            if exc.code == "option_not_found" and is_school(item.label) and value != "Other":
-                run.wanted[item.id] = "Other"  # a school the list does not have
-                await FormService._type(run, item, "Other")
-                return
-            if exc.code in UNFILLABLE:
-                run.left.add(item.id)
-                return
-            raise
+            if exc.code not in UNFILLABLE:
+                raise
+            run.left.add(item.id)
 
     async def _ask(
         self, run: _Filling, writer: FormOpenWriterPort, questions: list[FormField], snap: PageSnapshot
@@ -220,7 +200,9 @@ class FormService:
             questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
             home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_place else "",
             pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
-            hard=any(map(needs_thought, questions)),
+            source=run.posting.source,
+            posting_text=strip_untrusted_fences(run.job.text)[:_POSTING_CHARS],
+            hard=any(q.kind == "textarea" for q in questions),  # something to write: the stronger model
         )
         try:
             drafts = await in_thread(lambda: writer.draft(request))

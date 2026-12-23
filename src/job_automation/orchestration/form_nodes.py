@@ -29,46 +29,41 @@ def plain_reason(reason: str) -> str:
     return _WHY.get(reason) or _WHY[reason.partition(":")[0] + ":"]
 
 
-class FormNodes:
-    def __init__(self, run: RunContext) -> None:
-        self.run = run
+@ends_this_job("form")
+async def fill(run: RunContext, state: RunState) -> dict[str, Any]:
+    """Open the form in Chrome and fill it up to Submit with the documents the owner approved."""
+    ports, key = run.ports, state["ranked"][0]
+    item, job, documents = run.scored[key], run.job, run.documents
+    assert job is not None and documents is not None
+    run.say("form", "Filling in the form.", item)
+    # written again from memory: what is uploaded is what the owner read, whatever happened to the folder
+    paths = {name: str(ports.save(key, name, data)) for name, data in documents.files.items()}
+    run.page = page = await run.form.enter_async_context(ports.open_form(job.posting.url))
+    recheck = await ports.fill_form(page, job, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
+    await page.arm_confirmation()  # before the owner can click
+    # from here on it may have been sent: a crash or a stop never offers the posting again
+    run.persist(item, "parked", UNCONFIRMED)
+    run.handed_over = item
+    run.say("waiting", "The form is filled in. Check it and press Submit yourself.", item)
+    return {"recheck": list(recheck)}
 
-    @ends_this_job("fill", "form")
-    async def fill(self, state: RunState) -> dict[str, Any]:
-        """Open the form in Chrome and fill it up to Submit with the documents the owner approved."""
-        run, ports, key = self.run, self.run.ports, state["ranked"][0]
-        item, job, documents = run.scored[key], run.job, run.documents
-        assert job is not None and documents is not None
-        run.say("form", "Filling in the form.", item)
-        # written again from memory: what is uploaded is what the owner read, whatever happened to the folder
-        paths = {name: str(ports.save(key, name, data)) for name, data in documents.files.items()}
-        run.page = page = await run.form.enter_async_context(ports.open_form(job.posting.url))
-        recheck = await ports.fill_form(page, job, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
-        await page.arm_confirmation()  # before the owner can click
-        # from here on it may have been sent: a crash or a stop never offers the posting again
-        run.persist(item, "parked", UNCONFIRMED)
-        run.handed_over = item
-        run.say("waiting", "The form is filled in. Check it and press Submit yourself.", item)
-        return {"recheck": list(recheck)}
+async def hand_over(run: RunContext, state: RunState) -> dict[str, Any]:
+    """Stop two. Nothing here clicks: only the owner sends an application."""
+    sent = interrupt({"stop": "submit", "job": state["ranked"][0], "recheck": state["recheck"]})
+    return {"outcome": ("applied", "OWNER_SUBMITTED") if sent is True else ("parked", "NOT_SUBMITTED")}
 
-    async def hand_over(self, state: RunState) -> dict[str, Any]:
-        """Stop two. Nothing here clicks: only the owner sends an application."""
-        self.run.step = "hand_over"
-        sent = interrupt({"stop": "submit", "job": state["ranked"][0], "recheck": state["recheck"]})
-        return {"outcome": ("applied", "OWNER_SUBMITTED") if sent is True else ("parked", "NOT_SUBMITTED")}
-
-    async def record(self, state: RunState) -> dict[str, Any]:
-        """Store how the job ended, close its window and move on."""
-        run, (key, *rest) = self.run, state["ranked"]
-        assert state["outcome"] is not None
-        item, (status, reason) = run.scored[key], state["outcome"]
-        run.persist(item, status, reason)
-        run.report(key, status, reason)
-        if status == "applied":
-            run.say("submitted", "You sent it.", item)
-        else:
-            run.say("skipped", plain_reason(reason), item)
-        await run.close_form()
-        if run.ports.room() <= 0:
-            rest = []  # today's limit
-        return {"ranked": rest, "answer": None, "rewrites": 0, "recheck": [], "outcome": None}
+async def record(run: RunContext, state: RunState) -> dict[str, Any]:
+    """Store how the job ended, close its window and move on."""
+    key, *rest = state["ranked"]
+    assert state["outcome"] is not None
+    item, (status, reason) = run.scored[key], state["outcome"]
+    run.persist(item, status, reason)
+    run.statuses.append(status)
+    if status == "applied":
+        run.say("submitted", "You sent it.", item)
+    else:
+        run.say("skipped", plain_reason(reason), item)
+    await run.close_form()
+    if run.ports.room() <= 0:
+        rest = []  # today's limit
+    return {"ranked": rest, "answer": None, "rewrites": 0, "recheck": [], "outcome": None}

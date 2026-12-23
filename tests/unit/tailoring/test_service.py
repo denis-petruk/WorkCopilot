@@ -94,9 +94,9 @@ def test_a_letter_that_fails_twice_skips_the_job_and_nothing_stands_in_for_it(tm
 
 def test_after_the_rewrite_two_sentences_about_the_work_are_enough_and_one_is_not(tmp_path: Path) -> None:
     one = "At Harbor Tools I built a REST API in Python and FastAPI used by 12 internal teams."
-    two = f"{one} I maintained Postgres reporting tables."
-    nameless = two.replace("At Harbor Tools I", "I")  # one employer's facts, so code names it
-    for name, body, outcome in (("a", two, "revised"), ("b", one, "parked"), ("c", nameless, "revised")):
+    two = f"{one} I reduced report generation time."
+    nameless = two.replace("At Harbor Tools I", "I")  # the writer has to name the employer
+    for name, body, outcome in (("a", two, "revised"), ("b", one, "parked"), ("c", nameless, "parked")):
         writer = _Writer(GOOD.model_copy(update={"letter": SHORT}), body)
         assert asyncio.run(_service(tmp_path / name, writer).gated(JOB)).outcome == outcome
 
@@ -154,13 +154,13 @@ def test_an_outage_is_not_the_jobs_fault(tmp_path: Path) -> None:
 def test_the_owners_rewrite_changes_one_document_and_a_failed_one_changes_nothing(tmp_path: Path) -> None:
     better = (
         "At Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. "
-        "I also built a REST API in Python."
+        "At Harbor Tools I also built a REST API in Python."
     )
     writer = _Writer(GOOD, better, UNTRUE)
     service = _service(tmp_path, writer)
     before = asyncio.run(service.gated(JOB)).pair
     after = asyncio.run(service.revise(JOB, "letter", "Shorter."))
-    assert "I also built a REST API in Python." in after.letter.text
+    assert "At Harbor Tools I also built a REST API in Python." in after.letter.text
     assert after.resume == before.resume and after.letter.revision == 2
     assert asyncio.run(service.revise(JOB, "letter", "Shorter.")) == after
     stored = service.repository.latest(JOB.job_id)

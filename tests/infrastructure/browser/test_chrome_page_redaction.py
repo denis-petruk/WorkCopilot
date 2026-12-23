@@ -1,21 +1,19 @@
-"""ChromePage over fake tabs: value-free errors, what counts as submitted, cookie banners and next labels."""
+"""ChromePage over fake tabs: value-free errors and what counts as submitted."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import traceback
-from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from patchright.async_api import Error, Page
+from patchright.async_api import Error
 
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser import chrome_page
-from job_automation.infrastructure.browser.chrome_page import _NEXT, ChromePage
+from job_automation.infrastructure.browser.chrome_page import ChromePage
 
 _SECRET = "Syn-Secret-7Q!"
 
@@ -49,12 +47,6 @@ class _Page:
     def locator(self, _: str) -> _Loc:
         return _Loc(self, self.fail)
 
-    def get_by_role(self, *_: Any, **__: Any) -> _Loc:
-        return _Loc(self, None)
-
-    async def wait_for_load_state(self, *_: Any, **__: Any) -> None:
-        return None
-
     async def inner_text(self, _: str) -> str:
         return ""
 
@@ -83,83 +75,37 @@ def test_fill_ok_unchanged(caplog: pytest.LogCaptureFixture) -> None:
 
 
 class _Boom(_Page):
-    """A page whose named call raises a vendor error (a closed page) while the rest succeeds."""
+    """A page whose text read and navigation raise a vendor error."""
 
-    def __init__(self, name: str) -> None:
-        super().__init__()
-        self.name, self.url = name, "https://x.test"
+    main_frame = None
+    url = "https://x.test"
 
-    async def wait_for_load_state(self, *_: Any, **__: Any) -> None:
-        if self.name == "settle":
-            raise Error("Target page, context or browser has been closed")
+    def on(self, *_: Any) -> None:
+        return None
 
     async def inner_text(self, _: str) -> str:
-        if self.name == "inner_text":
-            raise Error("Target closed")
-        return ""
+        raise Error("Target closed")
 
     async def goto(self, *_: Any, **__: Any) -> None:
         raise Error("goto https://x.test failed")
 
-    def get_by_text(self, *_: Any, **__: Any) -> _Loc:
-        return _BoomLoc(self)
 
-    def locator(self, _: str) -> _Loc:
-        return _BoomLoc(self)
-
-
-class _BoomLoc(_Loc):
-    def __init__(self, page: _Boom) -> None:
-        super().__init__(page, None)
-        self.boom = page.name
-
-    async def wait_for(self, **_: Any) -> None:
-        raise Error("Target closed")
-
-    async def count(self) -> int:
-        raise Error("Target closed")
-
-    async def all(self) -> list[_Loc]:
-        if self.boom == "count":
-            raise Error("Target closed")
-        return [self]
-
-
-@pytest.mark.parametrize(
-    ("call", "name", "step"),
-    [
-        (lambda page: page.arm_confirmation(), "inner_text", "snapshot"),
-    ],
-    ids=["inner_text"],
-)
-def test_every_browser_wait_and_read_is_mapped(
-    call: Callable[[ChromePage], Coroutine[Any, Any, Any]], name: str, step: str
-) -> None:
+def test_every_browser_read_is_mapped() -> None:
     """CR1-3: a raw vendor Error never leaves the page adapter."""
     with pytest.raises(PageError) as info:
-        asyncio.run(call(ChromePage(_Boom(name))))  # type: ignore[arg-type]
-    assert info.value.step == step and info.value.__context__ is None
+        asyncio.run(ChromePage(_Boom()).arm_confirmation())  # type: ignore[arg-type]
+    assert info.value.step == "snapshot" and info.value.__context__ is None
 
 
 def test_submitted_closed_page_is_page_error() -> None:
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom("inner_text")).submitted())  # type: ignore[arg-type]
+        asyncio.run(ChromePage(_Boom()).submitted())  # type: ignore[arg-type]
     assert info.value.__context__ is None
-
-
-def test_snapshot_retry_wait_maps_closed_page() -> None:
-    class _P(_Boom):
-        async def evaluate(self, _: str) -> dict[str, Any]:
-            raise Error("Execution context was destroyed")
-
-    with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_P("settle")).snapshot())  # type: ignore[arg-type]
-    assert info.value.step == "snapshot" and info.value.__context__ is None
 
 
 def test_launch_goto_error_is_page_error(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Ctx:
-        pages = [_Boom("x")]
+        pages = [_Boom()]
 
         async def close(self) -> None:
             return None
@@ -180,7 +126,7 @@ def test_launch_goto_error_is_page_error(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(chrome_page, "start_runtime", lambda: _Start())
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage.launch("https://x.test", Path("/tmp/p")))  # noqa: S108
+        asyncio.run(ChromePage.launch("https://job-boards.greenhouse.io/x/jobs/1", Path("/tmp/p")))  # noqa: S108
     assert info.value.step == "navigate" and "x.test" not in str(info.value)
 
 
@@ -239,75 +185,3 @@ def test_a_human_click_is_seen_after_arming_and_never_without() -> None:
         return unarmed, await page.submitted()
 
     assert asyncio.run(go()) == (False, True)
-
-
-class _Button:
-    def __init__(self, page: Any) -> None:
-        self.page = page
-
-    async def is_visible(self) -> bool:
-        return True
-
-    async def click(self, *, timeout: int) -> None:
-        self.page.events.append("click")
-        if not self.page.survives:
-            self.page.banner = False
-
-
-class _Listing:
-    def __init__(self, items: list[Any]) -> None:
-        self.items = items
-
-    async def all(self) -> list[Any]:
-        return self.items
-
-
-class _Banner:
-    def __init__(self, page: Any) -> None:
-        self.page = page
-
-    async def is_visible(self) -> bool:
-        return bool(self.page.banner)
-
-    def get_by_role(self, role: str, *, name: re.Pattern[str]) -> _Listing:
-        return _Listing([_Button(self.page)] if name.fullmatch(self.page.label) else [])
-
-
-class _CookiePage:
-    def __init__(self, label: str = "", survives: bool = False) -> None:
-        self.label, self.banner, self.survives = label, bool(label), survives
-        self.events: list[str] = []
-
-    def locator(self, selector: str) -> _Listing:
-        return _Listing([_Banner(self)] if self.banner else [])
-
-    async def evaluate(self, script: str) -> dict[str, Any]:
-        self.events.append("snapshot")
-        return {"buttons": [], "fields": [], "frames": [], "markers": []}
-
-
-_DISMISSED = ["snapshot", "click", "snapshot"]
-
-
-@pytest.mark.parametrize(
-    ("label", "survives", "events"),
-    [
-        ("Accept all", False, _DISMISSED),  # dismissed only after a read-only snapshot
-        ("Got it", False, _DISMISSED),
-        ("", False, ["snapshot"]),
-        ("Accept", True, _DISMISSED),
-    ],
-)
-def test_a_cookie_banner_is_dismissed_once(
-    label: str, survives: bool, events: list[str]
-) -> None:
-    page = _CookiePage(label, survives)
-    asyncio.run(ChromePage(cast(Page, page)).snapshot())
-    assert page.events == events
-
-
-def test_navigation_never_uses_submit_or_loose_text_matches() -> None:
-    assert all(_NEXT.fullmatch(label) for label in ("Save & Continue", "Next", "Continue", "Next step"))
-    assert not any(
-        _NEXT.fullmatch(label) for label in ("Save", "Continue and submit", "Continue anyway", "See next jobs")
-    )

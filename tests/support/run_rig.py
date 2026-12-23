@@ -16,6 +16,7 @@ import pytest
 from job_automation.entrypoints import _search, bootstrap
 from job_automation.entrypoints._search import Ending
 from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.run_ports import Answer, Documents, RunEvent
@@ -127,7 +128,7 @@ class RunRig:
         return [(row[0], row[1]) for row in rows]
 
     def latest(self) -> list[tuple[str, str | None]]:
-        store = bootstrap.build_outcome_store(self.db)
+        store = SQLiteOutcomeStore(self.db)
         return [(seen.outcome, seen.reason) for seen in store.latest().values()]
 
     def said(self) -> str:
@@ -148,8 +149,6 @@ def run_rig(
            "TRACE": "1", "GREENHOUSE_BOARDS": "example", **settings}
     for name, value in env.items():
         monkeypatch.setenv(f"JOB_AGENT_{name}", value)
-    for name in ("JOB_AGENT_LLM_PROVIDER", "LLM_PROVIDER"):
-        monkeypatch.delenv(name, raising=False)
     db = seeded_database(root, profile)
     rows = [
         board_row("example", n, f"Software Engineer {n}", "Example Corp", f"Required: Python. Team {n}.")

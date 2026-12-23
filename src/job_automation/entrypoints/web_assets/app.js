@@ -270,10 +270,6 @@ function showDetails(data) {
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
   $("check-close").hidden = !editing;
   $("check-hint").hidden = !!editing;
-  $("history").replaceChildren(...data.history.flatMap(([title, items]) =>
-    [el("h3", {}, title), el("ul", {}, ...list(items.filter(Boolean)))]));
-  $("unplaced").hidden = !data.unplaced.length;
-  $("unplaced-lines").replaceChildren(...list(data.unplaced));
   if (!$("location").value) $("location").value = data.location;
 }
 

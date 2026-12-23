@@ -19,7 +19,7 @@ LETTER_WORDS: Final = (60, 400)
 LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter, but needs these
 MAX_BULLETS: Final = 4
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v11"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v21"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v22"
 
 GateOutcome = Literal["passed", "revised", "parked"]
 # With one of these the job is skipped; a letter is written once more first.
@@ -35,19 +35,6 @@ _FOLDED: Final = str.maketrans(
     }
 )  # fmt: skip
 _LINE_CHARS, _PAGE_LINES = 108, 55  # about what a printed line holds, and a page below the contact line
-# The most a résumé shows, richest first, and the first that fits its page is used: lines per job from the newest on,
-# projects, lines per project, certificates, whether the coursework is there.
-_Amounts = tuple[tuple[int, int, int, int], int, int, int, bool]
-_AMOUNTS: Final[tuple[_Amounts, ...]] = (
-    ((4, 4, 4, 4), 2, 3, 3, True),
-    ((4, 4, 3, 2), 2, 2, 3, True),
-    ((4, 4, 3, 2), 2, 1, 3, False),
-    ((4, 3, 2, 2), 2, 1, 3, False),
-    ((4, 3, 2, 1), 1, 1, 2, False),
-    ((3, 2, 1, 1), 1, 1, 1, False),
-    ((2, 1, 1, 1), 1, 1, 1, False),
-    ((1, 1, 1, 1), 0, 0, 1, False),
-)
 _LINE_START: Final = re.compile(r"^(?:(?:#{1,6}|[-+•>])\s+)+")
 LineKind = Literal["heading", "strong", "item", "text"]
 
@@ -201,32 +188,32 @@ def render_resume(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequ
     """The résumé text. ``bullets`` holds the checked lines of each position, in order; the rest is the profile. What
     does not fit one page is left out here, so the person reads what the PDF prints."""
     text = ""
-    for amounts in _AMOUNTS:
-        text = _resume_text(evidence, summary, bullets, amounts)
+    for most in (MAX_BULLETS, 3, 2, 1, 0):  # show less until the page holds it
+        text = _resume_text(evidence, summary, bullets, most)
         body = text.splitlines()[2 if evidence.contact else 0 :]
         if sum(2 if line.startswith("## ") else printed_lines(line) for line in body) <= _PAGE_LINES:
             break
     return text
 
 
-def _resume_text(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]], amounts: _Amounts) -> str:
-    per_job, projects, per_project, certificates, courses = amounts
+def _resume_text(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]], most: int) -> str:
     lines = []
     if contact := evidence.contact:
         parts = (contact.place, contact.phone, contact.email, *contact.links)
         lines += [f"# {plain(contact.name)}", " | ".join(p for p in parts if p)]
     work: list[str] = []
-    for position, own, most in zip(evidence.positions, bullets, per_job, strict=False):
+    for position, own in zip(evidence.positions, bullets, strict=False):
         where = f", {position.location}" if position.location else ""
         work.append(f"**{plain(position.title)}**, {plain(position.company)}{plain(where)} ({position.dates})")
-        work += [f"- {line}" for line in own[:most]]
+        work += [f"- {line}" for line in own[: max(most, 1)]]
     lines += _section("Summary", [summary] if summary else [])
     lines += _section("Skills", [plain(line) for line in evidence.skill_lines])
     lines += _section("Experience", work)
-    shown = [line for p in evidence.projects[:projects] for line in _project_lines(p, per_project)]
+    shown = [line for p in evidence.projects[: min(most, 2)] for line in _project_lines(p, min(most, 3))]
     lines += _section("Projects", shown)
-    lines += _section("Certifications", [plain(line) for line in evidence.certifications[:certificates]])
-    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if courses and evidence.coursework else []
+    lines += _section("Certifications", [plain(line) for line in evidence.certifications[: max(min(most, 3), 1)]])
+    courses = most == MAX_BULLETS and evidence.coursework
+    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if courses else []
     lines += _section("Education", [plain(line) for line in (*evidence.education, *coursework)])
     lines += _section("Languages", [plain(" · ".join(evidence.spoken_languages))] if evidence.spoken_languages else [])
     return "\n".join(lines)

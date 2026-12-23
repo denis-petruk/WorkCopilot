@@ -17,7 +17,7 @@ from typing import Any, Final
 import pycountry
 
 from job_automation.candidate.application.service import CandidateIntakeService
-from job_automation.candidate.domain.contacts import read_contacts, unplaced_lines
+from job_automation.candidate.domain.contacts import read_contacts
 from job_automation.candidate.domain.identity import name_fields
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
@@ -58,10 +58,6 @@ _FIELDS: Final = (
     ("name", "Name"), ("email", "Email"), ("phone_number", "Phone"), ("street", "Street"), ("unit", "Unit"),
     ("city", "City"), ("region", "Region"), ("postal_code", "Postal code"), ("country", "Country"),
 )  # fmt: skip
-_PLAIN: Final = {
-    "candidate:stale_revision": "Your profile was changed somewhere else just now. Reload the page.",
-    "resume:schema_validation": "The AI’s answers about your résumé didn’t make sense twice in a row. Try again.",
-}
 _YES_NO: Final = {"yes": True, "no": False}
 
 
@@ -76,7 +72,7 @@ def plain_error(exc: BaseException) -> str:
     if isinstance(exc, LLMUnavailable):
         return "NVIDIA didn’t answer. Try again in a few minutes."
     code = error_code(exc)
-    return _PLAIN.get(code) or f"Something went wrong ({code if ':' in code else type(exc).__name__})."
+    return f"Something went wrong ({code if ':' in code else type(exc).__name__})."
 
 
 def chrome_found() -> bool:
@@ -150,13 +146,9 @@ def country_code(typed: str) -> str:
 
 
 def _contacts(info: PersonalInfo) -> list[dict[str, str]]:
-    place = info.location or Location()
-    name = " ".join(part for part in (info.first_name, info.middle_name, info.last_name) if part)
-    return [
-        {"key": key, "label": label,
-         "value": name if key == "name" else str(getattr(info if hasattr(info, key) else place, key) or "")}
-        for key, label in _FIELDS
-    ]  # fmt: skip
+    name = " ".join(filter(None, (info.first_name, info.middle_name, info.last_name)))
+    values = {**(info.location or Location()).model_dump(), **info.model_dump(), "name": name}
+    return [{"key": key, "label": label, "value": str(values.get(key) or "")} for key, label in _FIELDS]
 
 
 def _personal_info(typed: dict[str, Any], old: PersonalInfo) -> PersonalInfo:
@@ -180,14 +172,14 @@ def _authorizations(rows: list[dict[str, str]], old: list[WorkAuthorization]) ->
     """The owner's answers, one pair per country. Nothing is assumed: an answer left open is refused."""
     known, answers = {entry.country_code: entry for entry in old}, {}
     for row in rows:
-        code = country_code(row["country"])
+        code, now = country_code(row["country"]), datetime.now(UTC)
         if row["authorized"] not in _YES_NO or row["sponsorship"] not in _YES_NO:
-            raise NotAllowed("Answer both questions about working there. Only you can.")
+            break
         fact = {"authorized": _YES_NO[row["authorized"]], "requires_sponsorship": _YES_NO[row["sponsorship"]],
-                "confirmed_at": datetime.now(UTC), "source": "human_confirmed"}
-        new = WorkAuthorization(country_code=code, authorized=False, confirmed_at=datetime.now(UTC))
+                "confirmed_at": now, "source": "human_confirmed"}
+        new = WorkAuthorization(country_code=code, authorized=False, confirmed_at=now)
         answers[code] = known.get(code, new).model_copy(update=fact)
-    if not answers:
+    if not rows or len(answers) < len({country_code(row["country"]) for row in rows}):
         raise NotAllowed("Answer both questions about working there. Only you can.")
     return list(answers.values())
 
@@ -196,28 +188,22 @@ def _service() -> CandidateIntakeService:
     return build_intake_container(AppSettings()).service
 
 
-def _saved() -> Candidate | None:
-    if not (AppSettings().app_data_root / "application.db").is_file():
-        return None
-    return _service().active_candidate()
-
-
 class Owner:
     """The state behind the page's setup steps. One upload at a time, nothing while a search is running."""
 
     def __init__(self) -> None:
         self.key = KeyHolder()
         self.draft: Draft | None = None
-        self.unplaced: tuple[str, ...] = ()  # résumé lines that found no place in the profile
         self.refresh()
 
     def refresh(self) -> None:
-        found = _saved()
+        self.candidate, self.outdated = None, False
+        if not (AppSettings().app_data_root / "application.db").is_file():
+            return
+        container = build_intake_container(AppSettings())
+        found = container.service.active_candidate()
         self.candidate = None if found is None or found.needs_resume_review else found
-        self.outdated = found is not None and self.candidate is None or (
-            found is None and (AppSettings().app_data_root / "application.db").is_file()
-            and build_intake_container(AppSettings()).repo.has_outdated_profile()
-        )
+        self.outdated = self.candidate is None and (found is not None or container.repo.has_outdated_profile())
 
     @property
     def step(self) -> str:
@@ -243,7 +229,7 @@ class Owner:
         draft = Draft(data, "", self._with_saved(found.info))
         if found.name_certain:
             parts = (found.info.first_name, found.info.middle_name, found.info.last_name)
-            draft = self._named(draft, " ".join(part for part in parts if part))
+            draft = self._named(draft, " ".join(filter(None, parts)))
         self.draft = draft  # only now: the page polls meanwhile and must not see a question that is about to go
 
     def _with_saved(self, info: PersonalInfo) -> PersonalInfo:
@@ -308,21 +294,8 @@ class Owner:
             "contacts": _contacts(info), "work": rows if self.step == "ready" else rows[:1],
             "sent": _rows(draft.sent, draft.sent) if draft else [],
             "kept": _rows(draft.kept, draft.releasable) if draft else [],
-            "history": self._history(), "unplaced": list(filter(None, map(_plain, self.unplaced))),
             "location": search_country(candidate) if candidate else "",
         }  # fmt: skip
-
-    def _history(self) -> list[list[Any]]:
-        found = self.candidate
-        if found is None:
-            return []
-        schools = [", ".join(filter(None, (item.program, item.institution))) for item in found.education]
-        return [
-            ["Work", [f"{role.title}, {job.company}" for job in found.employment for role in job.positions]],
-            ["Projects", [project.name for project in found.projects]],
-            ["Education", schools],
-            ["Skills", [", ".join(skill.name for skill in found.skills)]],
-        ]
 
     def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
         """The typed details, or ``NotAllowed``: checked before anything starts."""
@@ -354,26 +327,24 @@ class Owner:
     async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
         stopped = threading.Event()
+
+        async def store() -> None:
+            draft, service = self.draft, _service()
+            if draft is not None:
+                await self._ingest(draft.data, draft.name, ticked)
+            if stopped.is_set():
+                return  # the owner pressed Stop while it was read: the page still shows the check
+            found = service.active_candidate()
+            profile = found.application_profile if found is not None else ApplicationProfile()
+            service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
+            if draft is not None:
+                self.draft = None
+
         try:
-            await in_thread(lambda: asyncio.run(self._save(info, work, ticked, stopped)))
+            await in_thread(lambda: asyncio.run(store()))
         finally:
             stopped.set()
             self.refresh()
-
-    async def _save(
-        self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked, stopped: threading.Event
-    ) -> None:
-        settings, draft, service = AppSettings(), self.draft, _service()
-        if draft is not None:
-            await self._ingest(draft.data, draft.name, ticked)
-        if stopped.is_set():
-            return  # the owner pressed Stop while it was read: the page still shows the check
-        found = service.active_candidate()
-        profile = found.application_profile if found is not None else ApplicationProfile()
-        ready = service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
-        if draft is not None:
-            text = resume_decoder(settings).decode(draft.data, filename="resume.pdf")
-            self.draft, self.unplaced = None, unplaced_lines(text, ready)
 
 
 def search_terms(title: str, location: str, candidate: Candidate | None) -> tuple[str, str]:

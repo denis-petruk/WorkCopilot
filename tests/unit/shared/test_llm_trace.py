@@ -33,7 +33,7 @@ class _Port:
         if self.error:
             raise self.error
         return LLMResult(
-            request_id=request.request_id, parsed=_Out(), model_name=_SECRET, raw_text=_SECRET,
+            request_id=request.request_id, parsed=_Out(), model_name=_SECRET,
             usage=UsageSnapshot(calls=1, prompt_tokens=50, completion_tokens=20),
         )
 

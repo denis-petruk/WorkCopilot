@@ -39,7 +39,6 @@ SKILLS = (
     "Python,SQL,JavaScript,TypeScript,Java,HTML,CSS,React,FastAPI,Flask,REST,PostgreSQL,SQLite,MySQL,Docker,AWS,Azure,Git,"
     "GitHub Actions,Linux,Windows,pytest,Power BI,Excel,Tableau,pandas,Jira,Twilio,Postman,Agile"
 ).split(",")
-TERMS = "Python,Kubernetes,Kafka,PostgreSQL,Go,Terraform,GraphQL,microservices".split(",")
 PROFILE = Candidate.model_validate({
     "schema_version": 3, "candidate_id": "cand-1", "intake_status": "ready", "confirmed_at": "2026-12-01T00:00:00Z",
     "personal_info": {"first_name": "Orla", "last_name": "Fennimore"},
@@ -72,7 +71,7 @@ PROFILE = Candidate.model_validate({
 })  # fmt: skip
 TODAY = date(2026, 12, 23)
 KNOWN = grounding(
-    select_evidence(PROFILE, frozenset(), TODAY), TERMS,
+    select_evidence(PROFILE, frozenset(), TODAY),
     credential_status(PROFILE, TODAY),
 )  # fmt: skip
 
@@ -204,7 +203,6 @@ J1|Built Power BI dashboards for nine regional managers
 J2|Automated weekly stock reporting in Python, saving 6 hours each week
 J2|Saved 6 hours a week by automating stock reports in Python
 J3|Used SQL and Excel to clean sales data for 120 stores
-M2|Set up 60 Windows computers for public use
 M3|Trained 15 volunteers in using the catalogue system
 """
 TRUE_SENTENCES = """
@@ -216,12 +214,9 @@ I also helped two senior engineers move six services to Docker on AWS.
 As a data analyst at Juniper Retail Group, I automated weekly stock reports in Python, which saved 6 hours a week.
 At Juniper Retail Group, I used SQL and Excel to clean sales data for 120 stores.
 I supported the rollout of a returns tool to 40 stores at Juniper Retail Group.
-At Maple Street Library, I set up 60 public computers and trained 15 volunteers to use the catalogue system.
-At Maple Street Library, I helped library staff with about 25 tickets a day.
 Tidepool is my own project, a React and TypeScript app that shows tide tables for 30 beaches.
 I built Tidepool with React and TypeScript and deployed it to Azure with GitHub Actions.
 I also made Seedbox, a Flask tool that tracks seed orders for a community garden.
-Seedbox, a Flask tool I wrote, tracks seed orders for a community garden and stores them in SQLite.
 I am studying for a diploma in Computer Programming at Lakeshore College, expected in April 2027.
 I am currently completing a diploma in Computer Programming at Lakeshore College.
 I hold the AWS Certified Cloud Practitioner certificate.

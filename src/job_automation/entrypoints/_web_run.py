@@ -17,7 +17,6 @@ from job_automation.orchestration.run_ports import Answer, Documents, RunEvent
 from job_automation.tailoring.domain.documents import preview_lines
 
 _POLL_S: Final = 0.2
-_KEPT_EVENTS: Final = 1000
 _NOTES: Final = {
     "bullet_dropped": "Something about your work was left out because it couldn’t be checked.",
     "own_words": "One job uses your own lines, because the rewritten ones didn’t match your résumé.",
@@ -149,7 +148,7 @@ class RunController:
 
     def on_event(self, event: RunEvent) -> None:
         with self._lock:
-            self._events = [*self._events[-_KEPT_EVENTS + 1 :], event]
+            self._events.append(event)
 
     def stop(self) -> None:
         """Ends the work at the next await, which every wait in a run is. Pressing it twice changes nothing."""
@@ -168,13 +167,13 @@ class RunController:
         with self._lock:
             events, status, message = list(self._events), self._status, self._message
         kinds = Counter(event.kind for event in events)
-        current = next((asdict(event) for event in reversed(events) if event.job_key), None)
+        jobs = [event for event in events if event.job_key]
         return {
             "status": status,
             "message": message,
-            "current": current if status == "running" else None,
+            "current": asdict(jobs[-1]) if jobs and status == "running" else None,
             "counts": {
-                "postings": len({event.job_key for event in events if event.job_key}),
+                "postings": len({event.job_key for event in jobs}),
                 "submitted": kinds["submitted"], "skipped": kinds["skipped"],
             },
             "events": [asdict(event) for event in events],

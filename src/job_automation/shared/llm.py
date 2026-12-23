@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import IntEnum, StrEnum
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field
 
 from job_automation.shared.errors import DomainError
 from job_automation.shared.ids import RequestId
@@ -54,7 +54,6 @@ class LLMRequest(BaseModel):
     max_tokens: int = Field(gt=0)
     timeout_s: float = Field(gt=0)
     context_limit: int = Field(default=8192, ge=1)
-    seed: StrictInt | None = None
     temperature: float | None = None  # overrides the adapter's configured temperature for this request
     trace_meta: dict[str, int] = Field(default_factory=dict)  # int-only counts forwarded to traces; no PII
 
@@ -66,7 +65,6 @@ class LLMResult(BaseModel):
     parsed: BaseModel
     model_name: str
     usage: UsageSnapshot
-    raw_text: str | None = None
 
 
 class LLMPort(Protocol):

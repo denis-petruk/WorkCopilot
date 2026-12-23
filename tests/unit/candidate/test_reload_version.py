@@ -1,10 +1,9 @@
-"""The same file is read again after the reading changed, and what was left out can be listed (synthetic)."""
+"""The same file is read again after the reading changed (synthetic)."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from job_automation.candidate.domain.contacts import unplaced_lines
 from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION, ExtractedResume
 from tests.support.intake_fakes import MemoryRepo, load_resume
 
@@ -36,8 +35,3 @@ def test_a_new_extraction_version_reads_the_same_file_anew_and_the_same_one_does
     repo.candidate = first.model_copy(update={"extraction_version": None})
     reread = load_resume(repo, _SOURCE, _payload(), now=_NOW)
     assert reread.revision == 2 and reread.extraction_version == RESUME_EXTRACTION_VERSION
-
-
-def test_a_job_the_reading_left_out_is_listed_line_by_line() -> None:
-    saved = load_resume(MemoryRepo(), _SOURCE, _payload(), now=_NOW)
-    assert unplaced_lines(_SOURCE, saved) == ("Analyst, Tide Works", "2020 - 2021")

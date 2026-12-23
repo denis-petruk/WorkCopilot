@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -25,10 +24,8 @@ from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_reader import JOB_MODEL_VERSION, JobReader
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
-from job_automation.infrastructure.llm.search_planner import SearchPlanner
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings
-from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
@@ -40,7 +37,7 @@ from job_automation.infrastructure.storage.sqlite import (
 )
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, CandidateFacts, unhandled
-from job_automation.jobs.domain.models import Job, ProviderPosting
+from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.search_plan import SearchPlan
 from job_automation.jobs.ports import CATALOG_BOARDS, SearchQuery
 from job_automation.orchestration.run_edges import VersionStamp
@@ -49,9 +46,7 @@ from job_automation.shared.egress import EgressGuard, Identifiers, loading
 from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_retry import RetryingLLMPort
-from job_automation.shared.llm_trace import TracePublisher, TracingLLMPort
-from job_automation.skills.application.catalog_names import CatalogSkillNames
-from job_automation.skills.domain.seed import build_seed_catalog
+from job_automation.shared.llm_trace import TracingLLMPort
 from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import NO_PDF, DocumentPair
@@ -132,12 +127,9 @@ def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = 
         repository=repo,
         decoder=resume_decoder(settings),
         extractor=LLMResumeParser(
-            model_port(settings, "MODEL_EXTRACT", given=llm_port),
+            model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="candidate_intake"),
             max_tokens=settings.llm_max_tokens, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s,
-            trace_publisher=TracePublisher(JsonlTraceSink(settings.app_data_root)) if settings.trace_enabled else None,
-            model_name=settings.effective_model_name("MODEL_EXTRACT"),
         ),
-        skill_names=lambda: CatalogSkillNames(build_seed_catalog()),
     )  # fmt: skip
     return IntakeContainer(service, repo)
 
@@ -152,11 +144,6 @@ def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None
         timeout_s=settings.llm_timeout_s,
     )
     return FormService(open_writer=writer)
-
-
-def build_search_planner(settings: AppSettings) -> SearchPlanner:
-    port = model_port(settings, "MODEL_WRITER", traced_as="search_plan")
-    return SearchPlanner(port, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
 
 
 def _printed(pair: DocumentPair, job: Job) -> dict[str, str | bytes]:
@@ -187,7 +174,7 @@ def build_tailoring_service(
 
 @dataclass(frozen=True)
 class DocumentWriter:
-    """The run's ``Writer``: the tailoring service and the PDFs of what it wrote."""
+    """The tailoring service and the PDFs of what it wrote."""
 
     service: TailoringService
 
@@ -227,45 +214,6 @@ def search_country(candidate: Candidate) -> str:
 
 
 # --- the parts of one run ----------------------------------------------------------------------------------------
-
-
-def search_query(plan: SearchPlan, location: str, candidate: Candidate, boards: str) -> SearchQuery:
-    """``CC`` or ``City, Region, CC`` as typed; nothing typed means near the owner's home. Remote always counts."""
-    *near, country = (part.strip() for part in location.split(","))
-    home = candidate.personal_info.location
-    city, region = near or ((home.city, home.region) if home and not location else (None, None))
-    return SearchQuery(
-        plan=plan, country_code=country.upper() or search_country(candidate), city=city, region=region,
-        greenhouse_board=boards,
-    )  # fmt: skip
-
-
-def held_titles(candidate: Candidate) -> list[str]:
-    return [position.title for employer in candidate.employment for position in employer.positions]
-
-
-async def search_boards(adapter: GreenhouseAdapter, query: SearchQuery) -> tuple[ProviderPosting, ...]:
-    """One bounded reading of the boards; a search that found nothing because boards failed is an error."""
-    result = await adapter.search(query)
-    incomplete = sorted({*result.coverage} - {"exhausted_supported_search"})
-    if incomplete and not result.matched:
-        raise ValueError(f"run:greenhouse_search_incomplete:{','.join(incomplete)}")
-    return result.postings
-
-
-def _run_folder(root: Path) -> Callable[[str, str, object], Path]:
-    """Saves the files of one run under ``output/<run id>``."""
-    def save(key: str, name: str, data: object) -> Path:
-        private_directory(root / key)
-        text = data if isinstance(data, (str, bytes)) else json.dumps(data, ensure_ascii=False, indent=2)
-        write_private(root / key / name, text.encode() if isinstance(text, str) else text)
-        return root / key / name
-
-    return save
-
-
-def build_outcome_store(database: SQLiteDatabase) -> SQLiteOutcomeStore:
-    return SQLiteOutcomeStore(database)
 
 
 @asynccontextmanager
@@ -315,16 +263,29 @@ def open_run(
     database = app_database(settings)
     active = ready_candidate(database)
     versions = VersionStamp(JOB_MODEL_VERSION, str(active.revision))
-    query = search_query(plan, location, active, settings.greenhouse_boards or CATALOG_BOARDS)
-    outcomes = build_outcome_store(database)
+    # ``CC`` or ``City, Region, CC`` as typed; nothing typed means near the owner's home. Remote always counts.
+    *near, country = (part.strip() for part in location.split(","))
+    home = active.personal_info.location
+    city, region = near or ((home.city, home.region) if home and not location else (None, None))
+    query = SearchQuery(
+        plan=plan, country_code=country.upper() or search_country(active), city=city, region=region,
+        greenhouse_board=settings.greenhouse_boards or CATALOG_BOARDS,
+    )  # fmt: skip
+    outcomes = SQLiteOutcomeStore(database)
     adapter = GreenhouseAdapter(
         unhandled=lambda found: unhandled(found, outcomes.latest(), versions),
-        page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database), listings=listings,
+        page_size=GREENHOUSE_CANDIDATE_LIMIT, database=database, listings=listings,
     )  # fmt: skip
     forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    save = _run_folder(settings.app_data_root / "output" / run_id)
-    trace = JsonlTraceSink(settings.app_data_root) if settings.trace_enabled else lambda row: None
+    writer = DocumentWriter(build_tailoring_service(settings, database))
+
+    def save(key: str, name: str, data: str | bytes) -> Path:
+        """Keeps the files of one job under ``output/<run id>``."""
+        folder = settings.app_data_root / "output" / run_id / key
+        private_directory(folder)
+        write_private(folder / name, data.encode() if isinstance(data, str) else data)
+        return folder / name
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
         """The form filled in, and the one list of what the owner looks at before Submit."""
@@ -340,20 +301,18 @@ def open_run(
 
     return RunPorts(
         run_id=run_id,
-        search=lambda: search_boards(adapter, query),
-        search_stats=adapter.stats,
+        search=lambda: adapter.search(query),
         describe=adapter.describe,
         outcomes=outcomes,
         versions=versions,
         facts=candidate_facts(active),
         read=build_job_reader(settings, database, active).read,
-        writer=DocumentWriter(build_tailoring_service(settings, database)),
+        write=writer.write,
+        rewrite=writer.rewrite,
         open_form=lambda url: open_chrome(settings, url),
         fill_form=fill,
         save=save,
         person=person,
         say=say,
         room=room,
-        trace=trace,
-        finish=lambda report: save("", "report.json", report.model_dump(mode="json")),
     )

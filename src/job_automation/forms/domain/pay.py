@@ -17,11 +17,6 @@ _WORDS = {
 }
 _OTHER_MONEY = re.compile(r"€|£|\b(?:EUR|GBP|AUD)\b")
 _NOT_BASE = re.compile(r"\bOTE\b|on[- ]target|bonus|commission|equity|\bhour|per month|monthly", re.IGNORECASE)
-# "The range for this position, including bonuses, is ...": the only range such a posting gives.
-_BONUS_INSIDE = re.compile(
-    r"\bincluding (?:any )?(?:commissions?|bonus(?:es)?)(?: ?(?:and/or|and|or|,) ?(?:commissions?|bonus(?:es)?))*",
-    re.IGNORECASE,
-)
 _LEAST, _MOST = 20_000, 1_000_000  # a yearly wage, not a headcount or the size of a fund
 
 _PAY = re.compile(r"\b(?:salar(?:y|ies)|compensation|pay|wages?|remuneration|ctc)\b")
@@ -31,21 +26,10 @@ _NOT_EXPECTED = re.compile(  # what I earn or earned, the least I would take, an
     r"least|hourly|per hour|daily|day rate|equity|bonus|commission|overtime|certify|confirm|acknowledge|understand|"
     r"above|exceeds?|outside|higher|more than|not)\b"
 )
-_IN_THE_RANGE = re.compile(
-    r"\b(?:within|align\w*|in line with|comfortable|meets?|fits?|match(?:es)?|works? for you|accept\w*|ok(?:ay)?)\b"
-    r".*\b(?:range|band|salary|pay|compensation)\b"
-)
-
-
 def is_pay_expectation(label: str) -> bool:
     """What the applicant wants to earn; never what they earn now."""
     text = normalize_label(label).replace("not limited to", "")
     return bool(_PAY.search(text) and _WANTED.search(text)) and not _NOT_EXPECTED.search(text)
-
-
-def asks_if_in_range(label: str) -> bool:
-    """Whether the posted range is acceptable, which its top always is."""
-    return is_pay_expectation(label) and bool(_IN_THE_RANGE.search(normalize_label(label)))
 
 
 def pay_amount(text: str) -> str:
@@ -83,7 +67,6 @@ def top_of_range(posting: str, country: str | None) -> str:
             low, high = (int(n.replace(",", "")) * (1000 if k else 1) for n, k in (hit.group(1, 2), hit.group(3, 4)))
             money = re.search(r"[$€£]|\b(?:CAD|USD)\b", line[max(0, hit.start() - 4):hit.end() + 5])
             around = line[max(0, hit.start() - 45):hit.start()] + " " + line[hit.end():hit.end() + 12]
-            around = _BONUS_INSIDE.sub("", around)
             if money and _LEAST <= low <= high <= _MOST and not _NOT_BASE.search(around):
                 found.append((_currency(line, hit.start(), hit.end()), high))
     said = [high for code, high in found if code == home]

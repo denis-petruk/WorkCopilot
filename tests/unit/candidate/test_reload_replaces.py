@@ -34,7 +34,7 @@ def _stored(confirmed: set[str], info: PersonalInfo) -> Candidate:
     return Candidate(
         candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW,
         personal_info=info, application_profile=answers, professional_summary="Old summary",
-        projects=[Project(project_id="proj-old", name="Old project")], interests=["Old interest"],
+        projects=[Project(name="Old project")], interests=["Old interest"],
         confirmed_fields=frozenset(f"personal_info.{name}" for name in confirmed),
     )
 
@@ -53,7 +53,7 @@ def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> 
             first_name="Adah", email="other@example.test", phone_number="416-555-0111",
             location=Location(city="Ottawa", street="1 Sample Street", country="Canada"),
         ),
-        projects=[Project(project_id="proj-new", name="New project")],
+        projects=[Project(name="New project")],
     )  # fmt: skip
 
     found = replace_resume(stored, read)

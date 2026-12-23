@@ -13,34 +13,6 @@ from job_automation.shared.errors import PersistenceError
 from job_automation.shared.llm_trace import run_trace_fields
 
 
-def append_private(
-    directory: Path,
-    name: str,
-    data: bytes,
-    lock: threading.Lock,
-    header: bytes = b"",
-) -> None:
-    """Append to a private regular file without following symlinks; a failure never reaches the caller.
-
-    ``header`` is written first, through the same descriptor, when the file is empty.
-    """
-    try:
-        private_directory(directory)
-        with lock:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
-            fd = os.open(directory / name, flags, 0o600)
-            try:
-                info = os.fstat(fd)
-                require_private_file(info)
-                payload = (header if info.st_size == 0 else b"") + data
-                if os.write(fd, payload) != len(payload):
-                    raise OSError("incomplete private record")
-            finally:
-                os.close(fd)
-    except (OSError, PersistenceError):
-        pass
-
-
 class JsonlTraceSink:
     """Thread-safe, user-only sink: one line per record, one file per day."""
 
@@ -49,7 +21,19 @@ class JsonlTraceSink:
         self._lock = threading.Lock()
 
     def __call__(self, record: dict[str, object]) -> None:
+        """A trace never fails the work it describes, and is never written through a symlink."""
         now = datetime.now(UTC)
         row = {"ts": now.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), **record, **run_trace_fields()}
         line = (json.dumps(row, ensure_ascii=False, default=str) + "\n").encode("utf-8")
-        append_private(self._dir, f"{now:%Y-%m-%d}.jsonl", line, self._lock)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            private_directory(self._dir)
+            with self._lock:
+                fd = os.open(self._dir / f"{now:%Y-%m-%d}.jsonl", flags, 0o600)
+                try:
+                    require_private_file(os.fstat(fd))
+                    os.write(fd, line)
+                finally:
+                    os.close(fd)
+        except (OSError, PersistenceError):
+            pass

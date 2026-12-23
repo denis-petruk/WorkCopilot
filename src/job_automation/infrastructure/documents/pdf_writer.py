@@ -1,58 +1,43 @@
-"""One-page résumé and letter PDFs: structured layout in reportlab's built-in Times family, no bundled fonts.
+"""One-page résumé and letter PDFs in reportlab's built-in Times family, the same bytes for the same input.
 
-The résumé text from ``render_resume`` is the contract (``# name``, contact line, ``## section``, ``**Title**,
-Company (dates)``, ``- bullet``); it is parsed into sections and laid out. ``render_resume`` chose
-what fits; the body size shrinks gently to a floor for the rest, and past that the document is refused. Output is
-byte-for-byte reproducible for the same input.
+The résumé text from ``render_resume`` is the contract (``# name``, contact line, ``## section``,
+``**Title**, Company (dates)``, ``- bullet``). The body size shrinks to a floor; past that the document is refused.
 """
 
 from __future__ import annotations
 
 import io
 import re
-import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import date
-from itertools import groupby
 from typing import Any, Final
 
-from reportlab import rl_config
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import (
-    HRFlowable,
-    ListFlowable,
-    ListItem,
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
+from reportlab.platypus import HRFlowable, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Table, TableStyle
 
 from job_automation.tailoring.domain.documents import fold
 
 _REG, _BOLD, _ITAL = "Times-Roman", "Times-Bold", "Times-Italic"
 _INK, _MUTED, _ACCENT = HexColor("#1a1a1a"), HexColor("#555555"), HexColor("#1f4e79")
-_START, _FLOOR, _STEP = 10.5, 9.5, 0.25
+_SIZES: Final = (10.5, 10.25, 10.0, 9.75, 9.5)
 _ROLE = re.compile(r"^\*\*(?P<title>.+?)\*\*, (?P<company>.*) \((?P<dates>[^()]*)\)$")
+_BOLD_RUN = re.compile(r"\*\*(?P<text>.+?)\*\*")
 _MARGIN: Final = 0.6 * inch
 _WIDTH: Final = LETTER[0] - 2 * _MARGIN - 12  # minus frame padding
 _Styles = dict[str, Any]
-_FONT_LOCK = threading.Lock()
-
-
-@dataclass
-class _Section:
-    title: str
-    lines: list[str] = field(default_factory=list)
+_Sections = list[tuple[str, list[str]]]
 
 
 def _esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _inline(text: str) -> str:
+    """Escape, then turn inline **x** runs into bold markup (no raw stars reach the page)."""
+    return _BOLD_RUN.sub(r"<b>\g<text></b>", _esc(text)).replace("**", "")
 
 
 def _check(text: str) -> None:
@@ -64,56 +49,36 @@ def _check(text: str) -> None:
         raise ValueError("run:pdf_failed:charset") from None
 
 
+def _style(size: float, leading: float, font: str = _REG, color: Any = _INK, **extra: Any) -> Any:
+    return ParagraphStyle(
+        f"{font}-{size}", fontName=font, fontSize=size, leading=leading, textColor=color, **extra
+    )
+
+
 def _styles(size: float) -> _Styles:
     return {
-        "name": ParagraphStyle("name", fontName=_BOLD, fontSize=21, leading=24, textColor=_INK, alignment=1),
-        "contact": ParagraphStyle("contact", fontName=_REG, fontSize=9.5, leading=12, textColor=_MUTED, alignment=1),
-        "section": ParagraphStyle(
-            "section", fontName=_BOLD, fontSize=size + 1, leading=size + 3, textColor=_ACCENT,
-            spaceBefore=6, spaceAfter=1,
-        ),  # fmt: skip
-        "body": ParagraphStyle("body", fontName=_REG, fontSize=size, leading=size * 1.22, textColor=_INK),
-        "letter": ParagraphStyle(
-            "letter", fontName=_REG, fontSize=size + 0.5, leading=(size + 0.5) * 1.35, textColor=_INK, spaceAfter=9
-        ),
-        "role": ParagraphStyle("role", fontName=_BOLD, fontSize=size + 0.5, leading=size + 3, textColor=_INK),
-        "date": ParagraphStyle(
-            "date", fontName=_ITAL, fontSize=size, leading=size + 3, textColor=_MUTED, alignment=2
-        ),
-        "italic": ParagraphStyle("italic", fontName=_ITAL, fontSize=size, leading=size * 1.22, textColor=_INK),
+        "name": _style(21, 24, _BOLD, alignment=1),
+        "contact": _style(9.5, 12, color=_MUTED, alignment=1),
+        "section": _style(size + 1, size + 3, _BOLD, _ACCENT, spaceBefore=6, spaceAfter=1),
+        "body": _style(size, size * 1.22),
+        "letter": _style(size + 0.5, (size + 0.5) * 1.35, spaceAfter=9),
+        "role": _style(size + 0.5, size + 3, _BOLD),
+        "date": _style(size, size + 3, _ITAL, _MUTED, alignment=2),
     }
 
 
-_BOLD_RUN = re.compile(r"\*\*(?P<text>.+?)\*\*")
-_EDU_DATE = re.compile(r"^(?P<left>.+?) \((?P<date>[^()]*\d{4}[^()]*)\)$")
-_CERT_DATE = re.compile(r"^(?P<left>.*?), (?P<date>(?:[A-Z][a-z]{2,8} )?\d{4})(?P<rest>:.*)?$")
-
-
-def _inline(text: str) -> str:
-    """Escape, then turn inline **x** runs into bold markup (no raw stars reach the page)."""
-    return _BOLD_RUN.sub(r"<b>\g<text></b>", _esc(text)).replace("**", "")
+def _rule(before: float, after: float) -> Any:
+    return HRFlowable(width="100%", thickness=0.6, color=_ACCENT, spaceBefore=before, spaceAfter=after)
 
 
 def _row(left: str, right: str, styles: _Styles) -> Any:
     table = Table(
         [[Paragraph(left, styles["role"]), Paragraph(right, styles["date"])]],
-        colWidths=[_WIDTH * 0.72, _WIDTH * 0.28], hAlign="LEFT",
+        colWidths=[_WIDTH * 0.72, _WIDTH * 0.28], hAlign="LEFT", spaceBefore=3,
     )  # fmt: skip
     pad = [(k, (0, 0), (-1, -1), 0) for k in ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")]
     table.setStyle(TableStyle([*pad, ("FONTNAME", (0, 0), (-1, -1), _REG), ("VALIGN", (0, 0), (-1, -1), "BOTTOM")]))
     return table
-
-
-def _bullets(items: list[str], styles: _Styles) -> Any:
-    return ListFlowable(
-        [ListItem(Paragraph(_inline(b), styles["body"]), leftIndent=12, value="•") for b in items],
-        bulletType="bullet", start="•", leftIndent=12, bulletFontName=_REG, bulletFontSize=10, spaceBefore=1,
-    )  # fmt: skip
-
-
-def _heading(title: str, styles: _Styles) -> list[object]:
-    rule = HRFlowable(width="100%", thickness=0.6, color=_ACCENT, spaceBefore=0, spaceAfter=3)
-    return [Paragraph(_esc(title.upper()), styles["section"]), rule]
 
 
 def _header(name: str, contact: str, styles: _Styles) -> list[object]:
@@ -124,97 +89,62 @@ def _header(name: str, contact: str, styles: _Styles) -> list[object]:
     return out
 
 
-def _parse(text: str) -> tuple[str, str, list[_Section]]:
-    name, contact, sections = "", "", []
-    for raw in text.splitlines():
-        line = raw.rstrip()
+def _parse(text: str) -> tuple[str, str, _Sections]:
+    name, contact, sections = "", "", _Sections()
+    for line in map(str.strip, text.splitlines()):
         if line.startswith("## "):
-            sections.append(_Section(line[3:].strip()))
+            sections.append((line[3:].strip(), []))
         elif line.startswith("# ") and not name:
             name = line[2:].strip()
-        elif sections:
-            if line.strip():
-                sections[-1].lines.append(line.strip())
-        elif line.strip() and name and not contact:
-            contact = line.strip()
+        elif line and sections:
+            sections[-1][1].append(line)
+        elif line and name and not contact:
+            contact = line
     return name, contact, sections
 
 
-def _build(flow: list[object], title: str, author: str) -> bytes | None:
-    """The PDF, or None when it needs a second page."""
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buffer, pagesize=LETTER, leftMargin=_MARGIN, rightMargin=_MARGIN, topMargin=0.5 * inch,
-        bottomMargin=0.5 * inch, title=title, author=author, invariant=1,
-    )  # fmt: skip
-    with _FONT_LOCK:
-        previous = rl_config.canvas_basefontname
-        rl_config.canvas_basefontname = _REG  # reportlab otherwise lists Helvetica as the page default font
-        try:
-            doc.build(flow)
-        finally:
-            rl_config.canvas_basefontname = previous
-    return buffer.getvalue() if doc.page <= 1 else None
+def _line_story(line: str, styles: _Styles) -> Any:
+    if line.startswith("- "):
+        item = ListItem(Paragraph(_inline(line[2:].strip()), styles["body"]), leftIndent=12, value="•")
+        return ListFlowable(
+            [item], bulletType="bullet", start="•", leftIndent=12, bulletFontName=_REG, bulletFontSize=10
+        )
+    if role := _ROLE.match(line):
+        return _row(f"{_inline(role['title'])} · {_inline(role['company'])}", _esc(role["dates"]), styles)
+    label, sep, items = line.partition(": ")
+    if sep and not line.startswith("**"):
+        return Paragraph(f"<b>{_inline(label)}:</b> {_inline(items)}", styles["body"])
+    return Paragraph(_inline(line), styles["body"])
 
 
-def _fit(story: Callable[[float], list[object]], title: str, author: str) -> bytes:
-    """The PDF at the largest body size that fits one page, down to the floor."""
-    sizes = (_START - _STEP * n for n in range(round((_START - _FLOOR) / _STEP) + 1))
-    for size in sizes:
-        if data := _build(story(size), title, author):
-            return data
+def _fit(story: Callable[[_Styles], list[object]], title: str, author: str) -> bytes:
+    """The PDF at the largest body size that fits one page."""
+    for size in _SIZES:
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer, pagesize=LETTER, leftMargin=_MARGIN, rightMargin=_MARGIN, topMargin=0.5 * inch,
+            bottomMargin=0.5 * inch, title=title, author=author, invariant=1, initialFontName=_REG,
+        )  # fmt: skip
+        doc.build(story(_styles(size)))
+        if doc.page <= 1:
+            return buffer.getvalue()
     raise ValueError("run:pdf_failed:too_long")
 
 
-def _heading_line(line: str, styles: _Styles) -> list[object]:
-    return [Spacer(1, 3), Paragraph(f"<b>{_esc(line.strip('*'))}</b>", styles["body"])]
-
-
-def _line_story(key: str, line: str, styles: _Styles) -> list[object]:
-    """One non-bullet line, laid out by the section it is in."""
-    label, sep, items = line.partition(": ")
-    if key == "skills" and sep:
-        return [Paragraph(f"<b>{_esc(label)}:</b> {_esc(items)}", styles["body"])]
-    if role := _ROLE.match(line):
-        left = f"{_esc(role['title'])} · {_esc(role['company'])}"
-        return [Spacer(1, 3), _row(left, _esc(role["dates"]), styles)]
-    if key == "education" and (edu := _EDU_DATE.match(line)):
-        return [_row(_esc(edu["left"]), _esc(edu["date"]), styles)]
-    if key == "certifications" and (cert := _CERT_DATE.match(line)):
-        return [_row(_esc(cert["left"] + (cert["rest"] or "")), _esc(cert["date"]), styles)]
-    bold = line.startswith("**") and line.endswith("**")
-    if key == "projects":
-        if bold and line.count("**") == 2:
-            return _heading_line(line, styles)
-        return [Paragraph(_inline(line), styles["body"])]
-    return _heading_line(line, styles) if bold else [Paragraph(_esc(line), styles["body"])]
-
-
-def _section_story(section: _Section, styles: _Styles) -> list[object]:
-    story = _heading(section.title, styles)
-    key = section.title.casefold()
-    if key == "summary":
-        return [*story, Paragraph(_esc(" ".join(section.lines)), styles["body"])]
-    for block_is_bullets, lines in groupby(section.lines, lambda line: line.startswith("- ")):
-        if block_is_bullets:
-            story.append(_bullets([line[2:].strip() for line in lines], styles))
-        else:
-            for line in lines:
-                story += _line_story(key, line, styles)
-    return story
-
-
 def render_resume_pdf(text: str) -> bytes:
-    """Structured one-page résumé: header, summary, skills, experience, projects, certifications, education."""
+    """Header, then each section with its rule, rows and bullets."""
     text = fold(text)
     _check(text)
     name, contact, sections = _parse(text)
     if not name or not sections:
         raise ValueError("run:pdf_failed:empty")
 
-    def story(size: float) -> list[object]:
-        styles = _styles(size)
-        return [*_header(name, contact, styles), *(part for s in sections for part in _section_story(s, styles))]
+    def story(styles: _Styles) -> list[object]:
+        out = _header(name, contact, styles)
+        for title, lines in sections:
+            out += [Paragraph(_esc(title.upper()), styles["section"]), _rule(0, 3)]
+            out += [_line_story(line, styles) for line in lines]
+        return out
 
     return _fit(story, f"{name} - Resume", name)
 
@@ -224,15 +154,14 @@ def render_letter_pdf(letter: str, resume_text: str, *, company: str, role: str,
     letter, resume_text = fold(letter), fold(resume_text)
     _check(letter)
     name, contact, _ = _parse(resume_text)
+    lines = [
+        f"{today:%B} {today.day}, {today.year}", f"<b>{_esc(company)}</b> · {_esc(role)}", "Dear Hiring Team,",
+        *(_esc(" ".join(p.split())) for p in re.split(r"\n\s*\n", letter.strip())),
+        "Sincerely," + (f"<br/>{_esc(name)}" if name else ""),
+    ]  # fmt: skip
 
-    def story(size: float) -> list[object]:
-        styles = _styles(size)
-        paragraphs = [_esc(" ".join(p.split())) for p in re.split(r"\n\s*\n", letter.strip())]
-        lines = [
-            f"{today:%B} {today.day}, {today.year}", f"<b>{_esc(company)}</b> · {_esc(role)}", "Dear Hiring Team,",
-            *paragraphs, "Sincerely," + (f"<br/>{_esc(name)}" if name else ""),
-        ]  # fmt: skip
-        rule = HRFlowable(width="100%", thickness=0.6, color=_ACCENT, spaceBefore=5, spaceAfter=14)
-        return [*_header(name, contact, styles), rule, *(Paragraph(line, styles["letter"]) for line in lines)]
+    def story(styles: _Styles) -> list[object]:
+        body = (Paragraph(line, styles["letter"]) for line in lines)
+        return [*_header(name, contact, styles), _rule(5, 14), *body]
 
     return _fit(story, f"{name} - Cover letter" if name else "Cover letter", name)

@@ -1,10 +1,9 @@
-"""Decode local résumé bytes without reading a path or contacting a provider."""
+"""The text of a résumé PDF (or a text fixture) from local bytes: no path is read, no provider contacted."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
@@ -12,8 +11,7 @@ from typing import Any
 from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
-from job_automation.candidate.domain.privacy import resume_heading
-from job_automation.candidate.domain.skill_names import strip_control_glyphs
+from job_automation.candidate.domain.privacy import resume_heading, strip_control_glyphs
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     DocumentDecodeError,
@@ -26,8 +24,6 @@ from job_automation.shared.errors import (
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
 _HEADER_LINES = 8
-
-
 # Another drawing of the same character: full-width, bold "mathematical", no-break. Not "™" or "²".
 _SAME_CHARACTER = ("<wide>", "<narrow>", "<font>", "<noBreak>", "<small>")
 
@@ -40,46 +36,6 @@ def _one_spelling(text: str) -> str:
         for char in re.sub(r"\r\n?|[\v\f\x85\u2028\u2029]", "\n", text) if unicodedata.category(char) != "Cf"
     )
     return unicodedata.normalize("NFC", re.sub(r"[^\S\n\t]", " ", plain)).replace("\u2010", "-")
-
-
-def _strip_pdf_control_glyphs(text: str) -> str:
-    """Strip DEL, C0 controls (except \\n and \\t), and PUA glyphs; collapse run-on spaces per line."""
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    cleaned = strip_control_glyphs(normalized)
-    return "\n".join(re.sub(r" {2,}", " ", line) for line in cleaned.split("\n"))
-
-
-def _restore_winansi_bullets(raw: str, layout: str) -> str:
-    """Join only WinAnsi list lines whose ordered words and hanging indent agree in both PDF views."""
-    plain = raw.split("\n")
-    laid_out = layout.split("\n")
-    plain_rows = [(i, line) for i, line in enumerate(plain) if line.strip()]
-    layout_rows = [(i, line) for i, line in enumerate(laid_out) if line.strip()]
-    if [" ".join(line.split()) for _, line in plain_rows] != [" ".join(line.split()) for _, line in layout_rows]:
-        return raw
-    merged: set[int] = set()
-    for row, ((index, text), (layout_index, line)) in enumerate(zip(plain_rows, layout_rows, strict=True)):
-        body = text.lstrip()
-        if not body.startswith("\x7f "):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        next_indent = None
-        parts = [body[2:].strip()]
-        for next_row in range(row + 1, len(plain_rows)):
-            following_index, following = plain_rows[next_row]
-            next_layout_index, next_line = layout_rows[next_row]
-            depth = len(next_line) - len(next_line.lstrip(" "))
-            if (
-                next_layout_index != layout_index + 1 or not 2 <= depth - indent <= 4
-                or next_indent is not None and depth != next_indent
-                or following.lstrip().startswith("\x7f")
-            ):
-                break
-            parts.append(following.strip())
-            merged.add(following_index)
-            layout_index, next_indent = next_layout_index, depth
-        plain[index] = "• " + " ".join(parts)
-    return "\n".join(line for i, line in enumerate(plain) if i not in merged)
 
 
 def _split_cells(line: str, cells: list[str]) -> list[str]:
@@ -108,33 +64,15 @@ def _unglue_header(raw: str, layout: str) -> str:
     return "\n".join(head + lines[end:])
 
 
-def _with_layout(page: PageObject, raw: str, repair: Callable[[str, str], str]) -> str:
-    try:
-        return repair(raw, page.extract_text(extraction_mode="layout") or "")
-    except (PdfReadError, KeyError, TypeError, ValueError):
-        return raw  # Optional geometry must not make otherwise readable plain text fail.
-
-
-def _extract_pdf_text(page: PageObject, *, header: bool = False) -> str:
-    verified_del_count = 0
-
-    def count_winansi(text: str, _cm: list[float], _tm: list[float], font: Any, _size: float) -> None:
-        nonlocal verified_del_count
-        if (
-            isinstance(font, Mapping)
-            and font.get("/Subtype") == "/Type1"
-            and font.get("/Encoding") == "/WinAnsiEncoding"
-            and font.get("/ToUnicode") is None
-        ):
-            # PDF 32000-1 Annex D maps otherwise-unused WinAnsi slots to /bullet, including 0x7f.
-            verified_del_count += text.count("\x7f")
-
-    raw = page.extract_text(visitor_text=count_winansi) or ""
-    if verified_del_count and verified_del_count == raw.count("\x7f"):
-        raw = _with_layout(page, raw, _restore_winansi_bullets)
+def _page_text(page: PageObject, *, header: bool) -> str:
+    raw = page.extract_text() or ""
     if header:
-        raw = _with_layout(page, raw, _unglue_header)
-    return _strip_pdf_control_glyphs(raw)
+        try:
+            raw = _unglue_header(raw, page.extract_text(extraction_mode="layout") or "")
+        except (PdfReadError, KeyError, TypeError, ValueError):
+            pass  # optional geometry must not make otherwise readable plain text fail
+    cleaned = strip_control_glyphs(raw.replace("\r\n", "\n").replace("\r", "\n"))
+    return "\n".join(re.sub(r" {2,}", " ", line) for line in cleaned.split("\n"))
 
 
 def _deref(obj: Any) -> Any:
@@ -179,7 +117,7 @@ class LocalDocumentDecoder:
         pages: list[str] = []
         uris: list[str] = []
         for number, page in enumerate(reader.pages):
-            page_text = _extract_pdf_text(page, header=number == 0)
+            page_text = _page_text(page, header=number == 0)
             links = _page_links(page)
             if not page_text.strip() and not links and len(page.images):
                 raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")

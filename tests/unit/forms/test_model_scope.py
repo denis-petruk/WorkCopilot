@@ -1,4 +1,4 @@
-"""What a model may write on a form: recognised open questions only, never identifiers or invented contacts."""
+"""What a model may decide on a form: never identifiers, the law, consent, private history or invented contacts."""
 
 from __future__ import annotations
 
@@ -7,12 +7,13 @@ from typing import Any
 
 import pytest
 
+from job_automation.candidate.domain.models import Location
 from job_automation.forms.domain.fill import (
     hard_pii_category,
     invented_contact,
-    is_open_question,
-    is_person_name,
     may_ask,
+    may_send,
+    still_empty,
 )
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
@@ -47,11 +48,9 @@ OWNER_ONLY = (
     "Why are you leaving your current company?",
     "Tell us why you were laid off from your last job",
     "Why are you looking for a new role?",
-    # relatives and connections at the company
-    "Describe your relationship to anyone who works at Example Corp",
-    "Tell us about friends or connections you have at our company",
-    "Do tell: who referred you to us?",
-    "Share the name of an employee you know here",
+
+
+
     # military service
     "Describe your experience in the armed forces",
     "Tell us about your time serving in the navy or army reserves",
@@ -68,10 +67,8 @@ OWNER_ONLY = (
     "Why did you move to this country from abroad?",
     # the same topics in the words of a chatty form
     "Are you subject to a non-compete agreement?",
-    "Do you have any relatives working here?",
     "Which permit do you hold?",
     "Are you free to work for any employer?",
-    "Do you have a conflict of interest?",
     "Have you ever been charged with a crime?",
     "Have you ever been fired?",
     "Do you need any accommodations during the interview process?",
@@ -88,24 +85,19 @@ OWNER_ONLY = (
     "Type your initials",
     "Did you use AI to write this application?",
     "May we contact your current employer?",
+    "Have you previously worked here?",
+    "Are you a current or former Example employee?",
 )
-FACTS = (  # not to write about, but the model may settle them from the résumé
+FACTS = (  # the model may settle these from the résumé; the last is in no language code can read
     "How many years of Python experience do you have?",
     "What is your current job title?",
     "Do you have experience with Kubernetes?",
     "When can you start?",
     "Anything else?",
-    "Pourquoi voulez-vous travailler ici ?",
-)
-OPEN = (
-    "Why do you want to work here?",
-    "Why us?",
-    "Why this team?",
     "Describe a project you are proud of.",
-    "Please tell us about your experience with Python",
-    "What interests you about this role?",
-    "Share something you built",
-    "Can you describe a hard technical problem you solved?",
+    "Do you have any relatives working here?",
+    "Do you have a conflict of interest?",
+    "Pourquoi voulez-vous travailler ici ?",
 )
 
 
@@ -120,7 +112,6 @@ LOGISTICS = (  # the model may answer these; the owner sees each answer before S
 
 _NAMES = ("Preferred Name", "Name Pronunciation", "Preferred Name Pronunciation", "Nickname", "Your name",
           "Candidate name", "Applicant's name")  # fmt: skip
-_FACT_NAMES = ("Current Company", "Company name", "Name of your school")  # the owner's facts, not a person's name
 
 
 def _text(label: str, kind: Any = "textarea", options: tuple[str, ...] = ()) -> FormField:
@@ -129,19 +120,6 @@ def _text(label: str, kind: Any = "textarea", options: tuple[str, ...] = ()) -> 
 
 def _candidate() -> Any:
     return build_candidate(sample_forms_candidate())
-
-
-@pytest.mark.parametrize("label", OWNER_ONLY + FACTS + _FACT_NAMES)
-def test_everything_else_is_the_owners(label: str) -> None:
-    assert not is_person_name(label)
-    for kind in ("text", "textarea", "select"):
-        options = ("Yes", "No") if kind == "select" else ()
-        assert not is_open_question(_text(label, kind, options))
-
-
-@pytest.mark.parametrize("label", OPEN)
-def test_open_questions_may_be_drafted(label: str) -> None:
-    assert is_open_question(_text(label))
 
 
 @pytest.mark.parametrize("label", LOGISTICS + FACTS[:-1])
@@ -154,18 +132,13 @@ def test_no_list_of_options_opens_an_owner_question(label: str) -> None:
     assert not may_ask(_text(label, "select", ("Yes", "No")))
 
 
-@pytest.mark.parametrize("kind", ["select", "checkbox", "radio"])
-def test_a_choice_is_never_the_models(kind: str) -> None:
-    assert not is_open_question(_text("Why us?", kind, ("Yes", "No")))
-
-
 @pytest.mark.parametrize("label", _NAMES)
 def test_a_name_field_is_never_the_models(label: str) -> None:
-    assert not is_open_question(_text(label, "text"))
+    assert not may_send(label)
 
 
 def test_a_preferred_name_is_the_confirmed_first_name_but_its_pronunciation_is_not() -> None:
-    candidate, posting = _candidate(), PostingContext("Example Corp", "CA", "Greenhouse")
+    candidate, posting = _candidate(), PostingContext("Example Corp", "CA")
     for label in ("Preferred Name", "Preferred name*", "Preferred First Name"):
         assert confirmed_answer(_text(label, "text"), candidate, posting) == candidate.personal_info.first_name
     assert confirmed_answer(_text("Preferred Name Pronunciation", "text"), candidate, posting) is None
@@ -285,15 +258,14 @@ async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str)
 
 
 @pytest.mark.parametrize("question", [
-    "Have you worked with Kubernetes before?",
-    "Do you have unrestricted work rights in the location of this role?",
-    "What is your home country?", "Country of origin", "Who referred you, and how did you hear of us?",
+    "Do you have unrestricted work rights in the location of this role?", "Country of origin",
     "Do you confirm that all statements in this application are true?",
 ])  # fmt: skip
 @_sync
-async def test_code_answers_only_about_the_applicant_and_where_they_live(tmp_path: Path, question: str) -> None:
+async def test_what_only_the_owner_may_say_is_never_sent(tmp_path: Path, question: str) -> None:
+    rig = _Rig(tmp_path)
     page = HtmlPage([_form(_select("q", question, ("Yes", "No"), blank=""), final=True)])
-    assert await _Rig(tmp_path).fill(page) == (question,) and page.values == {}
+    assert await rig.fill(page) == (question,) and page.values == {} and rig.writer.requests == []
 
 
 _HARD_PII = [
@@ -340,3 +312,45 @@ async def test_the_empty_fields_go_out_in_one_request_to_the_model_they_need(
     (request,) = rig.writer.requests
     assert request.hard is hard and len(request.questions) == 2 + len(extra)
     assert page.values["place"] == "Yes" and ("Can you work from our Toronto office twice a week?", "Yes") in told
+
+
+@pytest.mark.parametrize(("label", "home"), [
+    ("What is your preferred office location?", "Toronto, ON, CA"),
+    ("What time zone do you most commonly work in?", "Toronto, ON, CA"),
+    ("Which team would you like to join?", ""),
+])  # fmt: skip
+@_sync
+async def test_the_model_learns_the_home_city_only_for_a_question_about_a_place(
+    tmp_path: Path, label: str, home: str
+) -> None:
+    offices = ("Menlo Park, CA", "Toronto, Canada")
+    rig = _Rig(tmp_path, answers={"o": "Toronto, Canada"})
+    info = rig.candidate.personal_info.model_copy(update={
+        "location": Location(city="Toronto", region="ON", country="CA"),
+    })  # fmt: skip
+    rig.candidate = rig.candidate.model_copy(update={"personal_info": info})
+    page = HtmlPage([_form(*_KNOWN, _select("o", label, offices, blank=""), final=True)])
+    assert await rig.fill(page) == () and page.values["o"] == "Toronto, Canada"
+    (request,) = rig.writer.requests
+    assert request.home == home and not request.hard  # a choice from a list is the fast model's
+
+
+@pytest.mark.parametrize("label", ["Address Line 1", "Mailing address", "Personal website", "LinkedIn Profile"])
+def test_an_address_and_a_link_never_reach_the_model(label: str) -> None:
+    assert not may_ask(_text(label, "text"))
+
+
+def test_an_attestation_box_and_a_lone_box_are_nobodys_but_the_owners() -> None:
+    def box(label: str, group: str = "q[]") -> FormField:
+        return FormField(id="b", label=label, kind="checkbox", group=group, value="false", required=True)
+
+    for label in ("Arbitration Agreement — Acknowledge/Confirm", "Applicant statement — I certify that this is true",
+                  "Applicant Privacy Policy * — Acknowledge/Confirm"):  # fmt: skip
+        assert not may_ask(box(label))
+    assert may_ask(box("Which days suit you? — Monday"))
+    assert not may_ask(box("Send me news", group=""))
+
+
+def test_the_nameless_input_behind_a_list_is_nobodys_question() -> None:
+    shim = FormField(id="x", label="", required=True)
+    assert not may_ask(shim) and still_empty((shim,), {}) == ()

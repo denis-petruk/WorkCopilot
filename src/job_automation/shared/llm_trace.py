@@ -47,13 +47,19 @@ class TracingLLMPort(LLMPort):
         self._inner, self._sink = inner, sink
         self._base: dict[str, object] = {"workflow": workflow, "role": role, "model": model or role}
 
-    @contextmanager
-    def _row(self, fields: dict[str, object]) -> Iterator[dict[str, object]]:
-        row = {**self._base, **fields}
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        row: dict[str, object] = {
+            **self._base, "request_id": request.request_id, "schema": request.schema_name,
+            "prompt_version": request.cache_key,
+        }  # fmt: skip
         started = time.perf_counter()
         try:
-            yield row
+            result = await self._inner.invoke(request, schema)
+            row.update(prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens)
+            if request.trace_meta:
+                row["trace_meta"] = dict(request.trace_meta)
             row["event"] = "call.completed"
+            return result
         except BaseException as exc:
             row.update(event="call.failed", error=type(exc).__name__)
             if isinstance(exc, LLMSchemaError):
@@ -65,24 +71,3 @@ class TracingLLMPort(LLMPort):
         finally:
             row["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)
             self._sink(row)
-
-    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        fields: dict[str, object] = {
-            "request_id": request.request_id, "schema": request.schema_name, "prompt_version": request.cache_key,
-        }  # fmt: skip
-        with self._row(fields) as row:
-            result = await self._inner.invoke(request, schema)
-            row.update(prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens)
-            if request.trace_meta:
-                row["trace_meta"] = dict(request.trace_meta)
-        return result
-
-
-class TracePublisher:
-    """Where the parsers' calls are traced."""
-
-    def __init__(self, sink: Sink) -> None:
-        self.sink = sink
-
-    def wrap(self, llm: LLMPort, *, workflow: str, role: ModelRole, model: str) -> LLMPort:
-        return TracingLLMPort(llm, self.sink, workflow=workflow, role=role, model=model)

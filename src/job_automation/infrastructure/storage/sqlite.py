@@ -21,6 +21,7 @@ _MIGRATIONS = (
     "0004_stage11_pipeline.sql", "0005_job_model_cache.sql", "0006_posting_outcomes.sql",
     "0007_board_catalog.sql", "0008_posting_prints.sql",
 )
+_BUSY_S = 5.0
 
 
 def private_directory(path: Path) -> None:
@@ -63,11 +64,8 @@ def write_private(path: Path, raw: bytes) -> None:
 
 
 class SQLiteDatabase:
-    def __init__(self, db_path: Path, *, busy_timeout_ms: int = 5000) -> None:
-        if busy_timeout_ms < 1:
-            raise ValueError("sqlite:invalid_busy_timeout")
+    def __init__(self, db_path: Path) -> None:
         self.path = db_path.absolute()
-        self.busy_timeout_ms = busy_timeout_ms
 
     def connect(self) -> sqlite3.Connection:
         private_directory(self.path.parent)
@@ -92,11 +90,11 @@ class SQLiteDatabase:
             except OSError:
                 raise PathTraversalError("sqlite:unsafe_sidecar") from None
 
-        connection = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000, isolation_level=None)
+        connection = sqlite3.connect(self.path, timeout=_BUSY_S, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             # A concurrent first-open can make the WAL transition return BUSY before SQLite waits.
-            deadline = time.monotonic() + self.busy_timeout_ms / 1000
+            deadline = time.monotonic() + _BUSY_S
             while True:
                 try:
                     mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]

@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.policies import PostingPrint
 from job_automation.orchestration.run_edges import OutcomeRecord, SeenRecord, VersionStamp
-
-
-def _seen(row: sqlite3.Row) -> SeenRecord:
-    return SeenRecord(row["outcome"], row["reason"], VersionStamp(row["extractor_version"], row["profile_rev"]))
 
 
 class SQLiteOutcomeStore:
@@ -25,7 +20,12 @@ class SQLiteOutcomeStore:
             rows = connection.execute(
                 "SELECT * FROM posting_outcomes ORDER BY outcome = 'applied', id"  # the last one of a key wins
             ).fetchall()
-        return {row["posting_key"]: _seen(row) for row in rows}
+        return {
+            row["posting_key"]: SeenRecord(
+                row["outcome"], row["reason"], VersionStamp(row["extractor_version"], row["profile_rev"])
+            )
+            for row in rows
+        }
 
     def prints(self) -> dict[str, PostingPrint]:
         """What each recorded posting was, independent of the run folders."""

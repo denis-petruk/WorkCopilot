@@ -13,6 +13,7 @@ import pytest
 
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
 from job_automation.jobs.application.pipeline import unhandled
 from job_automation.orchestration.run_edges import VersionStamp
@@ -51,7 +52,7 @@ def test_the_released_database_loads_and_keeps_its_history(database: SQLiteDatab
     found = bootstrap.build_intake_container(settings).service.active_candidate()
     assert found is not None and "alex@example.test" in found.model_dump_json()
 
-    store = bootstrap.build_outcome_store(database)
+    store = SQLiteOutcomeStore(database)
     offered = unhandled([posting(number) for number in range(1, 5)], store.latest(), _VERSIONS)
     assert {item.source_id for item in offered} == {"example:3", "example:4"}
     # sent or parked never comes back; a skip by older rules is judged again

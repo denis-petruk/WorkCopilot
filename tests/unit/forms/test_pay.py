@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.forms.domain.pay import asks_if_in_range, is_pay_expectation, pay_amount, top_of_range
+from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
 
@@ -32,16 +32,15 @@ def test_a_country_without_a_known_dollar_has_no_top() -> None:
     assert top_of_range("$100,000 - $120,000", None) == top_of_range("$100,000 - $120,000", "AU") == ""
 
 
-@pytest.mark.parametrize(("label", "expectation", "in_range"), [
-    (_EXPECT, True, False), (_BAND, True, True), ("Desired compensation", True, False),
-    ("What are your current salary expectations?", True, False),
-    ("Are you comfortable with the posted pay range?", True, True),
-    ("What is your current salary?", False, False), ("Minimum salary you would accept", False, False),
-    ("Expected hourly pay rate", False, False), ("Are your expectations above the salary range?", False, False),
-    ("I certify that I have read the pay range", False, False),
+@pytest.mark.parametrize(("label", "expectation"), [
+    (_EXPECT, True), (_BAND, True), ("Desired compensation", True),
+    ("What are your current salary expectations?", True), ("Are you comfortable with the posted pay range?", True),
+    ("What is your current salary?", False), ("Minimum salary you would accept", False),
+    ("Expected hourly pay rate", False), ("Are your expectations above the salary range?", False),
+    ("I certify that I have read the pay range", False),
 ])  # fmt: skip
-def test_only_what_the_applicant_wants_to_earn_is_answered(label: str, expectation: bool, in_range: bool) -> None:
-    assert (is_pay_expectation(label), asks_if_in_range(label)) == (expectation, in_range)
+def test_only_what_the_applicant_wants_to_earn_is_answered(label: str, expectation: bool) -> None:
+    assert is_pay_expectation(label) is expectation
 
 
 @pytest.mark.parametrize(("said", "typed"), [
@@ -58,14 +57,12 @@ def _posted(rig: _Rig, text: str) -> None:
 
 
 @_sync
-async def test_code_answers_from_the_posted_range_without_a_model(tmp_path: Path) -> None:
+async def test_code_types_the_posted_top_without_a_model(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
     _posted(rig, "$130,000 — $175,000 CAD")
-    page = HtmlPage([_form(
-        *_KNOWN, _field("t", _BAND), _field("e", _EXPECT), _select("s", _BAND, ("Yes", "No"), blank=""), final=True,
-    )])  # fmt: skip
+    page = HtmlPage([_form(*_KNOWN, _field("e", _EXPECT), final=True)])
     assert await rig.fill(page) == () and rig.writer.requests == []
-    assert [page.values[k] for k in "tes"] == ["Yes, up to $175,000 CAD", "$175,000 CAD", "Yes"]
+    assert page.values["e"] == "$175,000 CAD"
 
 
 @pytest.mark.parametrize(("said", "left"), [("$115,000 CAD", ()), ("It depends", (_EXPECT,))])

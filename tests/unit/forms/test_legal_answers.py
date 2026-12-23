@@ -42,7 +42,7 @@ _CASES = [
     ("Do you need, or will you need in the future, any immigration-related support or sponsorship from the Company in "
      "order to begin or continue employment with the Company? This includes support (such as J-1), visa sponsorship "
      "for employment (H-1B, or TN), and any EAD holders that will need longer term authorization. (required)",
-     SPONSOR),
+     OWNER),
     ("Do you need any immigration-related support or sponsorship? This includes visas. Are you a citizen?", OWNER),
     ("Will you now or in the future require sponsorship for an employment visa?", SPONSOR),
     ("Will you now, or in the future, require sponsorship for employment visa status (e.g., H-1B visa status)?",
@@ -83,7 +83,7 @@ _CASES = [
     ("Are you authorized to work in the country listed for this role for any employer?", WITHOUT),
     ("Are you authorized to work lawfully in Canada for any employer?", WITHOUT),
     ("Are you eligible to work in this location (without sponsorship)?", WITHOUT),
-    ("Are you legally authorized to work in the country you reside?", AUTH),
+    ("Are you legally authorized to work in the country you reside?", OWNER),
     ("Are you legally authorized to work in the country the job you are applying for is primarily located?", AUTH),
     ("Are you currently legally authorized to work in the country in which this job is based (e.g. you are a citizen, "
      "you have a visa, etc.)?", AUTH),
@@ -91,16 +91,16 @@ _CASES = [
      SPONSOR),
     ("Will you now, or in the future, require sponsorship (i.e. H-1B visa, etc.) to legally work in the U.S.?",
      SPONSOR),
-    ("Will you require our assistance with work authorization now or in the future?", SPONSOR),
+    ("Will you require our assistance with work authorization now or in the future?", OWNER),
     ("Will you now or in the future require employer sponsorship or other employer assistance to obtain, extend, or "
-     "maintain authorization to work in the country in which you are applying for a position?", SPONSOR),
+     "maintain authorization to work in the country in which you are applying for a position?", OWNER),
     ("Will you now or in the future require <us> to commence (“sponsor”) an immigration case in order to employ you?",
-     SPONSOR),
+     OWNER),
     ("Do you now or will you in the future require <us> to sponsor you for authorization to work in the country the "
      "job you are applying for is primarily located?", SPONSOR),
     ("Are you legally authorized to work in the country where you are applying (Canada or US)?", OWNER),
     ("If you are not authorized to work in this location, what sponsorship would you require?", OWNER),
-    ("Will you require sponsorship for a visa to remain in your current location?", SPONSOR),
+    ("Will you require sponsorship for a visa to remain in your current location?", OWNER),
     ("We cannot sponsor anyone. Will you require sponsorship to work in Canada?", OWNER),
     ("Is there anything that would legally prevent you from working in Canada?", OWNER),
     ("Are you legally restricted from working for a competitor in Canada?", OWNER),
@@ -261,17 +261,14 @@ def test_ordinary_labels_stay_non_sensitive(label: str) -> None:
     assert not is_sensitive(label)
 
 
-def test_salary_is_not_the_province_and_privacy_notice_is_not_the_notice_period(tmp_path: Path) -> None:
+def test_pay_and_statements_are_not_answered_from_the_profile(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     for label in ("Please state your salary expectations", "Desired salary in this region",
-                  "What are your salary expectations for this location?"):  # fmt: skip
+                  "Please state why you want to join", "I have read the privacy notice",
+                  "Notice period (days)"):  # fmt: skip
         assert _answer(rig, label, ()) is None
-    assert _answer(rig, "Please state why you want to join", ()) is None
     home = rig.candidate.personal_info.location
-    assert home is not None and _answer(rig, "Which state do you live in?", ()) == home.region
-    assert _answer(rig, "I have read the privacy notice", ()) is None
-    assert _answer(rig, "Notice period (days)", ()) == "14"
-    assert _answer(rig, "How much notice do you need to give?", ()) == "14"
+    assert home is not None and _answer(rig, "State/Province", ()) == home.region
 
 
 _DESC = ("I will require sponsorship now or in the future", "I will not require sponsorship")
@@ -356,16 +353,6 @@ def test_an_employer_named_after_a_country_does_not_change_the_country_asked_abo
     assert confirmed_answer(field, _candidate(False), PostingContext("Example Germany", "CA", "Greenhouse")) == "Yes"
 
 
-def test_the_country_of_residence_is_the_one_in_the_profile() -> None:
-    field = FormField(id="f", label="Do you require visa sponsorship to work in your country of residence?",
-                      kind="select", options=_YN)  # fmt: skip
-    needs = _candidate(True)
-    assert needs.personal_info.location and needs.personal_info.location.country
-    assert confirmed_answer(field, needs, PostingContext("X", "DE", "Greenhouse")) == "Yes"
-    nowhere = needs.model_copy(update={"personal_info": needs.personal_info.model_copy(update={"location": None})})
-    assert confirmed_answer(field, nowhere, PostingContext("X", "CA", "Greenhouse")) is None
-
-
 @pytest.mark.parametrize("option", ["Yes, I hold a work permit", "Yes, as a citizen", "Yes, but only until June"])
 def test_an_option_that_says_more_than_the_owner_did_is_left_empty(option: str) -> None:
     field = FormField(id="f", label="Are you authorized to work in Canada?", kind="select", options=(option, "No"))
@@ -402,15 +389,6 @@ def test_a_form_that_asks_about_another_country_leaves_the_open_question(other: 
     fields = [FormField(id=key, kind="select", label=label, options=_YN) for key, label in labels.items()]
     answers = page_answers(fields, candidate, PostingContext("Example US", "CA", "Greenhouse"))
     assert answers["open"] == expected and answers["named"] == "No"
-
-
-def test_a_job_found_on_a_job_board_is_never_said_to_come_from_the_company_website() -> None:
-    field = FormField(id="heard", kind="select", label="How did you hear about this job?")
-    candidate, posting = build_candidate(sample_forms_candidate()), PostingContext("Acme", "CA", "Greenhouse")
-    cases = {("Company website", "Job board", "A friend"): "Job board", ("Our website", "LinkedIn", "Other"): "Other",
-             ("Our website", "A friend"): None}
-    for options, expected in cases.items():
-        assert confirmed_answer(field.model_copy(update={"options": options}), candidate, posting) == expected
 
 
 _AFFIRM_STYLE = ("He/him/his", "She/her/hers", "They/them/theirs", "My pronouns are not listed", "I prefer not to say",
