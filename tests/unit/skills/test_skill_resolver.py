@@ -14,7 +14,7 @@ from job_automation.candidate.domain.models import (
     Position,
     Project,
 )
-from job_automation.skills.domain.models import CandidateSkill, SkillCatalog, SkillRelation
+from job_automation.skills.domain.models import CandidateSkill, SkillCatalog
 from job_automation.skills.domain.resolver import (
     SkillQualification,
     resolve_skill_qualification,
@@ -25,15 +25,10 @@ from job_automation.skills.domain.seed import build_seed_catalog
 REFERENCE = date(2026, 12, 6)
 
 
-_FASTAPI_EDGE = SkillRelation(  # the §4.8 LLM-validated FastAPI → Backend Web APIs
-    source_skill_id="sk-fastapi", target_skill_id="sk-web-api", relation_type="implies"
-)
-
-
-def _catalog(edge: SkillRelation = _FASTAPI_EDGE) -> SkillCatalog:
-    """Seed plus one added edge."""
+def _catalog(edge: tuple[str, str] = ("FastAPI", "Backend Web APIs")) -> SkillCatalog:
+    """Seed plus one added link."""
     seed = build_seed_catalog()
-    return SkillCatalog(skills=seed.skills, relations=(*seed.relations, edge))
+    return SkillCatalog(skills=seed.skills, implies=(*seed.implies, edge))
 
 
 def _position(position_id: str, start: str | None = None, end: str | None = None, *, current: bool = False) -> Position:

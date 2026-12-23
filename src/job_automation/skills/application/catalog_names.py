@@ -6,17 +6,14 @@ from job_automation.skills.domain.models import SkillCatalog, normalize_skill_na
 
 
 class CatalogSkillNames:
-    """Dedup key = canonical skill id when the name or an alias resolves, else normalised text.
-
-    ``related_to`` relations never join keys: only alias resolution does.
-    """
+    """Dedup key = the canonical name when the name or an alias resolves, else normalised text."""
 
     def __init__(self, catalog: SkillCatalog) -> None:
         self._catalog = catalog
 
     def key(self, name: str) -> str:
         resolved = self._catalog.resolve_canonical(name)
-        return resolved.skill_id if resolved is not None else normalize_skill_name(name)
+        return normalize_skill_name(name if resolved is None else resolved.canonical_name)
 
     def known(self, name: str) -> bool:
         return self._catalog.resolve_canonical(name) is not None

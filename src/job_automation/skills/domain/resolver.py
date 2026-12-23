@@ -73,9 +73,9 @@ def resolve_skill_qualification(
         matched = [skill for skill in candidate.skills if normalize_skill_name(skill.name) == normalized]
         direct = bool(matched)
     else:
-        wanted = catalog.closure(target.skill_id, upward=False)
+        wanted = catalog.closure(target.canonical_name, upward=False)
         found = [(skill, catalog.resolve_canonical(skill.name)) for skill in candidate.skills]
-        matched = [skill for skill, known in found if known is not None and known.skill_id in wanted]
+        matched = [skill for skill, known in found if known is not None and known.canonical_name in wanted]
         direct = any(known == target for _, known in found)
     none = ExperienceBounds(0, 0, False, False)
     if not matched:
@@ -144,11 +144,11 @@ def total_experience_months(candidate: Candidate, *, reference_date: date) -> in
 
 
 def skill_closure(catalog: SkillCatalog, name: str) -> frozenset[str]:
-    """Normalised names a skill stands for: itself, aliases and implied skills (never ``related_to``)."""
+    """Normalised names a skill stands for: itself, aliases and implied skills."""
     canonical = catalog.resolve_canonical(name)
     names = {normalize_skill_name(name)}
     if canonical is not None:
-        names |= catalog.names_of(catalog.closure(canonical.skill_id, upward=True))
+        names |= catalog.names_of(catalog.closure(canonical.canonical_name, upward=True))
     names.discard("")
     return frozenset(names)
 

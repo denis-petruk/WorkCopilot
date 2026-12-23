@@ -6,7 +6,7 @@ It imports nothing from ``job_automation.candidate``, so the catalog stays indep
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 
 from pydantic import (
     BaseModel,
@@ -20,7 +20,6 @@ from pydantic import (
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-SkillRelationType = Literal["implies", "related_to"]
 _NORMALIZE_STRIP = " .,:;–—-"
 
 
@@ -58,27 +57,15 @@ class CandidateSkill(ClosedModel):
 
 
 class CanonicalSkill(ClosedModel):
-    skill_id: NonBlank
     canonical_name: NonBlank
     aliases: tuple[NonBlank, ...] = ()
 
 
-class SkillRelation(ClosedModel):
-    source_skill_id: NonBlank
-    target_skill_id: NonBlank
-    relation_type: SkillRelationType
-
-    @property
-    def edge(self) -> tuple[str, str, str]:
-        """What makes two relations the same one."""
-        return self.source_skill_id, self.target_skill_id, self.relation_type
-
-
 class SkillCatalog(ClosedModel):
-    """An alias map and the ``implies`` links between skills; the first owner of a name keeps it."""
+    """An alias map and the links between skills; the first owner of a name keeps it."""
 
     skills: tuple[CanonicalSkill, ...] = ()
-    relations: tuple[SkillRelation, ...] = ()
+    implies: tuple[tuple[str, str], ...] = ()  # (held skill, broader skill it proves), by canonical name
 
     _by_name: dict[str, CanonicalSkill] = PrivateAttr(default_factory=dict)
 
@@ -92,32 +79,21 @@ class SkillCatalog(ClosedModel):
     def resolve_canonical(self, name: str) -> CanonicalSkill | None:
         return self._by_name.get(normalize_skill_name(name))
 
-    def names_of(self, skill_ids: Iterable[str]) -> set[str]:
-        wanted = set(skill_ids)
+    def names_of(self, canonical: Iterable[str]) -> set[str]:
+        wanted = set(canonical)
         return {
             normalize_skill_name(name)
             for skill in self.skills
-            if skill.skill_id in wanted
+            if skill.canonical_name in wanted
             for name in (skill.canonical_name, *skill.aliases)
         }
 
-    def linked(self, skill_ids: set[str], *, upward: bool) -> set[str]:
-        """The skills one ``implies`` link above (broader) or below (narrower) the given ones."""
-        found: set[str] = set()
-        for relation in self.relations:
-            if relation.relation_type == "implies":
-                near, far = relation.source_skill_id, relation.target_skill_id
-                if not upward:
-                    near, far = far, near
-                if near in skill_ids:
-                    found.add(far)
-        return found
-
-    def closure(self, skill_id: str, *, upward: bool) -> set[str]:
-        """The skill and everything an ``implies`` path reaches from it."""
+    def closure(self, name: str, *, upward: bool) -> set[str]:
+        """The skill and every broader (``upward``) or narrower one that a path of links reaches from it."""
+        links = self.implies if upward else [(broad, narrow) for narrow, broad in self.implies]
         seen: set[str] = set()
-        frontier = {skill_id}
+        frontier = {name}
         while frontier:
             seen |= frontier
-            frontier = self.linked(frontier, upward=upward) - seen
+            frontier = {far for near, far in links if near in frontier} - seen
         return seen
