@@ -20,6 +20,11 @@ The [evaluation](evaluation.md) uses invented postings and invented people, and 
 | The model picked an office in California for me | It was never told where I live | Looked at what the request held | The request names my city when a question is about a place |
 | "Are your expectations within the posted range?" was left to me | Every pay question was mine by rule | Compared the question with the posting, which had the range | Code gives the top of the range posted for my country. Without one, the small model estimates |
 | Two easy questions stayed empty | "career-related" was read as a question about relatives, and optional questions were skipped | Ran the rules on the exact wording of the form | Code says yes to company news and to an office in my own city |
+| A form said I live in the United States | "Canada (outside of Quebec)" did not match my country, so the question went to a model that was never told where I live | Read the list of answers before Submit | Code answers where I live, or leaves it to me. The model is told my city for other questions about a place |
+| An essay question about graphics got one word, the name of the job site | "excited to learn about rendering" was read as "how did you learn about us" | Ran the rules on the exact wording of the form | The job site is named only where a form asks how I heard about the job |
+| I was offered an office in Vancouver, and I live in Toronto | The search covered the whole country | Compared the place of every job it had offered | Remote jobs and offices in my province stay |
+
+After the fourth form with a question left empty I stopped waiting for the next one. I read the public questions of 43 real forms, ran the rules on them without filling anything, and closed the gaps in one go. **The run after that was clean:** search, documents, form and Submit in under a minute, every required field right, nothing typed by hand. That form needed no model answer, so it proves the rules, not the model.
 
 The letter change and the years rule have not been seen on a real posting yet. The rest is covered by tests, and the résumé fixes were replayed on the real files.
 
