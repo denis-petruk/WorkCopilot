@@ -10,6 +10,11 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **"Education & certifications" opens the education section.** *Why:* the joined heading was not recognised, so the school was lost from the profile and from every résumé written from it.
 - **One list to check before Submit.** It names what the model answered, optional consents included, and anything the profile cannot answer. *Why:* an "empty fields" list was homework; this is a review.
 - **Each profile link is written once in the header.** *Why:* the text and the PDF's own links both carried it.
+- **Every line of a job is kept.** Code copies the bullets the model left out. *Why:* a real résumé lost five of the six lines about the current job, and the documents written from it were thin.
+- **Each job board is read once per search.** *Why:* reading all of them every round ended in "too many requests" and an early stop.
+- **"2+ years as a machine learning engineer" counts only that kind of job.** *Why:* general software years let through roles that were not a fit.
+- **A link in a PDF is listed once,** also on the page that shows what is sent.
+- **Reading postings side by side no longer fails now and then.** *Why:* a check of SQLite's side files met one that was just being deleted.
 - **Pronouns are declined where a form offers that.** *Why:* the first real form required them, and nothing should be guessed from a name.
 - **"I didn't send this one" counts at once.** *Why:* the app finished looking at the form first, which takes seconds on a real page. Stop pressed meanwhile lost the answer.
 

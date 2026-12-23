@@ -48,6 +48,9 @@ _LISTED: frozenset[CoverageStatus] = frozenset({"exhausted_supported_search", "c
 _Issue = Literal["missing", "oversize", "incomplete", "needs_human", "deferred"]
 
 
+Listings = dict[str, tuple[BoardListing, tuple[object, ...]]]
+
+
 class _TooLarge(ValueError):
     pass
 
@@ -139,6 +142,7 @@ class GreenhouseAdapter:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         plan: SearchPlan | None = None,
         unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
+        listings: Listings | None = None,
     ) -> None:
         if page_size <= 0 or timeout_s <= 0 or max_description_bytes <= 0 or concurrency <= 0:
             raise ValueError("jobs:invalid_adapter_bounds")
@@ -147,7 +151,8 @@ class GreenhouseAdapter:
         self.catalog, self.sleep = catalog, sleep
         self.plan, self.unhandled = plan, unhandled
         self._matched = 0
-        self._listings: dict[str, tuple[BoardListing, tuple[object, ...]]] = {}
+        # shared by the rounds of one search: reading every board again each round got "too many requests"
+        self._listings: Listings = {} if listings is None else listings
         self._fetched = 0
         self._snapshot: tuple[SearchQuery, tuple[ProviderPosting, ...], tuple[LookupCoverage, ...]] | None = None
 
@@ -232,7 +237,10 @@ class GreenhouseAdapter:
         key = query.model_copy(update={"offset": 0})
         if self._snapshot is None or self._snapshot[0] != key:
             boards, catalog_mode = self._boards(query.greenhouse_board)
-            if todo := [board for board in boards if board not in self._listings]:
+            if todo := [
+                board for board in boards
+                if board not in self._listings or self._listings[board][0].status not in _LISTED
+            ]:
                 gate = asyncio.Semaphore(self.concurrency)  # per call: the graph may run each call on its own loop
                 async with self._client() as client:
                     listings = await asyncio.gather(*(self._list(client, gate, board) for board in todo))

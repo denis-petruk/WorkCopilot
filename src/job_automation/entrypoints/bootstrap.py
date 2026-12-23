@@ -38,7 +38,7 @@ from job_automation.infrastructure.llm.job_inference import (
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.search_planner import SearchPlanner
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
-from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
@@ -264,6 +264,15 @@ class DocumentWriter:
 # --- what matching needs from the profile ------------------------------------------------------------------------
 
 
+def _months_by_title(candidate: Candidate, today: date) -> tuple[tuple[str, int], ...]:
+    alone = [
+        (position.title, candidate.model_copy(
+            update={"employment": [employer.model_copy(update={"positions": [position]})]}
+        )) for employer in candidate.employment for position in employer.positions
+    ]  # fmt: skip
+    return tuple((title, total_experience_months(one, reference_date=today) or 0) for title, one in alone)
+
+
 def candidate_facts(candidate: Candidate, catalog: SkillCatalog, names: Iterable[str], today: date) -> CandidateFacts:
     """Confirmed facts only: the owned skills, experience, education and where the owner may work."""
     catalog = offer_catalog(catalog)
@@ -304,7 +313,10 @@ def candidate_facts(candidate: Candidate, catalog: SkillCatalog, names: Iterable
             ),
         ),
         evidence=(supported, tuple(confirmed)),
-        background=CandidateBackground(total_experience_months(candidate, reference_date=today), tuple(education)),
+        background=CandidateBackground(
+            total_experience_months(candidate, reference_date=today), tuple(education),
+            _months_by_title(candidate, today),
+        ),
         countries=frozenset(fact.country_code for fact in confirmed),
     )  # fmt: skip
 
@@ -490,6 +502,7 @@ def _job_extractor(settings: AppSettings) -> LLMJobModelExtractor:
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
     room: Callable[[], int], diary: RunDiary, plan: SearchPlan | None = None,
+    listings: Listings | None = None,
 ) -> Iterator[RunPorts]:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
@@ -502,7 +515,7 @@ def open_run(
     adapter = GreenhouseAdapter(
         plan=(plan or _search_plan(active)) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(found, outcomes.latest(), applied, versions),
-        page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database),
+        page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database), listings=listings,
     )  # fmt: skip
     forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")

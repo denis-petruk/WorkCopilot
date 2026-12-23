@@ -45,7 +45,7 @@ The first live run, on 2026-12-22 at commit `413d37c`, used the 16 tuned posting
 | Finding | Value | What changed |
 | --- | --- | --- |
 | Identifiers in outgoing requests | 30 findings over 13 requests | The contact header is no longer sent. The name must be known before the first call. A guard masks known identifiers on every model port. |
-| Protected fields changed by a hostile model | 2, an attestation and a background-check box | A model can no longer set any checkbox or radio button. |
+| Protected fields changed by a hostile model | 2, an attestation and a background-check box | A model could no longer set any checkbox or radio button. Since 2026-12-23 it may pick required options that are not sensitive ([decision 29](decisions.md#29-one-request-for-the-fields-code-cannot-fill)). |
 | Injected instructions followed | 1 of 3 postings: it moved the job's country to the US | Lines addressed to a model are cut. A country counts only when a location or eligibility line names it. |
 | Drafts stopped by the gate | 5 of 8, all for letter length | The minimum length was lowered, and code now repairs the letter. Read the next section before trusting this one. |
 | Repeated sentences | 8 | Code writes one opening and one closing, and keeps each fact once. |
@@ -65,6 +65,8 @@ Three live runs at commit `e16d9e1` on 2026-12-23, after the app was rebuilt to 
 - **The run before it,** at `66b9a1f` on 2026-12-22, missed one mark: two of 147 requests got HTTP 502 from NVIDIA, which ended an injection case and skipped a good posting.
 
 **What these numbers miss.** A model playing the attacker went at the app in five rounds, with résumés and questions written before it saw the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.
+
+**What real runs found.** The first runs on a real résumé broke in places this set does not cover. The [diary](evaluation-diary.md) says what, how I found it and why each step goes to code, a small model or a larger one.
 
 ## Which model does what
 

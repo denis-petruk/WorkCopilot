@@ -18,6 +18,7 @@ from job_automation.entrypoints.bootstrap import (
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import RunDiary, build_run_diary
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.search.greenhouse import Listings
 from job_automation.jobs.domain.search_plan import SearchPlan, plan_from_titles
 from job_automation.orchestration.run_graph import run_round
 from job_automation.orchestration.run_ports import Person, RunEvent, RunPorts, RunReport
@@ -78,7 +79,7 @@ async def _round(ports: RunPorts, diary: RunDiary) -> RunReport:
 async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent], None],
                   title: str, location: str) -> Ending:
     store, diary = build_outcome_store(app_database(settings)), build_run_diary(settings)
-    waited = False
+    waited, listings = False, Listings()
     ideas = None if title else _Ideas(settings, say)
     plan = await ideas.next() if ideas else None  # without one, code reads the titles off the résumé
 
@@ -88,7 +89,7 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
 
     while room() > 0:
         with open_run(settings, person, title=title, location=location, say=say, room=room, diary=diary,
-                      plan=plan) as ports:
+                      plan=plan, listings=listings) as ports:
             report = await _round(ports, diary)
         missed = report.search.boards_failed
         note = f" {missed} job boards didn’t load, so try again later." if missed else ""

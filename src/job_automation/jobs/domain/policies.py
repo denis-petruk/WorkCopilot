@@ -6,7 +6,7 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -35,7 +35,7 @@ from job_automation.skills.domain.mentions import mention_pattern
 from job_automation.skills.domain.resolver import plain_skill_name
 from job_automation.skills.domain.seed import build_seed_catalog
 
-MATCHER_VERSION: Final[str] = "matcher-v10"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
+MATCHER_VERSION: Final[str] = "matcher-v11"  # D18: bump on any match-rule change; differing stamps re-evaluate skips
 
 # Shared by JD section splitting and the deterministic skill prescreen. A conversational
 # "look for" phrase only starts a section when it is the entire heading.
@@ -350,10 +350,25 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
     )
 
 
+_OWN_KIND: Final = (  # roles that general software years do not stand for
+    r"machine learning|deep learning|ml|ai", r"security", r"mobile|ios|android", r"devops|sre|site reliability",
+)  # fmt: skip
+
+
+def _in_that_role(quote: str | None, background: CandidateBackground | None) -> CandidateBackground | None:
+    """For "2+ years as a machine learning engineer" only the months held under such a title count."""
+    asked = re.search(r"\b(?:years?|yrs?)\b[^.;]{0,60}?\bas an? ((?:[\w/-]+ ){1,4})", f"{quote or ''} ".casefold())
+    kind = next((k for k in _OWN_KIND if asked and re.search(rf"\b(?:{k})\b", asked[1])), None)
+    if kind is None or background is None or not background.by_title:
+        return background
+    months = sum(m for title, m in background.by_title if re.search(rf"\b(?:{kind})\b", title.casefold()))
+    return replace(background, total_months=months)
+
+
 def _experience_check(model: JobModel, background: CandidateBackground | None) -> YearsCheck:
     """The overall-years check on the calibrated minimum, including the alternatives a line offers."""
     quote = None if model.min_years is None else shortest(model.requirements, stating_or_range(model.min_years))
-    years = _years_check(calibrate_min_years(model.min_years, quote), background)
+    years = _years_check(calibrate_min_years(model.min_years, quote), _in_that_role(quote, background))
     if years.status == "missing" and years.required is not None and background is not None:
         alternative = _years_alternative(model, years.required, background)
         if alternative is not None:
@@ -686,6 +701,7 @@ def stated_years(text: str) -> Decimal | None:
 class CandidateBackground:
     total_months: int | None  # None = no dated position
     education: tuple[tuple[DegreeLevel, bool], ...]  # (level, expected)
+    by_title: tuple[tuple[str, int], ...] = ()  # months in each held position
 
 
 CUES = {

@@ -66,6 +66,8 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** One prompt that asks the model to be careful.
 **Costs:** More fields for the person to fill in.
 
+*Changed on 2026-12-23, later:* a model may now also decide required choices that are not sensitive. See decision 29.
+
 ## 10. Outcomes are added, never rewritten
 
 **What:** Every result is a new record with the versions that produced it.
@@ -94,6 +96,8 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** Repair steps after the model, and a partial profile built from role lines when the model fails.
 **Costs:** A part whose answer is broken twice stops the load. Up to one more request per missed entry. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
 
+*Changed on 2026-12-23, later:* code does copy the lines of a job when the model returned fewer than the résumé has. They are the person's own words, so nothing is guessed. A second request is limited to 2,048 tokens and 30 seconds.
+
 *Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
 ## 14. One automatic loop over public Greenhouse boards
@@ -101,9 +105,11 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **What:** The search comes from the profile and covers a shipped catalog of 294 boards. The loop runs in small rounds until nothing is left.
 **Why:** Five typed boards and a typed title found too little.
 **Rejected:** Discovering boards through search engines, and one endless run whose state keeps growing.
-**Costs:** Each round lists every board again, and jobs elsewhere are missed.
+**Costs:** Jobs elsewhere are missed. A job posted during a search is found by the next one.
 
 *Changed on 2026-12-22:* the first plan had no document approval and offered an automatic Submit. Decisions 16 and 17 replaced both.
+
+*Changed on 2026-12-23:* a model proposes the titles and level to search for, and up to three wider sets when a search runs dry. Each board is read once per search, because reading all of them every round ended in HTTP 429.
 
 ## 15. Remove what v1 does not use
 
@@ -186,6 +192,8 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** A longer list of forbidden words, because each attack found new wordings.
 **Costs:** The owner answers more: 16 questions instead of 13 on the three test forms, and 7 of 20 ordinary open questions.
 
+*Changed on 2026-12-23:* replaced by decision 29 for required fields. The list of topics no model may see stays.
+
 ## 26. A larger model writes, a smaller one reads
 
 **What:** A 120B model writes documents. The 30B model reads postings.
@@ -206,3 +214,12 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Why:** Questions, pauses and lists of jobs set aside kept interrupting. The person is at the form anyway when it is time to submit, so that is where the rest belongs.
 **Rejected:** Asking at the end of each round, remembering answers between employers, and the terminal commands `load` and `auto`, which needed the same screens a second time.
 **Costs:** Pay or notice period is typed on every form that asks. A job in a country without an answer is skipped. There is no list to bring a skipped job back.
+
+*Changed on 2026-12-23, later:* most required fields are now filled, and the page lists what a model decided.
+
+## 29. One request for the fields code cannot fill
+
+**What:** Code fills what the profile says. The other required fields of a page go to a model in one request, and code types the answers. The small model picks options; the larger one takes the request when something has to be written. An option that is not on the list is refused. Every answer a model gave is listed before Submit. Legal status, pay, signatures, health, origin, education and links are never asked.
+**Why:** On real forms too much was left to the person. Most of it was simple: a choice from four options.
+**Rejected:** A rule for every new question, because each employer words them differently. One request per field, because it is slower and fails more often.
+**Costs:** A model can now pick wrongly on a real form, also on an optional consent such as being contacted by text message. The person has to read the list. No large attack has been run against this version yet.

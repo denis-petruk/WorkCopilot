@@ -68,7 +68,10 @@ class SQLiteDatabase:
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = self.path.with_name(self.path.name + suffix)
             try:
-                require_private_file(sidecar.lstat())
+                info = sidecar.lstat()
+                if info.st_nlink == 0:  # another thread's connection closed and is deleting it right now
+                    continue
+                require_private_file(info)
             except FileNotFoundError:
                 continue
             except OSError:

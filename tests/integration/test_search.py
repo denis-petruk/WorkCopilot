@@ -13,6 +13,7 @@ import pytest
 
 from job_automation.forms.application.service import CAPTCHA
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.orchestration.run_edges import MAX_REWRITES
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
@@ -316,3 +317,17 @@ def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.Monkey
 def test_without_an_idea_the_titles_come_from_the_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)  # the model's answer to the plan is not one
     assert rig.run(title="").ok and "Looking for:" not in rig.said()
+
+
+def test_the_rounds_of_one_search_read_each_board_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    read = list[str]()
+    real = GreenhouseAdapter._list
+
+    async def counted(self: Any, client: Any, gate: Any, board: str) -> Any:
+        read.append(board)
+        return await real(self, client, gate, board)
+
+    monkeypatch.setattr(GreenhouseAdapter, "_list", counted)
+    rig = run_rig(monkeypatch, tmp_path)
+    assert rig.run().ok
+    assert read and len(read) == len(set(read))

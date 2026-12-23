@@ -45,7 +45,8 @@ adds the opening line naming the role and company and the closing line, so write
 """
     f"Aim for 120-220 words; the whole letter must stay within {LETTER_WORDS[0]}-{LETTER_WORDS[1]} words.\n"
     """Write it the way a person tells someone about their work, in first person. Start with the work closest to the
-posting and say at which employer it was. Join facts that belong together with plain words such as while, so, then or
+posting and say at which employer it was: a job whose own title names the kind of work in the posting's title comes
+first, even when it is not the latest. Join facts that belong together with plain words such as while, so, then or
 there, and do not begin every sentence with "I". Name only one employer or project in a sentence.
 Say each fact once; a short letter is better than a repeated one. Do not copy a bullet word for word.
 Do not mention the posting, its requirements or the company being applied to.

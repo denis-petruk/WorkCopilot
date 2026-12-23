@@ -182,3 +182,16 @@ def test_ranking_of_unread_postings() -> None:
     assert rank_key(checked) > rank_key(unknown)
     empty_but_known = run(job(requirements=("No specific technical skills are required.",)))
     assert (empty_but_known.route, empty_but_known.coverage) == ("proceed", 1.0)
+
+
+@pytest.mark.parametrize(("line", "months", "status"), [
+    ("2+ years of experience as a machine learning engineer", 12, "missing"),
+    ("2+ years of experience as a machine learning engineer", 30, "met"),
+    ("2+ years of experience as a software engineer", 12, "met"),
+    ("2+ years of experience with machine learning teams", 12, "met"),
+])  # fmt: skip
+def test_years_in_a_special_role_are_not_met_by_other_work(line: str, months: int, status: str) -> None:
+    held = CandidateBackground(60, (), (("Back-End Developer", 48), ("Co-founder, ML Developer & Researcher", months)))
+    found = run(job("python", min_years=2, requirements=(line,)), held)
+    assert found.years.status == status
+    assert (found.reason == "hard_years") is (status == "missing")

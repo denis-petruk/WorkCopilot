@@ -19,7 +19,7 @@ LETTER_WORDS: Final = (60, 400)
 LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter, but needs these
 MAX_BULLETS: Final = 4
 RESUME_RENDERER_VERSION: Final[str] = "resume-render-v11"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v19"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v20"
 
 GateOutcome = Literal["passed", "revised", "parked"]
 # With one of these the job is skipped; a letter is written once more first.

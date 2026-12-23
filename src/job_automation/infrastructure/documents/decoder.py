@@ -192,6 +192,12 @@ def _page_links(page: PageObject) -> list[str]:
     return found
 
 
+def _is_written_out(uri: str, text: str) -> bool:
+    """Whether the page already shows this address in its own words, with or without ``https://www.``."""
+    bare = re.sub(r"^https?://(?:www\.)?", "", uri, flags=re.IGNORECASE).rstrip("/")
+    return re.search(rf"(?<![\w.-]){re.escape(bare)}/?(?![\w/?#=&%-])", text, re.IGNORECASE) is not None
+
+
 class LocalDocumentDecoder:
     def __init__(self, *, max_bytes: int, max_pages: int) -> None:
         if max_bytes < 1 or max_pages < 1:
@@ -216,6 +222,7 @@ class LocalDocumentDecoder:
             pages.append(page_text)
             uris += links
         text = "\n".join(pages)
+        uris = [uri for uri in uris if not _is_written_out(uri, text)]
         if uris:
             link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_PDF_URI_LINKS])
             text = f"{text}\n\n{link_block}" if text.strip() else link_block

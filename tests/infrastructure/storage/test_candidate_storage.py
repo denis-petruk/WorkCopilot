@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -154,3 +155,22 @@ def test_database_rejects_unsafe_sidecar(tmp_path: Path) -> None:
     with pytest.raises(PathTraversalError):
         db.apply_migrations()
     assert target.read_bytes() == b"untouched"
+
+
+def test_a_sidecar_that_is_just_being_deleted_does_not_stop_a_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = SQLiteDatabase(tmp_path / "application.db")
+    database.apply_migrations()
+    real = Path.lstat
+
+    def vanishing(path: Path) -> os.stat_result:
+        if not path.name.endswith("-wal"):
+            return real(path)
+        fields = list(real(database.path))
+        fields[3] = 0  # st_nlink: the name is gone, the file is not yet
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "lstat", vanishing)
+    with database.transaction(write=False) as connection:
+        assert connection.execute("SELECT 1").fetchone()[0] == 1

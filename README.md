@@ -101,7 +101,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - Greenhouse is the only job site and NVIDIA Build the only supported model provider.
 - Your work history does leave your computer. There is no fully local mode in this version.
 - The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
-- The app never asks during a run. What it cannot fill, such as pay, consent or some city search boxes, is listed when it hands you the form.
+- The app never asks during a run. When it hands you the form, it lists what a model answered and what is left for you, such as pay.
 - The full path ran live against local copies of forms, never a real employer's page. Tests and evaluations never submit an application.
 - The privacy filter can miss things. In a test with 163 invented lines meant to fool it, from many countries, 47 got through. All 47 were on the list you check before anything is sent, so read that list.
 - The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
@@ -126,6 +126,7 @@ tests/                          offline tests, including import-boundary checks
 | [Architecture](docs/architecture.md) | Layers, the graph, the path of a model request |
 | [Decisions](docs/decisions.md) | What I chose, what I rejected and what it costs |
 | [Evaluation](docs/evaluation.md) | Measurements, thresholds and what they changed |
+| [Evaluation diary](docs/evaluation-diary.md) | What the first real runs broke, how I found it, and who decides what |
 | [Responsible AI](docs/responsible-ai.md) | Rules, mechanisms, tests and remaining risk |
 | [Security](docs/security.md) | Data handling in detail |
 | [Runbook](docs/runbook.md) | Starting, stopping and recovery |
