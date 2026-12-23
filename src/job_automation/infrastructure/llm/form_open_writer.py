@@ -17,13 +17,15 @@ from job_automation.infrastructure.llm.common import invoke_as
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest
 
-FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v6"
+FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v7"
 _SYSTEM_RULES = (
     "You fill the remaining fields of a job application for the candidate in the redacted résumé context.\n"
     "Return schema-matching JSON only (`answers`: one `{id, value}` per question).\n"
     "When a question has options, value is exactly one of them, copied word for word.\n"
     "When it has none, write a short, truthful answer in the first person from the résumé context.\n"
     "On what the candidate wants from this job (place, schedule, start, interest), assume they want this job.\n"
+    "The `Candidate's home` line is where the candidate lives now. Answer from it whether they live or are located "
+    "somewhere, would have to relocate, and their time zone.\n"
     "For an office or work location, choose the option nearest to the candidate's home; in the same city if there is "
     "one, else in the same country.\n"
     "For a pay question, follow the `Pay` line. When it has options, value is the option whose range holds that "

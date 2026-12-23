@@ -35,7 +35,11 @@ FORM_VERSION = "form-v2"
 MAX_PAGES = 15
 _STUCK_AFTER = 2  # the same page came back this often after Next
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
-_OFFICE = re.compile(r"\b(?:offices?|hubs?|work ?sites?)\b", re.IGNORECASE)
+_ABOUT_PLACE = re.compile(  # the model is told the home city only when a question is about one
+    r"\b(?:offices?|hubs?|work ?sites?|locat(?:ed|ions?)|live|reside|based (?:in|near)|relocat\w*|"
+    r"commut\w*|time ?zone)\b",
+    re.IGNORECASE,
+)
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
 LATER_PAGES = "Later pages were not checked and may hold legal questions: check every one before you click Submit"
@@ -217,13 +221,13 @@ class FormService:
     ) -> None:
         """One request for everything code left empty; what the model does not know stays empty for the owner."""
         home = run.candidate.personal_info.location
-        asks_office = home is not None and any(_OFFICE.search(q.label) for q in questions)
+        asks_place = home is not None and any(_ABOUT_PLACE.search(q.label) for q in questions)
         request = OpenResponseRequest(
             posting_title=strip_untrusted_fences(run.job.posting.title),
             company=strip_untrusted_fences(run.job.posting.company),
             resume_context_redacted=strip_untrusted_fences(redact_hard_pii(run.resume_text)[0]),
             questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
-            home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_office else "",
+            home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_place else "",
             pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
             hard=any(map(needs_thought, questions)),
         )

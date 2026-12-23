@@ -46,6 +46,9 @@ _OFFICIAL = "A government official performs a public function. a) Have you held 
      _WORKED, _NEVER),
     (_TIES, ("Yes", "No"), "No"), (_OFFICIAL, ("Yes", "No"), "No"),
     ("Have you or a relative ever been employed by Stripe?", ("Yes", "No"), "No"),
+    ("Are you a current or former Stripe employee?", ("Yes", "No"), "No"),
+    ("Do you currently work for or have you ever worked for a U.S. government entity?",
+     ("Yes, I do", "No, I have never."), "No, I have never."),
     ("Do you confirm that you have no conflict of interest?", ("Yes", "No"), None),
     (_TIES, (), None),  # nothing is written in the owner's name
     ("Have you ever been convicted of a crime?", ("Yes", "No"), None),
@@ -63,10 +66,15 @@ def test_ties_are_no_even_at_a_company_on_the_resume_unless_that_would_deny_the_
 
 
 @pytest.mark.parametrize(("label", "home"), [
-    ("What is your preferred office location?", "Toronto, ON, CA"), ("Which team would you like to join?", ""),
+    ("What is your preferred office location?", "Toronto, ON, CA"),
+    ("What time zone do you most commonly work in?", "Toronto, ON, CA"),
+    ("Do you currently live in, or plan to relocate to, the specified location?", "Toronto, ON, CA"),
+    ("Which team would you like to join?", ""),
 ])  # fmt: skip
 @_sync
-async def test_the_model_learns_the_home_city_only_to_pick_an_office(tmp_path: Any, label: str, home: str) -> None:
+async def test_the_model_learns_the_home_city_only_for_a_question_about_a_place(
+    tmp_path: Any, label: str, home: str
+) -> None:
     rig = _Rig(tmp_path, answers={"o": "Toronto, Canada"})
     info = rig.candidate.personal_info.model_copy(update={
         "location": Location(city="Toronto", region="ON", country="CA"),
@@ -210,3 +218,11 @@ def test_where_the_owner_lives_is_never_guessed(
     given = confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
                              PostingContext("Acme", "CA", "Greenhouse"))  # fmt: skip
     assert given == expected and not may_ask(field)
+
+
+@pytest.mark.parametrize("label", [
+    "Address Line 1", "Mailing address",
+    "We require an in-person I-9 employment verification. Will you be able to do it?",
+])  # fmt: skip
+def test_an_address_and_a_us_work_check_never_reach_the_model(label: str) -> None:
+    assert not may_ask(FormField(id="q", label=label, kind="text", required=True))

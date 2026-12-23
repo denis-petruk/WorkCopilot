@@ -278,7 +278,7 @@ def _worked_here(candidate: Candidate, posting: PostingContext) -> bool:
 
 _TIES = re.compile(
     r"\b(?:familial|family (?:members?|relationships?)|relatives?|outside business activit\w*|conflicts? of interest|"
-    r"government officials?|politically exposed)\b"
+    r"government (?:officials?|entit(?:y|ies))|politically exposed|secondary employment)\b"
 )
 _NO_MEANS_SOMETHING_ELSE = re.compile(r"\b(?:no|not|none|without|free (?:of|from)|confirm|willing|disclosed?)\b")
 
@@ -322,12 +322,18 @@ def _pay(field: FormField, posting: PostingContext) -> str | None:
     return None if field.options else posting.pay or None
 
 
+# Wordings that say a little more than "allowed to work" and "needs no sponsorship", the two answers they rest on.
+_WIDER_THAN_ASKED = re.compile(
+    r"unrestricted|any employer|immigration-related|assistance|immigration (?:or work permit )?case"
+)
+
+
 def shown_to_owner(label: str) -> bool:
     """Code answers more than the owner said in so many words, so the owner is shown the answer."""
     text = normalize_label(label)
     return bool(_TIES.search(text) or _WORKED_HERE.search(text) or _NEWS.search(text) or _AT_THE_OFFICE.search(text)
                 or is_pay_expectation(label)
-                or re.search("unrestricted|immigration-related support", text))
+                or _WIDER_THAN_ASKED.search(text))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -338,7 +344,7 @@ _NOT_WHERE_YOU_LIVE = re.compile(
 )
 _PREFERRED_NAME = re.compile(r"preferred (first )?name|nickname|name you (go|like)")
 _WORKED_HERE = re.compile(
-    r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|"
+    r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|current or former (\S+ )?employee\b|"
     r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before|ever worked (for|at)\b"
 )
 _HEARD = re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")
@@ -406,7 +412,7 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     home = candidate.personal_info.location or Location()
     if not is_sensitive(field.label) and (value := _wants_this_job(field, home, posting)):
         return value
-    if is_user_only(field.label):
+    if is_user_only(field.label) and legal_question(field.label) is None:  # "(e.g. you are a citizen)" is an example
         return None
     if is_legal_fact(field.label):
         return _legal(field, candidate, posting)
