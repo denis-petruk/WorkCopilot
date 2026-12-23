@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast, overload
 from urllib.parse import unquote, unquote_plus
@@ -76,7 +76,7 @@ _BIRTH_DATE_LABEL = (
     rf"birth(?:{_LABEL_SEP})?(?:date|year)|d[. \t]*o[. \t]*b\.?|born)"
 )
 _GOVERNMENT_ID_LABEL = (
-    rf"(?:passport|(?:government(?:{_LABEL_SEP}issued)?|national|state){_LABEL_SEP}id|"
+    rf"(?:passport(?!\.js)|(?:government(?:{_LABEL_SEP}issued)?|national|state){_LABEL_SEP}id|"
     rf"driver(?:(?:['’]|{_LABEL_SEP})?s)?{_LABEL_SEP}licen[cs]e|"
     rf"social{_LABEL_SEP}(?:security|insurance)|ssn|s\.s\.n\.?|sin|s\.i\.n\.?)"
     rf"(?:{_LABEL_SEP}(?:number|no\.?))?"
@@ -280,7 +280,7 @@ def _decoded_label(label_text: str) -> str:
     return decoded
 
 
-def _wrapped_label(lines: list[str], index: int, label_text: str) -> tuple[re.Match[str], str, int] | None:
+def _wrapped_label(lines: Sequence[str], index: int, label_text: str) -> tuple[re.Match[str], str, int] | None:
     """A private label that starts at the end of this line and ends on one of the next two: the match, the
     joined text and how many of those lines it takes."""
     anchor = label_text[-64:]
@@ -305,12 +305,32 @@ def _hides_what_follows(label_text: str, matches: list[re.Match[str]]) -> bool:
     )
 
 
-def _redact_private_blocks(text: str) -> tuple[str, bool]:
-    """Drop the lines under a private label up to the next heading; true when a title-like line was dropped."""
+BULLET = re.compile(r"^\s*[•▪◦‣*\-–\x7f]\s+")
+SOFTWARE = re.compile(  # what software is, soon after the label; anything else after it may be about the person
+    r"(?:['’]s)?(?:[ \t]+[a-z-]+){0,2}[ \t]+(?:APIs?|apps?|applications?|calculators?|check(?:er|s)?|dashboards?|"
+    r"databases?|feeds?|forms?|formats?|generators?|integrations?|library|modules?|pages?|parsers?|pipelines?|platforms?|"
+    r"portals?|readers?|scanners?|search(?:es)?|schedul\w+|services?|software|systems?|tools?|validat\w+|waves?|workflows?)\b|"
+    r"(?<=born)[ \t]+(?:from|out[ \t]of)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_work(line: str, label_text: str) -> bool:
+    """A bullet about a thing named after a private label: "SIN wave generator", "Security clearance portal"."""
+    return bool(BULLET.match(line)) and not re.search(r"\d{5}|\d[\d ./-]{6,}\d", label_text) and all(
+        SOFTWARE.match(label_text, found.end()) for found in _PRIVATE_LABEL.finditer(label_text)
+    )
+
+
+def split_private_blocks(
+    lines: Sequence[str], released: frozenset[str] = frozenset()
+) -> tuple[list[str], list[str], bool]:
+    """The lines to keep, with a placeholder for each block under a private label (up to the next heading); the lines
+    those blocks held; and whether a title-like line was among them. ``released`` are lines the owner lets go."""
     kept: list[str] = []
+    dropped: list[str] = []
     private = False
     uncertain = False
-    lines = text.splitlines(keepends=True)
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -320,7 +340,7 @@ def _redact_private_blocks(text: str) -> tuple[str, bool]:
         if resume_heading(line) is not None:
             private = False
         label_text_decoded = _decoded_label(label_text)
-        match = _PRIVATE_LABEL.search(label_text_decoded)
+        match = None if _is_work(line, label_text_decoded) else _PRIVATE_LABEL.search(label_text_decoded)
         absorbed_lines = 0
         starts_line = match is not None and match.start() == 0
         hides = match is not None and _hides_what_follows(
@@ -334,18 +354,20 @@ def _redact_private_blocks(text: str) -> tuple[str, bool]:
             if not private:
                 kept.append(PLACEHOLDER_HARD_PII + "\n")
             private = private or starts_line or hides
-        elif not private:
+            dropped += lines[index : index + 1 + absorbed_lines]
+        elif not private or stripped in released:
             kept.append(line)
-        elif heading:
-            uncertain = True
+        else:
+            dropped.append(line)
+            uncertain = uncertain or bool(heading)
         index += 1 + absorbed_lines
-    return "".join(kept), uncertain
+    return kept, dropped, uncertain
 
 
 def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
     text = text.replace("\x00", "")  # invisible, can split a number in two, and marks a set-aside number below
-    blocked, uncertain = _redact_private_blocks(text)
-    value, url_redacted = _scrub_url_identifiers(blocked)
+    blocked, _, uncertain = split_private_blocks(text.splitlines(keepends=True))
+    value, url_redacted = _scrub_url_identifiers("".join(blocked))
     for pattern in _HARD_PII_PATTERNS:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
     flags: list[str] = []

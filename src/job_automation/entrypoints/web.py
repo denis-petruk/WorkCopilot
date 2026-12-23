@@ -98,13 +98,15 @@ class Server(ThreadingHTTPServer):
         if owner.step not in ("check", "ready"):
             raise NotAllowed("It needs your key and your résumé first.")
         details = owner.confirmed(data) if owner.step == "check" else None
-        private = [str(line) for line in data.get("private", ())]
+        if details is not None:
+            owner.recheck(str(data["contacts"]["name"]))
+        ticked = owner.ticked(data)
         title, location = search_terms(str(data["title"]), str(data["location"]), owner.candidate)
 
         async def work(person: WebPerson, say: Callable[[RunEvent], None]) -> Ending:
             if details is not None:
                 say(RunEvent("note", "Reading your résumé."))
-                await owner.save(*details, private)
+                await owner.save(*details, ticked)
             return await search_jobs(AppSettings(), person, say, title=title, location=location)
 
         self.run.start(work)

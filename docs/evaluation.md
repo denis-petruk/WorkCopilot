@@ -113,7 +113,7 @@ The privacy stage also measures the other side of withholding, on synthetic rés
 | Work lines kept, on the layouts in the privacy stage | 38 of 38 | **Tuned.** I fixed the code against these lines, so this is a regression check only. |
 | Work lines kept, held-out set, at commit `d17c43b` | 61 of 78 (78%) | **Held out.** Ten résumés written by a separate reviewer, nine outside software, worst for a warehouse and a nursing résumé. Not tuned on and not in this repository. Not measured again since. |
 
-The held-out figure is the honest one. A lost line is listed on the check screen, but you cannot release it there.
+The held-out figure is the honest one. A lost line is listed on the check screen, and a tick sends it unless it holds something about health, religion, family, ethnicity or a criminal record, or holds or touches a contact, an identifier or a name.
 
 ## Which form questions reach a model
 

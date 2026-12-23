@@ -13,9 +13,10 @@ from typing import Literal
 
 import pycountry
 
-from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo
+from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.fill import (
+    HOME_COUNTRY,
     country_codes,
     is_eeo,
     is_legal_fact,
@@ -23,6 +24,7 @@ from job_automation.forms.domain.fill import (
     is_user_only,
     legal_question,
     legal_value,
+    without_employer,
 )
 from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
@@ -98,8 +100,25 @@ def asked_country(label: str, posting_country: str | None) -> str | None:
     return None if named or re.search(r"\([A-Z]{2}\)", label) else posting_country
 
 
+_MORE = re.compile(r"visa|permit|citizen|resident|restrict|temporar|expir|\bif\b|\bbut\b")
+_WORK_RIGHT = re.compile(r"authori[sz]|eligib|entitled|can (?:legally )?work|any employer")
+
+
+def _true_option(option: str, asks_sponsorship: bool, entry: WorkAuthorization) -> str | None:
+    """The option, unless its words say more than the two answers do."""
+    text = option.casefold()
+    other = re.search("sponsor", text)
+    if asks_sponsorship:  # "Yes, I need it for work authorization" says nothing more
+        other = None if entry.requires_sponsorship else _WORK_RIGHT.search(text)
+    free = entry.authorized and entry.requires_sponsorship is False  # may work here and needs nobody for it
+    return None if _MORE.search(text) or (other and not free) else option
+
+
 def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    field = field.model_copy(update={"label": without_employer(field.label, posting.employer)})
     country = asked_country(field.label, posting.country)
+    if HOME_COUNTRY.search(field.label):
+        country = _iso((candidate.personal_info.location or Location()).country)
     facts = confirmed_authorizations(candidate.application_profile)
     entry = next((e for e in facts if e.country_code == country), None)
     answer = None if entry is None else legal_value(field.label, entry.authorized, entry.requires_sponsorship)
@@ -114,7 +133,9 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
         for o in field.options
     ):  # "I will not require ..." reads as a negative here while meaning yes
         return None
-    return _pick(field.options, "affirmative" if answer else "negative")
+    option = _pick(field.options, "affirmative" if answer else "negative")
+    asks_sponsorship = legal_question(field.label) == "sponsorship"
+    return _true_option(option, asks_sponsorship, entry) if option and entry else None
 
 
 def _country(field: FormField, value: str | None) -> str | None:

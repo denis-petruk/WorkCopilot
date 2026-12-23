@@ -69,12 +69,14 @@ flowchart TD
 | Step | What it does | Code |
 | --- | --- | --- |
 | `search` | Reads the boards and drops what was handled before | `posting_nodes.py` |
-| `match` | Rules out one posting as early as possible, or ranks it | `posting_nodes.py` |
+| `match` | Reads the postings, three at a time: rules each out as early as possible, or ranks it | `posting_nodes.py` |
 | `write` | Writes both documents and drops what no fact supports | `document_nodes.py` |
 | `approve` | **Stop one:** the person reads both | `document_nodes.py` |
 | `fill` | Fills the form and lists what stays empty | `form_nodes.py` |
 | `hand_over` | **Stop two:** the person presses Submit in Chrome | `form_nodes.py` |
 | `record` | Stores how the job ended and closes its window | `form_nodes.py` |
+
+**Pace.** Every model port shares one clock in `shared/llm_retry.py`: requests start at least 1.6 seconds apart, because NVIDIA allows about 40 a minute. A 429 holds all of them back. An outage or Stop ends the reading at once.
 
 **No step can click Submit.** `hand_over` waits and reads the page. `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a page control.
 

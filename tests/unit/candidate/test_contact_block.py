@@ -223,14 +223,36 @@ def test_a_released_line_is_sent_with_identifiers_still_masked() -> None:
         "Call 07700 900123 or zq@example.test, SW1A 1AA",
         "Zephyrine Quillfeather, passport number AB1234567",
     )
-    text = _section("\n".join(lines), "Interests")
+    text = _section("\n\n".join(lines), "Interests")
     held = withhold_identity(
         text, ("Zephyrine", "Quillfeather"), released_lines=lines
     )
     assert "Jordan Vale keeps bees" in held.text
     for secret in ("900123", "zq@example", "SW1A", "Zephyrine", "Quillfeather", "AB1234567"):
         assert secret not in held.text, held.text
-    assert "bees" not in _held(text).text
+    unreleased = _held(text)
+    assert "bees" not in unreleased.text and unreleased.releasable == ("Interests", lines[0])
+    assert set(lines[1:]) <= set(held.withheld)  # asked for, and still not sent
+
+
+@pytest.mark.parametrize(
+    ("line", "heading", "releasable"),
+    [
+        ("Robotics club", "Interests", True), ("Children’s hospital web page", "Interests", True),
+        ("zq_builds on Telegram: @zq_builds", "Interests", False), ("Quillfeather family band", "Interests", False),
+        ("Z e p h y r i n e paints", "Interests", False), ("Born 12 March 1990", "Interests", False),
+        ("Dr Jordan Vale, Example Corp", "Interests", False), ("Jordan Vale", "References", False),
+        ("14 Lesser Wapping Street", "Interests", False),
+        ("Lesser Wapping\nzq@example.test", "Interests", False),  # beside a contact: part of an address
+    ],
+)
+def test_only_a_line_without_contact_identifier_or_name_can_be_released(
+    line: str, heading: str, releasable: bool
+) -> None:
+    text = _section(line, heading)
+    assert (line.split("\n")[0] in _held(text).releasable) is releasable
+    held = withhold_identity(text, ("Zephyrine", "Quillfeather"), released_lines=(line,))
+    assert (line.split("\n")[0] in held.text) is releasable
 
 
 def test_a_writing_request_carries_no_candidate_location() -> None:

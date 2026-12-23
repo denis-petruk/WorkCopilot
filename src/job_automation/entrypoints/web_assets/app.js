@@ -239,26 +239,34 @@ function followCountry() {
   box.replaceWith(workRow({ country, authorized: "", sponsorship: "" }));
 }
 
-function tickList(id, lines) {
-  $(id).replaceChildren(...lines.map((line) => {
-    const box = el("input", { type: "checkbox", value: line });
-    return el("label", {}, box, el("span", {}, line));
-  }));
+const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
+
+function lineList(id, rows, hint) {
+  const before = ticked(id);
+  const box = (line) => el("input", { type: "checkbox", value: line, checked: before.includes(line) });
+  $(id).replaceChildren(...rows.map((row) => row.tick
+    ? el("label", {}, box(row.line), el("span", {}, row.shown), ...(hint ? [el("em", {}, hint)] : []))
+    : el("p", {}, row.shown)));
 }
 
 const list = (lines) => lines.map((line) => el("li", {}, line));
 const counted = (lines, one, many) => `${lines.length} ${lines.length === 1 ? one : many}`;
+
+function showLines(data) {
+  $("sent-box").hidden = !data.sent.length;
+  lineList("sent-lines", data.sent);
+  lineList("kept-lines", data.kept, "send this one");
+  $("sent-count").textContent = `${counted(data.sent, "line", "lines")} about your work`;
+  $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
+}
 
 function showDetails(data) {
   $("contacts").replaceChildren(...data.contacts.map((field) =>
     el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
   $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
   $("work").replaceChildren(...data.work.map(workRow));
-  $("sent-box").hidden = !data.sent.length;
-  tickList("sent-lines", data.sent);
-  $("kept-lines").replaceChildren(...list(data.kept));
-  $("sent-count").textContent = `${counted(data.sent, "line", "lines")} about your work`;
-  $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
+  for (const id of ["sent-lines", "kept-lines"]) $(id).replaceChildren();  // nothing is ticked for a new résumé
+  showLines(data);
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
   $("check-close").hidden = !editing;
   $("check-hint").hidden = !!editing;
@@ -305,13 +313,18 @@ onSubmit("name-form", async () => render(await call("/api/name", { name: $("owne
 onSubmit("check-form", async () => {
   const contacts = values($("contacts"));
   const work = [...$("work").children].map((row) => ({ country: row.dataset.country, ...values(row) }));
-  const kept = [...$("sent-lines").querySelectorAll("input:checked")].map((box) => box.value);
   if (editing) {
     const saved = await call("/api/details", { contacts, work });
     editing = "";
     render(saved);
   } else {
-    render(await begin({ contacts, work, private: kept, title: "", location: "" }));
+    const lines = { private: ticked("sent-lines"), released: ticked("kept-lines") };
+    try {
+      render(await begin({ contacts, work, ...lines, title: "", location: "" }));
+    } catch (error) {  // another name hides other words, so the lines may be new; what was typed stays
+      showLines(await call("/api/details"));
+      throw error;
+    }
   }
 });
 

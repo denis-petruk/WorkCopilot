@@ -13,14 +13,16 @@ from itertools import chain
 
 import pycountry
 
-from job_automation.candidate.domain.contact_block import Private, classify, private_values
+from job_automation.candidate.domain.contact_block import ROLE, Private, classify, private_values, releasable
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Candidate, Link, PersonalInfo, plausible_person_name
 from job_automation.candidate.domain.privacy import (
+    PLACEHOLDER_HARD_PII,
     LocalPIIExtraction,
     recognize_country_name,
     redact_hard_pii,
     resume_heading,
+    split_private_blocks,
     trim_url_punctuation,
     url_spans,
 )
@@ -32,14 +34,16 @@ _SITE = re.compile(r"(?:[\w-]+\.)+(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech
 _PROFILE = re.compile(r"(?:linkedin\.com/in|github\.com|gitlab\.com)/[^/?#]+$", re.IGNORECASE)
 _PROFILE_HOST = re.compile(r"(?:^|\.)(?:linkedin|github|gitlab)\.com(?:/|$)", re.IGNORECASE)
 _PARTICLES = frozenset({"van", "von", "de", "del", "da", "der", "den", "la", "le", "bin", "al"})
-_NAME_PREFIX = re.compile(r"^(?:curriculum vitae|résumé|resume|cv)\s*[-–—:|]\s*", re.IGNORECASE)
+_NAME_PREFIX = re.compile(r"^(?:curriculum vitae|résumé|resume|cv|(?:full )?name|фио|аты-жөні)\s*[-–—:|]\s*", re.I)
+_CANDIDATE = re.compile(r"^\W*(?:candidate|applicant|кандидат)(?:['’]?s? name)?\s*[-–—:|]\s*(?=\S)", re.IGNORECASE)
 _NAME_END = re.compile(r"[|·•,;]|\s[-–—]\s|\s{3,}|\t")
 _NOT_A_NAME = frozenset({
     "analyst", "architect", "cloud", "consultant", "consulting", "contact", "curriculum", "data", "designer",
     "developer", "education", "engineer", "engineering", "experience", "group", "inc", "intern", "junior", "labs",
     "lead", "llc", "ltd", "manager", "page", "profile", "projects", "resume", "résumé", "scientist", "senior",
     "skills", "software", "solutions", "student", "studio", "summary", "systems", "technologies", "university",
-    "college", "vitae",
+    "college", "vitae", "analytics", "digital", "foundation", "holdings", "marketing", "media", "park", "partners",
+    "portfolio", "services", "tech", "tools",
 })  # fmt: skip
 _HEADER_LINES = 8
 _SEGMENTS = re.compile(r"[|·•;]")
@@ -65,6 +69,7 @@ class WithheldIdentity:
     urls: tuple[tuple[str, str], ...]  # (token in the text, the real URL)
     links: tuple[str, ...]  # the candidate's own profile and website links
     withheld: tuple[str, ...]  # lines that are not sent; for the owner only
+    releasable: tuple[str, ...]  # of those, the ones the owner may let go
 
     @property
     def approved(self) -> str:
@@ -174,19 +179,40 @@ def _confirmed(words: tuple[str, ...], accounts: list[str]) -> bool:
     )
 
 
+def _unclear(line: str, words: tuple[str, ...]) -> bool:
+    """The name line holds a role too, or a lone given name after a comma ("QUILL, Ada")."""
+    after = re.match(r"\s*,\s*([^\W\d_]+)\s*$", line.partition(words[-1])[2])
+    return bool(ROLE.search(" ".join(words)) or (after and not after[1].isupper() and not ROLE.search(after[1])))
+
+
+def _may_be_a_name(line: str) -> bool:
+    """A short line of words that is no title, heading or known company word: one name, or half of one."""
+    words = line.split()
+    return (
+        len(words) <= 6 and re.fullmatch(r"[^\W\d_][^\d@:/|]*", line) is not None
+        and not resume_heading(line) and not ROLE.search(line) and not _NOT_A_NAME & {w.casefold() for w in words}
+    )  # fmt: skip
+
+
 def find_name(source_text: str) -> tuple[tuple[str, ...], bool]:
-    """The likely name and whether it is certain: exactly one header line that an account name confirms."""
+    """The likely name and whether it is certain: an account name confirms one header line, and nothing that could be
+    a name stands above it or after a "Candidate:" label."""
     accounts = [_folded(email.partition("@")[0]) for email in EMAIL.findall(source_text)]
     for start, end in url_spans(source_text):
         url = bare_link(trim_url_punctuation(source_text[start:end]))
         if _PROFILE.search(url):
             accounts.append(_folded(url.rpartition("/")[2]))
     lines = [text for raw in source_text.splitlines() if (text := raw.strip().lstrip("#*_ ").strip("*_ "))]
-    found = [words for line in lines[:_HEADER_LINES] if (words := _name_words(line))]
-    sure = {_folded(" ".join(words)): _titled(words) for words in found if _confirmed(words, accounts)}
-    if len(sure) == 1:
-        return next(iter(sure.values())), True
-    return (_titled(found[0]) if found else ()), False
+    labelled = [words for line in lines if (m := _CANDIDATE.match(line)) and (words := _name_words(line[m.end():]))]
+    found = [(i, words) for i, line in enumerate(lines[:_HEADER_LINES]) if (words := _name_words(line))]
+    sure = [(i, words) for i, words in found if _confirmed(words, accounts)]
+    names = {_folded(" ".join(words)) for words in (*labelled, *(words for _, words in sure))}
+    if sure and len(names) == 1:
+        first, words = sure[0]
+        if not _unclear(lines[first], words) and not any(map(_may_be_a_name, lines[:first])):
+            return _titled(words), True
+    guess = labelled or [words for _, words in (*sure, *found)]
+    return (_titled(guess[0]) if guess else ()), False
 
 
 def owner_words(source_text: str, *, owner_name: str | None = None, stored: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -246,18 +272,18 @@ def _unique(first: str | None, *more: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _identifiers(
-    words: tuple[str, ...], local: LocalPIIExtraction, held: Private, freed: Private, links: tuple[str, ...]
+    words: tuple[str, ...], local: LocalPIIExtraction, held: Private, links: tuple[str, ...]
 ) -> Identifiers:
-    """What must not leave; names, phones, emails and postcodes stay masked even in released lines."""
+    """What must not leave."""
     parts = tuple(w for w in words if w.casefold() not in _PARTICLES and len(w) > 1)
     return Identifiers(
         names=(" ".join(words), *parts),
-        emails=_unique(local.email, held.emails, freed.emails),
-        phones=_unique(local.phone_number, held.phones, freed.phones),
+        emails=_unique(local.email, held.emails),
+        phones=_unique(local.phone_number, held.phones),
         streets=_unique(local.street, held.streets),
-        postal_codes=_unique(local.postal_code, held.postal_codes, freed.postal_codes),
+        postal_codes=_unique(local.postal_code, held.postal_codes),
         links=links,
-        handles=(*held.handles, *freed.handles),
+        handles=held.handles,
     )
 
 
@@ -268,12 +294,13 @@ def withhold_identity(
     """``text`` is exactly what may be sent: work lines only, masked. Code reads everything else.
 
     ``private_lines`` are lines of ``text`` that the owner marked; they are removed too. ``released_lines`` are
-    withheld lines that the owner lets go; names, phones, emails, postcodes and ID numbers in them stay masked.
+    withheld lines that the owner lets go. One with a contact, an identifier or a name stays, whoever asks.
     """
-    released = frozenset(line.strip() for line in released_lines if line.strip())
+    released = frozenset(line.strip() for line in released_lines if releasable(line, words))
     lines = classify(source_text, name=words, released=released)
     held = private_values(lines.withheld)
-    freed = private_values(lines.released)
+    blocks, dropped, _ = split_private_blocks(lines.kept, released)
+    kept = "\n".join(line for line in blocks if line.strip() != PLACEHOLDER_HARD_PII)
     stated = (*lines.withheld, *lines.released)  # releasing a line to the model does not change what it says
     local = _contacts(private_values(stated), stated)
     name_parts = tuple(
@@ -283,17 +310,18 @@ def withhold_identity(
     urls: dict[str, str] = {}
     sent = [
         _tokenise_links(line, name_parts, urls, links)
-        for line in redact_hard_pii("\n".join(lines.kept))[0].splitlines()  # contacts are handled above
+        for line in redact_hard_pii(kept)[0].splitlines()  # contacts are handled above
     ]
     own = tuple(dict.fromkeys(links))
-    identifiers = _identifiers(words, local, held, freed, own)
+    identifiers = _identifiers(words, local, held, own)
     marked = {line.strip() for line in private_lines if line.strip()}
     shown = mask("\n".join(sent), identifiers)[0].splitlines()
     removed = tuple(line for line in shown if line.strip() in marked)
     text = "\n".join(line for line in shown if line.strip() not in marked).strip("\n")
     return WithheldIdentity(
         text, local, identifiers, tuple(urls.items()), own,
-        tuple(line for line in (*lines.withheld, *removed) if line.strip()),
+        tuple(line for line in (*lines.withheld, *dropped, *removed) if line.strip()),
+        (*lines.releasable, *(line for line in dropped if releasable(line, words)), *removed),
     )
 
 

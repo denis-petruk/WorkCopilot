@@ -2,6 +2,14 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: more of what is personal stays here
+
+- **Correcting your name on the check screen hides the lines again** before anything is sent. *Why:* the résumé went out hidden with the name code had guessed.
+- **An unclear header asks for the name** instead of guessing, and a "Candidate:" label counts. *Why:* 15 of 108 test résumés got a wrong name without a question.
+- **Short street forms, bracketed emails, ID, card and bank numbers, birth dates, personal sites and lookalike characters are recognised.** *Why:* a review with invented résumés sent them. Forms from countries the rules do not know still get through, so read the list.
+- **A line about health, religion, family, ethnicity or a criminal record cannot be ticked to be sent.** *Why:* no job application needs it from here.
+- **Every line that stays is listed,** and "Security clearance portal" no longer hides the lines after it. *Why:* they vanished without a word.
+
 ## 2026-12-23: two questions, then two stops per job
 
 - **The page takes the key, the résumé, your contacts and two legal answers, and then asks nothing.** Each job stops twice: read the documents, press Submit. *Why:* questions, pauses and lists of jobs set aside kept interrupting.
@@ -12,6 +20,10 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **`load`, `auto`, the terminal prompts and the "Put aside" list are gone.** What is left is the page and `reset`. *Why:* every screen existed twice.
 - **The model no longer picks tools to fill a form.** Code fills it, and one call drafts the open questions. *Why:* it took up to ten calls per form.
 - **Your résumé file is not stored any more,** and the skill list is read from the app instead of a copy in the database. *Why:* nothing needed them.
+- **Your two legal answers fill more wordings,** such as "sponsorship to work for <employer> in Canada" and "the country you are applying to". Another country, a combined or a conditional question still stays empty. *Why:* a live form left a question empty that I had answered.
+- **Three postings are read at once,** within the provider's limit per minute. *Why:* 20 postings took 80 seconds.
+- **A work line that was kept back can be ticked and sent.** Contacts, identifiers and names cannot. *Why:* the filter holds back about a fifth of real work lines.
+- **Résumé lines on the page show no list or bold marks.** *Why:* that is markup, not your words.
 - **After a run the page says "Done" or "Stopped early".** *Why:* one ended with "stopping" on screen.
 
 ## 2026-12-23: true documents or none

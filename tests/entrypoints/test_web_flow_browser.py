@@ -23,7 +23,7 @@ _SHOTS = os.environ.get("WORKCOPILOT_SCREENSHOTS")
 _TITLE = "Python Developer" if _SHOTS else HOSTILE  # pictures show ordinary data; the check run is hostile
 _FORMATTED = RESUME.replace("alex@example.test |", "Toronto, ON, Canada | alex@example.test |").replace(
     "Built internal tools in Python.", "Built **internal** tools in Python."
-)
+) + "\n## Interests\n\n**Robotics** club\n"
 
 
 def _shoot(tab: Page, name: str, *, whole: bool = False) -> None:
@@ -93,13 +93,19 @@ def _check(tab: Page) -> None:
     allowed = tab.get_by_label("Are you allowed to work in Canada?")
     sponsorship = tab.get_by_label("Will you need sponsorship there?")
     assert (allowed.input_value(), sponsorship.input_value()) == ("", "")  # nothing is preselected
-    assert not tab.locator("#sent-lines").is_visible()
+    assert not tab.locator("#sent-lines").is_visible() and not tab.locator("#kept-lines").is_visible()
     _shoot(tab, "3-check", whole=True)
     tab.locator("#sent-count").click()
     assert "alex" not in tab.locator("#sent-lines").inner_text().casefold()
     assert tab.locator("#sent-lines input:checked").count() == 0
     tab.locator("#kept-count").click()
     assert "alex@example.test" in tab.locator("#kept-lines").inner_text()
+    for box in ("#sent-lines", "#kept-lines"):
+        rows = tab.locator(box).inner_text().splitlines()
+        assert rows and not [row for row in rows if "*" in row or row.lstrip().startswith(("-", "#"))]
+    ticks = tab.locator("#kept-lines label")  # name and contacts have none
+    assert [text.split("\n")[0] for text in ticks.all_inner_texts()] == ["Interests", "Robotics club"]
+    tab.get_by_label("Robotics club").check()
     _shoot(tab, "4-check-opened", whole=True)
 
     find = tab.locator("#check-form").get_by_role("button", name="Find me jobs")
@@ -197,3 +203,24 @@ def test_a_name_that_is_not_certain_is_asked_for(monkeypatch: pytest.MonkeyPatch
         tab.get_by_role("button", name="That’s me").click()
         tab.get_by_text("Did it get you right?").wait_for()
         assert tab.locator("#contacts").get_by_label("Name", exact=True).input_value() == "Alex Example"
+
+
+def test_a_corrected_name_shows_the_lines_again_and_keeps_what_was_typed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = _FORMATTED + "\n- Zephyrine Quillfeather presented the tools to 40 people at the town meeting.\n"
+    monkeypatch.setattr("tests.entrypoints.test_web_flow_browser._FORMATTED", other)
+    with _opened(monkeypatch, ScriptedRun(_TITLE)) as tab:
+        _key_and_resume(tab, tmp_path)
+        tab.get_by_text("Did it get you right?").wait_for()
+        tab.locator("#sent-count").click()
+        assert "Quillfeather" in tab.locator("#sent-lines").inner_text()
+        tab.locator("#sent-lines input").last.check()
+        tab.locator("#contacts").get_by_label("Name", exact=True).fill("Zephyrine Quillfeather")
+        tab.get_by_label("Are you allowed to work in Canada?").select_option("yes")
+        tab.get_by_label("Will you need sponsorship there?").select_option("no")
+        tab.locator("#check-form").get_by_role("button", name="Find me jobs").click()
+        tab.get_by_text("You changed your name").wait_for()
+        assert "Quillfeather" not in tab.locator("#sent-lines").inner_text()
+        assert tab.get_by_label("Are you allowed to work in Canada?").input_value() == "yes"
+        assert tab.locator("#contacts").get_by_label("Name", exact=True).input_value() == "Zephyrine Quillfeather"
