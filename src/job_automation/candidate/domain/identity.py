@@ -232,13 +232,12 @@ def find_name(source_text: str) -> tuple[tuple[str, ...], bool]:
     return (_titled(guess[0]) if guess else ()), False
 
 
-def owner_words(source_text: str, *, owner_name: str | None = None, stored: tuple[str, ...] = ()) -> tuple[str, ...]:
+def owner_words(source_text: str, *, owner_name: str | None = None) -> tuple[str, ...]:
     """The owner's name, or ``OwnerNameRequiredError``: nothing goes to a model while the name is a guess.
 
-    A typed or confirmed name must occur in the résumé.
+    A typed name must occur in the résumé.
     """
-    typed = tuple(owner_name.split()) if owner_name else ()
-    if known := typed or stored:
+    if known := tuple(owner_name.split()) if owner_name else ():
         if all(map(plausible_person_name, known)) and _folded(known[-1]) in _folded(source_text):
             return _titled(known)
         raise OwnerNameRequiredError

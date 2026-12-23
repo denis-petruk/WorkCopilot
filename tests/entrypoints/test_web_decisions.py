@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -36,27 +35,22 @@ def _answer(page: Page, decision: dict[str, Any], answer: str) -> int:
 
 def test_both_stops_round_trip(page: Page, run: ScriptedRun) -> None:
     review = page.decision("review")
-    assert (review["company"], review["title"], review["rewrites_left"]) == ("Example Robotics", HOSTILE, 3)
+    assert (review["company"], review["title"]) == ("Example Robotics", HOSTILE)
     assert review["notes"] == ["Something about your work was left out because it couldn’t be checked."]
     status, headers, pdf = page.request("GET", f"/files/{review['id']}/resume.pdf")
     assert status == 200 and pdf == documents().files["resume.pdf"] and headers["Content-Type"] == "application/pdf"
     assert page.request("GET", f"/files/{review['id']}/resume.pdf", token="")[0] == 401
     assert page.request("GET", f"/files/{review['id']}/resume.txt")[0] == 404
     assert _answer(page, review, "submitted") == 409  # not an answer to this question: it stays open
-    assert _answer(page, review, "rewrite_letter") == 200
-
-    while (second := page.decision("review"))["id"] == review["id"]:
-        time.sleep(0.05)
-    assert second["rewrites_left"] == 2
-    assert _answer(page, review, "approve") == 409  # a stale answer changes nothing
-    assert _answer(page, second, "approve") == 200
+    assert _answer(page, review, "approve") == 200
     handoff = page.decision("handoff")
     assert handoff["recheck"] == ["What salary do you expect?"]
+    assert _answer(page, review, "approve") == 409  # a stale answer changes nothing
     assert _answer(page, handoff, "approve") == 409
     assert _answer(page, handoff, "not_submitted") == 200
     page.server.run.join(10)
 
-    assert run.answers == ["rewrite_letter", "approve", False]
+    assert run.answers == [True, False]
     state = page.state()["run"]
     assert state["status"] == "finished" and state["message"] == "That’s all of them. No matching jobs left."
     assert HOSTILE in {event["title"] for event in state["events"]} and state["current"] is None  # sent as data
@@ -67,7 +61,7 @@ def test_the_handover_ends_by_itself_when_the_owner_has_submitted(page: Page, ru
     page.decision("handoff")
     run.clicked.set()
     page.server.run.join(10)
-    assert run.answers == ["approve", True]
+    assert run.answers == [True, True]
     assert page.state()["run"]["counts"] == {"postings": 2, "submitted": 1, "skipped": 1}
 
 

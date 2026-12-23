@@ -36,7 +36,7 @@ from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
 from job_automation.shared.llm_trace import run_trace
 
-_START: RunState = {"queue": [], "ranked": [], "answer": None, "rewrites": 0, "recheck": [], "outcome": None}
+_START: RunState = {"queue": [], "ranked": [], "recheck": [], "outcome": None}
 _MAX_STEPS = 1000  # far above what one page of postings can take
 
 
@@ -79,7 +79,7 @@ async def _ask_owner(run: RunContext, stop: dict[str, Any]) -> Any:
     person, job, documents = run.ports.person, run.job, run.documents
     assert job is not None and documents is not None
     if stop["stop"] == "approve":
-        return await person.approve(job, documents, rewrites_left=stop["rewrites_left"])
+        return await person.approve(job, documents)
     said_sent = await person.hand_over(job, stop["recheck"], run.submitted)
     return said_sent or await run.submitted()  # the page has the last word: never apply twice
 

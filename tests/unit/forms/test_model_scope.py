@@ -233,15 +233,6 @@ async def test_a_writer_that_is_not_available_leaves_the_question_to_the_owner(t
 
 
 @_sync
-async def test_a_resume_written_before_the_last_check_is_never_sent(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    pair = make_pair("job-0")  # no stamp of the résumé the owner checked
-    page = HtmlPage([_form(_WHY, final=True)])
-    left = await rig.service.fill(page, rig.job, pair, rig.candidate, resume="resume.pdf", letter="letter.pdf")
-    assert left == ("Why us?",) and rig.writer.requests == []
-
-
-@_sync
 async def test_a_page_of_owner_questions_reaches_no_model(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
     page = HtmlPage([_form(*(_field(f"q{n}", label) for n, label in enumerate(OWNER_ONLY)), final=True)])
@@ -290,10 +281,10 @@ def test_hard_pii_labels(label: str, category: str | None) -> None:
 
 
 
-@pytest.mark.parametrize(("extra", "hard"), [((), False), ((_WHY,), True)])
+@pytest.mark.parametrize("extra", [(), (_WHY,)])
 @_sync
-async def test_the_empty_fields_go_out_in_one_request_to_the_model_they_need(
-    tmp_path: Path, extra: tuple[str, ...], hard: bool
+async def test_the_empty_fields_go_out_in_one_request(
+    tmp_path: Path, extra: tuple[str, ...]
 ) -> None:
     rig, told = _Rig(tmp_path, answers={"place": "Yes", "team": "Neither of these"}), list[tuple[str, str]]()
     page = HtmlPage([_form(
@@ -302,7 +293,7 @@ async def test_the_empty_fields_go_out_in_one_request_to_the_model_they_need(
     )])  # fmt: skip
     pair = make_pair(rig.job.job_id)
     pair = pair.model_copy(update={
-        "resume": pair.resume.model_copy(update={"text": "Engineer.", "basis": rig.candidate.review_stamp})
+        "resume": pair.resume.model_copy(update={"text": "Engineer."})
     })  # fmt: skip
     left = await rig.service.fill(
         page, rig.job, pair, rig.candidate, resume="resume.pdf", letter="letter.pdf",
@@ -310,7 +301,7 @@ async def test_the_empty_fields_go_out_in_one_request_to_the_model_they_need(
     )
     assert left == ("Which team would you like to join?",)  # not one of its options: never typed
     (request,) = rig.writer.requests
-    assert request.hard is hard and len(request.questions) == 2 + len(extra)
+    assert len(request.questions) == 2 + len(extra)
     assert page.values["place"] == "Yes" and ("Can you work from our Toronto office twice a week?", "Yes") in told
 
 
@@ -332,7 +323,7 @@ async def test_the_model_learns_the_home_city_only_for_a_question_about_a_place(
     page = HtmlPage([_form(*_KNOWN, _select("o", label, offices, blank=""), final=True)])
     assert await rig.fill(page) == () and page.values["o"] == "Toronto, Canada"
     (request,) = rig.writer.requests
-    assert request.home == home and not request.hard  # a choice from a list is the fast model's
+    assert request.home == home
 
 
 @pytest.mark.parametrize("label", ["Address Line 1", "Mailing address", "Personal website", "LinkedIn Profile"])

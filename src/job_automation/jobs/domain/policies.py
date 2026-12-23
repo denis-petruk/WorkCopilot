@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Final, Protocol
 
 import pycountry
@@ -63,32 +61,6 @@ _COMPANY_SUFFIXES: Final = frozenset(
 )
 _WORK_MODE: Final = re.compile(r"\b(?:fully[ -])?(?:remote|hybrid|on[ -]?site)\b", re.IGNORECASE)
 _BRACKET: Final = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
-_SKETCH_SIZE: Final = 256
-_SHINGLE: Final = 3
-_SAME_TEXT: Final = 0.8  # share of three-word runs two descriptions of one job have in common
-
-
-@dataclass(frozen=True, slots=True)
-class PostingPrint:
-    """What a person would recognise a job by, small enough to keep: a repost gets a new board id but keeps these.
-
-    The description is kept only as a sketch: the smallest hashes of its three-word runs.
-    """
-
-    company: str
-    title: str
-    sketch: tuple[int, ...]
-
-
-def _sketch(text: str) -> tuple[int, ...]:
-    words = re.findall(r"\w+", _WORK_MODE.sub(" ", text).casefold())
-    runs = {" ".join(words[i : i + _SHINGLE]) for i in range(max(1, len(words) - _SHINGLE + 1))} if words else set()
-    hashes = (int.from_bytes(hashlib.blake2b(run.encode(), digest_size=8).digest(), "big") for run in runs)
-    return tuple(sorted(hashes)[:_SKETCH_SIZE])
-
-
-def posting_print(company: str, title: str, text: str) -> PostingPrint:
-    return PostingPrint(company, title, _sketch(text))
 
 
 def _words(text: str) -> list[str]:
@@ -108,17 +80,9 @@ def _undecorated(text: str) -> str:
     return " ".join(_words(_WORK_MODE.sub(" ", text)))
 
 
-def same_application(one: PostingPrint, other: PostingPrint) -> bool:
-    """Same company and title, and near-identical description."""
-    if _company_name(one.company) != _company_name(other.company):
-        return False
-    if _undecorated(one.title) != _undecorated(other.title):
-        return False
-    if not one.sketch or not other.sketch:
-        return False
-    mine, theirs = set(one.sketch), set(other.sketch)
-    smallest = sorted(mine | theirs)[:_SKETCH_SIZE]  # an estimate of the overlap of the full sets
-    return sum(h in mine and h in theirs for h in smallest) / len(smallest) >= _SAME_TEXT
+def same_application(one: tuple[str, str], other: tuple[str, str]) -> bool:
+    """Whether two (company, title) pairs name one job: a repost gets a new board id but keeps both."""
+    return _company_name(one[0]) == _company_name(other[0]) and _undecorated(one[1]) == _undecorated(other[1])
 
 
 class AuthorizationFact(Protocol):

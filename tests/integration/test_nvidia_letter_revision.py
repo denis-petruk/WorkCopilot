@@ -14,7 +14,6 @@ from pydantic import SecretStr
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
-from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMSchemaError
@@ -87,22 +86,20 @@ def test_short_draft_gets_one_strict_targeted_revision(
     transport = NvidiaLLMAdapter(settings, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     trace = TracingLLMPort(transport, JsonlTraceSink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
     service = TailoringService(
-        port=LLMTailoringWriter(trace), repository=FileDocumentRepository(tmp_path),
-        candidate=lambda: build_candidate(case["candidate"]),
+        port=LLMTailoringWriter(trace), candidate=lambda: build_candidate(case["candidate"]),
     )
     result = asyncio.run(service.gated(build_job("sample", case["job"])))
     assert schemas == [["resume", "letter"], ["letter"]] and all(0 < cap <= 2000 for cap in caps)
-    assert result.gate_calls == 1 and result.raw is not None
+    assert result.rewritten
     rows = read_recent_traces(tmp_path)
     assert secret not in json.dumps(rows)
     if reason is None:
-        assert result.outcome == "revised" and not result.hard and result.raw["letter_rewrite"] == good
-        assert result.pair.resume.revision == 1 and result.pair.letter.revision == 2
+        assert result.outcome == "revised" and not result.hard
         assert '"resume"' in prompts[0] and '"resume"' not in prompts[1]
         assert all("integrating an existing service is not designing or creating that service" in p for p in prompts)
         assert all(r"\n\n" in p and "2 or 3 short paragraphs" in p and "60-400 words" in p for p in prompts)
     else:
-        assert result.outcome == "parked" and "letter_length" in result.hard and "letter_rewrite" not in result.raw
+        assert result.outcome == "parked" and "letter_length" in result.hard
         failed, = [row for row in rows if row["event"] == "call.failed"]
         assert failed["error"] == "LLMSchemaError" and failed.get("schema_reason") == reason
         if scenario not in {"malformed_envelope", "refusal"}:

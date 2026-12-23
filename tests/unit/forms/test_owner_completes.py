@@ -8,7 +8,6 @@ from typing import cast
 
 import pytest
 
-from job_automation.forms.application.service import LATER_PAGES
 from job_automation.forms.domain.profile_answers import shown_to_owner
 from job_automation.forms.ports import PageError, PageErrorCode
 from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
@@ -82,13 +81,6 @@ async def test_eeo_is_declined_when_the_form_offers_it_and_left_empty_otherwise(
         _select("v", "Veteran status", ("Yes", "No"), blank="Select"), final=True,
     )])  # fmt: skip
     assert await _Rig(tmp_path).fill(page) == ("Veteran status",) and page.values == {"g": "Decline to answer"}
-
-
-@_sync
-async def test_a_page_with_an_empty_required_question_is_handed_over_where_it_stands(tmp_path: Path) -> None:
-    page = HtmlPage([_form(*_KNOWN, _field("p", "What was your last salary?")), _form(*_KNOWN, final=True)])
-    assert await _Rig(tmp_path).fill(page) == ("What was your last salary?", LATER_PAGES)
-    assert page.advanced == 0
 
 
 @_sync

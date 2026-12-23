@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -18,7 +17,6 @@ from job_automation.shared.errors import DomainError
 LETTER_WORDS: Final = (60, 400)
 LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter, but needs these
 MAX_BULLETS: Final = 4
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v11"
 TAILORING_VERSION: Final[str] = "tailoring-draft-v22"
 
 GateOutcome = Literal["passed", "revised", "parked"]
@@ -70,19 +68,11 @@ class Draft(_WriterAnswer):
 
 
 class Document(DomainModel):
-    kind: str
-    revision: int
     text: str
-    flags: tuple[str, ...]
-    basis: str | None = None  # the résumé review it was written from; unknown counts as outdated
-
-    @property
-    def sha256(self) -> str:
-        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+    flags: tuple[str, ...] = ()
 
 
 class DocumentPair(DomainModel):
-    job_id: str
     resume: Document
     letter: Document
 
@@ -90,20 +80,15 @@ class DocumentPair(DomainModel):
 @dataclass(frozen=True, slots=True)
 class GateResult:
     pair: DocumentPair
-    gate_calls: int  # rewrites asked for: at most one per document
-    raw: dict[str, object] | None  # what the writer returned, unchanged; None when a stored pair was reused
+    rewritten: bool = False  # the letter was written a second time
 
     @property
     def hard(self) -> tuple[str, ...]:
-        return hard_flags((*self.pair.resume.flags, *self.pair.letter.flags))
+        return tuple(sorted({*self.pair.resume.flags, *self.pair.letter.flags} & HARD_FLAGS))
 
     @property
     def outcome(self) -> GateOutcome:
-        return "parked" if self.hard else "revised" if self.gate_calls else "passed"
-
-
-def hard_flags(flags: Iterable[str]) -> tuple[str, ...]:
-    return tuple(sorted(set(flags) & HARD_FLAGS))
+        return "parked" if self.hard else "revised" if self.rewritten else "passed"
 
 
 class EvidencePosition(DomainModel):
@@ -162,12 +147,6 @@ def printable(text: str) -> bool:
     except UnicodeEncodeError:
         return False
     return not any(unicodedata.category(c) in {"Cc", "Cf"} for c in text)
-
-
-def written_part(text: str) -> str:
-    """The sections of a rendered résumé a model wrote. The rest is the profile's and is not the model's to see."""
-    sections = re.split(r"^(?=## )", text, flags=re.MULTILINE)
-    return "".join(s for s in sections if s.startswith(("## Summary\n", "## Experience\n"))).strip()
 
 
 def printed_lines(text: str) -> int:

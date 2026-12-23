@@ -8,10 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal, TypedDict
 
-from job_automation.jobs.domain.policies import PostingPrint
-
 GRAPH_VERSION: Final[int] = 7
-MAX_REWRITES: Final[int] = 3  # rewrites the owner can ask for per job
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, and nobody knows whether it went
 
 
@@ -59,7 +56,7 @@ class OutcomeRecord:
     reason: str
     stamp: VersionStamp
     artifact_dir: str
-    seen_as: PostingPrint | None = None  # kept so a repost is recognised after the run folders are gone
+    seen_as: tuple[str, str] | None = None  # kept so a repost is recognised after the run folders are gone
     url: str = ""
 
 
@@ -71,8 +68,6 @@ class RunState(TypedDict):
 
     queue: list[str]  # found, still to be matched
     ranked: list[str]  # matched, best first; the first one is being worked on
-    answer: str | None  # what the owner said about the documents
-    rewrites: int
     recheck: list[str]  # answers on the open form the owner checks before Submit
     outcome: tuple[OutcomeStatus, str] | None  # set by the step that ends this job
 
@@ -89,10 +84,8 @@ def after_write(state: RunState) -> Literal["approve", "record"]:
     return "record" if state["outcome"] else "approve"
 
 
-def after_approve(state: RunState) -> Literal["write", "fill", "record"]:
-    if state["outcome"]:
-        return "record"
-    return "fill" if state["answer"] == "approve" else "write"
+def after_approve(state: RunState) -> Literal["fill", "record"]:
+    return "record" if state["outcome"] else "fill"
 
 
 def after_fill(state: RunState) -> Literal["hand_over", "record"]:

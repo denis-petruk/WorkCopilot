@@ -1,9 +1,8 @@
-"""Page contracts, CAPTCHA and sign-in detection. The page is data: only Python reads it and decides."""
+"""Page contracts and CAPTCHA detection. The page is data: only Python reads it and decides."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,17 +15,6 @@ _FENCE_TAG = re.compile(
 )
 _CHALLENGE_HOSTS = ("google.com/recaptcha", "recaptcha.net", "hcaptcha.com", "challenges.cloudflare.com", "geetest.com")
 _CHALLENGE_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "cf-challenge", "captcha-challenge", "challenge-form")
-# Wording that marks a sign-in page even when it offers no control the snapshot recognised.
-_SIGN_IN_WORDING = re.compile(
-    r"\b(2fa|mfa|two[- ]factor|multi[- ]factor|authenticator|totp|sms|text message|"
-    r"phone verification|security key|passkey|backup code|recovery code|duo|okta verify|"
-    r"approve sign[- ]in|push notification|"
-    r"verification code|login code|one[- ]time code|verify your email|check your email|sent a code|"
-    r"sign in with (?:google|microsoft|apple|github|linkedin|okta|sso)|"
-    r"continue with (?:google|microsoft|apple|github|linkedin|sso)|single sign[- ]on|sso only)\b"
-)
-
-
 class FormField(DomainModel):
     id: str
     label: str
@@ -49,12 +37,6 @@ class PageSnapshot(DomainModel):
     final: bool = False
     auth: bool = False  # a sign-in page
     url: str = ""
-    step_signature: str = ""
-
-
-def has_sign_in_wording(cues: Sequence[str]) -> bool:
-    """True when the page's headings or text speak of signing in with a code, a second factor or SSO."""
-    return _SIGN_IN_WORDING.search(" ".join(cues).casefold()) is not None
 
 
 def strip_untrusted_fences(text: str) -> str:

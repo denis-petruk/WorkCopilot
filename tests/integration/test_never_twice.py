@@ -102,7 +102,7 @@ def test_what_an_older_version_left_at_submit_or_parked_never_comes_back(
     outcome: tuple[str, str | None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path)
-    rig.owner.decisions = ["skip"]
+    rig.owner.decisions = [False]
     assert rig.run().ok
     with rig.db.transaction() as conn:  # the row as an older version wrote it, without a version stamp or a print
         conn.execute("UPDATE posting_outcomes SET outcome = ?, reason = ?", outcome)

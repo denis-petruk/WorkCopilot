@@ -1,13 +1,11 @@
-"""Tailoring ports: the writer model, the document store and what one writing request carries."""
+"""Tailoring ports: the writer model and what one writing request carries."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
 
-from job_automation.tailoring.domain.documents import Document, DocumentPair, Draft, ResumeParts
-
-Kind = Literal["resume", "letter"]
+from job_automation.tailoring.domain.documents import Draft
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,12 +19,5 @@ class TailorInput:
 
 
 class TailoringPort(Protocol):
-    """Model adapter. ``revise`` receives only the flagged document and returns only its replacement."""
-
     async def draft(self, request: TailorInput) -> Draft: ...
-    async def revise(self, request: TailorInput, kind: Kind, current: str, feedback: str) -> ResumeParts | str: ...
-
-
-class DocumentRepositoryPort(Protocol):
-    def latest(self, job_id: str) -> tuple[DocumentPair, str] | None: ...
-    def save(self, job_id: str, docs: tuple[Document, ...], evidence_sha256: str) -> None: ...
+    async def rewrite_letter(self, request: TailorInput, current: str, feedback: str) -> str: ...

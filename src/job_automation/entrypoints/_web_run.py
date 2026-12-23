@@ -8,12 +8,12 @@ import threading
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any, Final, cast, get_args
+from typing import Any, Final
 
 from job_automation.entrypoints._owner import NotAllowed, plain_error
 from job_automation.entrypoints._search import Ending
 from job_automation.jobs.domain.models import Job
-from job_automation.orchestration.run_ports import Answer, Documents, RunEvent
+from job_automation.orchestration.run_ports import Documents, RunEvent
 from job_automation.tailoring.domain.documents import preview_lines
 
 _POLL_S: Final = 0.2
@@ -85,15 +85,15 @@ class WebPerson:
                 look.cancel()
                 await asyncio.gather(look, return_exceptions=True)
 
-    async def approve(self, job: Job, documents: Documents, *, rewrites_left: int) -> Answer:
+    async def approve(self, job: Job, documents: Documents) -> bool:
         pair = documents.pair
         # a document that fails a serious check never gets here: its job was skipped
         notes = [note for flag, note in _NOTES.items() if flag in pair.resume.flags]
         data = {
-            "kind": "review", "notes": notes, "rewrites_left": rewrites_left, "files": sorted(documents.files),
+            "kind": "review", "notes": notes, "files": sorted(documents.files),
             "resume": preview_lines(pair.resume.text), "letter": preview_lines(pair.letter.text),
         }
-        return cast(Answer, await self._wait(job, data, get_args(Answer), documents.files))
+        return await self._wait(job, data, ("approve", "skip"), documents.files) == "approve"
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]

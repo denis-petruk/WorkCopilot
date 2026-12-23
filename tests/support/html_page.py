@@ -171,7 +171,7 @@ def _kind(raw: str) -> FieldKind:
 
 @dataclass
 class HtmlPage:
-    """Fake live page over one or more synthetic HTML pages. ``advance`` moves to the next."""
+    """Fake live page over one synthetic HTML page."""
 
     pages: Sequence[str]
     autofill: dict[str, str] = field(default_factory=dict)
@@ -239,10 +239,6 @@ class HtmlPage:
     async def upload(self, field_id: str, path: str) -> None:
         self.values[field_id] = Path(path).name
         self.values.update(self.autofill)
-
-    async def advance(self) -> None:
-        self.advanced += 1
-        self._next()
 
     async def arm_confirmation(self) -> None:
         return None

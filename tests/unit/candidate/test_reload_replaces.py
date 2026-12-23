@@ -24,7 +24,7 @@ from tests.support.web_rig import RESUME, SyntheticExtract, read_resume, resume_
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
 
-def _stored(confirmed: set[str], info: PersonalInfo) -> Candidate:
+def _stored(info: PersonalInfo) -> Candidate:
     answers = ApplicationProfile(
         work_authorizations=[WorkAuthorization(
             country_code="US", authorized=False, requires_sponsorship=True, confirmed_at=_NOW
@@ -35,13 +35,11 @@ def _stored(confirmed: set[str], info: PersonalInfo) -> Candidate:
         candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW,
         personal_info=info, application_profile=answers, professional_summary="Old summary",
         projects=[Project(name="Old project")], interests=["Old interest"],
-        confirmed_fields=frozenset(f"personal_info.{name}" for name in confirmed),
     )
 
 
 def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> None:
     stored = _stored(
-        {"email", "phone_number", "preferred_name", "date_of_birth", "location.city", "location.street"},
         PersonalInfo(
             first_name="Ada", email="ada@example.test", phone_number="416-555-0199", preferred_name="Addie",
             date_of_birth=datetime(1990, 1, 2, tzinfo=UTC).date(), location=Location(city="Toronto"),
@@ -61,20 +59,13 @@ def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> 
     info = found.personal_info
     assert (info.email, info.phone_number, info.preferred_name) == ("ada@example.test", "416-555-0199", "Addie")
     assert info.date_of_birth == stored.personal_info.date_of_birth
-    assert info.first_name == "Adah"  # never confirmed, so the new résumé wins
+    assert info.first_name == "Ada"
     assert info.location == Location(city="Toronto", street="1 Sample Street", country="Canada")  # empty ones filled
-    assert "personal_info.location.street" not in found.confirmed_fields  # read, not yet checked by the owner
     assert found.application_profile == stored.application_profile
     assert [p.name for p in found.projects] == ["New project"]
     assert found.professional_summary is None and found.interests == []
     assert (found.candidate_id, found.revision) == ("cand-1", 7)
     assert (found.intake_status, found.confirmed_at) == ("in_review", None)  # confirmed again before a run
-
-
-def test_an_unconfirmed_value_the_new_resume_lacks_is_dropped() -> None:
-    stored = _stored(set(), PersonalInfo(first_name="Ada", phone_number="416-555-0199"))
-    found = replace_resume(stored, Candidate(candidate_id="cand-1"))
-    assert found.personal_info == PersonalInfo()
 
 
 def test_the_owner_checks_a_newer_resume_first_and_what_they_typed_stays(tmp_path: Path) -> None:
@@ -84,7 +75,7 @@ def test_the_owner_checks_a_newer_resume_first_and_what_they_typed_stays(tmp_pat
     ready = build_intake_container(settings).service.confirm(PersonalInfo(
         first_name="Alex", last_name="Example", email="mine@example.test", location=Location(country="Canada"),
     ), ApplicationProfile())  # fmt: skip
-    assert ready.intake_status == "ready" and "personal_info.email" in ready.confirmed_fields
+    assert ready.intake_status == "ready"
 
     newer = resume_pdf(RESUME + "- Moved it to Rust.\n")
     with pytest.raises(SendReviewRequiredError):

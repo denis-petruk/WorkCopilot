@@ -13,7 +13,7 @@ PageErrorCode = Literal[
     "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
     "unexpected_destination", "navigation_rejected",
 ]  # fmt: skip
-PageStep = Literal["snapshot", "fill", "click", "upload", "navigate"]
+PageStep = Literal["snapshot", "fill", "upload", "navigate"]
 
 
 class PageError(Exception):
@@ -40,7 +40,6 @@ class PagePort(Protocol):
         """Raises: PageError"""
         ...
     async def upload(self, field_id: str, path: str) -> None: ...
-    async def advance(self) -> None: ...
     async def arm_confirmation(self) -> None:
         """Remember the page before the owner clicks Submit: ``submitted`` accepts only what appears later."""
         ...
@@ -58,7 +57,6 @@ class OpenResponseRequest(BaseModel):
     pay: str = ""  # what to ask for, or where to estimate it for, only when a question is about pay
     source: str = ""  # where the posting was found
     posting_text: str = ""  # the employer's public text
-    hard: bool = True  # something has to be written: the stronger model
 
 
 class FormOpenWriterPort(Protocol):

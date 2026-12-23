@@ -148,8 +148,6 @@ function send(id, answer) {
   });
 }
 
-let rewritten = null; // what was on screen when a rewrite was asked for
-
 const views = {
   review(d) {
     const nodes = [el("p", {}, [d.title, d.company].filter(Boolean).join(" at ") || "Read both before they go anywhere.")];
@@ -164,23 +162,10 @@ const views = {
       return paper;
     });
     nodes.push(el("div", { className: "papers" }, ...papers));
-    const rewrite = (kind) => () => {
-      rewritten = { job: `${d.title}|${d.company}`, kind, text: String(d[kind]) };
-      send(d.id, `rewrite_${kind}`);
-    };
-    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === String(d[rewritten.kind])) {
-      nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is the version you "
-        + "already saw."));
-    }
-    rewritten = null;
-    const again = d.rewrites_left > 0;
     nodes.push(
       el("div", { className: "buttons" }, button("Use both", () => send(d.id, "approve")),
-        ...(again ? [button("Try the résumé again", rewrite("resume"), "quiet"),
-          button("Try the letter again", rewrite("letter"), "quiet")] : []),
         button("Skip this job", () => send(d.id, "skip"), "quiet")),
-      el("p", { className: "hint" }, (again ? "Trying again fixes what’s listed, or tightens the wording. " : "")
-        + "Skip a job and it won’t come up again."));
+      el("p", { className: "hint" }, "Skip a job and it won’t come up again."));
     return ["Happy with these?", nodes];
   },
   handoff(d) {

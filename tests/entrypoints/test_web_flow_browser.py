@@ -133,8 +133,6 @@ def _review(tab: Page) -> None:
     assert tab.locator("#decision input, #decision textarea, #decision select").count() == 0  # nothing to type
     assert tab.get_by_role("button", name="Skip this job").is_visible()
     _shoot(tab, "5-approve", whole=True)
-    tab.get_by_role("button", name="Try the letter again").click()
-    tab.get_by_text("The rewrite came out the same").wait_for()  # the stand-in returns the same letter
     tab.get_by_role("button", name="Use both").click()
 
 
@@ -176,7 +174,7 @@ def test_a_person_can_go_from_the_key_to_their_own_submit(monkeypatch: pytest.Mo
         saved.wait_for()
         assert saved.input_value() == "yes"  # the answers are kept
         _shoot(tab, "8-details", whole=True)
-    assert run.answers == ["rewrite_letter", "approve", True] and run.search == ("", "")
+    assert run.answers == [True, True] and run.search == ("", "")
 
 
 def test_stop_ends_the_run_and_the_status_line_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

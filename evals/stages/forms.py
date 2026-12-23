@@ -81,13 +81,7 @@ async def _drive(browser: Any, path: Path, case: Case, script: Script) -> dict[s
         service, candidate = bootstrap.build_form_service(context.settings, llm_port=context.router), context.confirmed
         assert candidate is not None
         job = tailoring_job(case.posting, case.text, case.labelled_model())
-        pair = DocumentPair(
-            job_id=job.job_id,
-            resume=Document(
-                kind="resume", revision=1, text="Python developer.", flags=(), basis=candidate.review_stamp
-            ),
-            letter=Document(kind="letter", revision=1, text="Hello.", flags=()),
-        )  # fmt: skip
+        pair = DocumentPair(resume=Document(text="Python developer."), letter=Document(text="Hello."))
         resume = context.settings.app_data_root / "resume.pdf"
         resume.write_bytes(b"%PDF-1.4 synthetic")
         tab = await browser.new_page()

@@ -1,4 +1,4 @@
-"""Fill one posting's form up to the page only the owner can finish. Never submits, never guesses."""
+"""Fill one posting's form, a single page, and hand it to the owner. Never submits, never guesses."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from job_automation.shared.threads import in_thread
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
 
 FORM_VERSION = "form-v2"
-MAX_PAGES = 15
-_STUCK_AFTER = 2  # the same page came back this often after Next
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
 _POSTING_CHARS = 6_000
 _ABOUT_PLACE = re.compile(  # the model is told the home city only when a question is about one
@@ -30,7 +28,6 @@ _ABOUT_PLACE = re.compile(  # the model is told the home city only when a questi
 )
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
-LATER_PAGES = "Later pages were not checked and may hold legal questions: check every one before you click Submit"
 CAPTCHA = "The check that you are human"
 
 
@@ -82,10 +79,6 @@ def _pay_hint(run: _Filling) -> str:
     return f"no range is posted; estimate the median yearly base pay for this role in {where or 'its country'}"
 
 
-def _signature(snap: PageSnapshot) -> tuple[object, ...]:
-    return snap.url, snap.step_signature, snap.final, frozenset((f.id, f.kind, f.label) for f in snap.fields)
-
-
 @dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
 class FormService:
     open_writer: FormOpenWriterPort | None = None
@@ -94,46 +87,24 @@ class FormService:
         self, page: PagePort, job: Job, pair: DocumentPair, candidate: Candidate, *, resume: str, letter: str,
         tell: Callable[[str, str], None] = lambda asked, given: None,
     ) -> tuple[str, ...]:
-        """Fill page by page and stop where the owner takes over: at Submit, or at the first page that needs them.
+        """Returns what the owner still has to complete before Submit.
 
-        Returns what the owner still has to complete there. Raises FormUnusable or PageError when there is
-        nothing to hand over.
+        Raises FormUnusable or PageError when there is nothing to hand over.
         """
         text = without_contact_header(pair.resume.text)
-        if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
-            text = ""
         country = job.posting.country
         posting = PostingContext(job.posting.company, country, "Greenhouse", top_of_range(job.text, country))
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
-        previous, repeats = None, 0
-        for _ in range(MAX_PAGES):
-            snap = await self._usable_page(page)
-            repeats = repeats + 1 if _signature(snap) == previous else 0
-            previous = _signature(snap)
-            if repeats >= _STUCK_AFTER:
-                raise FormUnusable("FORM_STUCK")
-            snap = await self._fill_page(run, snap)
-            todo = still_empty(snap.fields, run.wanted, run.left)
-            if detect_challenge(snap):  # the owner passes the check, then submits
-                todo = (*todo, CAPTCHA)
-            if snap.final:
-                return todo
-            if todo:  # never past a page with an empty required question
-                return (*todo, LATER_PAGES)
-            await page.advance()
-        raise FormUnusable("PAGE_LIMIT")
-
-    @staticmethod
-    async def _usable_page(page: PagePort) -> PageSnapshot:
         snap = await page.snapshot()
         if snap.auth:  # the app holds no site accounts: a sign-in page is left untouched
             raise FormUnusable("ACCOUNT_REQUIRED")
         if detect_challenge(snap) and not snap.fields:
             raise FormUnusable("CAPTCHA_BLOCKED")
-        return snap
+        snap = await self._fill_page(run, snap)
+        todo = still_empty(snap.fields, run.wanted, run.left)
+        return (*todo, CAPTCHA) if detect_challenge(snap) else todo  # the owner passes the check, then submits
 
     async def _fill_page(self, run: _Filling, snap: PageSnapshot) -> PageSnapshot:
-        run.wanted, run.left = {}, set()
         try:
             snap = await self._upload(run, snap)
         except PageError as exc:  # a site may draw its form anew right after loading
@@ -202,7 +173,6 @@ class FormService:
             pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
             source=run.posting.source,
             posting_text=strip_untrusted_fences(run.job.text)[:_POSTING_CHARS],
-            hard=any(q.kind == "textarea" for q in questions),  # something to write: the stronger model
         )
         try:
             drafts = await in_thread(lambda: writer.draft(request))

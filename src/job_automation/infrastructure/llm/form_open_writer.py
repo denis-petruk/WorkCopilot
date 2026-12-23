@@ -1,4 +1,4 @@
-"""Decides the form fields code left empty: one structured request, to the light or the stronger model."""
+"""Decides the form fields code left empty, in one structured request."""
 
 from __future__ import annotations
 
@@ -49,19 +49,18 @@ class OpenDraftResponse(BaseModel):
 
 
 class FormOpenWriter(FormOpenWriterPort):
-    """``light`` picks options and short facts; the main port writes when there is something to write."""
+    """One writer model picks the options and writes the answers."""
 
     def __init__(
         self,
         llm: LLMPort,
         *,
-        light: LLMPort | None = None,
         writer_temperature: float = 0.3,
         max_tokens: int = 2_048,
         context_limit: int = 16_384,
         timeout_s: float = 180.0,
     ) -> None:
-        self._llm, self._light = llm, light or llm
+        self._llm = llm
         self._writer_temperature = float(writer_temperature)
         self._max_tokens = max(256, int(max_tokens))
         self._context_limit = max(1024, int(context_limit))
@@ -99,16 +98,14 @@ class FormOpenWriter(FormOpenWriterPort):
             messages=messages,
             cache_key=FORM_OPEN_WRITER_VERSION,
             schema_name=OpenDraftResponse.__name__,
-            model_role="MODEL_WRITER" if request.hard else "MODEL_EXTRACT",
+            model_role="MODEL_WRITER",
             priority=LLMPriority.APPLICATION,
             max_tokens=budget,
             context_limit=self._context_limit,
             timeout_s=self._timeout_s,
-            temperature=self._writer_temperature if request.hard else 0.0,
+            temperature=self._writer_temperature,
         )
-        answer = asyncio.run(invoke_as(
-            self._llm if request.hard else self._light, llm_req, OpenDraftResponse, "form_open_writer:invalid_output"
-        ))
+        answer = asyncio.run(invoke_as(self._llm, llm_req, OpenDraftResponse, "form_open_writer:invalid_output"))
         allowed_ids = {q.id for q in eligible}
         return {
             item.id: text[:MAX_ANSWER_CHARS]

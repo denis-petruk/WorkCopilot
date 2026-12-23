@@ -66,4 +66,4 @@ async def record(run: RunContext, state: RunState) -> dict[str, Any]:
     await run.close_form()
     if run.ports.room() <= 0:
         rest = []  # today's limit
-    return {"ranked": rest, "answer": None, "rewrites": 0, "recheck": [], "outcome": None}
+    return {"ranked": rest, "recheck": [], "outcome": None}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
@@ -221,7 +220,6 @@ class Candidate(CandidateModel):
     credentials: list[Credential] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
-    confirmed_fields: frozenset[str] = frozenset()
     confirmed_at: datetime | None = None
 
     @property
@@ -233,38 +231,10 @@ class Candidate(CandidateModel):
         ))  # fmt: skip
         return was_read and self.send_review_version < SEND_REVIEW_VERSION
 
-    @property
-    def review_stamp(self) -> str:
-        """Which checked résumé a document is written from."""
-        return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
-
-    def missing_required_fields(self) -> tuple[str, ...]:
-        facts = self.personal_info
-        return tuple(
-            key
-            for key, value in (
-                ("personal_info.first_name", facts.first_name),
-                ("personal_info.last_name", facts.last_name),
-                ("personal_info.location.country", facts.location.country if facts.location else None),
-            )
-            if not value
-        )
-
     def confirm_ready(self, now: datetime) -> Candidate:
         """The owner has checked the profile: a résumé was read and the required facts are there."""
-        if self.intake_status == "draft" or self.missing_required_fields():
+        info = self.personal_info
+        named = info.first_name and info.last_name and info.location and info.location.country
+        if self.intake_status == "draft" or not named:
             raise CandidateNotReadyError("candidate:review_incomplete")
-        fields = frozenset({*self.confirmed_fields, *populated_paths(self.personal_info, "personal_info")})
-        return self.model_copy(update={"intake_status": "ready", "confirmed_at": now, "confirmed_fields": fields})
-
-
-def populated_paths(model: BaseModel, prefix: str) -> Iterator[str]:
-    for name in type(model).model_fields:
-        value: object = getattr(model, name)
-        if value is None or value == "":
-            continue
-        key = f"{prefix}.{name}"
-        if isinstance(value, Location):
-            yield from populated_paths(value, key)
-        else:
-            yield key
+        return self.model_copy(update={"intake_status": "ready", "confirmed_at": now})

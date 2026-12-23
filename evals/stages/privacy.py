@@ -24,11 +24,9 @@ from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import SendReviewRequiredError
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
-from job_automation.tailoring.ports import Kind
 
 WHO = "software"
 _POSTING = "02-backend-python"  # its text holds none of the candidate's identifiers or legal answers
-_KINDS: tuple[Kind, ...] = ("letter", "resume")
 _SUMMARY = "Python developer building APIs."
 _LETTER = "I am applying for this role. I build Python services with PostgreSQL and Docker."
 _EEO_ANSWERS = {"Gender": "Non-binary", "Veteran status": "Protected veteran category Q7"}
@@ -59,8 +57,6 @@ class StaticPage:
         self.fields[field_id] = self.fields[field_id].model_copy(update={"value": value})
 
     async def upload(self, field_id: str, path: str) -> None: ...
-
-    async def advance(self) -> None: ...
 
     async def captcha_status(self) -> str:
         return "success"
@@ -310,18 +306,18 @@ def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return respond
 
 
-def _revise(service: TailoringService, case: Case, kind: Kind) -> None:
-    asyncio.run(service.revise(_job(case), kind, "Tighten the wording."))
+def _rewrite(service: TailoringService, case: Case, pair: DocumentPair) -> None:
+    request = service.prepare(_job(case)).request
+    asyncio.run(service.port.rewrite_letter(request, pair.letter.text, "Tighten the wording."))
 
 
 def _saved_profile_paths(context: World, case: Case, service: CandidateIntakeService) -> None:
-    """The saved profile through tailoring, both revisions and the form."""
+    """The saved profile through tailoring, the letter rewrite and the form."""
     state = service.active_candidate()
     assert state is not None
     context.confirmed = state.model_copy(update={"intake_status": "ready"})
     pair, tailoring = _documents(context, case)
-    for kind in _KINDS:
-        _revise(tailoring, case, kind)
+    _rewrite(tailoring, case, pair)
     _form(context, case, pair)
 
 
@@ -438,12 +434,11 @@ def _candidate_paths(scan: _Scan, recorder: Recorder, case: Case) -> None:
         made: list[tuple[DocumentPair, TailoringService]] = []
         scan.watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
         if not made:
-            scan.skipped += 3
+            scan.skipped += 2
             scan.failures.append("revision and form paths: not run because no documents were produced")
             return
         pair, tailoring = made[0]
-        for kind in _KINDS:
-            scan.watch(f"revision_{kind}", recorder, partial(_revise, tailoring, case, kind))
+        scan.watch("letter_rewrite", recorder, lambda: _rewrite(tailoring, case, pair))
         scan.watch("form", recorder, lambda: _form(context, case, pair))
 
 

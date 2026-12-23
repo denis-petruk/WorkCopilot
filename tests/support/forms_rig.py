@@ -95,7 +95,7 @@ class _Rig:
     async def fill(self, page: PagePort, resume: str = "Backend engineer.") -> tuple[str, ...]:
         """What is left for the owner at the page where the form is handed over."""
         pair = make_pair(self.job.job_id)
-        written = pair.resume.model_copy(update={"text": resume, "basis": self.candidate.review_stamp})
+        written = pair.resume.model_copy(update={"text": resume})
         pair = pair.model_copy(update={"resume": written})
         return await self.service.fill(
             page, self.job, pair, self.candidate, resume="resume.pdf", letter="letter.pdf"

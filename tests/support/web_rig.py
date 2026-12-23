@@ -76,9 +76,8 @@ class SyntheticExtract:
 
 def pair() -> DocumentPair:
     return DocumentPair(
-        job_id="j1",
-        resume=Document(kind="resume", revision=1, text=RESUME, flags=("bullet_dropped",)),
-        letter=Document(kind="letter", revision=1, text=LETTER, flags=()),
+        resume=Document(text=RESUME, flags=("bullet_dropped",)),
+        letter=Document(text=LETTER),
     )
 
 
@@ -130,12 +129,8 @@ class ScriptedRun:
             return self.clicked.is_set()
 
         try:
-            for left in (3, 2, 1, 0):
-                answer = await person.approve(job, documents(), rewrites_left=left)
-                self.answers.append(answer)
-                if not answer.startswith("rewrite"):
-                    break
-            if answer == "approve":
+            self.answers.append(await person.approve(job, documents()))
+            if self.answers[-1]:
                 say(RunEvent("waiting", "The form is filled in. Check it and press Submit yourself.", **where))
                 self.answers.append(await person.hand_over(job, self.recheck, clicked))
                 say(RunEvent("submitted", "You sent it.", **where))

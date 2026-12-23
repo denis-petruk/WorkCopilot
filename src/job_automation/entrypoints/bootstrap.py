@@ -16,7 +16,7 @@ from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.application.service import CAPTCHA, LATER_PAGES, FormService
+from job_automation.forms.application.service import CAPTCHA, FormService
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
@@ -27,7 +27,6 @@ from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import (
     SQLiteDatabase,
@@ -50,7 +49,6 @@ from job_automation.shared.llm_trace import TracingLLMPort
 from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import NO_PDF, DocumentPair
-from job_automation.tailoring.ports import Kind
 
 
 def app_database(settings: AppSettings) -> SQLiteDatabase:
@@ -127,7 +125,7 @@ def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = 
         repository=repo,
         decoder=resume_decoder(settings),
         extractor=LLMResumeParser(
-            model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="candidate_intake"),
+            model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="candidate_intake"),
             max_tokens=settings.llm_max_tokens, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s,
         ),
     )  # fmt: skip
@@ -137,7 +135,6 @@ def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = 
 def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None) -> FormService:
     writer = FormOpenWriter(
         model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="forms"),
-        light=model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="forms"),
         writer_temperature=settings.writer_temperature,
         max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
@@ -166,29 +163,9 @@ def build_tailoring_service(
     llm = model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="tailoring")
     return TailoringService(
         port=LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
-        repository=FileDocumentRepository(settings.app_data_root),
         candidate=SQLiteCandidateRepository(database).get_active_candidate,
         unprintable=_unprintable,
     )  # fmt: skip
-
-
-@dataclass(frozen=True)
-class DocumentWriter:
-    """The tailoring service and the PDFs of what it wrote."""
-
-    service: TailoringService
-
-    async def write(self, job: Job) -> Documents:
-        result = await self.service.gated(job)
-        printed = {} if NO_PDF & set(result.hard) else _printed(result.pair, job)
-        return Documents(result.pair, printed, result.hard)
-
-    async def rewrite(self, job: Job, pair: DocumentPair, kind: Kind) -> Documents:
-        """The feedback comes from the document's flags: nothing the owner types reaches the writer."""
-        flags = (pair.resume if kind == "resume" else pair.letter).flags
-        feedback = "Fix these issues: " + ", ".join(flags) if flags else "Tighten the wording; keep every fact."
-        again = await self.service.revise(job, kind, feedback)
-        return Documents(again, _printed(again, job))
 
 
 # --- what matching needs from the profile ------------------------------------------------------------------------
@@ -278,7 +255,11 @@ def open_run(
     )  # fmt: skip
     forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-    writer = DocumentWriter(build_tailoring_service(settings, database))
+    tailoring = build_tailoring_service(settings, database)
+
+    async def write(job: Job) -> Documents:
+        result = await tailoring.gated(job)
+        return Documents(result.pair, {} if NO_PDF & set(result.hard) else _printed(result.pair, job), result.hard)
 
     def save(key: str, name: str, data: str | bytes) -> Path:
         """Keeps the files of one job under ``output/<run id>``."""
@@ -295,7 +276,7 @@ def open_run(
             tell=lambda asked, given: answered.append(f"{shorten(asked, 120, placeholder='…')} → {given}"),
         )  # fmt: skip
         return (*answered, *(
-            item if item in (CAPTCHA, LATER_PAGES)
+            item if item == CAPTCHA
             else f"{shorten(item, 120, placeholder='…')} → left for you, your profile doesn’t say" for item in blank
         ))  # fmt: skip
 
@@ -307,8 +288,7 @@ def open_run(
         versions=versions,
         facts=candidate_facts(active),
         read=build_job_reader(settings, database, active).read,
-        write=writer.write,
-        rewrite=writer.rewrite,
+        write=write,
         open_form=lambda url: open_chrome(settings, url),
         fill_form=fill,
         save=save,

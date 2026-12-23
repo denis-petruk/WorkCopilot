@@ -13,7 +13,7 @@ from job_automation.forms.application.service import FormUnusable
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.jobs.application.pipeline import Scored
 from job_automation.jobs.domain.models import Job, ProviderPosting
-from job_automation.jobs.domain.policies import posting_print, same_application
+from job_automation.jobs.domain.policies import same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, RunState, maybe_sent
 from job_automation.orchestration.run_ports import Documents, RunEvent, RunPorts
 from job_automation.shared.errors import DomainError
@@ -47,16 +47,16 @@ class RunContext:
 
     def sent_before(self, item: Scored) -> bool:
         """This job, or the same job under another id, was applied to or may have been."""
-        this, store = posting_print(item.posting.company, item.posting.title, item.jd), self.ports.outcomes
-        prints = store.prints()
+        this, store = (item.posting.company, item.posting.title), self.ports.outcomes
+        names = store.names()
         sent = [key for key, seen in store.latest().items() if maybe_sent(seen)]
-        return item.identity in sent or any(same_application(this, prints[key]) for key in sent if key in prints)
+        return item.identity in sent or any(same_application(this, names[key]) for key in sent if key in names)
 
     def persist(self, item: Scored, status: OutcomeStatus, reason: str) -> None:
         posting = item.posting
         self.ports.outcomes.record(self.ports.run_id, item.identity, OutcomeRecord(
             status, reason, self.ports.versions, item.key,
-            seen_as=posting_print(posting.company, posting.title, item.jd), url=posting.url,
+            seen_as=(posting.company, posting.title), url=posting.url,
         ))  # fmt: skip
 
     async def submitted(self) -> bool:

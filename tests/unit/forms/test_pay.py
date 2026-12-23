@@ -74,7 +74,7 @@ async def test_without_a_range_the_small_model_estimates_the_median(
     page = HtmlPage([_form(*_KNOWN, _field("e", _EXPECT), final=True)])
     assert await rig.fill(page) == left
     (request,) = rig.writer.requests
-    assert "median" in request.pay and "Toronto" in request.pay and not request.hard
+    assert "median" in request.pay and "Toronto" in request.pay
 
 
 @_sync

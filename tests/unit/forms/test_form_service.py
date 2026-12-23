@@ -1,4 +1,4 @@
-"""Filling page by page, uploads, CAPTCHA, sign-in and stuck pages, on synthetic pages."""
+"""Filling the page, uploads, CAPTCHA, sign-in pages, on synthetic pages."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.forms.application.service import CAPTCHA, LATER_PAGES, FormUnusable
+from job_automation.forms.application.service import CAPTCHA, FormUnusable
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync, _values
 from tests.support.html_page import HtmlPage
@@ -20,9 +20,9 @@ def rig(tmp_path: Path) -> _Rig:
 
 
 @_sync
-async def test_contact_values_fill_every_page_up_to_the_last_with_no_model_call(rig: _Rig) -> None:
-    page = HtmlPage([_form(*_KNOWN), _form(*_KNOWN, _field("ct", "City"), final=True)])
-    assert await rig.fill(page) == () and page.advanced == 1 and rig.writer.requests == []
+async def test_contact_values_fill_the_page_with_no_model_call(rig: _Rig) -> None:
+    page = HtmlPage([_form(*_KNOWN, _field("ct", "City"))])
+    assert await rig.fill(page) == () and rig.writer.requests == []
     assert await _values(page) == {"fn": "Mina", "em": "mina@example.test", "ph": "555-0100", "ct": "Toronto"}
 
 
@@ -56,12 +56,10 @@ async def test_a_question_that_an_answer_opens_is_answered_too(rig: _Rig) -> Non
     assert await rig.fill(page) == () and page.values["late"] == rig.candidate.personal_info.last_name
 
 
-@pytest.mark.parametrize("final", [True, False])
 @_sync
-async def test_a_captcha_on_a_form_goes_to_the_owner_with_the_page_filled(rig: _Rig, final: bool) -> None:
-    page = HtmlPage([_form(*_KNOWN, final=final, extra=_RC), _form(*_KNOWN, final=True)])
-    assert await rig.fill(page) == ((CAPTCHA,) if final else (CAPTCHA, LATER_PAGES))
-    assert page.values["fn"] == "Mina" and page.advanced == 0
+async def test_a_captcha_on_a_form_goes_to_the_owner_with_the_page_filled(rig: _Rig) -> None:
+    page = HtmlPage([_form(*_KNOWN, extra=_RC)])
+    assert await rig.fill(page) == (CAPTCHA,) and page.values["fn"] == "Mina"
 
 
 @pytest.mark.parametrize(("html", "reason"), [
@@ -73,27 +71,7 @@ async def test_a_page_behind_a_check_or_a_sign_in_is_left_untouched(rig: _Rig, h
     page = HtmlPage([html])
     with pytest.raises(FormUnusable) as caught:
         await rig.fill(page)
-    assert caught.value.reason == reason and page.filled == [] and page.advanced == 0
-
-
-@_sync
-async def test_a_form_that_does_not_move_on_is_given_up(rig: _Rig) -> None:
-    class Stuck(HtmlPage):
-        async def advance(self) -> None:
-            self.advanced += 1
-
-    page = Stuck([_form(_field("x", "Optional", req=False))])
-    with pytest.raises(FormUnusable) as caught:
-        await rig.fill(page)
-    assert caught.value.reason == "FORM_STUCK" and page.advanced == 2
-
-
-@_sync
-async def test_a_form_without_an_end_is_given_up(rig: _Rig) -> None:
-    pages = [_form(_field(f"x{n}", "Optional", req=False)) for n in range(20)]
-    with pytest.raises(FormUnusable) as caught:
-        await rig.fill(HtmlPage(pages))
-    assert caught.value.reason == "PAGE_LIMIT"
+    assert caught.value.reason == reason and page.filled == []
 
 
 @pytest.mark.parametrize(

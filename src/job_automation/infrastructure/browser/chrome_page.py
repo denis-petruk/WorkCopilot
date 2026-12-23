@@ -370,10 +370,6 @@ class ChromePage:
         self._check_destination("upload")
         await _guard(target.set_input_files(path), "upload", field_id)
 
-    async def advance(self) -> None:
-        """A Greenhouse form is one page: there is never a next button to press."""
-        raise PageError("field_missing", "click")
-
     async def arm_confirmation(self) -> None:
         """Remember the page before the owner clicks Submit, for ``submitted`` to compare."""
         self._before_submit = (self.page.url, await self._done_lines())

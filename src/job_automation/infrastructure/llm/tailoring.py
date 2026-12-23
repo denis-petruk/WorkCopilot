@@ -1,4 +1,4 @@
-"""Writer-model adapter: one combined draft call (one retry on a schema failure) and one targeted revision call."""
+"""Writer-model adapter: one draft of both documents, asked again on a schema failure, and one letter rewrite."""
 
 from __future__ import annotations
 
@@ -16,10 +16,8 @@ from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     TAILORING_VERSION,
     Draft,
-    ResumeParts,
-    without_contact_header,
 )
-from job_automation.tailoring.ports import Kind, TailorInput
+from job_automation.tailoring.ports import TailorInput
 
 _T = TypeVar("_T", bound=BaseModel)
 _RESUME_SHAPE: Final = '{"summary":str,"positions":[{"position_id":str,"bullets":[{"fact_id":str,"text":str}]}]}'
@@ -56,7 +54,6 @@ _RULES: Final[Mapping[str, str]] = {
     "draft": f'Return JSON only: {{"resume":{_RESUME_SHAPE},"letter":str}}.\n'
              f"{_FACT_RULES}\n{_RESUME_RULES}\n{_LETTER_RULES}",
     "letter": f'Return only {{"letter":str}}. No other keys.\n{_FACT_RULES}\n{_LETTER_RULES}',
-    "resume": f"Return only the unwrapped object: {_RESUME_SHAPE}.\n{_FACT_RULES}\n{_RESUME_RULES}",
 }  # fmt: skip
 class _Letter(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -102,11 +99,9 @@ class LLMTailoringWriter:
             pass  # asked once more, outside the handler so the first error is not chained to the second
         return await self._call("draft", Draft, request)
 
-    async def revise(self, request: TailorInput, kind: Kind, current: str, feedback: str) -> ResumeParts | str:
-        extra = (("current", without_contact_header(current)), ("feedback", feedback))
-        if kind == "letter":
-            return (await self._call("letter", _Letter, request, *extra)).letter
-        return await self._call("resume", ResumeParts, request, *extra)
+    async def rewrite_letter(self, request: TailorInput, current: str, feedback: str) -> str:
+        extra = (("current", current), ("feedback", feedback))
+        return (await self._call("letter", _Letter, request, *extra)).letter
 
 
 __all__ = ["LLMTailoringWriter"]

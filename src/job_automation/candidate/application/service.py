@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import NamedTuple
 
 from job_automation.candidate.domain.extraction import checked_extraction, map_extracted_resume
 from job_automation.candidate.domain.identity import (
@@ -15,7 +14,7 @@ from job_automation.candidate.domain.identity import (
     restore_links,
     withhold_identity,
 )
-from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION, ExtractedResume
+from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
 from job_automation.candidate.domain.review import confirm_details, replace_resume
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
@@ -30,94 +29,24 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _confirmed_name(candidate: Candidate | None) -> tuple[str, ...]:
-    """The stored name, when the user has confirmed it."""
-    if candidate is None or "personal_info.first_name" not in candidate.confirmed_fields:
-        return ()
-    info = candidate.personal_info
-    return tuple(n for value in (info.first_name, info.middle_name, info.last_name) if value for n in value.split())
-
-
 def _line_hash(line: str) -> str:
     return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
 
 
-class _HeldBack(NamedTuple):
-    """What code decided to send and keep, before anything is stored or sent."""
-
-    candidate: Candidate | None  # with the owner's correction of the name
-    words: tuple[str, ...]  # the owner's name
-    held: WithheldIdentity
-    marks: tuple[str, ...]  # lines the owner marked private, now and at earlier loads
-    known: frozenset[str]  # hashes of the lines marked at earlier loads
-    freed: set[str]  # lines the owner released now
-
-
 def _hold_back(
-    text: str,
-    candidate: Candidate | None,
-    *,
-    owner_name: str | None,
-    private_lines: Sequence[str] | None,
-    released_lines: Sequence[str],
-) -> _HeldBack:
-    words = owner_words(text, owner_name=owner_name, stored=_confirmed_name(candidate))
-    if owner_name and candidate is not None:  # the owner's correction wins over the stored name
-        info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
-        candidate = candidate.model_copy(update={"personal_info": info})
-    # Decided by code, then checked by the owner, before anything is stored or sent.
-    released = tuple(released_lines)
-    marks = tuple(private_lines or ())
-    held = withhold_identity(text, words, private_lines=marks, released_lines=released)
-    known = candidate.private_line_hashes if candidate is not None else frozenset()
+    text: str, words: tuple[str, ...], known: frozenset[str], private: Sequence[str], released: Sequence[str]
+) -> tuple[WithheldIdentity, frozenset[str]]:
+    """What may be sent, and the hashes of every line the owner has marked private, now or at an earlier load."""
     freed = {line.strip() for line in released}
-    remembered = tuple(
+    marks = [line for line in private if line.strip()]
+    held = withhold_identity(text, words, private_lines=tuple(marks), released_lines=tuple(released))
+    remembered = [
         line for line in held.text.splitlines() if _line_hash(line) in known and line.strip() not in freed
-    )
+    ]
     if remembered:  # marked at an earlier load: kept back again unless released now
-        marks = (*marks, *remembered)
-        held = withhold_identity(text, words, private_lines=marks, released_lines=released)
-    return _HeldBack(candidate, words, held, marks, known, freed)
-
-
-def _same_reading(back: _HeldBack) -> bool:
-    """The stored profile was read, by this version, from exactly the text the owner approved now."""
-    stored, approved = back.candidate, hashlib.sha256(back.held.approved.encode("utf-8")).hexdigest()
-    return stored is not None and not stored.needs_resume_review and (
-        (stored.reviewed_resume_sha256, stored.extraction_version) == (approved, RESUME_EXTRACTION_VERSION)
-    )
-
-
-def _send_review(held: WithheldIdentity) -> SendReviewRequiredError:
-    shown = tuple(line for line in held.text.splitlines() if line.strip())
-    return SendReviewRequiredError(shown, held.withheld, held.releasable)
-
-
-def _read_profile(extracted: ExtractedResume, back: _HeldBack) -> Candidate:
-    """The profile the newly read résumé gives."""
-    stored, approved = back.candidate, back.held.approved
-    linked = "\n".join((approved, *back.held.links))  # the header links code itself read and added back
-    checked = checked_extraction(extracted, source_text=linked)
-    read = map_extracted_resume(checked, back.held.local, candidate_id=stored.candidate_id if stored else None)
-    read = read.model_copy(update={
-        "personal_info": read.personal_info.model_copy(update=dict(name_fields(back.words))),  # never from the model
-        "extraction_version": RESUME_EXTRACTION_VERSION,
-    })  # fmt: skip
-    return replace_resume(stored, read)
-
-
-def _finalize(profile: Candidate, back: _HeldBack, *, owner_named: bool) -> Candidate:
-    """Record what the owner approved."""
-    marked = {_line_hash(line) for line in back.marks if line.strip()}
-    final = profile.model_copy(update={
-        "private_line_hashes": (back.known - {_line_hash(line) for line in back.freed}) | marked,
-        "send_review_version": SEND_REVIEW_VERSION,
-        "reviewed_resume_sha256": hashlib.sha256(back.held.approved.encode("utf-8")).hexdigest(),
-    })  # fmt: skip
-    if owner_named:  # typed by the owner, so it is confirmed
-        typed = {f"personal_info.{key}" for key, value in name_fields(back.words).items() if value}
-        final = final.model_copy(update={"confirmed_fields": final.confirmed_fields | typed})
-    return final
+        marks += remembered
+        held = withhold_identity(text, words, private_lines=tuple(marks), released_lines=tuple(released))
+    return held, (known - set(map(_line_hash, freed))) | set(map(_line_hash, marks))
 
 
 class CandidateIntakeService:
@@ -154,18 +83,32 @@ class CandidateIntakeService:
         if len(text) > _MAX_CHARS:
             raise LLMContextOverflow("resume:character_limit")
         stored = self.active_candidate()
-        back = _hold_back(
-            text, stored, owner_name=owner_name, private_lines=private_lines, released_lines=released_lines
-        )
+        words = owner_words(text, owner_name=owner_name)
+        named = dict(name_fields(words))  # never from the model
+        known = stored.private_line_hashes if stored else frozenset()
+        held, marked = _hold_back(text, words, known, private_lines or (), released_lines)
         if private_lines is None:
-            raise _send_review(back.held)
-        if stored is not None and back.candidate == stored and _same_reading(back):
+            shown = tuple(line for line in held.text.splitlines() if line.strip())
+            raise SendReviewRequiredError(shown, held.withheld, held.releasable)
+        reading = {
+            "reviewed_resume_sha256": hashlib.sha256(held.approved.encode("utf-8")).hexdigest(),
+            "extraction_version": RESUME_EXTRACTION_VERSION, "private_line_hashes": marked,
+            "send_review_version": SEND_REVIEW_VERSION,
+        }  # fmt: skip
+        if stored and all(getattr(stored, key) == value for key, value in reading.items()) and all(
+            getattr(stored.personal_info, key) == value for key, value in named.items()
+        ):
             return stored  # the same lines read again would change nothing
-        with known_identifiers(back.held.identifiers):  # only the held-back text is sent
-            extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
-        profile = _read_profile(extracted, back)
-        final = _finalize(profile, back, owner_named=bool(owner_name))
-        return self._repository.save(final, expected_revision=stored.revision if stored else None)
+        with known_identifiers(held.identifiers):  # only the held-back text is sent
+            extracted = restore_links(await self._extractor.extract(held.text), held)
+        linked = "\n".join((held.approved, *held.links))  # the header links code itself read and added back
+        read = map_extracted_resume(checked_extraction(extracted, source_text=linked), held.local)
+        profile = replace_resume(stored, read)
+        info = profile.personal_info.model_copy(update=named)
+        return self._repository.save(
+            profile.model_copy(update={"personal_info": info, **reading}),
+            expected_revision=stored.revision if stored else None,
+        )
 
     def confirm(self, info: PersonalInfo, profile: ApplicationProfile) -> Candidate:
         """Store what the owner typed and answered; from then on the profile may be used."""

@@ -14,9 +14,6 @@ from job_automation.jobs.application.pipeline import CandidateFacts
 from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting
 from job_automation.orchestration.run_edges import OutcomeStatus, VersionStamp
 from job_automation.tailoring.domain.documents import DocumentPair
-from job_automation.tailoring.ports import Kind
-
-Answer = Literal["approve", "skip", "rewrite_resume", "rewrite_letter"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +40,7 @@ class Documents:
 class Person(Protocol):
     """The two stops of an application. Nothing else in a run waits for the owner."""
 
-    async def approve(self, job: Job, documents: Documents, *, rewrites_left: int) -> Answer: ...
+    async def approve(self, job: Job, documents: Documents) -> bool: ...
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
@@ -71,7 +68,6 @@ class RunPorts:
     facts: CandidateFacts
     read: Callable[[ProviderPosting, str], Coroutine[None, None, JobModel]]  # with its text
     write: Callable[[Job], Coroutine[None, None, Documents]]
-    rewrite: Callable[[Job, DocumentPair, Kind], Coroutine[None, None, Documents]]
     open_form: Callable[[str], AbstractAsyncContextManager[PagePort]]
     fill_form: Callable[[PagePort, Job, DocumentPair, str, str], Awaitable[tuple[str, ...]]]  # résumé, letter paths
     save: Callable[[str, str, str | bytes], Path]  # posting key, file name, content

@@ -19,7 +19,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import Job
-from job_automation.orchestration.run_ports import Answer, Documents, RunEvent
+from job_automation.orchestration.run_ports import Documents, RunEvent
 from job_automation.shared import llm_retry
 from tests.support.forms_rig import _KNOWN, _form
 from tests.support.html_page import HtmlPage
@@ -85,14 +85,14 @@ class Owner:
         self.page = page
         self.approvals: list[Documents] = []
         self.handovers: list[tuple[str, ...]] = []  # what was still empty at each one
-        self.decisions: list[Answer] = []  # the next answers; then always approve
+        self.decisions: list[bool] = []  # the next answers; then always approve
         self.click = True
         self.says_sent = True
         self.at_submit: Callable[[], None] = lambda: None
 
-    async def approve(self, job: Job, documents: Documents, *, rewrites_left: int) -> Answer:
+    async def approve(self, job: Job, documents: Documents) -> bool:
         self.approvals.append(documents)
-        return self.decisions.pop(0) if self.decisions else "approve"
+        return self.decisions.pop(0) if self.decisions else True
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]

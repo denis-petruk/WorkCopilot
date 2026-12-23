@@ -14,7 +14,6 @@ import pytest
 from job_automation.forms.application.service import CAPTCHA
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.orchestration.run_edges import MAX_REWRITES
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
 
@@ -98,16 +97,13 @@ def test_a_country_without_an_answer_is_skipped_before_anything_is_sent(
     assert rig.latest() == [("skipped", "form:COUNTRY_NOT_ANSWERED")]
 
 
-def test_the_owner_can_ask_for_a_rewrite_a_few_times_and_skip(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_a_job_the_owner_skips_is_not_offered_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)
-    rig.owner.decisions = ["rewrite_letter" for _ in range(MAX_REWRITES)]
-    rig.owner.decisions.append("skip")
+    rig.owner.decisions = [False]
     assert rig.run().ok
-    assert len(rig.owner.approvals) == MAX_REWRITES + 1 and rig.pages == []
+    assert len(rig.owner.approvals) == 1 and rig.pages == []
     assert rig.latest() == [("skipped", "OWNER_SKIPPED")]
-    assert rig.run().ok and len(rig.owner.approvals) == MAX_REWRITES + 1  # not offered again
+    assert rig.run().ok and len(rig.owner.approvals) == 1
 
 
 def test_a_document_that_cannot_be_used_costs_one_job_and_the_run_goes_on(
@@ -220,15 +216,6 @@ def test_every_model_call_is_traced_under_its_step_and_run(monkeypatch: pytest.M
     assert len({row["run_id"] for row in models}) == 1 and all("Example Corp" not in str(row) for row in models)
 
 
-def test_a_failed_rewrite_keeps_what_the_owner_already_saw(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = run_rig(monkeypatch, tmp_path)
-    rig.owner.decisions = ["rewrite_resume"]
-    rig.wire.fault = lambda schema, text: reply({"content": "not json"}) if rig.owner.approvals else None
-    assert rig.run().ok
-    first, second = rig.owner.approvals
-    assert first == second
-
-
 def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path, jobs=7)
     lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(3)
@@ -248,7 +235,7 @@ def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest
         return reply({"content": json.dumps({"required_skills": [{"name": "Cobol"}]})}) if "Team 2." in text else None
 
     rig.wire.fault = together
-    rig.owner.decisions = ["skip"] * 7
+    rig.owner.decisions = [False] * 7
     assert rig.run().ok
     assert most[0] == 3
     asked = [e.title for e in rig.events if e.kind == "posting"]

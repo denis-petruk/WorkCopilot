@@ -64,5 +64,5 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
 
 
 def make_pair(job_id: str) -> DocumentPair:
-    doc = Document(kind="resume", revision=1, text="resume", flags=())
-    return DocumentPair(job_id=job_id, resume=doc, letter=doc.model_copy(update={"kind": "letter"}))
+    doc = Document(text="resume")
+    return DocumentPair(resume=doc, letter=doc)
