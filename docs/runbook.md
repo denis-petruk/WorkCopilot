@@ -10,7 +10,7 @@ You need Google Chrome and a free key from [build.nvidia.com](https://build.nvid
 
 1. **Key.** Paste it once. It goes into your computer's password store. Without one it lasts until you quit. A key in `.env` or the shell is used as it is.
 2. **Résumé.** A PDF up to 10 MB. Code reads it on your computer and nothing is sent yet. If your name is not certain, the page asks for it.
-3. **Check.** Correct your contacts, then answer two questions: are you allowed to work in your country, and will you need sponsorship there. You can open the exact lines that will be sent and tick any to keep back.
+3. **Check.** Correct your contacts, then answer two questions: are you allowed to work in your country, and will you need sponsorship there. You can open the exact lines that will be sent and tick any to keep back. Under the lines that stay, tick **send this one** if a line about your work landed there; lines with your name, contacts or identifiers have no tick.
 4. **Find me jobs.** Now the résumé is read by the model, and the search starts.
 
 Later starts ask nothing: press **Find me jobs**. **Change my details**, **Use another résumé** and **Change the key** are at the bottom of the page. Another country gets its own two answers.

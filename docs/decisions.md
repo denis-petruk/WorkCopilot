@@ -177,7 +177,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** Better patterns alone. Sending the full résumé after masking.
 **Costs:** On ten résumés the filter was not tuned on, it kept 78% of work lines, and the rest never reach the documents. Nursing and warehouse résumés did worst.
 
-*Changed on 2026-12-23:* the lists are folded, and a kept line can no longer be released on the page.
+*Changed on 2026-12-23:* the lists are folded. A kept line can be sent with a tick, unless it holds a contact, an identifier or a name, or stands right beside one. Code refuses those whatever the page asks.
 
 ## 25. A model writes only questions that code recognises as open
 

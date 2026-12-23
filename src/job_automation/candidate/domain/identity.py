@@ -65,6 +65,7 @@ class WithheldIdentity:
     urls: tuple[tuple[str, str], ...]  # (token in the text, the real URL)
     links: tuple[str, ...]  # the candidate's own profile and website links
     withheld: tuple[str, ...]  # lines that are not sent; for the owner only
+    releasable: tuple[str, ...]  # of those, the ones the owner may let go
 
     @property
     def approved(self) -> str:
@@ -268,7 +269,7 @@ def withhold_identity(
     """``text`` is exactly what may be sent: work lines only, masked. Code reads everything else.
 
     ``private_lines`` are lines of ``text`` that the owner marked; they are removed too. ``released_lines`` are
-    withheld lines that the owner lets go; names, phones, emails, postcodes and ID numbers in them stay masked.
+    withheld lines that the owner lets go. One with a contact, an identifier or a name stays, whoever asks.
     """
     released = frozenset(line.strip() for line in released_lines if line.strip())
     lines = classify(source_text, name=words, released=released)
@@ -293,7 +294,7 @@ def withhold_identity(
     text = "\n".join(line for line in shown if line.strip() not in marked).strip("\n")
     return WithheldIdentity(
         text, local, identifiers, tuple(urls.items()), own,
-        tuple(line for line in (*lines.withheld, *removed) if line.strip()),
+        tuple(line for line in (*lines.withheld, *removed) if line.strip()), (*lines.releasable, *removed),
     )
 
 

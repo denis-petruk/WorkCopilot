@@ -92,7 +92,7 @@ def _send_review(candidate: Candidate | None, held: WithheldIdentity) -> SendRev
     shown = tuple(line for line in held.text.splitlines() if line.strip())
     links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
     replaced = candidate.resume_entries() if candidate is not None else ()
-    return SendReviewRequiredError(shown, held.withheld, links, replaced)
+    return SendReviewRequiredError(shown, held.withheld, links, replaced, held.releasable)
 
 
 def _read_profile(extracted: ExtractedResume, names: SkillNames, back: _HeldBack) -> Candidate:

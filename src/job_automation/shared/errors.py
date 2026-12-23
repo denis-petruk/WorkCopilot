@@ -40,10 +40,11 @@ class SendReviewRequiredError(CandidateNotReadyError):
 
     def __init__(
         self, sent: tuple[str, ...], withheld: tuple[str, ...], links: tuple[str, ...] = (),
-        replaced: tuple[str, ...] = (),
+        replaced: tuple[str, ...] = (), releasable: tuple[str, ...] = (),
     ) -> None:
         super().__init__("candidate:send_review_required")
         self.sent, self.withheld, self.links = sent, withheld, links
+        self.releasable = releasable  # withheld lines the owner may let go
         self.replaced = replaced  # profile entries this load reads again, so the owner's changes to them are lost
 
 

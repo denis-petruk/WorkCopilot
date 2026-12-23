@@ -239,12 +239,14 @@ function followCountry() {
   box.replaceWith(workRow({ country, authorized: "", sponsorship: "" }));
 }
 
-function tickList(id, lines) {
-  $(id).replaceChildren(...lines.map((line) => {
-    const box = el("input", { type: "checkbox", value: line });
-    return el("label", {}, box, el("span", {}, line));
-  }));
+function lineList(id, rows, hint) {
+  $(id).replaceChildren(...rows.map((row) => row.tick
+    ? el("label", {}, el("input", { type: "checkbox", value: row.line }), el("span", {}, row.shown),
+      ...(hint ? [el("em", {}, hint)] : []))
+    : el("p", {}, row.shown)));
 }
+
+const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
 
 const list = (lines) => lines.map((line) => el("li", {}, line));
 const counted = (lines, one, many) => `${lines.length} ${lines.length === 1 ? one : many}`;
@@ -255,8 +257,8 @@ function showDetails(data) {
   $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
   $("work").replaceChildren(...data.work.map(workRow));
   $("sent-box").hidden = !data.sent.length;
-  tickList("sent-lines", data.sent);
-  $("kept-lines").replaceChildren(...list(data.kept));
+  lineList("sent-lines", data.sent);
+  lineList("kept-lines", data.kept, "send this one");
   $("sent-count").textContent = `${counted(data.sent, "line", "lines")} about your work`;
   $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
@@ -305,13 +307,12 @@ onSubmit("name-form", async () => render(await call("/api/name", { name: $("owne
 onSubmit("check-form", async () => {
   const contacts = values($("contacts"));
   const work = [...$("work").children].map((row) => ({ country: row.dataset.country, ...values(row) }));
-  const kept = [...$("sent-lines").querySelectorAll("input:checked")].map((box) => box.value);
   if (editing) {
     const saved = await call("/api/details", { contacts, work });
     editing = "";
     render(saved);
   } else {
-    render(await begin({ contacts, work, private: kept, title: "", location: "" }));
+    render(await begin({ contacts, work, private: ticked("sent-lines"), released: ticked("kept-lines"), title: "", location: "" }));
   }
 });
 
