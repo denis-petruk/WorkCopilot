@@ -108,6 +108,7 @@ def _posting(
         alias=alias,
         facts=JobPostingFacts(
             title=title, company=company, work_mode=where.mode,
+            place=sanitize_description(place, max_bytes=256)[0] or None,
             # no country for a region-wide posting: the job description decides, never the query
             location=JobLocation(country_code=where.country, city=where.city, region=where.region)
             if where.country else None,

@@ -255,7 +255,7 @@ _OWNER_TOPICS = re.compile(  # personal histories that read like work questions,
     r"left|mov(?:e|ed|ing) on|(?:looking|seeking)(?: for)? (?:a |an )?(?:new|another|change)|severance|disciplinary|"
     r"misconduct|suspended|performance improvement|"
     # relatives and connections at the company
-    r"relat(?:ion\w*|ed)|anyone|someone|anybody|somebody|do you know|you know|friends?|connections?|connected to|"
+    r"(?<!-)relat(?:ion\w*|ed)|anyone|someone|anybody|somebody|do you know|you know|friends?|connections?|connected to|"
     r"acquaint\w*|partners?|siblings?|parents?|refer(?:red|ral|rals|ence|ences|rer)?|who works?|employees?|staff|"
     # military service
     r"armed forces|armed services|army|navy|naval|air force|marines?|coast guard|national guard|reservists?|reserves?|"

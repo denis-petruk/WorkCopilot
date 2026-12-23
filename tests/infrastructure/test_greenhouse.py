@@ -85,6 +85,9 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
     assert not any(s in a.description for s in ("<p>", "ignored", "hr@example.com"))
     assert asyncio.run(adapter.describe(a)) == a.description and len(requests) == 1  # inline content: no detail GET
     assert tailoring_job(a, a.description, JobModel()).apply_page == a.alias.url  # the form opens on Greenhouse
+    toronto = next(p for page in pages for p in page if p.alias.url.endswith("/8"))
+    # a country search: the form still has to know that the office is in Toronto
+    assert tailoring_job(toronto, "Build tools.", JobModel()).posting.place == "Toronto, Ontario, Canada"
     local = _search(adapter, city="Toronto", region="ON", work_mode="onsite")
     assert [p.apply_url for p in local.postings] == ["https://job-boards.greenhouse.io/example/jobs/8"]
 

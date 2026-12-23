@@ -78,6 +78,29 @@ async def test_the_model_learns_the_home_city_only_to_pick_an_office(tmp_path: A
     assert request.home == home and not request.hard  # a choice from a list is the fast model's
 
 
+_TALENT = ("Select ‘Yes’ to join Braze’s Talent Community and receive newsletters to help you stay up to date on "
+           "career-related news, events and opportunities at Braze.")  # fmt: skip
+_COMMUTE = "Will you be able to regularly commute and work in an office in job posting location?"
+
+
+@pytest.mark.parametrize(("label", "place", "expected"), [
+    (_TALENT, "", "Yes"), (_COMMUTE, "Toronto", "Yes"), (_COMMUTE, "Toronto, ON; New York", "Yes"),
+    (_COMMUTE, "Vancouver", None), (_COMMUTE, "", None),
+    ("Are you comfortable working in the office 3 days a week?", "Toronto", "Yes"),
+    ("Are you able to commute to our Toronto office?", "Toronto", "Yes"),
+    ("Are you able to commute to our Boston office?", "Toronto", None),
+    ("Are you willing to relocate or commute?", "Toronto", None),
+    ("Do you need an accommodation to work on-site?", "Toronto", None),
+    ("Are you legally authorized to work on-site in Boston?", "Toronto", None),
+])  # fmt: skip
+def test_company_news_and_an_office_at_home_are_yes(label: str, place: str, expected: str | None) -> None:
+    candidate = _candidate()
+    info = candidate.personal_info.model_copy(update={"location": Location(city="Toronto", region="ON", country="CA")})
+    candidate = candidate.model_copy(update={"personal_info": info})
+    field = FormField(id="q", label=label, kind="select", options=("Yes", "No"))  # the form may not require it
+    assert confirmed_answer(field, candidate, PostingContext("Braze", "CA", "Greenhouse", place)) == expected
+
+
 @_sync
 async def test_an_answer_the_resume_does_not_state_is_shown_to_the_owner(tmp_path: Any) -> None:
     rig, told = _Rig(tmp_path), list[tuple[str, str]]()

@@ -72,6 +72,7 @@ class JobPostingFacts(DomainModel):
     title: Label = Field(min_length=1)
     company: Label = Field(min_length=1)
     location: JobLocation | None = None
+    place: Label | None = None  # where the board says the job is, in its own words
     work_mode: Literal["onsite", "hybrid", "remote"] | None = None
     remote_country_codes: tuple[str, ...]
     posted_on: date | None = None

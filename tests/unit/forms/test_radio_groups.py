@@ -10,7 +10,7 @@ from job_automation.forms.domain.page import FormField, PageSnapshot
 from tests.support.forms_rig import _form, _Rig, _sync
 from tests.support.html_page import HtmlPage
 
-_QUESTION = "Are you able to work from the office two days a week?"
+_QUESTION = "Are you able to work two weekends a month?"
 _RELOCATE = "Are you willing to relocate?"
 
 

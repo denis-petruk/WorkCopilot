@@ -22,6 +22,7 @@ from job_automation.forms.domain.fill import (
     is_eeo,
     is_legal_fact,
     is_notice_question,
+    is_sensitive,
     is_user_only,
     legal_question,
     legal_value,
@@ -49,6 +50,7 @@ class PostingContext:
     employer: str
     country: str | None  # ISO code of the one country the posting is for
     source: str
+    place: str = ""  # where the board says the job is
     pay: str = ""  # the top of the range posted for this country
 
 
@@ -287,6 +289,29 @@ def _ties(field: FormField) -> str | None:
     return _pick(field.options, "negative")
 
 
+_NEWS = re.compile(r"\b(?:talent (?:community|network|pool)|newsletters?|job alerts)\b")
+_AT_THE_OFFICE = re.compile(
+    r"\b(?:can|able|willing|comfortable|open|ok(?:ay)?|will|do|are) (?:you )?.*"
+    r"(?:\bcommut\w*|\bon-?site\b|\bhybrid\b|\bin[- ](?:the |an |our )?office\b|\bfrom (?:the|an|our) office\b)"
+)
+_NOT_ONLY_THAT = re.compile(r"\b(?:relocat\w*|not|unable|prefer\w*|accommodation\w*|if)\b")
+
+
+def _wants_this_job(field: FormField, home: Location, posting: PostingContext) -> str | None:
+    """Yes to news from the company, and to its office when that is in the owner's own city."""
+    text = normalize_label(field.label)
+    if _NEWS.search(text):
+        return _pick(field.options, "affirmative")
+    if not home.city or not re.search(rf"\b{re.escape(home.city)}\b", posting.place, re.IGNORECASE):
+        return None
+    if _NOT_ONLY_THAT.search(text):
+        return None
+    places = re.findall(r"\b(?:in|to|at|near|our|the) ([A-Z][a-z]+)", without_employer(field.label, posting.employer))
+    if not _AT_THE_OFFICE.search(text) or any(place not in home.city for place in places):
+        return None  # another city is named
+    return _pick(field.options, "affirmative")
+
+
 def _pay(field: FormField, posting: PostingContext) -> str | None:
     """The posted range is fine, and what is wanted is its top. Without a range the model estimates."""
     if asks_if_in_range(field.label):
@@ -299,7 +324,8 @@ def _pay(field: FormField, posting: PostingContext) -> str | None:
 def shown_to_owner(label: str) -> bool:
     """Code answers what the résumé does not say, so the owner is shown the answer."""
     text = normalize_label(label)
-    return bool(_TIES.search(text) or _WORKED_HERE.search(text) or is_pay_expectation(label))
+    return bool(_TIES.search(text) or _WORKED_HERE.search(text) or _NEWS.search(text) or _AT_THE_OFFICE.search(text)
+                or is_pay_expectation(label))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -352,6 +378,9 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     text, profile = normalize_label(field.label).strip(" *"), candidate.application_profile
     if is_pay_expectation(field.label):
         return _pay(field, posting) if field.kind in ("text", "textarea", "select") else None
+    home = candidate.personal_info.location or Location()
+    if not is_sensitive(field.label) and (value := _wants_this_job(field, home, posting)):
+        return value
     if is_user_only(field.label):
         return None
     if is_legal_fact(field.label):
@@ -379,7 +408,7 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
         return _fit(field, link)
     if re.search(r"\bpronouns?\b", text):
         return _pronouns(field, profile.pronouns)
-    return _place(field, text, candidate.personal_info.location or Location())
+    return _place(field, text, home)
 
 
 def page_answers(

@@ -119,6 +119,7 @@ class FormService:
             text = ""
         posting = PostingContext(
             job.posting.company, country := posting_country(job.posting), job.canonical_source.provider.capitalize(),
+            job.posting.place or "",
             top_of_range(job.description.text if job.description else "", country),
         )
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
