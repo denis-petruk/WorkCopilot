@@ -26,9 +26,9 @@ PDF_HEADERS = {"Content-Type": "application/pdf", "X-Owner-Name": "Alex%20Exampl
 KEY = "nvapi-" + "synthetic-0000000000000000"  # split so the repository guard does not take it for a real key
 RESUME = (
     "# Alex Example\nalex@example.test | (555) 010-0100\n\n## Summary\nPython developer.\n\n"
-    "## Experience\nDeveloper, Example Labs, 2022 - Present\n- Built internal tools in Python.\n"
+    "## Experience\nDeveloper, Harbor Labs, 2022 - Present\n- Built internal tools in Python.\n"
 )
-LETTER = "Dear Hiring Team,\n\nI build internal tools in Python at Example Labs.\n\nSincerely,\nAlex Example"
+LETTER = "Dear Hiring Team,\n\nI build internal tools in Python at Harbor Labs.\n\nSincerely,\nAlex Example"
 HOSTILE = "<img src=x onerror=window.pwned=1>Python Developer"
 
 
@@ -49,7 +49,7 @@ class SyntheticExtract:
         values: dict[str, Any] = dict.fromkeys(schema.model_fields, None)
         values.update({
             "experience": [{
-                "company": "Example Labs", "title": "Developer", "start_date": "2022", "end_date": "Present",
+                "company": "Harbor Labs", "title": "Developer", "start_date": "2022", "end_date": "Present",
                 "highlights": ["Built internal tools in Python."],
             }],
             "skills": [{"name": "Python", "source_category": "Languages"}],

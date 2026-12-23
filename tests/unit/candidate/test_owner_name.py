@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from job_automation.candidate.domain.contacts import read_contacts
 from job_automation.candidate.domain.identity import owner_words, withhold_identity
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.shared.egress import Identifiers, mask
 from job_automation.shared.errors import OwnerNameRequiredError
 
@@ -13,28 +13,45 @@ _CONTACT = "zephyrine.quillfeather@example.test\n\nExperience\nDeveloper, Exampl
 
 
 def _words(text: str, owner_name: str | None = None) -> tuple[str, ...]:
-    return owner_words(text, extract_and_scrub_local_pii(text), owner_name=owner_name)
-
-
-def test_a_name_on_the_first_line_that_the_email_confirms_is_read_by_code() -> None:
-    assert _words(f"Zephyrine Quillfeather\n{_CONTACT}") == ("Zephyrine", "Quillfeather")
-    assert _words("Zephyrine Quillfeather\ngithub.com/zquillfeather\n\nExperience\nDev\n")[1] == "Quillfeather"
+    return owner_words(text, owner_name=owner_name)
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("header", "name"),
     [
-        f"{_CONTACT}",  # a header with no name
-        f"Toronto\nZephyrine Quillfeather\n{_CONTACT}",  # the name on a later line
-        f"Cloud Architect\nZephyrine Quillfeather\n{_CONTACT}",  # a title above the name
-        f"ZEPHYRINE QUILLFEATHER\n{_CONTACT}",
-        "Zéphyrine Quillfeather\n" + _CONTACT,
-        "Zephyrine Quillfeather\n416-555-0147\n\nExperience\nDev\n",  # nothing confirms the first line
+        ("Zephyrine Quillfeather\nzephyrine.quillfeather@example.test", ("Zephyrine", "Quillfeather")),
+        ("Zephyrine Quillfeather\ngithub.com/zquillfeather", ("Zephyrine", "Quillfeather")),
+        ("ZEPHYRINE QUILLFEATHER\nzq@example.test | github.com/zephyrine", ("Zephyrine", "Quillfeather")),
+        ("Zéphyrine Quillféather\nzquillfeather@example.test", ("Zéphyrine", "Quillféather")),
+        ("Zephyrine Quillfeather Marchbank\nz.marchbank@example.test", ("Zephyrine", "Quillfeather", "Marchbank")),
+        ("Cloud Architect\nZephyrine Quillfeather\nzquillfeather@example.test", ("Zephyrine", "Quillfeather")),
+        ("Page 1 | Résumé\nRésumé - Zephyrine Quillfeather\nzephyrine@example.test", ("Zephyrine", "Quillfeather")),
+        ("Zephyrine Quillfeather, PMP | Toronto\nzquillfeather@example.test", ("Zephyrine", "Quillfeather")),
     ],
 )
-def test_an_uncertain_name_stops_with_one_code(text: str) -> None:
+def test_a_name_that_an_account_confirms_is_read_by_code(header: str, name: tuple[str, ...]) -> None:
+    text = f"{header}\n\nExperience\nDeveloper, Example Corp\n"
+    assert _words(text) == name
+    found = read_contacts(text)
+    info = found.info
+    assert found.name_certain and tuple(filter(None, (info.first_name, info.middle_name, info.last_name))) == name
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "zephyrine.quillfeather@example.test",  # no name at all
+        "Toronto\nzephyrine.quillfeather@example.test",
+        "Zephyrine Quillfeather\n416-555-0147",  # nothing confirms it
+        "Marlow Thistlewood\nzephyrine.quillfeather@example.test",  # another person's name, or a company
+        "Quill Feather\nZephyrine Quillfeather\nzephyrine.quillfeather@example.test",  # two lines fit
+    ],
+)
+def test_an_uncertain_name_stops_with_one_code_and_is_reported(header: str) -> None:
+    text = f"{header}\n\nExperience\nDeveloper, Example Corp\n"
     with pytest.raises(OwnerNameRequiredError, match="^candidate:owner_name_required$"):
         _words(text)
+    assert not read_contacts(text).name_certain
 
 
 def test_the_owner_name_is_accepted_only_when_the_resume_contains_it() -> None:
@@ -51,8 +68,7 @@ def test_the_name_email_and_handles_are_masked_wherever_the_body_repeats_them() 
         "QUILLFEATHER | page 2\nDemo at quillfeather-tools.example.dev/app and zephyrine_q.example.io\n"
         "Write to zq.dev42 or @zq-handle. I will ship.\n"
     )
-    local = extract_and_scrub_local_pii(text)
-    held = withhold_identity(text, local, owner_words(text, local, owner_name="Zephyrine Quillfeather"))
+    held = withhold_identity(text, owner_words(text, owner_name="Zephyrine Quillfeather"))
     folded = held.text.casefold()
     for private in ("zephyrine", "zéphyrine", "quillfeather", "zq.dev42", "zq-handle"):
         assert private not in folded, private

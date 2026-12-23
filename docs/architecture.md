@@ -153,12 +153,15 @@ flowchart LR
 
 The order matters. Retry sits outside the lock, so a waiting request does not block others. The guard sits next to the adapter, so every attempt passes through it. Answers are checked against a Pydantic schema before any rule reads them.
 
-Work is kept small as well. A résumé takes at most five model calls. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
+A résumé reading is then checked against the résumé (`candidate/domain/grounding.py`). Each value must be supported by the lines of its own entry, else it is left empty. A place and an employment type must be in the entry's header lines, so a duty that mentions remote work or the next entry's city is not borrowed. Other spellings of a stated value pass: accents, case, line wraps, "ON" for Ontario, "BSc" for Bachelor, "Jan 2024" for 2024-01. Prose may reword a few words but not add a number. The check compares words, so it cannot tell that two stated words were joined into a false claim.
+
+Work is kept small as well. A résumé takes one model call per part, each repeated at most once. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
 
 ## Where the main steps live
 
 | Step | Code |
 | --- | --- |
+| Read contacts and the name, and list unused lines | `candidate/domain/contacts.py` |
 | Remove contact details from a résumé | `candidate/domain/identity.py`, `candidate/domain/privacy.py` |
 | Build the search from the profile | `jobs/domain/search_plan.py` |
 | List boards and fetch descriptions | `infrastructure/search/greenhouse.py` |

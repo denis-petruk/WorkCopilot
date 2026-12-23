@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from pydantic import ConfigDict, Field, PrivateAttr
+from pydantic import ConfigDict, Field
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import (
@@ -17,7 +17,9 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.skills.domain.models import ClosedModel
 
-ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"
+# Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
+RESUME_EXTRACTION_VERSION = "resume-extraction-v16"
+ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"  # only in reviews stored by earlier versions
 ROLE_EVIDENCE_REVIEW_CODE = "candidate:role_review_required"
 
 
@@ -83,15 +85,6 @@ class ExtractedLanguage(_ExtractionDTO):
 
 
 class ExtractedResume(_ExtractionDTO):
-    _role_evidence_only: bool = PrivateAttr(default=False)
-
-    @property
-    def role_evidence_only(self) -> bool:
-        return self._role_evidence_only
-
-    def mark_role_evidence_only(self) -> None:
-        self._role_evidence_only = True
-
     first_name: str | None = None
     middle_name: str | None = None
     last_name: str | None = None
