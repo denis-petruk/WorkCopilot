@@ -1,6 +1,6 @@
 # The cleanup, measured
 
-I wanted a third of the Python code and tests, with every feature kept. I got simpler code, a quarter fewer test lines and very little less app code. This page has the numbers, how I checked them and what I did not check. "Before" is commit `3fb3b17`.
+I wanted a third of the Python code and tests, with every feature kept. I got simpler code, a quarter fewer test lines and very little less app code. This page has the numbers, how I checked them and what I did not check. "Before" is commit `3fb3b17`. It describes the cleanup of 2026-12-22; the app has been cut much further [since](../CHANGELOG.md).
 
 ## What changed
 

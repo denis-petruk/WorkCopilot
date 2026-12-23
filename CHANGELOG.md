@@ -2,6 +2,18 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: two questions, then two stops per job
+
+- **The page takes the key, the résumé, your contacts and two legal answers, and then asks nothing.** Each job stops twice: read the documents, press Submit. *Why:* questions, pauses and lists of jobs set aside kept interrupting.
+- **What the app cannot answer stays empty and is listed at Submit.** Pay, notice period and consent are no longer asked for or remembered. *Why:* you are at the form anyway.
+- **A CAPTCHA no longer pauses the run.** You pass it at Submit; if it hides the form, the job is skipped. *Why:* most of them are on the last page.
+- **A job in a country you gave no answer for is skipped, with the reason.** *Why:* its form asks what only you can say.
+- **A job that may have been sent never comes back,** and neither does a repost of it. The app used to ask. *Why:* a wrong answer meant applying twice.
+- **`load`, `auto`, the terminal prompts and the "Put aside" list are gone.** What is left is the page and `reset`. *Why:* every screen existed twice.
+- **The model no longer picks tools to fill a form.** Code fills it, and one call drafts the open questions. *Why:* it took up to ten calls per form.
+- **Your résumé file is not stored any more,** and the skill list is read from the app instead of a copy in the database. *Why:* nothing needed them.
+- **After a run the page says "Done" or "Stopped early".** *Why:* one ended with "stopping" on screen.
+
 ## 2026-12-23: true documents or none
 
 - **A job whose résumé or letter fails its check twice is skipped,** and the run says why. The full résumé and "no letter" are no longer offered instead. *Why:* a stand-in hid that the writing had failed.
