@@ -19,7 +19,7 @@ from job_automation.forms.domain.fill import is_one_time, question_text
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.ports import ReviewCancelled
 from job_automation.tailoring.application.service import Decision
-from job_automation.tailoring.domain.documents import DocumentPair, hard_flags
+from job_automation.tailoring.domain.documents import DocumentPair, hard_flags, preview_lines
 
 _POLL_S = 0.2
 _KEPT_EVENTS = 200
@@ -165,7 +165,7 @@ class WebPrompts:
 
         data = {
             "kind": "review", "company": company, "title": title, "flags": flags, "files": sorted(files),
-            "resume": pair.resume.text, "letter": pair.letter.text,
+            "resume": preview_lines(pair.resume.text), "letter": preview_lines(pair.letter.text),
         }
         return cast(Decision, await self._wait(data, parse, cancelled, files=files))
 

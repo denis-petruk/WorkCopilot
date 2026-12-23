@@ -183,15 +183,16 @@ const views = {
       if (d.files.includes(`${name}.pdf`)) {
         paper.append(el("a", { href: `/files/${d.id}/${name}.pdf`, target: "_blank" }, `Open the PDF`));
       }
-      paper.append(el("pre", {}, d[name].replace(/^#+ /gm, "")));
+      const tags = { heading: "h4", strong: "strong", item: "li", text: "p" };
+      paper.append(el("div", { className: "paper" }, ...d[name].map(([kind, words]) => el(tags[kind], {}, words))));
       return paper;
     });
     nodes.push(el("div", { className: "papers" }, ...papers));
     const rewrite = (kind) => () => {
-      rewritten = { job: `${d.title}|${d.company}`, kind, text: d[kind] };
+      rewritten = { job: `${d.title}|${d.company}`, kind, text: String(d[kind]) };
       send(d.id, { action: "revise", kind });
     };
-    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === d[rewritten.kind]) {
+    if (rewritten && rewritten.job === `${d.title}|${d.company}` && rewritten.text === String(d[rewritten.kind])) {
       nodes.splice(1, 0, el("p", { className: "hint" }, "The rewrite came out the same, so this is the version you "
         + "already saw. Use it, or skip this job."));
     }

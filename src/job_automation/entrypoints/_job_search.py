@@ -61,7 +61,7 @@ from job_automation.orchestration.run_graph import latest_unfinished
 from job_automation.resolve.application.service import ResolveService
 from job_automation.shared.errors import CandidateNotReadyError, DomainError
 from job_automation.tailoring.application.service import Decision
-from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.domain.documents import DocumentPair, preview_lines
 
 
 def add_commands(actions: Any) -> None:
@@ -172,8 +172,11 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
 
 async def _terminal_review(pair: DocumentPair) -> Decision:
     """Show both documents and pause the run until the user decides."""
-    print(f"\n=== RESUME (r{pair.resume.revision}) ===\n{pair.resume.text}")
-    print(f"\n=== LETTER (r{pair.letter.revision}) ===\n{pair.letter.text}\n")
+    for name, document in (("Résumé", pair.resume), ("Cover letter", pair.letter)):
+        print(f"\n{name.upper()}\n")
+        for kind, words in preview_lines(document.text):
+            print({"heading": f"\n{words}", "item": f"    {words}"}.get(kind, words))
+    print()
     warnings = review_warnings(pair)
     for line in warnings:
         print(line)
