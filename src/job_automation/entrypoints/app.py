@@ -165,11 +165,6 @@ def archive_database(settings: AppSettings) -> Path | None:
     return backup
 
 
-def _archive_and_report(settings: AppSettings) -> None:
-    backup = archive_database(settings)
-    print(f"Archived database to: {backup}" if backup else "No database file found — already clean.")
-
-
 class _PrivateInputParser(argparse.ArgumentParser):
     """Reports argument errors by code only: argparse would echo rejected (possibly private) values.
 

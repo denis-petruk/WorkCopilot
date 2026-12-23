@@ -224,15 +224,8 @@ class Batches:
         self.requests = 0
         self.capped = False
 
-    def resume_at(self, offset: int, requests: int) -> None:
-        """Continue after ``requests`` pages already read, starting at ``offset`` (restart of a stored run)."""
-        self._query = self._query.model_copy(update={"offset": offset})
-        self.requests = requests
-
     async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
         offset = self._query.offset
-        if self._query.greenhouse_board and offset:
-            return  # a resumed run has already saved its one bounded board pool
         while True:
             if self.requests >= self._max:
                 self.capped = True

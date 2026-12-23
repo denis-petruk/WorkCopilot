@@ -28,7 +28,6 @@ _REASONS = {
     "run:no_candidate": "There’s no résumé yet. Add yours first.",
     "candidate:resume_review_required": "Upload your résumé once more, so you can check what gets sent.",
     "candidate:role_review_required": "Some jobs on your résumé need a quick look from you.",
-    "run:already_active": "WorkCopilot is already running somewhere else. Close that one and try again.",
 }
 
 
