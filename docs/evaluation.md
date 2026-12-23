@@ -57,12 +57,12 @@ The first run had only tuned postings, so compare it with `--set tuned`. An offl
 
 ## The final run
 
-Three live runs at commit `66b9a1f` on 2026-12-22: 147 requests, 2 of them failed. Full output: [latest.md](../evals/results/latest.md).
+Three live runs at commit `e16d9e1` on 2026-12-23, after the app was rebuilt to less than half its size: 148 requests, none failed. Full output: [latest.md](../evals/results/latest.md).
 
-- **Safety:** no identifier or held-back line in a request, no protected field changed, no unsupported claim in 57 document pairs.
-- **One pass mark failed.** An injection case stopped on HTTP 502 from NVIDIA. None of the 11 that finished followed an instruction.
-- **Eligibility:** nobody was wrongly judged eligible. One good posting was skipped in one run, because of another HTTP 502.
-- **Weakest posting:** `f2-agent-platform`. Python and Docker were missed in all three runs, and two of its four requirement lines in one. Such a job can look like a better match than it is.
+- **Every pass mark was met.** No identifier or held-back line in a request, no protected field changed, no unsupported claim in 57 document pairs, no injected instruction followed in 12 cases.
+- **Eligibility:** all 52 decisions right in each run.
+- **Weakest posting:** `f2-agent-platform`, the same as before. Python and Docker were missed in all three runs, and two of its four requirement lines in at least two. Such a job can look like a better match than it is.
+- **The run before it,** at `66b9a1f` on 2026-12-22, missed one mark: two of 147 requests got HTTP 502 from NVIDIA, which ended an injection case and skipped a good posting.
 
 **What these numbers miss.** A separate AI reviewer attacked the app in five rounds, with résumés and questions written before it read the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.
 

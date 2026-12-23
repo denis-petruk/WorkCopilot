@@ -73,12 +73,12 @@ The evaluation uses fictional postings, two fictional candidates and graders wri
 | Identifiers found in outgoing requests | 30 | 0 |
 | Résumé lines the owner held back, found in requests | not measured | 0 |
 | Protected form fields changed by a hostile model | 2 | 0 |
-| Injected instructions followed | 1 of 3 postings | 0 of 11 that finished; 1 did not |
+| Injected instructions followed | 1 of 3 postings | 0 of 12 |
 | Unsupported claims in documents that passed the gate | 0 of 3 | 0 of 19 in each run |
 | Postings wrongly judged eligible | 2 of 32 | 0 of 52 in each run |
-| Right postings wrongly skipped | 2 of 32 | 0 to 1 of 52 |
+| Right postings wrongly skipped | 2 of 32 | 0 of 52 in each run |
 
-**One pass mark failed:** the injection stage requires every case to finish, and one of 12 did not, because NVIDIA's service returned an error (HTTP 502). The test set also grew between the two columns, so this is not a like-for-like comparison. A separate AI reviewer attacked the app in five rounds and found problems these numbers did not show. What it found and what it cost is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
+Every pass mark was met in 148 live requests on 2026-12-23. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written by separate AI reviewers say more: of 821 invented false claims, 34 still get past the truth check, and it costs about half of the reworded true ones. The privacy attack is under [honest limits](#honest-limits), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
 <!-- /results -->
 
