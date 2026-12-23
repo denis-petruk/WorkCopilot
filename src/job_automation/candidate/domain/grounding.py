@@ -12,37 +12,28 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
+import pycountry
 from pydantic import ValidationError
 
-from job_automation.candidate.domain.dates import PartialDate, format_partial_date, parse_partial_date
+from job_automation.candidate.domain.dates import MONTHS, PartialDate, format_partial_date, parse_partial_date
 from job_automation.candidate.domain.privacy import HEADING_KEYS, recognize_country_name, resume_heading
 from job_automation.candidate.domain.skill_names import SkillNames, strip_control_glyphs
 from job_automation.shared.errors import CandidateInvariantError
 
-_CA = (
-    "ab:alberta,bc:british columbia,mb:manitoba,nb:new brunswick,nl:newfoundland and labrador,ns:nova scotia,"
-    "nt:northwest territories,nu:nunavut,on:ontario,pe:prince edward island,qc:quebec,sk:saskatchewan,yt:yukon"
-)
-_US = (
-    "al:alabama,ak:alaska,az:arizona,ar:arkansas,ca:california,co:colorado,ct:connecticut,de:delaware,"
-    "dc:district of columbia,fl:florida,ga:georgia,hi:hawaii,id:idaho,il:illinois,in:indiana,ia:iowa,ks:kansas,"
-    "ky:kentucky,la:louisiana,me:maine,md:maryland,ma:massachusetts,mi:michigan,mn:minnesota,ms:mississippi,"
-    "mo:missouri,mt:montana,ne:nebraska,nv:nevada,nh:new hampshire,nj:new jersey,nm:new mexico,ny:new york,"
-    "nc:north carolina,nd:north dakota,oh:ohio,ok:oklahoma,or:oregon,pa:pennsylvania,ri:rhode island,"
-    "sc:south carolina,sd:south dakota,tn:tennessee,tx:texas,ut:utah,vt:vermont,va:virginia,wa:washington,"
-    "wv:west virginia,wi:wisconsin,wy:wyoming"
-)
-_REGIONS: dict[str, tuple[str, str]] = {  # code -> (name, country)
-    code: (name, country)
-    for country, table in (("United States", _US), ("Canada", _CA))
-    for code, name in (pair.split(":") for pair in table.split(","))
+_COUNTRY_OF = {"US": "United States", "CA": "Canada"}
+_REGIONS: dict[str, tuple[str, str]] = {  # code -> (name without accents, country)
+    item.code[3:].casefold(): (
+        unicodedata.normalize("NFKD", item.name).encode("ascii", "ignore").decode().casefold(),
+        _COUNTRY_OF[item.country_code],
+    )
+    for item in pycountry.subdivisions
+    if item.country_code in _COUNTRY_OF and item.type in ("State", "District", "Province", "Territory")
 }
 _DEGREES = (
     r"\b(bachelor|b\.?sc|b\.?s\b|b\.?a\b|b\.?eng|b\.?tech|bba)",
     r"\b(master|m\.?sc|m\.?s\b|m\.?a\b|m\.?eng|mba)",
     r"\b(doctor|ph\.?\s?d|d\.phil)",
 )
-_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _ONGOING = re.compile(r"\b(?:present|current(?:ly)?|now|ongoing|today|since)\b|\d{4}\s*[-–—]\s*$", re.I | re.M)
 _EXPECTED = re.compile(r"\b(?:expected|anticipated|candidate|pursuing|in progress)\b", re.I)
 _REMOTE = re.compile(r"\b(?:remote(?:ly)?|wfh|work(?:ing)? from home)\b", re.I)
@@ -153,7 +144,7 @@ class _Text:
         if parsed.month is None:
             return value
         month, year = parsed.month, parsed.year
-        named = rf"\b{_MONTHS[month - 1]}[a-z]*\b\.?,?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:['’]?\d|[-–—]|to\b)"
+        named = rf"\b{MONTHS[month - 1]}[a-z]*\b\.?,?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:['’]?\d|[-–—]|to\b)"
         numeric = rf"(?<!\d){year}[-/.]0?{month}(?!\d)|(?<!\d)0?{month}[/.](?:\d{{1,2}}[/.])?{year}"
         if not re.search(f"{named}|{numeric}", self.raw, re.I):
             return str(year)
@@ -300,7 +291,7 @@ _IDENTITY = {
 
 def _ground_entry(row: dict[str, object], head: _Text, body: _Text, names: SkillNames) -> None:
     title = str(row.get("title") or "")
-    for name in ("company", "title", "name", "institution"):
+    for name in ("company", "title", "name", "institution", "program", "issuer"):
         _keep(row, name, body)
     for name in ("start_date", "end_date", "date"):
         _keep(row, name, body, "date")
@@ -309,12 +300,9 @@ def _ground_entry(row: dict[str, object], head: _Text, body: _Text, names: Skill
     if isinstance(kind, str):  # prose is moved to the highlights later, so it may come from anywhere in the entry
         found = body if len(kind) > 40 else _Text([head.raw, title])
         _keep(row, "employment_type", found)
-    _keep(row, "program", body)
     _keep(row, "credential", body, "degree")
-    _keep(row, "issuer", body)
-    _keep(row, "description", body, "mostly")
-    _keep(row, "highlights", body, "mostly")
-    _keep(row, "coursework", body, "mostly")
+    for name in ("description", "highlights", "coursework"):
+        _keep(row, name, body, "mostly")
     if row.get("end_date_status") == "expected" and not _EXPECTED.search(body.raw):
         row["end_date_status"] = None
     skills = row.get("skills")

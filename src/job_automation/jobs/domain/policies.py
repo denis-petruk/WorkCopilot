@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Final, Literal, Protocol
@@ -247,11 +247,6 @@ class AuthorizationFact(Protocol):
     def requires_sponsorship(self) -> bool | None: ...
 
 
-def states_no_required_skills(lines: Iterable[str]) -> bool:
-    """The posting says itself that no skill is required."""
-    return any(_NO_REQUIRED_SKILLS.search(line) for line in lines)
-
-
 # A line that asks for a specific ability; one of these naming no listed skill is an unmet requirement.
 _SKILL_CUE: Final = re.compile(
     r"\b(?:experience (?:with|in|using)|proficien\w+|knowledge of|familiar\w* with|expertise|skilled (?:in|with)"
@@ -323,7 +318,7 @@ def _skill_coverage(model: JobModel, supported: Callable[[Qualification], bool])
             met_required += bool(full)
             if not full:
                 (short if bare else absent).append(mark.label)
-    stated_no_skills = states_no_required_skills(model.requirements)
+    stated_no_skills = any(_NO_REQUIRED_SKILLS.search(line) for line in model.requirements)
     listed_total = required_total
     unread_skills, unread_other = unread_requirements(model)
     for line in unread_skills:  # a skill the app could not read is a requirement not covered, never a silent pass
@@ -637,10 +632,6 @@ def supports_name(quote: str, name: str) -> bool:
 EVIDENCE_CHUNKS = ("requirements", "skills", "unlabeled", "responsibilities")
 
 
-def naming(name: str) -> Callable[[str], bool]:
-    return lambda line: supports_name(line, name)
-
-
 def shortest(lines: Sequence[str], match: Callable[[str], bool]) -> str | None:
     return min((line for line in lines if match(line)), key=len, default=None)
 
@@ -667,21 +658,10 @@ def degree_level(text: str) -> DegreeLevel | None:
     return "bachelor" if _BARE_DEGREE.search(text) else None
 
 
-_NUMBER_WORDS: Final[dict[str, int]] = {
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-    "ten": 10,
-}
+_NUMBER_WORDS: Final = "one two three four five six seven eight nine ten".split()
+_YEARS_NUMBER: Final = rf"(?:\d{{1,2}}|{'|'.join(_NUMBER_WORDS)})"
 _STATED_YEARS: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\d.])(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b\+?\s*(?:years?|yrs?)\b",
-    re.IGNORECASE,
+    rf"(?<![\d.])({_YEARS_NUMBER})\b\+?\s*(?:years?|yrs?)\b", re.IGNORECASE
 )
 
 
@@ -691,7 +671,7 @@ def stated_years(text: str) -> Decimal | None:
     if match is None:
         return None
     token = match.group(1).lower()
-    return Decimal(_NUMBER_WORDS[token]) if token in _NUMBER_WORDS else Decimal(int(token))
+    return Decimal(_NUMBER_WORDS.index(token) + 1) if token in _NUMBER_WORDS else Decimal(int(token))
 
 
 @dataclass(frozen=True, slots=True)
@@ -772,7 +752,7 @@ def requirement_groups(model: JobModel) -> tuple[ProfessionalGroup, ...]:
 def evidence_lines(model: JobModel, chunks: JobChunks) -> JobModel:
     """Add the shortest verbatim chunk line for each skill and the min-years number no requirement line supports."""
     lines = [r.strip() for key in EVIDENCE_CHUNKS for r in getattr(chunks, key).splitlines() if r.strip()]
-    wanted = [naming(name) for name in (*(s.name for s in model.required_skills), *model.preferred_skills)]
+    wanted = [_naming_any([name]) for name in (*(s.name for s in model.required_skills), *model.preferred_skills)]
     if model.min_years is not None:
         wanted.append(stating_years(model.min_years))
     wanted.extend(cue(field) for field in CUES if getattr(model, field))
@@ -871,7 +851,8 @@ def country_code(value: str) -> str:
 _DEGREE_OR_ALTERNATIVE = re.compile(r"\b(?:degree|bachelor\w*|master\w*|ph\.?d|diploma|equivalent|or)\b", re.I)
 _OVERALL_YEARS = re.compile(
     r"^\W*(?:(?:you\s+)?(?:have|bring|possess)\s+|requires?:?\s+)?(?:a\s+)?(?:minimum(?:\s+of)?:?\s+|at\s+least\s+)?"
-    r"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\+?(?:\s*(?:-|\u2013|\u2014|to)\s*\d{1,2}\+?)?"
+    rf"{_YEARS_NUMBER}\+?"
+    r"(?:\s*(?:-|\u2013|\u2014|to)\s*\d{1,2}\+?)?"
     r"\s+(?:or\s+more\s+)?(?:years?|yrs?)(?:['’])?\s+(?:of\s+)?"
     r"(?:(?:relevant|professional|industry|work|working|hands-on|full[- ]time|overall|total|software|"
     r"development|engineering)\s+){0,4}experience"

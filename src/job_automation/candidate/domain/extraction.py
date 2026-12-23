@@ -259,10 +259,11 @@ def map_extracted_resume(
     local: LocalPIIExtraction | None = None,
     *,
     candidate_id: str | None = None,
-    id_factory: Callable[[str], str] | None = None,
     names: SkillNames = _PLAIN_NAMES,
 ) -> Candidate:
-    make_id = id_factory or (lambda prefix: f"{prefix}-{uuid4().hex}")
+    def make_id(prefix: str) -> str:
+        return f"{prefix}-{uuid4().hex}"
+
     skills = _SkillBook(names, make_id)
     for listed in payload.skills or []:
         skills.add(listed.name, listed.source_category)

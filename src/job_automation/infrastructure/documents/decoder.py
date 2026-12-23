@@ -13,6 +13,7 @@ from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.privacy import resume_heading
+from job_automation.candidate.domain.skill_names import strip_control_glyphs
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     DocumentDecodeError,
@@ -25,7 +26,6 @@ from job_automation.shared.errors import (
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
 _HEADER_LINES = 8
-_PDF_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
 
 
 # Another drawing of the same character: full-width, bold "mathematical", no-break. Not "™" or "²".
@@ -45,7 +45,7 @@ def _one_spelling(text: str) -> str:
 def _strip_pdf_control_glyphs(text: str) -> str:
     """Strip DEL, C0 controls (except \\n and \\t), and PUA glyphs; collapse run-on spaces per line."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    cleaned = _PDF_CONTROL_OR_PUA.sub("", normalized)
+    cleaned = strip_control_glyphs(normalized)
     return "\n".join(re.sub(r" {2,}", " ", line) for line in cleaned.split("\n"))
 
 

@@ -49,14 +49,14 @@ def _matched_intervals(
     positions: dict[str, Position] = {
         position.position_id: position for employer in candidate.employment for position in employer.positions
     }
-    intervals: dict[tuple[str, str], tuple[PartialDate, PartialDate]] = {}
+    intervals: dict[tuple[PartialDate, PartialDate], None] = {}
     for position_id in sorted({ref for skill in skills for ref in skill.position_ids}):
         if (position := positions.get(position_id)) is None:
             continue
         start = parse_partial_date(position.start_date)
         end = PartialDate(kind="ongoing") if position.is_current else parse_partial_date(position.end_date)
-        intervals.setdefault((start.normalized_key(), end.normalized_key()), (start, end))
-    return list(intervals.values())
+        intervals[start, end] = None  # one entry per pair of dates
+    return list(intervals)
 
 
 def resolve_skill_qualification(

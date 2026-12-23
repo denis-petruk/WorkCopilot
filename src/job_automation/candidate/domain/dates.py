@@ -22,7 +22,7 @@ from job_automation.shared.errors import CandidateInvariantError
 
 PartialDateKind = Literal["year", "year_month", "full_date", "ongoing", "unknown"]
 EducationEndStatus = Literal["completed", "expected"]
-_MONTH_NAMES = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NAMED_DATE = re.compile(
     r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
     r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+([0-9]{4})",
@@ -53,11 +53,6 @@ class PartialDate(BaseModel):
                 raise CandidateInvariantError("partial_date:invalid_calendar_date") from None
         return self
 
-    def normalized_key(self) -> str:
-        if self.year is None:
-            return self.kind
-        return format_partial_date(self) or self.kind
-
     def month_range(self, reference_date: date) -> tuple[tuple[int, int], tuple[int, int]] | None:
         if self.kind == "ongoing":
             month = reference_date.year, reference_date.month
@@ -86,7 +81,7 @@ def parse_partial_date(raw: str | None) -> PartialDate:
     if value.casefold() in {"present", "current"}:
         return PartialDate(kind="ongoing")
     if match := _NAMED_DATE.fullmatch(value):
-        month = _MONTH_NAMES.index(match[1][:3].lower()) + 1
+        month = MONTHS.index(match[1][:3].lower()) + 1
         return PartialDate(kind="year_month", year=int(match[2]), month=month)
     if match := _NUMERIC_DATE.fullmatch(value):
         year = int(match[1])

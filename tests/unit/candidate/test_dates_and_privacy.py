@@ -38,7 +38,7 @@ from job_automation.shared.errors import CandidateInvariantError
 )  # fmt: skip
 def test_parse_partial_date_preserves_precision(raw: str | None, kind: str, key: str) -> None:
     parsed = parse_partial_date(raw)
-    assert (parsed.kind, parsed.normalized_key()) == (kind, key)
+    assert (parsed.kind, format_partial_date(parsed) or parsed.kind) == (kind, key)
 
 
 def test_impossible_dates_are_refused_and_only_known_fields_are_compared() -> None:

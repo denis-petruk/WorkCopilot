@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
 import pycountry
-from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from job_automation.candidate.domain.dates import (
     EducationEndStatus,
@@ -30,7 +29,6 @@ def plausible_person_name(value: str | None) -> bool:
     return 0 < len(text) <= 60 and _PERSON_NAME.fullmatch(text) is not None
 SchemaVersion = Literal[3]
 IntakeStatus = Literal["draft", "in_review", "ready"]
-EntityKind = Literal["employment", "position", "project", "skill", "education", "credential", "language", "link"]
 _PROSE_MARKERS = ".!?;"
 
 
@@ -78,9 +76,8 @@ class PersonalInfo(CandidateModel):
 
     @field_validator("date_of_birth")
     @classmethod
-    def _valid_birth_date(cls, value: date | None, info: ValidationInfo) -> date | None:
-        upper = info.context.get("reference_date") if isinstance(info.context, dict) else None
-        if value is not None and (value < date(1900, 1, 1) or (isinstance(upper, date) and value > upper)):
+    def _valid_birth_date(cls, value: date | None) -> date | None:
+        if value is not None and value < date(1900, 1, 1):
             raise CandidateInvariantError("personal_info.date_of_birth:out_of_range")
         return value
 
@@ -104,11 +101,6 @@ class WorkAuthorization(CandidateModel):
 
 
 class ApplicationProfile(CandidateModel):
-    """Rollback note: extra keys are forbidden, so before reverting remove ``pronouns`` from stored profile JSON.
-
-    Work authorizations with ``source: resume_default`` must also be removed from stored JSON before a revert.
-    """
-
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
     notice_period_days: int = Field(default=0, ge=0)
     available_from: PartialDateStr | None = None
@@ -210,36 +202,6 @@ class Language(CandidateModel):
     proficiency: str | None = None
 
 
-ResumeEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | Link
-EntityRef = tuple[EntityKind, str | None, ResumeEntity]
-ENTITY_ID_FIELDS: dict[type[ResumeEntity], str] = {
-    Employment: "employment_id",
-    Position: "position_id",
-    Project: "project_id",
-    CandidateSkill: "candidate_skill_id",
-    Education: "education_id",
-    Credential: "credential_id",
-    Language: "language_id",
-    Link: "link_id",
-}
-ENTITY_COLLECTIONS: dict[EntityKind, str] = {
-    "employment": "employment",
-    "project": "projects",
-    "education": "education",
-    "credential": "credentials",
-    "skill": "skills",
-    "language": "languages",
-    "link": "links",
-}
-SKILL_REF_FIELDS: tuple[str, ...] = ("position_ids", "project_ids", "education_ids", "credential_ids")
-
-
-def entity_id(entity: ResumeEntity) -> str:
-    value: object = getattr(entity, ENTITY_ID_FIELDS[type(entity)])
-    assert isinstance(value, str)
-    return value
-
-
 # Raised when what may be read from a résumé gets stricter: an older profile is reviewed again before a model call.
 SEND_REVIEW_VERSION: Final = 2
 
@@ -282,32 +244,26 @@ class Candidate(CandidateModel):
         """Which checked résumé a document is written from."""
         return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
 
-    def entities(self) -> Iterator[EntityRef]:
-        for kind, field in ENTITY_COLLECTIONS.items():
-            rows: list[ResumeEntity] = getattr(self, field)
-            for row in rows:
-                yield kind, None, row
-                if isinstance(row, Employment):
-                    for position in row.positions:
-                        yield "position", row.employment_id, position
-                elif isinstance(row, Project):
-                    for link in row.links:
-                        yield "link", row.project_id, link
-
     @model_validator(mode="after")
     def _valid_entity_references(self) -> Self:
-        ids_by_kind: defaultdict[str, set[str]] = defaultdict(set)
-        ids: set[str] = set()
-        for kind, _, row in self.entities():
-            row_id = entity_id(row)
-            if row_id in ids:
-                raise CandidateInvariantError("candidate.entities:duplicate_id")
-            ids.add(row_id)
-            ids_by_kind[kind].add(row_id)
+        held = {
+            "position_ids": [p.position_id for e in self.employment for p in e.positions],
+            "project_ids": [p.project_id for p in self.projects],
+            "education_ids": [e.education_id for e in self.education],
+            "credential_ids": [c.credential_id for c in self.credentials],
+        }
+        links = [*self.links, *(link for project in self.projects for link in project.links)]
+        ids = [
+            *(i for group in held.values() for i in group), *(e.employment_id for e in self.employment),
+            *(s.candidate_skill_id for s in self.skills), *(x.language_id for x in self.languages),
+            *(link.link_id for link in links),
+        ]  # fmt: skip
+        if len(set(ids)) != len(ids):
+            raise CandidateInvariantError("candidate.entities:duplicate_id")
         for skill in self.skills:
-            for field in SKILL_REF_FIELDS:
+            for field, known in held.items():
                 linked: list[str] = getattr(skill, field)
-                if len(set(linked)) != len(linked) or not set(linked) <= ids_by_kind[field.removesuffix("_ids")]:
+                if len(set(linked)) != len(linked) or not set(linked) <= set(known):
                     raise CandidateInvariantError("candidate.skills:invalid_entity_reference")
         return self
 
