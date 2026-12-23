@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache, partial
+from functools import lru_cache
 from typing import Final
 
 from job_automation.shared.egress import has_placeholder
@@ -133,6 +133,10 @@ class Entry:
     present: bool = False
     """A job held today."""
 
+    def source(self, lines: tuple[str, ...]) -> Source:
+        """These lines as what a sentence may rest on, with what is known of the job or project itself."""
+        return Source(lines, (self.header,) if self.header else (), (self.title,), self.present)
+
 
 @dataclass(frozen=True, slots=True)
 class Source:
@@ -166,9 +170,8 @@ class Grounding:
         for credential in (c for c in self.credentials if c.expected):
             parts = [p for p in credential.parts if p.casefold() not in past]
             words = {w for p in parts for w in re.findall(r"[a-z]+", p.casefold().replace(".", ""))}
-            if said & _DEGREE & words or (schooling and not ended):
-                return True
-            if any(has_word(p, text) and (" " in p or schooling) for p in parts):
+            named = any(has_word(p, text) and (" " in p or schooling) for p in parts)
+            if named or said & _DEGREE & words or (schooling and not ended):
                 return True
         return False
 
@@ -298,8 +301,8 @@ def _moved_numbers(text: str, source: Source) -> set[str]:
             out.add(f"{number} counts something else")
     plainly, backing = _canonical(text), _canonical(source.text)
     out |= {m[0] for m in _BOUND.finditer(plainly) if m[0].casefold() not in backing.casefold()}
-    to = {f"to {n}" for n in re.findall(r"\bto (\d[\d.]*%)", plainly) if f"by {n}" in backing}
-    out |= {change for change in to if change not in backing}
+    reached = re.findall(r"\bto (\d[\d.]*%)", plainly)
+    out |= {f"to {n}" for n in reached if f"by {n}" in backing and f"to {n}" not in backing}
     ranges = set(_RANGE.findall(backing))
     return out | {f"from {a} to {b}" for a, b in _RANGE.findall(plainly) if ranges and (a, b) not in ranges}
 
@@ -319,26 +322,30 @@ def _took_over(text: str, line: str) -> bool:
     return True
 
 
+def _wrong_times(text: str, source: Source, known: Grounding) -> set[str]:
+    """Something ended that is told as current, or a "since" or "until" the retold lines do not give."""
+    out = set()
+    retold = [line for line in source.lines if _covers(text, line)]
+    now, since = _NOW.search(text), _SINCE.search(text)
+    if now and not (source.present or known.unfinished_in(text) or any(has_word(now[0], line) for line in retold)):
+        out.add(f'"{now[0]}" for something that has ended')
+    if since and (("until" in since[0] and source.present) or any(since[0][-4:] not in line for line in retold)):
+        out.add(f'"{since[0]}"')
+    return out
+
+
 def _problems(text: str, source: Source, known: Grounding) -> frozenset[str]:
     """Everything ``text`` says that ``source`` does not."""
-    out = set(excess(text, source.text, known)) | _moved_numbers(text, source)
+    out = excess(text, source.text, known) | _moved_numbers(text, source) | _wrong_times(text, source, known)
+    alone = ["\n".join((*source.headers, line)) for line in source.lines]  # one line has to give the whole effect
+    effects = [e for e in _EFFECT.findall(text) if all(excess(e, line, known) for line in alone)]
+    out |= {f'the link in "{effect.strip()}"' for effect in effects}
     out |= {f"the character {c}" for c in _MARKS & set(text) - set(source.text)}
-    for effect in _EFFECT.findall(text):
-        if source.lines and all(excess(effect, "\n".join((*source.headers, line)), known) for line in source.lines):
-            out.add(f'the link in "{effect.strip()}"')
     if any(_took_over(text, line) for line in source.lines):
-        out.add("having done what the fact says you helped with")
-    calls_self = [m[1] for m in _ROLE.finditer(text)]
-    out |= {f"being {role}" for role in calls_self if not any(has_word(role, title) for title in source.titles)}
-    employers = "\n".join(source.headers)
-    out |= {f"working at {name}" for name in _WORKED_AT.findall(text) if not has_word(name.strip(), employers)}
-    retold = [line for line in source.lines if _covers(text, line)]
-    if m := _NOW.search(text):
-        if not (source.present or known.unfinished_in(text) or any(has_word(m[0], line) for line in retold)):
-            out.add(f'"{m[0]}" for something that has ended')
-    if (m := _SINCE.search(text)) and (("until" in m[0] and source.present) or any(m[0][-4:] not in x for x in retold)):
-        out.add(f'"{m[0]}"')
-    return frozenset(out)
+        out |= {"having done what the fact says you helped with"}
+    roles, employers = [m[1] for m in _ROLE.finditer(text)], "\n".join(source.headers)
+    out |= {f"being {role}" for role in roles if not any(has_word(role, title) for title in source.titles)}
+    return out | {f"working at {name}" for name in _WORKED_AT.findall(text) if not has_word(name.strip(), employers)}
 
 
 def _forbidden(text: str, known: Grounding) -> bool:
@@ -348,34 +355,32 @@ def _forbidden(text: str, known: Grounding) -> bool:
     return known.unfinished_in(text) and (not _UNFINISHED.search(text) or _FINISHED.search(text) is not None)
 
 
+def _named_in(sentence: str, known: Grounding) -> list[Entry]:
+    """The jobs and projects a sentence names."""
+    return [entry for entry in known.entries if entry.owner and has_word(entry.owner, sentence)]
+
+
+def _joined(sources: Sequence[Source]) -> Source:
+    """Several sources as one. It is current only when every job in it is."""
+    jobs = [source for source in sources if source.headers]
+    return Source(
+        tuple(line for source in sources for line in source.lines),
+        tuple(header for source in sources for header in source.headers),
+        tuple(title for source in sources for title in source.titles), bool(jobs) and all(s.present for s in jobs),
+    )  # fmt: skip
+
+
 def _sources(sentence: str, known: Grounding, there: Entry | None = None) -> list[Source]:
     """What a free sentence may rest on. One that names an employer or project, or says "there", rests on that entry
     alone, so nobody's work moves to another employer; one that names none may join facts, each told at least by half.
     "X, cutting Y" says X caused Y, and years belong to what they were spent on, so one fact has to say it all."""
-    owned = [there] if there else [e for e in known.entries if e.owner and has_word(e.owner, sentence)]
-    joined: list[Source] = []
-    single: list[Source] = []
-    for entry in owned or known.entries:
-        told = tuple(line for line in entry.lines if _covers(sentence, line))
-        head = (entry.header,) if entry.header else ()
-        joined += [Source(told, head, (entry.title,), entry.present)] if told else []
-        single += [Source((line,), head, (entry.title,), entry.present) for line in entry.lines]
-    if not joined or _RESULT.search(sentence) or _YEARS.search(sentence):
-        return single
-    if owned:
-        return joined
-    jobs = [s for s in joined if s.headers]
-    return [
-        Source(
-            tuple(x for s in joined for x in s.lines), tuple(x for s in joined for x in s.headers),
-            tuple(x for s in joined for x in s.titles), bool(jobs) and all(s.present for s in jobs),
-        )
-    ]  # fmt: skip
-
-
-def _stands(text: str) -> bool:
-    """A cut beginning that still reads as a sentence."""
-    return len(text.split()) > 4 and not _HALF.match(text)
+    owned = [there] if there else _named_in(sentence, known)
+    entries = owned or known.entries
+    retold = [entry.source(tuple(line for line in entry.lines if _covers(sentence, line))) for entry in entries]
+    retold = [source for source in retold if source.lines]
+    if not retold or _RESULT.search(sentence) or _YEARS.search(sentence):
+        return [entry.source((line,)) for entry in entries for line in entry.lines]
+    return retold if owned else [_joined(retold)]
 
 
 def _keep(sentence: str, sources: Sequence[Source], known: Grounding) -> tuple[str, str]:
@@ -387,7 +392,8 @@ def _keep(sentence: str, sources: Sequence[Source], known: Grounding) -> tuple[s
         return sentence, ""
     for cut in reversed(list(_ENDING.finditer(sentence))):
         start = _LOOSE_END.sub("", sentence[: cut.start()])
-        if _stands(start) and any(not _problems(start, source, known) for source in sources):
+        reads_whole = len(start.split()) > 4 and not _HALF.match(start)
+        if reads_whole and any(not _problems(start, source, known) for source in sources):
             return start + ("." if sentence.endswith(".") else ""), ""
     return "", f"not in the facts: {', '.join(sorted(found))}"
 
@@ -395,7 +401,6 @@ def _keep(sentence: str, sources: Sequence[Source], known: Grounding) -> tuple[s
 def check_bullets(parts: ResumeParts, facts: Sequence[Fact], positions: int, known: Grounding) -> Checked:
     """The writer's lines per position. A line belongs to the job of the fact it cites and may say no more than it."""
     cited = {fact.fact_id: fact for fact in facts}
-    jobs = known.entries[:positions]
     lines: list[list[str]] = [[] for _ in range(positions)]
     used: set[str] = set()
     removed: list[str] = []
@@ -403,7 +408,7 @@ def check_bullets(parts: ResumeParts, facts: Sequence[Fact], positions: int, kno
         fact = cited.get(bullet.fact_id)
         if fact is None or fact.position is None or fact.fact_id in used:
             continue
-        job = jobs[fact.position]
+        job = known.entries[fact.position]
         text, problem = _keep(plain(bullet.text), [Source((fact.text,), (), (job.title,), job.present)], known)
         if problem:
             removed.append(f"[P{fact.position + 1}] {fact.fact_id}: {problem}")
@@ -413,65 +418,87 @@ def check_bullets(parts: ResumeParts, facts: Sequence[Fact], positions: int, kno
     return Checked(tuple(map(tuple, lines)), tuple(removed[:_REASONS_SHOWN]))
 
 
-def check_prose(text: str, known: Grounding, *, voice: Callable[[str], str] | None = None) -> Checked:
-    """The supported sentences of a summary or letter, by paragraph; nothing is said twice."""
-    paragraphs: list[tuple[str, ...]] = []
-    removed: list[str] = []
-    seen: set[frozenset[str]] = set()
-    said: set[str] = set()
-    facts = [line for entry in known.entries for line in entry.lines]
-    work = {line for entry in known.entries if entry.owner for line in entry.lines}
+@dataclass(slots=True)
+class _Reading:
+    """A text read sentence by sentence: what was kept so far, and what the next sentence can refer to."""
+
+    known: Grounding
+    voice: Callable[[str], str]
+    removed: list[str] = field(default_factory=list)
+    seen: set[frozenset[str]] = field(default_factory=set)
+    said: set[str] = field(default_factory=set)
     place: Entry | None = None  # the one employer or project the last kept sentence was about
-    shown = ""  # the one the reader takes the last printed sentence to be about
-    follows = True  # the sentence before this one is still there
-    told: set[str] = set()  # the facts it retold
-    backed, named = 0, False
-    for paragraph in re.split(r"\n\s*\n", text):
-        kept: list[str] = []
-        for raw in sentences(plain(paragraph)):
-            there = _THERE.search(raw) is not None
-            leans = _LEANING.match(raw) is not None
-            if _COURTESY.search(raw) or (leans and not follows) or (there and place is None):
-                removed += [f'"{raw[:160]}": it leans on a sentence that is gone'] if leans or there else []
-                place, follows = None, False
-                continue
-            sources = _sources(raw, known, place if there else None)
-            if leans and not there:  # "This cut costs" says the work just told did it, so that fact has to say so
-                sources = [source for source in sources if told.issuperset(source.lines)]
-            sentence, problem = _keep(voice(raw) if voice else raw, sources, known)
-            if problem:
-                removed.append(f'"{raw[:160]}": {problem}')
-                place, follows = None, False
-                continue
-            owned = [e for e in known.entries if e.owner and has_word(e.owner, sentence)]
-            if owned:
-                place = owned[0] if len(owned) == 1 else None
-            elif place and not there and not _keep(sentence, _sources(sentence, known, place), known)[0]:
-                place = None
-            told = set(filter(partial(_covers, sentence), facts))
-            key = frozenset(_content(sentence).values())
-            if key in seen or (told and told <= said):
-                continue
-            seen.add(key)
-            said |= told
-            follows = True
-            if voice and not owned and (owner := _owner(sentence, known)):
-                owned, place = [owner], owner
-                sentence = sentence if shown == owner.owner else _placed(sentence, owner)
-            if len(names := {entry.owner for entry in owned}) == 1:
-                shown = names.pop()
-            kept.append(sentence)
-            backed += bool(told & work)
-            named = named or bool(owned and told & work)
-        if kept:
-            paragraphs.append(tuple(kept))
-    return Checked(tuple(paragraphs), tuple(removed[:_REASONS_SHOWN]), backed, named)
+    shown: str = ""  # the one the reader takes the last printed sentence to be about
+    follows: bool = True  # the sentence before this one is still there
+    told: set[str] = field(default_factory=set)  # the facts it retold
+    backed: int = 0
+    named: bool = False
+
+    def read(self, raw: str) -> str:
+        """The sentence as it is printed, or nothing."""
+        there, leans = _THERE.search(raw) is not None, _LEANING.match(raw) is not None
+        if _COURTESY.search(raw) or (leans and not self.follows) or (there and self.place is None):
+            return self._drop(raw, "it leans on a sentence that is gone" if leans or there else "")
+        sources = _sources(raw, self.known, self.place if there else None)
+        if leans and not there:  # "This cut costs" says the work just told did it, so that fact has to say so
+            sources = [source for source in sources if self.told.issuperset(source.lines)]
+        sentence, problem = _keep(self.voice(raw), sources, self.known)
+        if problem:
+            return self._drop(raw, problem)
+        owned = _named_in(sentence, self.known)
+        return self._print(sentence, owned) if self._follow(sentence, owned, there) else ""
+
+    def _drop(self, raw: str, reason: str) -> str:
+        if reason:
+            self.removed.append(f'"{raw[:160]}": {reason}')
+        self.place, self.follows = None, False
+        return ""
+
+    def _follow(self, sentence: str, owned: Sequence[Entry], there: bool) -> bool:
+        """Note what the next sentence can lean on. True when this one says anything new."""
+        if owned:
+            self.place = owned[0] if len(owned) == 1 else None
+        elif self.place and not there and not _backed_by(self.place, sentence, self.known):
+            self.place = None
+        self.told = {line for entry in self.known.entries for line in entry.lines if _covers(sentence, line)}
+        key = frozenset(_content(sentence).values())
+        if key in self.seen or (self.told and self.told <= self.said):
+            return False
+        self.seen.add(key)
+        self.said |= self.told
+        self.follows = True
+        return True
+
+    def _print(self, sentence: str, owned: Sequence[Entry]) -> str:
+        """Count the sentence. A letter's gets its employer or project in front when it names none."""
+        if self.voice is first_person and not owned and (owner := _owner(sentence, self.known)):
+            owned, self.place = [owner], owner
+            sentence = sentence if self.shown == owner.owner else _placed(sentence, owner)
+        names = {entry.owner for entry in owned}
+        self.shown = names.pop() if len(names) == 1 else self.shown
+        if any(entry.owner and not self.told.isdisjoint(entry.lines) for entry in self.known.entries):
+            self.backed += 1
+            self.named = self.named or bool(owned)
+        return sentence
+
+
+def check_prose(text: str, known: Grounding, *, voice: Callable[[str], str] = str) -> Checked:
+    """The supported sentences of a summary or letter, by paragraph; nothing is said twice."""
+    reading = _Reading(known, voice)
+    paragraphs = [sentences(plain(paragraph)) for paragraph in re.split(r"\n\s*\n", text)]
+    printed = [tuple(filter(None, map(reading.read, paragraph))) for paragraph in paragraphs]
+    return Checked(tuple(filter(None, printed)), tuple(reading.removed[:_REASONS_SHOWN]), reading.backed, reading.named)
+
+
+def _backed_by(entry: Entry, sentence: str, known: Grounding) -> str:
+    """As much of the sentence as this job or project says."""
+    return _keep(sentence, _sources(sentence, known, entry), known)[0]
 
 
 def _owner(sentence: str, known: Grounding) -> Entry | None:
     """The one employer or project whose facts say all of a sentence, when no other's do."""
-    owned = (e for e in known.entries if e.owner and _OPENING.match(sentence))
-    owners = [e for e in owned if _keep(sentence, _sources(sentence, known, e), known)[0] == sentence]
+    owned = (entry for entry in known.entries if entry.owner and _OPENING.match(sentence))
+    owners = [entry for entry in owned if _backed_by(entry, sentence, known) == sentence]
     return owners[0] if len(owners) == 1 else None
 
 

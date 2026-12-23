@@ -103,13 +103,16 @@ class DocumentPair(DomainModel):
 @dataclass(frozen=True, slots=True)
 class GateResult:
     pair: DocumentPair
-    outcome: GateOutcome
     gate_calls: int  # rewrites asked for: at most one per document
     raw: dict[str, object] | None  # what the writer returned, unchanged; None when a stored pair was reused
 
     @property
     def hard(self) -> tuple[str, ...]:
         return hard_flags((*self.pair.resume.flags, *self.pair.letter.flags))
+
+    @property
+    def outcome(self) -> GateOutcome:
+        return "parked" if self.hard else "revised" if self.gate_calls else "passed"
 
 
 def hard_flags(flags: Iterable[str]) -> tuple[str, ...]:
