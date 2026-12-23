@@ -2,6 +2,12 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: a third pass over the code
+
+- **The app is about 600 lines shorter, and nothing on the page changed.** *Why:* fields nobody read, a second way to fetch a posting and links between skills that nothing followed were still there. The numbers are in [the cleanup](docs/cleanup.md).
+- **Résumés are read from PDF only, also in code.** *Why:* the page never took a Word file, so the reader for it and two libraries were there for nothing.
+- **A posting's text always comes from its own page.** *Why:* there were two ways to get the same text, and only one was needed.
+
 ## 2026-12-23: the first real form
 
 - **The model plans the search.** It reads titles, months, education and skills, without names or employers, and returns the titles to look for and a level. When a search runs dry it is asked again for wider ones, three times at most. *Why:* fixed title rules missed jobs, and widening them by hand never ends.

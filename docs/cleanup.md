@@ -4,14 +4,14 @@ I wanted a third of the code. The first pass kept every feature and saved almost
 
 | Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **15,539** |
-| Test lines | 19,728 | 14,953 | **10,908** |
-| App files | 145 | 145 | 111 |
+| App lines | 35,690 | 34,248 | **15,849** |
+| Test lines | 19,728 | 14,953 | **11,749** |
+| App files | 145 | 145 | 113 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
 | Worst function | 82 | 20 | 20 |
-| Functions longer than 60 lines | 47 | 0 | 0 |
-| Longest function, in lines | 376 | 59 | 59 |
-| Lint and type rules switched off in the app | 25 | 15 | 5 |
+| Functions longer than 60 lines | 47 | 0 | 1 |
+| Longest function, in lines | 376 | 59 | 66 |
+| Lint and type rules switched off in the app | 25 | 15 | 6 |
 
 Complexity counts the paths through a function. No line got longer to make these numbers look better: the limit is still 120 characters, and the linter enforces it.
 
@@ -22,6 +22,14 @@ Complexity counts the paths through a function. No line got longer to make these
 - **Questions during a run,** and everything that parked a job and picked it up after an answer.
 - **Fallbacks.** A step that fails skips the job and says why.
 
+## The third pass
+
+The second pass ended at 15,539 lines. New form rules then took the app back up to 16,474. I went over it once more for code that does nothing for the user, and got to 15,849. Without blank lines, comments and docstrings that is 12,742 lines before and 12,205 after.
+
+What went: job fields nobody reads, a second way to fetch a posting's text, four of the eight search fields, skill links nothing follows, a table of provinces that `pycountry` already has, and reading Word files, which the page never accepted.
+
+I had hoped for 6,000. Most of what is left is rules: what to mask, what a posting asks for, what a form question means, whether a sentence is true. Getting there would mean removing features, not tidying.
+
 ## What it costs
 
 - One job site, one model provider, no fully local mode.
@@ -31,7 +39,7 @@ Complexity counts the paths through a function. No line got longer to make these
 
 ## How I know it still works
 
-- **1,630 tests pass.** One fails in my container only, because it runs as root.
+- **1,890 tests pass** on my Mac, in a fresh copy installed the way the README says.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). I repeated the invented one after the last change to the code.
 - **The live evaluation** passes every mark: [latest results](../evals/results/latest.md).
 - **The last untangling changed nothing:** old and new code gave identical output on the recorded answers, on the attack sets, and on thousands of random cases.
