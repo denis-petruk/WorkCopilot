@@ -9,6 +9,7 @@ from typing import cast
 import pytest
 
 from job_automation.forms.application.service import LATER_PAGES
+from job_automation.forms.domain.profile_answers import shown_to_owner
 from job_automation.forms.ports import PageError, PageErrorCode
 from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
@@ -43,6 +44,14 @@ async def test_a_legal_answer_that_does_not_stay_is_listed_too(tmp_path: Path) -
     asked = "Are you legally authorized to work in Canada?"
     page = _Stubborn([_form(_field("auth", asked), final=True)], drops={"auth"})
     assert await _Rig(tmp_path).fill(page) == (asked,)
+
+
+@_sync
+async def test_the_unrestricted_right_to_work_is_filled_and_shown(tmp_path: Path) -> None:
+    asked = "Do you have the unrestricted right to work in the country where this role is located?"
+    page = HtmlPage([_form(_select("q", asked, ("Yes", "No"), blank=""), final=True)])
+    assert await _Rig(tmp_path).fill(page) == ()
+    assert page.values == {"q": "Yes"} and shown_to_owner(asked)
 
 
 @_sync

@@ -37,6 +37,8 @@ _CASES = [
     ("Legally authorized to work in Canada?", AUTH),
     ("Are you legally authorized to work in the country in which this position is located?", AUTH),
     ("Are you legally authorized to work?", AUTH),
+    ("Do you have the unrestricted right to work in the country where this role is located?*", WITHOUT),
+    ("Do you have unrestricted authorization to work in Canada?", WITHOUT),
     ("Will you now or in the future require sponsorship for an employment visa?", SPONSOR),
     ("Will you now, or in the future, require sponsorship for employment visa status (e.g., H-1B visa status)?",
      SPONSOR),
@@ -191,6 +193,7 @@ def test_authorized_without_sponsorship_combines_both_facts(
     for label in (
         "Are you legally authorized to work in Canada without sponsorship?",
         "Are you legally authorized to work without requiring sponsorship?",
+        "Do you have the unrestricted right to work in the country where this role is located?",
     ):
         assert _answer(rig, label) == answer
 

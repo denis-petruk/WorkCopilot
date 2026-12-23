@@ -87,6 +87,11 @@ _WITHOUT_FORM = re.compile(
     rf"(?:are you |can you )?{_LAWFULLY}(?:(?:{_ALLOWED}|able) to )?{_LAWFULLY}work{_AT} without "
     rf"(?:the need for |needing |requiring )?(?:any )?{_SPONSOR_KIND}sponsorship{_AT}"
 )
+# Holding this right means both: allowed to work, and nobody has to sponsor it. The owner sees the answer.
+_UNRESTRICTED_FORM = re.compile(
+    rf"do you (?:have|hold|possess) (?:the |an )?unrestricted (?:right|authori[sz]ation|permission) to "
+    rf"{_LAWFULLY}(?:work|be employed){_AT}"
+)
 _NOW = re.compile(r"\b(?:now|currently|presently)\b")
 _WHEN = (
     r"\b(?:now|currently|presently)\b,?(?: or,?(?: will you)?(?: at (?:any|some) (?:time|point))?"
@@ -191,7 +196,7 @@ def legal_question(label: str) -> LegalKind | None:
     text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
     if _SPONSOR_FORM.fullmatch(text) or _SPONSOR_US.fullmatch(text) or _SPONSOR_HEADING.fullmatch(text):
         return "sponsorship"
-    if _WITHOUT_FORM.fullmatch(text):
+    if _WITHOUT_FORM.fullmatch(text) or _UNRESTRICTED_FORM.fullmatch(text):
         return "without_sponsorship"
     asked = " ".join(_AT_US.sub("", text, count=1).split())
     if not any(p.fullmatch(asked) for p in _AUTHORIZED_FORMS):

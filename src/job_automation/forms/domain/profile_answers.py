@@ -322,10 +322,10 @@ def _pay(field: FormField, posting: PostingContext) -> str | None:
 
 
 def shown_to_owner(label: str) -> bool:
-    """Code answers what the résumé does not say, so the owner is shown the answer."""
+    """Code answers more than the owner said in so many words, so the owner is shown the answer."""
     text = normalize_label(label)
     return bool(_TIES.search(text) or _WORKED_HERE.search(text) or _NEWS.search(text) or _AT_THE_OFFICE.search(text)
-                or is_pay_expectation(label))
+                or is_pay_expectation(label) or "unrestricted" in text)
 
 
 _NOT_AN_ADDRESS = re.compile(

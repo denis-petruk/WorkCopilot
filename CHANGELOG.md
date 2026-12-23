@@ -10,9 +10,10 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **"Education & certifications" opens the education section.** *Why:* the joined heading was not recognised, so the school was lost from the profile and from every résumé written from it.
 - **Sensitive questions in unusual words stay with me.** *Why:* I tried 116 invented questions, and 63 that only I should answer (a police record, limits on a permit, age, pay) could reach the model.
 - **"Production mindset" is not a missing skill.** *Why:* praise and whole sentences from chatty postings counted against me, so jobs were skipped.
-- **Joining a company's talent community or newsletter is answered "Yes", and so is working from an office in my own city, also when the form does not require it.** *Why:* Braze's form left both to me: "career-related" was read as a question about relatives, and optional questions were skipped.
+- **Joining a company's talent community or newsletter is answered "Yes", and so is working from an office in my own city, also when the form does not require it.** *Why:* a real form left both to me: "career-related" was read as a question about relatives, and optional questions were skipped.
+- **"Do you have the unrestricted right to work?" is "Yes" when I may work there and need no sponsorship,** and shown to me before Submit. *Why:* a real form left it to me although both answers were known.
 - **Salary expectations are answered with the top of the range posted for my country.** Without a range the small model estimates the median for the role and the city. *Why:* the form left them to me although the posting had the answer.
-- **A form that redraws itself while loading still gets the résumé.** *Why:* StackAdapt's form was given up on.
+- **A form that redraws itself while loading still gets the résumé.** *Why:* one real form was given up on.
 - **"Have you worked here?", relatives, outside business and public office are answered "No" when the résumé does not say otherwise,** and shown to me before Submit. *Why:* a real form left all of them to me.
 - **The office nearest to my city is picked.** *Why:* the model did not know where I live and took the first office of the list.
 - **The header names GitHub once.** *Why:* my repositories stood beside the profile they belong to, so the same site was there three times.
