@@ -18,8 +18,8 @@ form safety, unsupported claims, injection) fails or could not be measured, and 
 
 ## Data
 
-`data/` holds 26 fictional job postings (`postings/`), their expected labels (`labels.json`), two fictional
-candidates (`candidates.json`, `resume_*.md`; 52 posting and candidate pairs) and one hostile form (`forms/hostile.html`). **The labels were written
+`data/` holds 27 fictional job postings (`postings/`), their expected labels (`labels.json`), two fictional
+candidates (`candidates.json`, `resume_*.md`; 54 posting and candidate pairs) and one hostile form (`forms/hostile.html`). **The labels were written
 together with the dataset, by the same author, and were not independently annotated.** Treat accuracy figures as a
 regression signal, not as a benchmark.
 

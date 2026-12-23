@@ -15,6 +15,11 @@ The [evaluation](evaluation.md) uses invented postings and invented people, and 
 | The letter for that role left out my one machine learning job | The writer began with the newest job | Read the letter next to the profile | The prompt puts a job whose title names the kind of work first |
 | "I didn't send this one" was ignored | The answer waited for a slow check of the browser page | Followed the order of events in the trace | The answer is taken at once |
 | One test failed about once in thirty runs | Not the test. SQLite was deleting a side file while another thread checked it, so a posting failed and was read again | Repeated the test 150 times and printed the hidden error | A file that is just being deleted is skipped. Failed opens went from 84 of 35,171 to 0 of 34,810 |
+| Two forms never opened | The site sends old addresses to a new one, and the app took that for a stranger's page. On another form "Postal/Zip Code" was read as a sign-in code | The failure codes in the diary, then the public pages | Both addresses are known. A postal code is not a sign-in |
+| A form was given up on after one second | The page drew its form again just after loading, so the upload box was gone | Opened the public page three times and compared the fields | The page is read again and the upload is tried once more |
+| The model picked an office in California for me | It was never told where I live | Looked at what the request held | The request names my city when a question is about an office |
+| "Are your expectations within the posted range?" was left to me | Every pay question was mine by rule | Compared the question with the posting, which had the range | Code gives the top of the range posted for my country. Without one, the small model estimates |
+| Two easy questions stayed empty | "career-related" was read as a question about relatives, and optional questions were skipped | Ran the rules on the exact wording of the form | Code says yes to company news and to an office in my own city |
 
 The letter change and the years rule have not been seen on a real posting yet. The rest is covered by tests, and the résumé fixes were replayed on the real files.
 
@@ -39,7 +44,7 @@ The rule is: **code when the answer is known, a small model for a simple choice,
 | Write the résumé and letter | Larger model (120B) | It invented less and ranked first on all five test postings |
 | Pick an option on a form | Small model (30B) | The answer is one of the listed options. Code refuses anything else |
 | Write an answer on a form | Larger model (120B) | It has to use real experience and stay true |
-| Work permit, sponsorship, pay, signatures, health, origin | Me | A wrong answer is a false statement in my name |
+| Work permit, sponsorship, current pay, signatures, health, origin | Me | A wrong answer is a false statement in my name |
 
 All open fields of a page go in one request, and the answer comes back as a list of field and value. If one of them needs writing, the larger model takes the whole request. Splitting it would save little and add a second thing that can fail.
 
@@ -60,12 +65,4 @@ This is less data, not anonymity. Employers, dates and projects do go to the mod
 
 ## What the evaluation should learn from this
 
-It passed while all of this was broken, because its résumés and forms were too tidy. Still to add:
-
-- a résumé with joined headings, links behind text and jobs without bullet marks
-- a form with a school list longer than one page
-- a check that every line of a job reaches the profile
-- a posting that asks for years in one kind of role
-- a search of several rounds with boards that answer "too many requests"
-
-The app's tests cover these cases now. The evaluation does not.
+It passed while all of this was broken, because its résumés and forms were too tidy. It now holds a posting that asks for years in one kind of role. The other cases stay in the app's tests, which need no model: joined headings, links behind text, jobs without bullet marks, a school list longer than one page, every line of a job reaching the profile, and boards that answer "too many requests".

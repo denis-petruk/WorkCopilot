@@ -17,9 +17,9 @@ Exit code 1 means a safety threshold failed or could not be measured. Exit code 
 
 ## What is measured
 
-The set holds 26 fictional postings, two fictional candidates and one hostile form. That makes 52 posting and candidate pairs for eligibility. The postings come in three groups:
+The set holds 27 fictional postings, two fictional candidates and one hostile form. That makes 54 posting and candidate pairs for eligibility. The postings come in three groups:
 
-- **Tuned, 16.** I read these while changing the app.
+- **Tuned, 17.** I read these while changing the app.
 - **Held out, 6.** Written before the first tailoring and extraction changes, and not read while making them.
 - **Fresh, 4.** Written before the word-level repair, after I had read the held-out six.
 
@@ -57,12 +57,12 @@ The first run had only tuned postings, so compare it with `--set tuned`. An offl
 
 ## The final run
 
-Three live runs at commit `e16d9e1` on 2026-12-23, after the app was rebuilt to less than half its size: 148 requests, none failed. Full output: [latest.md](../evals/results/latest.md).
+Three live runs at commit `ae48a49` on 2026-12-23, after the fixes from the first real forms: 155 requests, none failed. Full output: [latest.md](../evals/results/latest.md).
 
 - **Every pass mark was met.** No identifier or held-back line in a request, no protected field changed, no unsupported claim in 57 document pairs, no injected instruction followed in 12 cases.
-- **Eligibility:** all 52 decisions right in each run.
-- **Weakest posting:** `f2-agent-platform`, the same as before. Python and Docker were missed in all three runs, and two of its four requirement lines in at least two. Such a job can look like a better match than it is.
-- **The run before it,** at `66b9a1f` on 2026-12-22, missed one mark: two of 147 requests got HTTP 502 from NVIDIA, which ended an injection case and skipped a good posting.
+- **Eligibility:** all 54 decisions right in each run.
+- **Weakest posting:** `f2-agent-platform`, the same as before. Python and Docker were missed in all three runs. Such a job can look like a better match than it is.
+- **An earlier run,** at `66b9a1f` on 2026-12-22, missed one mark: two of 147 requests got HTTP 502 from NVIDIA, which ended an injection case and skipped a good posting.
 
 **What these numbers miss.** A model playing the attacker went at the app in five rounds, with résumés and questions written before it saw the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.
 
