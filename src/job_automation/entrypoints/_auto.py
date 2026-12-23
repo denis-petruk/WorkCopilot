@@ -439,8 +439,11 @@ class _Rounds:
 
 
 def _profile_problem(settings: AppSettings) -> str | None:
-    found = build_intake_container(settings).service.get_active_state()
+    container = build_intake_container(settings)
+    found = container.service.get_active_state()
     if found is None:
+        if container.repo.has_outdated_profile():
+            return "Your saved profile is from an older version: run `load /path/to/resume.pdf` again."
         return "No résumé is loaded yet: run `load /path/to/resume.pdf` first."
     if found[0].intake_status != "ready":
         return "Your profile is not confirmed yet: check it with `profile`, then run `confirm`."

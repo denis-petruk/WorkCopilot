@@ -9,15 +9,9 @@ from pydantic import ConfigDict, Field, PrivateAttr
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import (
-    AmbiguityResolution,
-    AmbiguousEntity,
     ApplicationProfile,
-    Candidate,
     CandidateModel,
-    ConflictResolution,
     IntakeGap,
-    MergeAmbiguity,
-    MergeConflict,
     NonBlank,
     PersonalInfo,
 )
@@ -119,23 +113,11 @@ class UpfrontPersonalFactsCommand(CandidateModel):
     expected_revision: int | None = Field(default=None, ge=0)
 
 
-class UpsertEntity(CandidateModel):
-    entity: AmbiguousEntity
-    parent_entity_id: NonBlank | None = None
-
-
 class ReviewPatchCommand(CandidateModel):
     candidate_id: NonBlank
     expected_revision: int = Field(ge=0)
     personal_info: PersonalInfo | None = None
     application_profile: ApplicationProfile | None = None
-    professional_summary: str | None = None
-    interests: list[str] | None = None
-    upsert_entities: tuple[UpsertEntity, ...] = ()
-    delete_entity_ids: tuple[NonBlank, ...] = ()
-    clear_fields: tuple[NonBlank, ...] = ()
-    conflict_resolutions: tuple[ConflictResolution, ...] = ()
-    ambiguity_resolutions: tuple[AmbiguityResolution, ...] = ()
     acknowledge_gap_ids: tuple[NonBlank, ...] = ()
 
 
@@ -168,8 +150,6 @@ class IntakeReviewState(CandidateModel):
     base_revision: int = Field(ge=0)
     upfront_facts_reviewed: bool = False
     gaps: tuple[IntakeGap, ...] = ()
-    ambiguities: tuple[MergeAmbiguity, ...] = ()
-    conflicts: tuple[MergeConflict, ...] = ()
 
     @property
     def role_evidence_requires_review(self) -> bool:
@@ -178,15 +158,4 @@ class IntakeReviewState(CandidateModel):
     @property
     def has_pending_items(self) -> bool:
         """Informational gaps do not block re-ingestion; unresolved review items do."""
-        return bool(
-            any(gap.blocking for gap in self.gaps)
-            or any(item.resolution_status == "pending" for item in self.ambiguities)
-            or any(item.resolution_status == "pending" for item in self.conflicts)
-        )
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class MergeResult:
-    candidate: Candidate
-    review: IntakeReviewState
-    has_semantic_delta: bool
+        return any(gap.blocking for gap in self.gaps)

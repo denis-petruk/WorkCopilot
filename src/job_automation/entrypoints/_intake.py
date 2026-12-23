@@ -80,7 +80,8 @@ def with_owner_name(run: Callable[[str | None], _T], owner_name: str | None, ask
 SEND_REVIEW_HELP = "Nothing was sent to a model. Run this in a terminal to check what will be sent."
 SEND_REVIEW_PROMPT = "Numbers to keep private (2 5), +numbers to send a kept line (+1), Enter to send, q to cancel: "
 REPLACED_HELP = (
-    "This version reads your résumé again, so these entries are replaced, including any change you made to them:"
+    "Uploading a new résumé replaces what was read from the old one. Your contact details and answers stay.\n"
+    "These entries are replaced, including any change you made to them:"
 )
 RELEASE_HELP = (
     "A line you release has your name, phone numbers, emails, common postcodes and common ID numbers masked. "
@@ -287,8 +288,6 @@ def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> Non
             "personal_info": {**dict.fromkeys(_CONTACT_FIELDS, True), "location": _ADDRESS_FIELDS},
             "application_profile": {"work_authorizations"},
             "confirmed_fields": True,
-            "cleared_fields": True,
-            "deleted_entity_keys": True,
         },
     )
     review_data = None
@@ -301,16 +300,6 @@ def _show_state(state: tuple[Candidate, IntakeReviewState | None] | None) -> Non
                     mode="json", exclude={"detail"} if gap.field_key in _PRIVATE_REVIEW_FIELDS else None,
                 )
                 for gap in review.gaps
-            ],
-            "ambiguities": [
-                item.model_dump(mode="json") for item in review.ambiguities if item.resolution_status == "pending"
-            ],
-            "conflicts": [
-                item.model_dump(
-                    mode="json",
-                    exclude={"existing_value", "incoming_value"} if item.field_key in _PRIVATE_REVIEW_FIELDS else None,
-                )
-                for item in review.conflicts if item.resolution_status == "pending"
             ],
         }
     print(json.dumps({"candidate": facts, "review": review_data}))

@@ -13,9 +13,7 @@ from job_automation.candidate.domain.extraction import (
     clean_candidate_skills,
     map_extracted_resume_indexed,
     project_tech_stacks,
-    remap_review_skill_ids,
     section_skills,
-    skill_id_map,
     validate_and_normalize_extraction,
 )
 from job_automation.candidate.domain.identity import (
@@ -31,25 +29,23 @@ from job_automation.candidate.domain.intake import (
     DecodedDocument,
     ExtractedResume,
     IntakeReviewState,
-    MergeResult,
     PendingArtifact,
     ReviewPatchCommand,
     UpfrontPersonalFactsCommand,
 )
-from job_automation.candidate.domain.merge import (
-    apply_human_review_patch,
-    build_review_readiness_snapshot,
-    merge_candidate,
-)
 from job_automation.candidate.domain.models import (
     SEND_REVIEW_VERSION,
     Candidate,
-    IntakeGap,
     PersonalInfo,
-    entity_id,
     intake_gap,
 )
 from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
+from job_automation.candidate.domain.review import (
+    apply_human_review_patch,
+    build_review_readiness_snapshot,
+    compute_intake_gaps,
+    replace_resume,
+)
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
 from job_automation.candidate.domain.work_auth import with_home_work_authorization
 from job_automation.candidate.ports import (
@@ -124,96 +120,73 @@ def _hold_back(
     return _HeldBack(candidate, words, held, marks, known, freed)
 
 
-def _send_review(candidate: Candidate | None, held: WithheldIdentity, *, stale: bool) -> SendReviewRequiredError:
+def _same_text(back: _HeldBack) -> bool:
+    """The owner approved exactly the text the stored profile was read from."""
+    approved = hashlib.sha256(back.held.approved.encode("utf-8")).hexdigest()
+    return back.candidate is not None and back.candidate.reviewed_resume_sha256 == approved
+
+
+def _send_review(candidate: Candidate | None, held: WithheldIdentity) -> SendReviewRequiredError:
     shown = tuple(line for line in held.text.splitlines() if line.strip())
     links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
-    replaced: tuple[str, ...] = ()
-    if candidate is not None:
-        replaced = candidate.resume_entries()
-        if not stale:  # only the entries this text no longer supports
-            staying = set(candidate.supported_by(held.approved, held.withheld).resume_entries())
-            replaced = tuple(entry for entry in replaced if entry not in staying)
+    replaced = candidate.resume_entries() if candidate is not None else ()
     return SendReviewRequiredError(shown, held.withheld, links, replaced)
 
 
-def _carried_over(
-    candidate: Candidate | None, review: IntakeReviewState | None, held: WithheldIdentity, *, stale: bool
-) -> tuple[Candidate | None, IntakeReviewState | None]:
-    """The stored rows the newly approved text still supports. From here on, nothing reads the whole résumé."""
-    if candidate is None:
-        return None, review
-    if stale:  # it may hold lines the owner has just kept back
-        candidate, review = candidate.without_resume_content(), None
-    pruned = candidate.supported_by("\n".join((held.approved, *held.links)), held.withheld)
-    return (pruned, None) if pruned != candidate else (candidate, review)
-
-
-def _merge_extracted(
-    candidate: Candidate | None,
+def _read_profile(
+    stored: Candidate | None,
     review: IntakeReviewState | None,
     extracted: ExtractedResume,
     names: SkillNames,
     back: _HeldBack,
-) -> MergeResult:
+    *,
+    same_document: bool,
+) -> tuple[Candidate, IntakeReviewState]:
+    """The profile the newly read résumé gives, and what in it needs a check."""
     approved = back.held.approved
     linked = "\n".join((approved, *back.held.links))  # the header links code itself read and added back
     normalized = validate_and_normalize_extraction(extracted, source_text=linked, names=names)
-    incoming, position_ids, local_gaps = map_extracted_resume_indexed(
-        normalized.payload, back.held.local, candidate_id=candidate.candidate_id if candidate else None,
+    read, position_ids, local_gaps = map_extracted_resume_indexed(
+        normalized.payload, back.held.local, candidate_id=stored.candidate_id if stored else None,
         names=names, tech_stacks=project_tech_stacks(approved),
         source_text=approved,
     )
-    named = incoming.personal_info.model_copy(update=dict(name_fields(back.words)))  # never from the model
-    incoming = incoming.model_copy(update={"personal_info": named})
-    recovery_gaps: tuple[IntakeGap, ...] = ()
-    if extracted.role_evidence_only:
-        recovery_gaps = (intake_gap("employment", ROLE_EVIDENCE_REVIEW, blocking=True),)
-    # A later model response cannot prove omitted roles were recovered.
-    # Preserve the prior gap until the user explicitly reviews and acknowledges it.
-    return merge_candidate(
-        candidate,
-        incoming,
-        sensitivity_flags=back.held.local.sensitivity_flags,
-        existing_review=review,
-        extraction_gaps=(
-            *bind_extraction_notices(incoming, normalized.notices, position_ids=position_ids),
-            *local_gaps,
-            *recovery_gaps,
-        ),
-    )
-
-
-def _finalize(
-    merged: MergeResult, names: SkillNames, back: _HeldBack, now: datetime, *, owner_named: bool
-) -> tuple[Candidate, IntakeReviewState]:
-    """Clean the skills, add the work authorization suggestion and record what the owner approved."""
-    approved = back.held.approved
     section = {match_text(n): (n, c) for n, c in section_skills(approved, names)}
-    cleaned = clean_candidate_skills(
-        merged.candidate.skills, names=names, confirmed=merged.candidate.confirmed_fields,
-        section=section, source_text=approved,
-    )
-    final = with_home_work_authorization(merged.candidate.model_copy(update={"skills": cleaned}), now)
+    read = read.model_copy(update={
+        "personal_info": read.personal_info.model_copy(update=dict(name_fields(back.words))),  # never from the model
+        "skills": clean_candidate_skills(read.skills, names=names, section=section, source_text=approved),
+    })  # fmt: skip
+    profile = replace_resume(stored, read)
+    extra = [*bind_extraction_notices(read, normalized.notices, position_ids=position_ids), *local_gaps]
+    if extracted.role_evidence_only:
+        extra.append(intake_gap("employment", ROLE_EVIDENCE_REVIEW, blocking=True))
+    if same_document and review is not None:
+        # A later model response cannot prove omitted roles were recovered: that check stays until the owner makes it.
+        extra += [gap for gap in review.gaps if gap.reason == ROLE_EVIDENCE_REVIEW]
+    gaps = compute_intake_gaps(profile, sensitivity_flags=back.held.local.sensitivity_flags, extra_gaps=extra)
+    reviewed = review is not None and review.upfront_facts_reviewed
+    return profile, IntakeReviewState(base_revision=profile.revision, upfront_facts_reviewed=reviewed, gaps=tuple(gaps))
+
+
+def _finalize(profile: Candidate, back: _HeldBack, now: datetime, *, owner_named: bool) -> Candidate:
+    """Add the work authorization suggestion and record what the owner approved."""
+    final = with_home_work_authorization(profile, now)
     marked = {_line_hash(line) for line in back.marks if line.strip()}
     final = final.model_copy(update={
         "private_line_hashes": (back.known - {_line_hash(line) for line in back.freed}) | marked,
         "send_review_version": SEND_REVIEW_VERSION,
-        "reviewed_resume_sha256": hashlib.sha256(approved.encode("utf-8")).hexdigest(),
+        "reviewed_resume_sha256": hashlib.sha256(back.held.approved.encode("utf-8")).hexdigest(),
     })  # fmt: skip
     if owner_named:  # typed by the owner, so it is confirmed
         typed = {f"personal_info.{key}" for key, value in name_fields(back.words).items() if value}
         final = final.model_copy(update={"confirmed_fields": final.confirmed_fields | typed})
-    review = remap_review_skill_ids(merged.review, skill_id_map(merged.candidate.skills, cleaned, names=names))
-    return final, review
+    return final
 
 
 def _with_birth_date(candidate: Candidate, date_of_birth: date | None) -> Candidate:
-    field = "personal_info.date_of_birth"
-    cleared = candidate.cleared_fields
     return candidate.model_copy(update={
         "personal_info": candidate.personal_info.model_copy(update={"date_of_birth": date_of_birth}),
-        "confirmed_fields": candidate.confirmed_fields | {field},
-        "cleared_fields": cleared | {field} if date_of_birth is None else cleared - {field},
+        "confirmed_fields": candidate.confirmed_fields | {"personal_info.date_of_birth"},
     })  # fmt: skip
 
 
@@ -273,7 +246,6 @@ class CandidateIntakeService:
                 ),
                 application_profile=cmd.application_profile if "application_profile" in cmd.model_fields_set else None,
             ),
-            now=now,
         )
         return self._repository.upsert_upfront_candidate(
             candidate, updated_review, expected_revision=cmd.expected_revision,
@@ -313,16 +285,18 @@ class CandidateIntakeService:
                 released_lines=released_lines,
             )
             if private_lines is None:
-                raise _send_review(back.candidate, back.held, stale=stale)
+                raise _send_review(back.candidate, back.held)
+            unchanged = same_document and not stale and back.candidate == candidate and _same_text(back)
+            if unchanged and candidate is not None and review is not None:
+                return candidate, review  # the same file with the same lines changes nothing
 
-            candidate, review = _carried_over(back.candidate, review, back.held, stale=stale)
             now = self._clock()
             pending = None if same_document else self._reserve(document, len(raw_bytes), now)
             try:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
-                merged, names = await self._extract_and_merge(candidate, review, back)
-                final, review = _finalize(merged, names, back, now, owner_named=bool(owner_name))
+                profile, review = await self._extract(back, review, same_document=same_document)
+                final = _finalize(profile, back, now, owner_named=bool(owner_name))
                 saved = self._repository.commit_intake_result(
                     candidate=final,
                     review=review,
@@ -337,14 +311,15 @@ class CandidateIntakeService:
 
             return saved, review.model_copy(update={"base_revision": saved.revision})
 
-    async def _extract_and_merge(
-        self, candidate: Candidate | None, review: IntakeReviewState | None, back: _HeldBack
-    ) -> tuple[MergeResult, SkillNames]:
+    async def _extract(
+        self, back: _HeldBack, review: IntakeReviewState | None, *, same_document: bool
+    ) -> tuple[Candidate, IntakeReviewState]:
         """The one model call: only the held-back text is sent."""
         with known_identifiers(back.held.identifiers):
             extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
-        names = self._skill_names()
-        return _merge_extracted(candidate, review, extracted, names, back), names
+        return _read_profile(
+            back.candidate, review, extracted, self._skill_names(), back, same_document=same_document
+        )
 
     def _reserve(self, document: DecodedDocument, byte_size: int, now: datetime) -> PendingArtifact:
         artifact_id = f"art-{uuid4().hex}"
@@ -383,10 +358,7 @@ class CandidateIntakeService:
 
     def apply_review_edits(self, cmd: ReviewPatchCommand) -> tuple[Candidate, IntakeReviewState]:
         candidate, review = self._reviewed_state(cmd.expected_revision, cmd.candidate_id)
-        updated, edited = apply_human_review_patch(candidate, review, cmd, now=self._clock())
-        before = {entity_id(row) for _, _, row in candidate.entities()}
-        added = {entity_id(row) for _, _, row in updated.entities()} - before
-        updated = updated.model_copy(update={"typed_ids": updated.typed_ids | added})
+        updated, edited = apply_human_review_patch(candidate, review, cmd)
         saved = self._repository.save_review_update(
             candidate=updated, review=edited, expected_revision=cmd.expected_revision,
         )

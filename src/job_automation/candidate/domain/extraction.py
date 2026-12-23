@@ -27,7 +27,6 @@ from job_automation.candidate.domain.intake import (
     ExtractedProject,
     ExtractedResume,
     ExtractedSkill,
-    IntakeReviewState,
 )
 from job_automation.candidate.domain.models import (
     SKILL_REF_FIELDS,
@@ -36,15 +35,12 @@ from job_automation.candidate.domain.models import (
     IntakeGap,
     Link,
     Location,
-    MergeAmbiguity,
-    MergeConflict,
     Position,
     PositionLocation,
     Project,
     intake_gap,
     is_http_url,
     is_prose_employment_type,
-    moved_gap,
     plausible_person_name,
 )
 from job_automation.candidate.domain.privacy import (
@@ -703,19 +699,16 @@ def clean_candidate_skills(
     skills: Sequence[CandidateSkill],
     *,
     names: SkillNames,
-    confirmed: frozenset[str] = frozenset(),
     section: Mapping[str, tuple[str, str]] | None = None,
     source_text: str | None = None,
 ) -> list[CandidateSkill]:
-    """Filter non-skills & planned skills (human-confirmed exempt), dedup by ``names.key``, union refs (D5, D6)."""
+    """Filter non-skills & planned skills, dedup by ``names.key``, union refs (D5, D6)."""
     sect = section or {}
     lines = partition_planned_lines(source_text) if source_text is not None else None
     groups: dict[str, list[CandidateSkill]] = {}
     for skill in skills:
-        is_confirmed = any(path.startswith(f"skill:{skill.candidate_skill_id}.") for path in confirmed)
-        if not is_confirmed and (
-            not is_skill_name(skill.name, names=names)
-            or (lines is not None and is_planned_skill(skill.name, skill.source_category, lines))
+        if not is_skill_name(skill.name, names=names) or (
+            lines is not None and is_planned_skill(skill.name, skill.source_category, lines)
         ):
             continue
         groups.setdefault(names.key(skill.name), []).append(skill)
@@ -730,58 +723,6 @@ def clean_candidate_skills(
         }
         cleaned.append(head.model_copy(update={**union, "name": name, "source_category": category}))
     return cleaned
-
-
-def skill_id_map(
-    before: Sequence[CandidateSkill], after: Sequence[CandidateSkill], *, names: SkillNames
-) -> dict[str, str | None]:
-    """Each stored skill id -> the id of the kept skill with the same identity key (None when dropped)."""
-    kept_by_key = {names.key(skill.name): skill.candidate_skill_id for skill in after}
-    return {skill.candidate_skill_id: kept_by_key.get(names.key(skill.name)) for skill in before}
-
-
-def _remap_skill_field_key(field_key: str, mapping: Mapping[str, str | None]) -> str | None:
-    """``skill:<id>.<field>`` re-pointed at the kept id; None when the skill was dropped."""
-    if not field_key.startswith("skill:") or "." not in field_key:
-        return field_key
-    stored_id, _, field = field_key[len("skill:"):].partition(".")
-    kept = mapping.get(stored_id, stored_id)
-    return None if kept is None else f"skill:{kept}.{field}"
-
-
-def remap_review_skill_ids(review: IntakeReviewState, mapping: Mapping[str, str | None]) -> IntakeReviewState:
-    """Re-point review items that reference a stored skill id at the kept duplicate (or drop them) (D6, R7)."""
-    gaps: dict[str, IntakeGap] = {}
-    for gap in review.gaps:
-        field_key = _remap_skill_field_key(gap.field_key, mapping)
-        if field_key is None:
-            continue
-        if field_key != gap.field_key:
-            gap = moved_gap(gap, field_key, gap.reason)
-        gaps.setdefault(gap.gap_id, gap)
-    ambiguities: list[MergeAmbiguity] = []
-    for item in review.ambiguities:
-        if item.entity_kind == "skill":
-            targets = list(dict.fromkeys(
-                kept for target in item.candidate_entity_ids if (kept := mapping.get(target, target)) is not None
-            ))
-            resolved = item.resolved_target_id
-            resolved = mapping.get(resolved, resolved) if resolved is not None else None
-            item = item.model_copy(update={"candidate_entity_ids": targets, "resolved_target_id": resolved})
-        ambiguities.append(item)
-    conflicts: list[MergeConflict] = []
-    for conflict in review.conflicts:
-        if conflict.target_entity_id is not None and mapping.get(conflict.target_entity_id, "") is None:
-            continue
-        field_key = _remap_skill_field_key(conflict.field_key, mapping)
-        if field_key is None:
-            continue
-        target = conflict.target_entity_id
-        if target is not None:
-            target = mapping.get(target, target)
-        conflicts.append(conflict.model_copy(update={"field_key": field_key, "target_entity_id": target}))
-    return review.model_copy(update={"gaps": tuple(gaps.values()), "ambiguities": tuple(ambiguities),
-                                     "conflicts": tuple(conflicts)})
 
 
 def _keep_detail(detail: str, names: SkillNames) -> bool:
