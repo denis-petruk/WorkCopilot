@@ -54,6 +54,7 @@ _NOTICE = re.compile(
 _LAWFULLY = r"(?:(?:legally|lawfully) )?"
 _ALLOWED = r"(?:authori[sz]ed|eligible|entitled|permitted)"
 _AT = r"(?: (?:in|within) <c>)?"
+_FOR_US = r"(?: (?:for|at|with) <us>)"
 _AUTHORIZED_FORMS = tuple(
     re.compile(pattern)
     for pattern in (
@@ -64,14 +65,17 @@ _AUTHORIZED_FORMS = tuple(
         r"can you (?:legally|lawfully) work (?:in|within) <c>",
     )
 )
+_AT_US = re.compile(rf"(?: if hired by <us>|{_FOR_US})")  # an authorization question about this employer only
 _SPONSOR_KIND = r"(?:(?:employer|company|immigration|employment|work|visa) )*"
 _SPONSOR_FORM = re.compile(
     rf"(?:will|do|would) you(?: or will you)? (?:require|need) (?:an? )?{_SPONSOR_KIND}sponsorship"
     r"(?: for (?:an? )?(?:employment|work|employment-based)(?: visa| work permit| permit| authori[sz]ation)?"
     r"(?: status)?| for (?:an? )?(?:work )?(?:visa|permit)(?: status)?)?"
-    rf"(?: to {_LAWFULLY}(?:work|be employed|continue working){_AT}| (?:in|within) <c>)?"
-    r"(?: to (?:obtain|maintain|keep) (?:work authori[sz]ation|employment eligibility)(?: (?:in|within) <c>)?)?"
-    r"(?: (?:for|from) (?:us|our company|this (?:role|position|job|company)))?"
+    rf"(?: (?:in order )?to {_LAWFULLY}(?:work|be employed|continue working){_FOR_US}?{_AT}(?: <c>)?"
+    r"| (?:for|in|within) <c>)?"
+    r"(?: to (?:obtain|maintain|keep|retain|continue|extend)(?: or (?:continue|extend))? (?:your )?"
+    r"(?:work authori[sz]ation|employment eligibility)(?: status)?(?: (?:in|within) <c>)?)?"
+    r"(?: (?:for|from) (?:us|<us>|our company|this (?:role|position|job|company)))?"
 )
 _SPONSOR_HEADING = re.compile(rf"(?:visa )?sponsorship requirements?(?: for employment)?{_AT}")  # options state it
 _WITHOUT_FORM = re.compile(
@@ -84,12 +88,17 @@ _WHEN = (
     r"(?: in the future)?\b,?)?",
     r"\b(?:or )?(?:at (?:any|some) (?:time|point) )?in the future\b,?",
 )
-_EXAMPLES = re.compile(r"\((?:e\.g\.|for example|such as|including|yes ?/ ?no|required)[^)]*\)")
-_THE_COUNTRY = re.compile(
-    r"\b(?:the country (?:in which|where) (?:this|the) (?:job|role|position) is (?:located|based)|"
-    r"the country of (?:this|the) (?:job|role|position)|this country)\b"
+_EXAMPLES = re.compile(
+    r"\((?:e\.g\.|for example|such as|including|yes ?/ ?no|required|this information will not be used)[^)]*\)"
 )
-LegalKind = Literal["authorization", "sponsorship", "without_sponsorship"]
+_JOB = r"(?:this|the) (?:job|role|position)(?: posting)?"
+_THE_COUNTRY = re.compile(  # the posting's own country, however the form says it
+    rf"\bthe (?:city/)?country(?:\(s\))? (?:(?:in which|where|that) {_JOB} is (?:located|based|posted)|"
+    rf"(?:in which|for which|where) you are applying|you are applying (?:to|for)|(?:of|listed for) {_JOB})(?!\w)|"
+    rf"\bthe (?:stated )?location (?:(?:of|posted for|associated with) {_JOB})(?!\w)|\bthis (?:country|location)\b"
+)
+HOME_COUNTRY = re.compile(r"\byour (?:current )?country of residence\b", re.IGNORECASE)
+LegalKind = Literal["authorization", "authorization_here", "sponsorship", "without_sponsorship"]
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
     r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
@@ -127,6 +136,14 @@ def is_sensitive(label: str) -> bool:
     )
 
 
+def without_employer(label: str, employer: str) -> str:
+    """The question with the employer's name as "<us>": a name may hold a country ("Example Canada") or any word."""
+    if not (name := re.escape(employer.strip())):
+        return label
+    text = re.sub(rf"(?<!\w){name}['’]s?(?= sponsorship)", "employer", label)
+    return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
+
+
 def legal_question(label: str) -> LegalKind | None:
     """Which confirmed fact answers this question, only when the whole question is a known form; else None."""
     text = label
@@ -137,7 +154,7 @@ def legal_question(label: str) -> LegalKind | None:
                 text = re.sub(rf"(?<!\w)(?:the )?{re.escape(name)}(?!\w)", "<c>", text, flags=re.IGNORECASE)
         for alias in sorted(_ALIASES.get(code, ()), key=len, reverse=True):  # case-sensitive: "us" is a word
             text = re.sub(rf"(?<!\w)(?:(?:the|The) )?{re.escape(alias)}(?!\w)", "<c>", text)
-    text = _THE_COUNTRY.sub("<c>", _EXAMPLES.sub(" ", normalize_label(text)))
+    text = HOME_COUNTRY.sub("<c>", _THE_COUNTRY.sub("<c>", _EXAMPLES.sub(" ", normalize_label(text))))
     for pattern in _WHEN:
         text = re.sub(pattern, " ", text)
     text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
@@ -145,7 +162,10 @@ def legal_question(label: str) -> LegalKind | None:
         return "sponsorship"
     if _WITHOUT_FORM.fullmatch(text):
         return "without_sponsorship"
-    return "authorization" if any(p.fullmatch(text) for p in _AUTHORIZED_FORMS) else None
+    asked = " ".join(_AT_US.sub("", text, count=1).split())
+    if not any(p.fullmatch(asked) for p in _AUTHORIZED_FORMS):
+        return None
+    return "authorization" if asked == text else "authorization_here"
 
 
 def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None) -> bool | None:
@@ -153,6 +173,8 @@ def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None)
     kind = legal_question(label)
     if kind == "authorization":
         return authorized
+    if kind == "authorization_here":  # someone who needs a sponsor may be tied to another employer
+        return authorized if requires_sponsorship is False or not authorized else None
     if kind == "sponsorship":
         text = normalize_label(label)
         if requires_sponsorship and _NOW.search(text) and "future" not in text:

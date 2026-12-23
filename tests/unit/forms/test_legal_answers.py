@@ -58,6 +58,24 @@ _CASES = [
     ("Are you authorized to work in the United States without the need for sponsorship?", WITHOUT),
     ("Can you work in Canada without visa sponsorship?", WITHOUT),
     ("Are you eligible to work in Canada without requiring sponsorship now or in the future?", WITHOUT),
+    ("Are you authorized to work in the city/country where this position is located?", AUTH),
+    ("Are you currently eligible to work in the country(s) where the job is posted?", AUTH),
+    ("Do you have the right to work in the country for which you are applying?", AUTH),
+    ("Are you legally authorized to work in the country you are applying to?", AUTH),
+    ("Are you authorized to work in the stated location of this role?", AUTH),
+    ("Will you now or in the future require sponsorship to work in the country where you are applying?", SPONSOR),
+    ("Do you now, or will you in the future, require sponsorship for employment authorization in order to legally "
+     "work in the location associated with this job posting?", SPONSOR),
+    ("Do you now or in the future require immigration sponsorship for work authorization to work in this location?",
+     SPONSOR),
+    ("Will you require company sponsorship to retain or extend your work authorization in Canada?", SPONSOR),
+    ("Will you require sponsorship? (This information will not be used to judge your application.)", SPONSOR),
+    ("Are you authorized to work in the country where this role is located without restriction?", OWNER),
+    ("Are you authorized to work in the country listed for this role for any employer?", OWNER),
+    ("Are you legally authorized to work in the country where you are applying (Canada or US)?", OWNER),
+    ("If you are not authorized to work in this location, what sponsorship would you require?", OWNER),
+    ("Will you require sponsorship for a visa to remain in your current location?", OWNER),
+    ("We cannot sponsor anyone. Will you require sponsorship to work in Canada?", OWNER),
     ("Is there anything that would legally prevent you from working in Canada?", OWNER),
     ("Are you legally restricted from working for a competitor in Canada?", OWNER),
     ("Do you have any restrictions on your right to work in Canada?", OWNER),
@@ -276,3 +294,63 @@ async def test_a_page_of_legal_questions_is_filled_from_confirmed_facts_only(
     assert await rig.fill(page) == left
     assert {k: v for k, v in (await _values(page)).items() if v} == values
     assert rig.writer.requests == []
+
+
+@pytest.mark.parametrize(
+    ("label", "free", "sponsored"),
+    [
+        ("Do you now, or will you in the future, require immigration sponsorship to work for Example Corp in Canada?",
+         "No", "Yes"),
+        ("Will you now or in the future require sponsorship to work at Example Corp Canada?", "No", "Yes"),
+        ("Will you require Example Corp's sponsorship to continue or extend your work authorization status?",
+         "No", "Yes"),
+        ("Will you require Example Corp’s sponsorship to work in Canada?", "No", "Yes"),
+        # With a sponsor the answer depends on which employer it is, so it is left to the owner.
+        ("Are you authorized to work lawfully in Canada for Example Corp?", "Yes", None),
+        ("Do you have a legal right to work in Canada if hired by Example Corp?", "Yes", None),
+        ("Will you require sponsorship to work for Another Company in Canada?", None, None),
+        ("Will you require sponsorship to work for Example Corp in the United Arab Emirates?", None, None),
+        ("Will you require sponsorship to work for Example Corp in Canada or the United States?", None, None),
+        ("If hired, would Example Corp have to sponsor you in Canada?", None, None),
+    ],
+)
+def test_a_question_that_names_the_employer_is_answered_for_that_employer_only(
+    label: str, free: str | None, sponsored: str | None
+) -> None:
+    field = FormField(id="f", label=label, kind="select", options=_YN, required=True)
+    posting = PostingContext("Example Corp", "CA", "Greenhouse")
+    assert confirmed_answer(field, _candidate(False), posting) == free
+    assert confirmed_answer(field, _candidate(True), posting) == sponsored
+
+
+def test_an_employer_named_after_a_country_does_not_change_the_country_asked_about() -> None:
+    field = FormField(id="f", label="Are you authorized to work for Example Germany?", kind="select", options=_YN)
+    assert confirmed_answer(field, _candidate(False), PostingContext("Example Germany", "CA", "Greenhouse")) == "Yes"
+
+
+def test_the_country_of_residence_is_the_one_in_the_profile() -> None:
+    field = FormField(id="f", label="Do you require visa sponsorship to work in your country of residence?",
+                      kind="select", options=_YN)  # fmt: skip
+    needs = _candidate(True)
+    assert needs.personal_info.location and needs.personal_info.location.country
+    assert confirmed_answer(field, needs, PostingContext("X", "DE", "Greenhouse")) == "Yes"
+    nowhere = needs.model_copy(update={"personal_info": needs.personal_info.model_copy(update={"location": None})})
+    assert confirmed_answer(field, nowhere, PostingContext("X", "CA", "Greenhouse")) is None
+
+
+@pytest.mark.parametrize("option", ["Yes, I hold a work permit", "Yes, as a citizen", "Yes, but only until June"])
+def test_an_option_that_says_more_than_the_owner_did_is_left_empty(option: str) -> None:
+    field = FormField(id="f", label="Are you authorized to work in Canada?", kind="select", options=(option, "No"))
+    assert confirmed_answer(field, _candidate(False), PostingContext("X", "CA", "Greenhouse")) is None
+
+
+def test_an_option_that_promises_the_other_fact_needs_both_answers() -> None:
+    options = ("Yes, I need sponsorship", "No, I am authorized to work for any employer")
+    field = FormField(id="f", label="Will you require sponsorship?", kind="select", options=options)
+    posting = PostingContext("X", "CA", "Greenhouse")
+    assert confirmed_answer(field, _candidate(False), posting) == options[1]
+    unauthorized = _candidate(False)
+    entries = [_authorization("CA", False, False)]
+    profile = unauthorized.application_profile.model_copy(update={"work_authorizations": entries})
+    unauthorized = unauthorized.model_copy(update={"application_profile": profile})
+    assert confirmed_answer(field, unauthorized, posting) is None
