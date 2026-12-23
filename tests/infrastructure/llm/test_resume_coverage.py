@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from job_automation.candidate.domain.grounding import stated_lines
 from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, UsageSnapshot
@@ -114,3 +115,16 @@ def test_a_bad_value_costs_only_itself(field: str, value: object) -> None:
     read = without_invalid({"experience": [role, {"company": "No Title"}], field: value})
     assert isinstance(read, ExtractedResume)
     assert read.experience and [(r.company, r.location) for r in read.experience] == [("Harbor Mills", None)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "• Vector search, reranking — current study and a planned production portfolio project.",
+        "• Stream processing; no completed hands-on streaming implementation claimed.",
+        "- Container orchestration (currently learning)",
+    ],
+)
+def test_a_line_that_says_the_work_is_not_done_supports_no_skill(line: str) -> None:
+    done = "- Planned and delivered the berth booking migration; no completed booking was lost."
+    assert stated_lines(f"{done}\n{line}\n") == [done]
