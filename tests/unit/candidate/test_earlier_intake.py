@@ -42,9 +42,8 @@ def test_an_earlier_profile_blocks_model_calls_until_the_resume_is_reviewed_agai
     guard = bootstrap._guarded(settings, _Never())
     with pytest.raises(CandidateNotReadyError, match="^candidate:resume_review_required$"):
         asyncio.run(guard.invoke(_request(), LLMRequest))
-    with pytest.raises(SendReviewRequiredError) as preview:  # told before anything is replaced
+    with pytest.raises(SendReviewRequiredError):  # asked before anything is replaced
         read_resume(settings, resume_pdf())
-    assert "Interests: zzwithheld" in preview.value.replaced
     reloaded = read_resume(settings, resume_pdf(), private=[])  # same file
     assert "zzwithheld" not in reloaded.model_dump_json() and reloaded.send_review_version
 

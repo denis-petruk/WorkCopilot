@@ -161,8 +161,6 @@ def parse_education_end_date(raw: str | None) -> tuple[str | None, EducationEndS
 class ExperienceBounds:
     min_months: int | None
     max_months: int | None
-    has_unknown: bool = False
-    has_coarse_year_only: bool = False
 
 
 def _elapsed_union(intervals: list[tuple[tuple[int, int], tuple[int, int]]]) -> int:
@@ -181,18 +179,17 @@ def calculate_experience_bounds(
 ) -> ExperienceBounds:
     lower: list[tuple[tuple[int, int], tuple[int, int]]] = []
     upper: list[tuple[tuple[int, int], tuple[int, int]]] = []
-    has_unknown = has_coarse = False
+    unknown = False
     for start, end in intervals:
         if not start.precedes_or_equals(end):
             raise CandidateInvariantError("partial_date:reversed_interval")
         start_range = start.month_range(reference_date)
         end_range = end.month_range(reference_date)
-        has_coarse |= start.kind == "year" or end.kind == "year"
         if start_range is None or end_range is None:
-            has_unknown = True
+            unknown = True
             continue
         lower.append((start_range[1], end_range[0]))
         upper.append((start_range[0], end_range[1]))
-    minimum = _elapsed_union(lower) if lower or not has_unknown else None
-    maximum = None if has_unknown else _elapsed_union(upper)
-    return ExperienceBounds(minimum, maximum, has_unknown, has_coarse)
+    minimum = _elapsed_union(lower) if lower or not unknown else None
+    maximum = None if unknown else _elapsed_union(upper)
+    return ExperienceBounds(minimum, maximum)

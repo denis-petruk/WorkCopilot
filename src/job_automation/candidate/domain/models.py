@@ -271,25 +271,16 @@ class Candidate(CandidateModel):
     @property
     def needs_resume_review(self) -> bool:
         """A résumé was loaded by a version that could keep lines the owner never saw."""
-        was_read = self.master_artifact_id is not None or bool(self.resume_entries())
+        was_read = self.master_artifact_id is not None or any((
+            any(employer.positions for employer in self.employment), self.projects, self.education, self.credentials,
+            self.skills, self.interests, self.professional_summary,
+        ))  # fmt: skip
         return was_read and self.send_review_version < SEND_REVIEW_VERSION
 
     @property
     def review_stamp(self) -> str:
         """Which checked résumé a document is written from."""
         return f"{self.send_review_version}:{self.reviewed_resume_sha256 or ''}"
-
-    def resume_entries(self) -> tuple[str, ...]:
-        """One line per entry that was read from the résumé, for the owner's eyes only."""
-        return (
-            *(f"Work: {p.title}, {e.company}" for e in self.employment for p in e.positions),
-            *(f"Project: {p.name}" for p in self.projects),
-            *(f"Education: {', '.join(filter(None, (e.program, e.institution)))}" for e in self.education),
-            *(f"Credential: {c.name}" for c in self.credentials),
-            *([f"Skills: {', '.join(s.name for s in self.skills)}"] if self.skills else []),
-            *([f"Interests: {', '.join(self.interests)}"] if self.interests else []),
-            *([f"Summary: {self.professional_summary}"] if self.professional_summary else []),
-        )
 
     def entities(self) -> Iterator[EntityRef]:
         for kind, field in ENTITY_COLLECTIONS.items():

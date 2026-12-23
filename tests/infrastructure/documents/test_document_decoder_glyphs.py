@@ -60,11 +60,11 @@ def test_pdf_decoder_strips_del_c0_and_pua_glyphs_and_collapses_spaces() -> None
         "\x7f Architecture:  Unit/Integration Testing, CI/CD, Git/GitHub",
     ])
     decoded = decoder.decode(raw_pdf, filename="resume.pdf")
-    assert "\x7f" not in decoded.text
-    assert "\x00" not in decoded.text
-    assert "•" not in decoded.text  # The input font declares no WinAnsi bullet mapping.
-    assert "  " not in decoded.text
-    assert "Backend & APIs: ASP.NET Core, Entity Framework" in decoded.text
+    assert "\x7f" not in decoded
+    assert "\x00" not in decoded
+    assert "•" not in decoded  # The input font declares no WinAnsi bullet mapping.
+    assert "  " not in decoded
+    assert "Backend & APIs: ASP.NET Core, Entity Framework" in decoded
     assert match_text("\x7f\ue001ASP.NET Core\ue002") == "asp.net core"
 
 
@@ -117,7 +117,7 @@ def test_winansi_bullet_layout_keeps_wrapped_evidence_attached_across_four_page_
     pdf.save()
     decoded = LocalDocumentDecoder(max_bytes=1_000_000, max_pages=5).decode(out.getvalue(), filename="fictional.pdf")
     for line in ("2020 to 2022", "Compared a fictional set", "of paper prototypes."):
-        assert line in decoded.text
-    assert "• Documented a fictional project." in decoded.text
-    assert "• Organized an imaginary event." in decoded.text
-    assert "\x7f" not in decoded.text
+        assert line in decoded
+    assert "• Documented a fictional project." in decoded
+    assert "• Organized an imaginary event." in decoded
+    assert "\x7f" not in decoded

@@ -77,7 +77,7 @@ def test_an_unconfirmed_value_the_new_resume_lacks_is_dropped() -> None:
     assert found.personal_info == PersonalInfo()
 
 
-def test_the_owner_is_told_what_is_replaced_and_what_they_typed_stays(tmp_path: Path) -> None:
+def test_the_owner_checks_a_newer_resume_first_and_what_they_typed_stays(tmp_path: Path) -> None:
     settings = AppSettings(app_data_root=tmp_path / "data")
     loaded = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
     assert loaded.intake_status == "in_review"
@@ -87,9 +87,8 @@ def test_the_owner_is_told_what_is_replaced_and_what_they_typed_stays(tmp_path: 
     assert ready.intake_status == "ready" and "personal_info.email" in ready.confirmed_fields
 
     newer = resume_pdf(RESUME + "- Moved it to Rust.\n")
-    with pytest.raises(SendReviewRequiredError) as preview:
+    with pytest.raises(SendReviewRequiredError):
         read_resume(settings, newer, name="Alex Example")
-    assert any(line.startswith("Work:") for line in preview.value.replaced)
     again = read_resume(settings, newer, name="Alex Example", private=[])
     assert again.personal_info.email == "mine@example.test" and again.intake_status == "in_review"
 

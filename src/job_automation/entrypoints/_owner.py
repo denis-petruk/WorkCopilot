@@ -238,7 +238,7 @@ class Owner:
         if not data.startswith(b"%PDF-"):
             raise NotAllowed("Pick a PDF file.")
         try:
-            found = read_contacts(resume_decoder(AppSettings()).decode(data, filename="resume.pdf").text)
+            found = read_contacts(resume_decoder(AppSettings()).decode(data, filename="resume.pdf"))
         except (DomainError, ValueError) as exc:
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
         draft = Draft(data, "", self._with_saved(found.info))
@@ -378,7 +378,7 @@ class Owner:
         profile = found.application_profile if found is not None else ApplicationProfile()
         ready = service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
         if draft is not None:
-            text = resume_decoder(settings).decode(draft.data, filename="resume.pdf").text
+            text = resume_decoder(settings).decode(draft.data, filename="resume.pdf")
             self.draft, self.unplaced = None, unplaced_lines(text, ready)
 
 

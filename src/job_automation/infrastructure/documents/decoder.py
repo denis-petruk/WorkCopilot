@@ -5,20 +5,13 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
-from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
-from zipfile import ZipFile
 
-from docx import Document
-from docx.document import Document as DocumentObject
-from docx.table import Table, _Cell
-from docx.text.paragraph import Paragraph
 from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
-from job_automation.candidate.domain.intake import DecodedDocument
 from job_automation.candidate.domain.privacy import resume_heading
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
@@ -144,35 +137,6 @@ def _extract_pdf_text(page: PageObject, *, header: bool = False) -> str:
     return _strip_pdf_control_glyphs(raw)
 
 
-_MEDIA_TYPES = {
-    "txt": "text/plain",
-    "md": "text/markdown",
-    "pdf": "application/pdf",
-    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
-
-
-def _docx_text(container: DocumentObject | _Cell) -> str:
-    parts: list[str] = []
-    for item in container.iter_inner_content():
-        if isinstance(item, Paragraph):
-            parts.append(item.text)
-        elif isinstance(item, Table):
-            parts.extend("\t".join(_docx_text(cell) for cell in row.cells) for row in item.rows)
-    return "\n".join(parts)
-
-
-def _media_type(name: str, ext: str, declared: str | None) -> str:
-    """The type the extension says, refused when the name or the declared type disagree with it."""
-    if any(ord(char) < 32 for char in name):
-        raise UnsupportedMediaTypeError("resume:invalid_filename")
-    detected = _MEDIA_TYPES.get(ext)
-    accepted = {detected, "application/octet-stream", "text/plain" if ext == "md" else detected}
-    if detected is None or (declared is not None and declared.split(";")[0].strip().lower() not in accepted):
-        raise UnsupportedMediaTypeError("resume:unsupported_format")
-    return detected
-
-
 def _deref(obj: Any) -> Any:
     return obj.get_object() if hasattr(obj, "get_object") else obj
 
@@ -230,27 +194,17 @@ class LocalDocumentDecoder:
             raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
         return text
 
-    def _docx(self, raw_bytes: bytes) -> str:
-        with ZipFile(BytesIO(raw_bytes)) as archive:
-            if sum(info.file_size for info in archive.infolist()) > self.max_bytes * 8:
-                raise ArtifactSizeLimitError("resume:expanded_docx_limit")
-        return _docx_text(Document(BytesIO(raw_bytes)))
-
-    def decode(self, raw_bytes: bytes, *, filename: str, media_type: str | None = None) -> DecodedDocument:
+    def decode(self, raw_bytes: bytes, *, filename: str) -> str:
+        """The text of a PDF, or of a .txt or .md file."""
         if not raw_bytes:
             raise EmptyDocumentError("resume:empty")
         if len(raw_bytes) > self.max_bytes:
             raise ArtifactSizeLimitError("resume:byte_limit")
-        name = PurePosixPath(filename.replace("\\", "/")).name
-        ext = PurePosixPath(name).suffix.lower().removeprefix(".")
-        detected_type = _media_type(name, ext, media_type)
+        ext = PurePosixPath(filename).suffix.lower()
+        if ext not in (".pdf", ".txt", ".md"):
+            raise UnsupportedMediaTypeError("resume:unsupported_format")
         try:
-            if ext == "pdf":
-                text = self._pdf(raw_bytes)
-            elif ext == "docx":
-                text = self._docx(raw_bytes)
-            else:
-                text = raw_bytes.decode("utf-8-sig")
+            text = self._pdf(raw_bytes) if ext == ".pdf" else raw_bytes.decode("utf-8-sig")
         except DocumentDecodeError:
             raise
         except Exception:
@@ -258,4 +212,4 @@ class LocalDocumentDecoder:
         text = _one_spelling(text)
         if not text.strip():
             raise EmptyDocumentError("resume:empty")
-        return DecodedDocument(text, ext, detected_type, sha256(raw_bytes).hexdigest(), name)
+        return text

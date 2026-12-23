@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from pydantic import ConfigDict, ValidationError
 
 from job_automation.candidate.domain.dates import EducationEndStatus
@@ -105,12 +103,3 @@ def without_invalid(payload: dict[str, object]) -> ExtractedResume:
             for step in where[:-1]:
                 holder = holder[step]  # type: ignore[index]  # the path pydantic reported exists
             del holder[where[-1]]  # type: ignore[attr-defined]  # a dict key or a list index
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class DecodedDocument:
-    text: str
-    ext: str
-    media_type: str
-    sha256: str
-    original_filename: str

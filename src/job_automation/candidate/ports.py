@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from job_automation.candidate.domain.intake import DecodedDocument, ExtractedResume
+from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Candidate
 
 
 class DocumentDecoderPort(Protocol):
-    def decode(self, raw_bytes: bytes, *, filename: str, media_type: str | None = None) -> DecodedDocument: ...
+    def decode(self, raw_bytes: bytes, *, filename: str) -> str: ...
 
 
 class ResumeExtractionPort(Protocol):

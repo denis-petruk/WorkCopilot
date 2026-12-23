@@ -77,7 +77,7 @@ def resolve_skill_qualification(
         found = [(skill, catalog.resolve_canonical(skill.name)) for skill in candidate.skills]
         matched = [skill for skill, known in found if known is not None and known.canonical_name in wanted]
         direct = any(known == target for _, known in found)
-    none = ExperienceBounds(0, 0, False, False)
+    none = ExperienceBounds(0, 0)
     if not matched:
         return SkillQualification("missing", none)
     status: Literal["confirmed_direct", "confirmed_inherited"] = (
@@ -88,7 +88,7 @@ def resolve_skill_qualification(
     learned = any(skill.education_ids or skill.credential_ids or skill.project_ids for skill in matched)
     if direct and learned:  # learned outside a job, so no job months
         return SkillQualification(status, none)
-    return SkillQualification(status, ExperienceBounds(None, None, has_unknown=True, has_coarse_year_only=False))
+    return SkillQualification(status, ExperienceBounds(None, None))
 
 
 _EmploymentSpan = tuple[PartialDate, PartialDate]

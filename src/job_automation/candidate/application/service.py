@@ -19,7 +19,6 @@ from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION, Ex
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
 from job_automation.candidate.domain.review import confirm_details, replace_resume
 from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames
-from job_automation.candidate.domain.work_auth import with_home_work_authorization
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
 from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
@@ -88,11 +87,9 @@ def _same_reading(back: _HeldBack) -> bool:
     )
 
 
-def _send_review(candidate: Candidate | None, held: WithheldIdentity) -> SendReviewRequiredError:
+def _send_review(held: WithheldIdentity) -> SendReviewRequiredError:
     shown = tuple(line for line in held.text.splitlines() if line.strip())
-    links = tuple(f"{token} = {url}" for token, url in held.urls if token in held.text)
-    replaced = candidate.resume_entries() if candidate is not None else ()
-    return SendReviewRequiredError(shown, held.withheld, links, replaced, held.releasable)
+    return SendReviewRequiredError(shown, held.withheld, held.releasable)
 
 
 def _read_profile(extracted: ExtractedResume, names: SkillNames, back: _HeldBack) -> Candidate:
@@ -110,11 +107,10 @@ def _read_profile(extracted: ExtractedResume, names: SkillNames, back: _HeldBack
     return replace_resume(stored, read)
 
 
-def _finalize(profile: Candidate, back: _HeldBack, now: datetime, *, owner_named: bool) -> Candidate:
-    """Add the work authorization suggestion and record what the owner approved."""
-    final = with_home_work_authorization(profile, now)
+def _finalize(profile: Candidate, back: _HeldBack, *, owner_named: bool) -> Candidate:
+    """Record what the owner approved."""
     marked = {_line_hash(line) for line in back.marks if line.strip()}
-    final = final.model_copy(update={
+    final = profile.model_copy(update={
         "private_line_hashes": (back.known - {_line_hash(line) for line in back.freed}) | marked,
         "send_review_version": SEND_REVIEW_VERSION,
         "reviewed_resume_sha256": hashlib.sha256(back.held.approved.encode("utf-8")).hexdigest(),
@@ -151,7 +147,6 @@ class CandidateIntakeService:
         *,
         raw_bytes: bytes,
         filename: str,
-        media_type: str | None = None,
         owner_name: str | None = None,
         private_lines: Sequence[str] | None = None,
         released_lines: Sequence[str] = (),
@@ -160,7 +155,7 @@ class CandidateIntakeService:
         and ``SendReviewRequiredError`` until ``private_lines`` says the owner has checked what will be sent
         (empty when nothing more is personal). ``released_lines`` are withheld lines the owner lets go.
         The file itself is never stored."""
-        text = self._decoder.decode(raw_bytes, filename=filename, media_type=media_type).text
+        text = self._decoder.decode(raw_bytes, filename=filename)
         if len(text) > self._max_extract_chars:
             raise LLMContextOverflow("resume:character_limit")
         stored = self.active_candidate()
@@ -168,13 +163,13 @@ class CandidateIntakeService:
             text, stored, owner_name=owner_name, private_lines=private_lines, released_lines=released_lines
         )
         if private_lines is None:
-            raise _send_review(back.candidate, back.held)
+            raise _send_review(back.held)
         if stored is not None and back.candidate == stored and _same_reading(back):
             return stored  # the same lines read again would change nothing
         with known_identifiers(back.held.identifiers):  # only the held-back text is sent
             extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
         profile = _read_profile(extracted, self._skill_names(), back)
-        final = _finalize(profile, back, self._clock(), owner_named=bool(owner_name))
+        final = _finalize(profile, back, owner_named=bool(owner_name))
         return self._repository.save(final, expected_revision=stored.revision if stored else None)
 
     def confirm(self, info: PersonalInfo, profile: ApplicationProfile) -> Candidate:

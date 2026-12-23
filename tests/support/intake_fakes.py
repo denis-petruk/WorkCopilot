@@ -6,7 +6,7 @@ import asyncio
 from datetime import datetime
 
 from job_automation.candidate.application.service import CandidateIntakeService
-from job_automation.candidate.domain.intake import DecodedDocument, ExtractedResume
+from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
 
@@ -15,8 +15,8 @@ class _Decoder(DocumentDecoderPort):
     def __init__(self, text: str) -> None:
         self._text = text
 
-    def decode(self, raw_bytes: bytes, *, filename: str, media_type: str | None = None) -> DecodedDocument:
-        return DecodedDocument(self._text, "txt", "text/plain", f"sha-{len(raw_bytes)}", filename)
+    def decode(self, raw_bytes: bytes, *, filename: str) -> str:
+        return self._text
 
 
 class _Extractor(ResumeExtractionPort):
