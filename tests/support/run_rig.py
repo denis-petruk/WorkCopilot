@@ -160,7 +160,7 @@ def run_rig(
         assert request.method == "GET" and str(request.url).startswith("https://boards-api.greenhouse.io/")
         return rows
 
-    wire, waits, pages = Wire(), list[float](), list[ClickedPage]()
+    wire, waits, pages, open_windows = Wire(), list[float](), list[ClickedPage](), list[str]()
     install(monkeypatch, wire, board)
 
     async def no_wait(seconds: float) -> None:
@@ -172,8 +172,13 @@ def run_rig(
     @asynccontextmanager
     async def chrome(settings: object, url: str) -> AsyncIterator[ClickedPage]:
         assert url.startswith("https://job-boards.greenhouse.io/example/jobs/")
+        assert not open_windows  # the browser profile holds one Chrome at a time
         pages.append(ClickedPage([*before, _form(*_KNOWN, CV, WHY, extra, final=True)]))
-        yield pages[-1]
+        open_windows.append(url)
+        try:
+            yield pages[-1]
+        finally:
+            open_windows.clear()
 
     monkeypatch.setattr(bootstrap, "open_chrome", chrome)
     return RunRig(AppSettings(), db, wire, Owner(lambda: pages[-1]), pages, rows, waits)

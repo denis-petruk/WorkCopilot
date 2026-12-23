@@ -8,7 +8,7 @@ import io
 import json
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -16,13 +16,16 @@ import pytest
 from pydantic import BaseModel
 from reportlab.pdfgen import canvas
 
-from job_automation.entrypoints import _web_owner, web
-from job_automation.entrypoints._prompts import AutoRun, OwnerPrompts, RunEvent
-from job_automation.jobs.ports import ReviewCancelled
+from job_automation.entrypoints import _owner, bootstrap, web
+from job_automation.entrypoints._search import Ending
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.jobs.domain.models import Job
+from job_automation.orchestration.run_ports import Documents, Person, RunEvent
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.tailoring.domain.documents import Document, DocumentPair
+from tests.support.sample_data import build_job
 
-PDF_HEADERS = {"Content-Type": "application/pdf", "X-Owner-Name": "Alex%20Example"}
+PDF_HEADERS = {"Content-Type": "application/pdf"}
 KEY = "nvapi-" + "synthetic-0000000000000000"  # split so the repository guard does not take it for a real key
 RESUME = (
     "# Alex Example\nalex@example.test | (555) 010-0100\n\n## Summary\nPython developer.\n\n"
@@ -45,7 +48,13 @@ class MemoryKeys:
 
 
 class SyntheticExtract:
+    """Reads the same history out of any résumé, and keeps what it was sent."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        self.sent.append(str(request.messages))
         values: dict[str, Any] = dict.fromkeys(schema.model_fields, None)
         values.update({
             "experience": [{
@@ -70,54 +79,66 @@ def pair() -> DocumentPair:
     )
 
 
-def resume_pdf() -> bytes:
+def documents() -> Documents:
+    written = pair()
+    return Documents(written, {
+        "resume.pdf": render_resume_pdf(RESUME), "resume.txt": RESUME,
+        "letter.pdf": render_letter_pdf(LETTER, RESUME, company="Example Robotics", role="Developer", today=None),
+    })  # fmt: skip
+
+
+def resume_pdf(text: str = RESUME) -> bytes:
     """A plain synthetic résumé, one text line per line, as a word processor would export it."""
     buffer = io.BytesIO()
     sheet = canvas.Canvas(buffer, invariant=1)
-    for row, line in enumerate(RESUME.replace("#", "").splitlines()):
+    for row, line in enumerate(text.replace("#", "").splitlines()):
         sheet.drawString(60, 780 - 18 * row, line.strip())
     sheet.save()
     return buffer.getvalue()
 
 
 class ScriptedRun:
-    """A fake `AutoRun` that asks every kind of question once and records the answers."""
+    """Stands in for ``search_jobs``: one job with its two stops, and what the owner answered at each."""
 
     def __init__(self, title: str = HOSTILE) -> None:
         self.title = title
-        self.answers: dict[str, Any] = {}
+        self.answers: list[Any] = []
         self.search: tuple[str, str] = ("", "")
-        self.submitted = threading.Event()
-        self.rewrites_once = False
+        self.clicked = threading.Event()  # the owner pressed Submit in Chrome
+        self.still_empty: tuple[str, ...] = ("What salary do you expect?",)
+        self.stopped = False
 
-    def __call__(
-        self, settings: object, prompts: OwnerPrompts, on_event: Callable[[RunEvent], None], stop: threading.Event,
-        *, title: str = "", location: str = "",
-    ) -> int:
-        self.search = (title, location)
+    def job(self) -> Job:
+        found = build_job("j1", {"title": "x", "company": "Example Robotics", "description": "x", "terms": ["Python"]})
+        return found.model_copy(update={"posting": found.posting.model_copy(update={"title": self.title})})
 
-        async def go() -> None:
-            on_event(RunEvent("searching", "Searching company job boards."))
-            on_event(RunEvent(
-                "posting", "Reading the posting.", job_key="j1", company="Example Robotics", title=self.title,
-                url="https://jobs.example.test/j1",
-            ))  # fmt: skip
-            self.answers["review"] = await prompts.review(pair())
-            if self.answers["review"].action == "revise" and self.rewrites_once:
-                await prompts.review(pair())  # the same documents again
-            self.answers["ask"] = await prompts.ask(
-                {"id": "q", "scope": "Example Robotics", "label": "What salary do you expect?", "choices": []}
-            )
-            self.answers["pause"] = await prompts.pause("CAPTCHA")
-            self.answers["handoff"] = await prompts.handoff("j1", self.submitted.is_set)
-            on_event(RunEvent("submitted", "You submitted it.", job_key="j1", company="Example Robotics"))
-            on_event(RunEvent("skipped", "Skipped: it asks for a licence your profile does not list.", job_key="j3"))
+    async def __call__(
+        self, settings: object, person: Person, say: Callable[[RunEvent], None], *, title: str = "", location: str = ""
+    ) -> Ending:
+        self.search, job = (title, location), self.job()
+        where = {"job_key": "j1", "company": "Example Robotics", "title": self.title,
+                 "url": "https://jobs.example.test/j1"}
+        say(RunEvent("searching", "Looking through the job boards."))
+        say(RunEvent("posting", "Writing your résumé and letter.", **where))
+
+        async def clicked() -> bool:
+            return self.clicked.is_set()
 
         try:
-            asyncio.run(go())
-        except ReviewCancelled:
-            self.answers["cancelled"] = True
-        return 0
+            for left in (3, 2, 1, 0):
+                answer = await person.approve(job, documents(), rewrites_left=left)
+                self.answers.append(answer)
+                if not answer.startswith("rewrite"):
+                    break
+            if answer == "approve":
+                say(RunEvent("waiting", "The form is filled in. Check it and press Submit yourself.", **where))
+                self.answers.append(await person.hand_over(job, self.still_empty, clicked))
+                say(RunEvent("submitted", "You sent it.", **where))
+        except asyncio.CancelledError:
+            self.stopped = True
+            raise
+        say(RunEvent("skipped", "Skipped. The form couldn’t be filled in.", job_key="j3"))
+        return Ending("That’s all of them. No matching jobs left.")
 
 
 class Page:
@@ -150,6 +171,22 @@ class Page:
         finally:
             connection.close()
 
+    def post(self, path: str, body: Any) -> dict[str, Any]:
+        """A request the page must accept."""
+        headers = PDF_HEADERS if isinstance(body, bytes) else None
+        status, _, reply = self.request("POST", path, body, headers=headers)
+        assert status == 200, reply
+        return dict(json.loads(reply))
+
+    def details(self) -> dict[str, Any]:
+        return dict(json.loads(self.request("GET", "/api/details")[2]))
+
+    def form(self, authorized: str = "yes", sponsorship: str = "no", **typed: str) -> dict[str, Any]:
+        """What the check screen sends: the contacts as shown or ``typed`` over, and the two answers."""
+        contacts = {row["key"]: row["value"] for row in self.details()["contacts"]} | {"country": "Canada"} | typed
+        work = [{"country": contacts["country"], "authorized": authorized, "sponsorship": sponsorship}]
+        return {"title": "", "location": "", "contacts": contacts, "work": work, "private": []}
+
     def state(self) -> dict[str, Any]:
         return dict(json.loads(self.request("GET", "/api/state")[2]))
 
@@ -179,10 +216,21 @@ def running(server: web.Server) -> Iterator[Page]:
 
 
 @contextmanager
-def serving(monkeypatch: pytest.MonkeyPatch, run: AutoRun) -> Iterator[Page]:
-    for name in (_web_owner.KEY_ENV, "NVIDIA_API_KEY"):
+def serving(monkeypatch: pytest.MonkeyPatch, search: Any, model: Any = None) -> Iterator[Page]:
+    """The page with ``search`` in place of the real one and ``model`` answering for NVIDIA."""
+    for name in (_owner.KEY_ENV, "NVIDIA_API_KEY"):
         monkeypatch.setenv(name, "")  # restored afterwards, whatever the server sets
     MemoryKeys.saved = {}
-    monkeypatch.setattr(_web_owner, "KeyringStore", MemoryKeys)
-    with running(web.Server(auto_run=lambda: run)) as page:
+    monkeypatch.setattr(_owner, "KeyringStore", MemoryKeys)
+    monkeypatch.setattr(web, "search_jobs", search)
+    port = model or SyntheticExtract()
+    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
+    with running(web.Server()) as page:
         yield page
+
+
+def began(page: Page, **search: str) -> Mapping[str, Any]:
+    """The whole set-up: key, résumé, the one screen, the one button."""
+    page.post("/api/key", {"key": KEY})
+    page.post("/api/resume", resume_pdf())
+    return page.post("/api/begin", page.form() | search)

@@ -1,8 +1,7 @@
-"""Settings and answers survive two writers; the artifact store accepts a symlinked data root."""
+"""A settings write waits for its lock; the artifact store accepts a symlinked data root."""
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import pytest
@@ -10,27 +9,7 @@ import pytest
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.shared.errors import PersistenceError
-
-
-def _race(first: object, second: object) -> None:
-    barrier = threading.Barrier(2)
-    errors: list[BaseException] = []
-
-    def go(action: object) -> None:
-        barrier.wait()
-        try:
-            action()  # type: ignore[operator]
-        except BaseException as exc:  # noqa: BLE001 - the test re-raises below
-            errors.append(exc)
-
-    threads = [threading.Thread(target=go, args=(a,)) for a in (first, second)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert not errors, errors
 
 
 def test_artifact_store_accepts_symlinked_root(tmp_path: Path) -> None:
@@ -42,14 +21,6 @@ def test_artifact_store_accepts_symlinked_root(tmp_path: Path) -> None:
     with store.import_lock() as acquired:
         assert acquired
     assert (real / "artifacts").is_dir()
-
-
-def test_two_writers_keep_both_answers(tmp_path: Path) -> None:
-    repo = FileFormRepository(tmp_path)
-    for n in range(20):
-        one, two = f"Q one {n}", f"Q two {n}"
-        _race(lambda: repo.save_answer("acme", one, "A"), lambda: repo.save_answer("acme", two, "B"))  # noqa: B023
-        assert repo.answer("acme", one) == "A" and repo.answer("acme", two) == "B"
 
 
 def test_update_lock_busy_raises(tmp_path: Path) -> None:
