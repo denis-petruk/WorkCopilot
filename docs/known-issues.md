@@ -89,6 +89,7 @@ Not worked on in v1, because the provider is paused or the feature is frozen. Ke
 | W-3 | P3 | Web | Press Stop at the handoff, then Start | Approved documents are not asked about again | The same résumé and letter are shown for approval again | open | — |
 | W-4 | P3 | Web | Read the progress list | Whole lines | The list scrolls and cuts its last visible line in half | fixed in code, live check pending | The list no longer scrolls inside a box, and each job shows once |
 | W-5 | P2 | Web | Save the model key on the page | Chrome does not offer to store it | "Save password?" appears with the masked key, although the box is a masked text field (`f3c9d58` did not help) | open | — |
+| F-1 | P1 | Writing | `load` a résumé with jobs that state no location | No location is stored or printed | The model answered "Remote" and the tailored résumé printed it beside the employer | fixed in code, live check pending | Every extracted value is checked against its own entry's lines |
 
 ## Planned blocker policy
 

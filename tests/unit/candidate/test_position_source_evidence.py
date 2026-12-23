@@ -135,7 +135,10 @@ Example College
 
 
 def test_leadership_recovers_distinct_dated_stints_without_replacing_model_history() -> None:
-    source = """Technical Leadership
+    source = """Experience
+Library Helper, Local Library
+- Catalogued.
+Technical Leadership
 Volunteer Coordinator — Garden Club (2016 – 2018)
 - Organized volunteer signups.
 Volunteer Coordinator — Garden Club

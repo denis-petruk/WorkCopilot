@@ -264,7 +264,7 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     extracted = asyncio.run(LLMResumeParser(port).extract(_MASTER_SHAPE))
     result = validate_and_normalize_extraction(extracted, source_text=_MASTER_SHAPE).payload
 
-    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v14"
+    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v15"
     assert sum(map(len, port.chunks.values())) <= 4
     assert any("Workshop Mentor" in chunk for chunk in port.chunks["projects"])
     assert not any("Workshop Mentor" in chunk for chunk in port.chunks["experience"])

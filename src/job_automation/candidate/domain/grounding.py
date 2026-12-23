@@ -1,0 +1,320 @@
+"""Keep only what the résumé states about each entry the model returned.
+
+One rule: a value stays when the lines of its own entry support it, else it is emptied. Spelling, case, accents,
+dashes, line wraps, province and state codes, degree and month forms do not count as differences.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import cast
+
+from pydantic import ValidationError
+
+from job_automation.candidate.domain.dates import PartialDate, format_partial_date, parse_partial_date
+from job_automation.candidate.domain.privacy import recognize_country_name, resume_heading
+from job_automation.candidate.domain.skill_names import SkillNames, strip_control_glyphs
+from job_automation.shared.errors import CandidateInvariantError
+
+_CA = (
+    "ab:alberta,bc:british columbia,mb:manitoba,nb:new brunswick,nl:newfoundland and labrador,ns:nova scotia,"
+    "nt:northwest territories,nu:nunavut,on:ontario,pe:prince edward island,qc:quebec,sk:saskatchewan,yt:yukon"
+)
+_US = (
+    "al:alabama,ak:alaska,az:arizona,ar:arkansas,ca:california,co:colorado,ct:connecticut,de:delaware,"
+    "dc:district of columbia,fl:florida,ga:georgia,hi:hawaii,id:idaho,il:illinois,in:indiana,ia:iowa,ks:kansas,"
+    "ky:kentucky,la:louisiana,me:maine,md:maryland,ma:massachusetts,mi:michigan,mn:minnesota,ms:mississippi,"
+    "mo:missouri,mt:montana,ne:nebraska,nv:nevada,nh:new hampshire,nj:new jersey,nm:new mexico,ny:new york,"
+    "nc:north carolina,nd:north dakota,oh:ohio,ok:oklahoma,or:oregon,pa:pennsylvania,ri:rhode island,"
+    "sc:south carolina,sd:south dakota,tn:tennessee,tx:texas,ut:utah,vt:vermont,va:virginia,wa:washington,"
+    "wv:west virginia,wi:wisconsin,wy:wyoming"
+)
+_REGIONS: dict[str, tuple[str, str]] = {  # code -> (name, country)
+    code: (name, country)
+    for country, table in (("United States", _US), ("Canada", _CA))
+    for code, name in (pair.split(":") for pair in table.split(","))
+}
+_DEGREES = (
+    r"\b(bachelor|b\.?sc|b\.?s\b|b\.?a\b|b\.?eng|b\.?tech|bba)",
+    r"\b(master|m\.?sc|m\.?s\b|m\.?a\b|m\.?eng|mba)",
+    r"\b(doctor|ph\.?\s?d|d\.phil)",
+)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_ONGOING = re.compile(r"\b(?:present|current(?:ly)?|now|ongoing|today|since)\b|\d{4}\s*[-–—]\s*$", re.I | re.M)
+_EXPECTED = re.compile(r"\b(?:expected|anticipated|candidate|pursuing|in progress)\b", re.I)
+_REMOTE = re.compile(r"\b(?:remote(?:ly)?|wfh|work(?:ing)? from home)\b", re.I)
+_BULLET = re.compile(r"^\s*[-•*–·◦▪●‣\ue000-\uf8ff]")
+
+
+def _words(text: str) -> list[str]:
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.findall(r"[^\W_]+[+#]*", re.sub(r"\bco-op\b", "coop", plain.casefold()))
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ship", "ing", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+class _Text:
+    """A stretch of the résumé that values are looked up in."""
+
+    def __init__(self, lines: Iterable[str]) -> None:
+        self.raw = "\n".join(lines)
+        words = _words(self.raw)
+        self.bag = {_stem(w) for w in words}
+        self.joined = "".join(words)
+
+    def has(self, value: str) -> bool:
+        words = _words(value)
+        joined = "".join(words)
+        stated = all(_stem(w) in self.bag for w in words)
+        return bool(words) and (stated or (len(joined) >= 5 and joined in self.joined))
+
+    def mostly(self, value: str) -> bool:
+        """Prose: every number, and at least four in five of the longer words (a model may reword a little)."""
+        words = _words(value)
+        long = [w for w in words if len(w) > 3 and w.isalpha()]
+        return (
+            all(w in self.bag for w in words if w.isdigit())
+            and 5 * sum(_stem(w) in self.bag for w in long) >= 4 * len(long)
+        )
+
+    def skill(self, value: str, names: SkillNames) -> bool:
+        if self.has(value):
+            return True
+        key, words = names.key(value), _words(self.raw)
+        return any(names.key(" ".join(words[i : i + n])) == key for n in (1, 2, 3, 4) for i in range(len(words)))
+
+    def date(self, value: str) -> str | None:
+        """``value`` at the precision the text states; None when the text does not give it at all."""
+        stated = re.sub(r"(?i)^expected\b[\s:,-]*", "", value.strip())
+        try:
+            parsed = parse_partial_date(stated)
+        except (ValidationError, CandidateInvariantError):
+            return value  # not a calendar date: the date check rejects it with a notice
+        if parsed.kind == "ongoing":
+            return value if _ONGOING.search(self.raw) else None
+        if parsed.year is None:
+            return value
+        if not re.search(rf"(?<!\d){parsed.year}(?!\d)|['’]{parsed.year % 100:02d}\b", self.raw):
+            return None
+        if parsed.month is None:
+            return value
+        month, year = parsed.month, parsed.year
+        named = rf"\b{_MONTHS[month - 1]}[a-z]*\b\.?,?\s*(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s*)?(?:['’]?\d|[-–—]|to\b)"
+        numeric = rf"(?<!\d){year}[-/.]0?{month}(?!\d)|(?<!\d)0?{month}[/.](?:\d{{1,2}}[/.])?{year}"
+        if not re.search(f"{named}|{numeric}", self.raw, re.I):
+            return str(year)
+        if parsed.day is None or re.search(rf"(?<!\d)0?{parsed.day}(?!\d)", self.raw):
+            return value
+        return format_partial_date(PartialDate(kind="year_month", year=year, month=month))
+
+    def place(self, value: str) -> str | None:
+        """A location with every part the text does not state taken out; no city or country left is no location."""
+        if _REMOTE.search(value):
+            return value if _REMOTE.search(self.raw) else None
+        parts = [p.strip() for p in value.split(",") if p.strip()]
+        kept = [p for i, p in enumerate(parts) if self._place_part(p, first=i == 0)]
+        if not kept or kept[0] != parts[0]:
+            return None
+        return value if kept == parts else ", ".join(kept)
+
+    def _place_part(self, part: str, *, first: bool) -> bool:
+        bare = re.sub(r"\([^)]*\)", "", part).strip()
+        if self.has(bare):
+            return True
+        code = bare.casefold()
+        if not first and code in _REGIONS and self.has(_REGIONS[code][0]):
+            return True
+        if not first and any(name == code and re.search(rf"\b{c.upper()}\b", self.raw)
+                             for c, (name, _) in _REGIONS.items()):
+            return True
+        country = recognize_country_name(bare)
+        return country is not None and self.names_country(country)
+
+    def names_country(self, country: str) -> bool:
+        """The text names it, or writes a 'City, XX' of one of its provinces or states."""
+        words = self.raw.replace("\n", " | ").split()
+        phrases = (" ".join(words[i : i + n]).strip(" .,|()") for n in (1, 2, 3) for i in range(len(words)))
+        return any(recognize_country_name(p) == country for p in phrases) or any(
+            _REGIONS.get(code.casefold(), ("", ""))[1] == country
+            for code in re.findall(r",[ \t]*([A-Z]{2})\b", self.raw)
+        )
+
+    def degree(self, value: str) -> bool:
+        return self.has(value) or any(
+            re.search(level, value, re.I) and re.search(level, self.raw, re.I) for level in _DEGREES
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    text: str
+    bullet: bool
+    heading: bool
+
+    @property
+    def prose(self) -> bool:
+        return self.bullet or len(self.text) > 120 or self.text.endswith(".")
+
+
+def _lines(source: str) -> list[_Line]:
+    out = []
+    for raw in source.splitlines():
+        text = strip_control_glyphs(raw).replace("**", "").strip().lstrip("#").strip()
+        if text:
+            out.append(_Line(text, bool(_BULLET.match(raw)), resume_heading(text) is not None))
+    return out
+
+
+def _mentions(lines: list[_Line], key: str) -> list[int]:
+    """Lines that name ``key``, one of them wrapped onto the next if need be; headers before bullets."""
+    single = [i for i, x in enumerate(lines) if not x.heading and _Text([x.text]).has(key)]
+    if not single:
+        single = [i for i in range(len(lines) - 1) if _Text([lines[i].text, lines[i + 1].text]).has(key)]
+    return [i for i in single if not lines[i].bullet] or single
+
+
+def _anchors(
+    lines: list[_Line], primary: str, secondary: str, others: set[int], longer: list[str]
+) -> tuple[set[int], set[int]]:
+    """(where the entry starts, the employer line above it when several titles share one)."""
+    first = _mentions(lines, primary) if primary else []
+    second = _mentions(lines, secondary) if secondary else []
+    # "Developer" is not headed by the "Senior Developer" line another entry has.
+    second = [i for i in second if not any(_Text([lines[i].text]).has(title) for title in longer)] or second
+    if both := set(first) & set(second):
+        return both, set()
+    if near := {(s, p) for s in second for p in first if abs(s - p) <= 2}:
+        return {s for s, _ in near}, {p for _, p in near}
+    grouped = {
+        (s, above[-1]) for s in second
+        if (above := [p for p in first if p < s and not any(x.heading for x in lines[p:s])])
+        and not others & set(range(above[-1] + 1, s + 1))
+    }  # fmt: skip
+    if grouped:
+        return {s for s, _ in grouped}, {p for _, p in grouped}
+    return set(first or second), set()
+
+
+def _block(lines: list[_Line], start: int, others: set[int]) -> tuple[list[int], list[int]]:
+    """(header lines, all lines) of the entry that starts at ``start``."""
+    above: list[int] = []
+    index = start - 1
+    while index >= 0 and not (lines[index].heading or lines[index].prose or index in others):
+        above.append(index)
+        index -= 1
+    if index >= 0 and index in others:  # those lines belong to the entry above
+        above = []
+    header, body = [*above[:2], start], [*above[:2], start]
+    in_header = True
+    for index in range(start + 1, len(lines)):
+        if lines[index].heading or index in others:
+            break
+        in_header = in_header and not lines[index].prose and index - start <= 3
+        body.append(index)
+        if in_header:
+            header.append(index)
+    return header, body
+
+
+def _rows(data: dict[str, object], field: str) -> list[dict[str, object]]:
+    value = data.get(field)
+    items = cast(list[object], value) if isinstance(value, list) else []
+    return [cast(dict[str, object], item) for item in items if isinstance(item, dict)]
+
+
+def _keep(row: dict[str, object], field: str, found: _Text, check: str = "has") -> None:
+    """Empty ``row[field]``, or drop its items, when ``found`` does not support it."""
+    value, test = row.get(field), getattr(found, check)
+    if isinstance(value, str) and value.strip():
+        result = test(value)
+        row[field] = result if isinstance(result, str) else value if result else None
+    elif isinstance(value, list):
+        row[field] = [v for v in cast(list[object], value) if isinstance(v, str) and test(v)]
+
+
+_IDENTITY = {
+    "experience": ("company", "title"), "projects": ("name", ""),
+    "education": ("institution", "program"), "credentials": ("name", ""),
+}  # fmt: skip
+
+
+def _ground_entry(row: dict[str, object], head: _Text, body: _Text, names: SkillNames) -> None:
+    title = str(row.get("title") or "")
+    for name in ("company", "title", "name", "institution"):
+        _keep(row, name, body)
+    for name in ("start_date", "end_date", "date"):
+        _keep(row, name, body, "date")
+    _keep(row, "location", head, "place")
+    kind = row.get("employment_type")
+    if isinstance(kind, str):  # prose is moved to the highlights later, so it may come from anywhere in the entry
+        found = body if len(kind) > 40 else _Text([head.raw, title])
+        _keep(row, "employment_type", found)
+    _keep(row, "program", body)
+    _keep(row, "credential", body, "degree")
+    _keep(row, "issuer", body)
+    _keep(row, "description", body, "mostly")
+    _keep(row, "highlights", body, "mostly")
+    _keep(row, "coursework", body, "mostly")
+    if row.get("end_date_status") == "expected" and not _EXPECTED.search(body.raw):
+        row["end_date_status"] = None
+    skills = row.get("skills")
+    if isinstance(skills, list):
+        row["skills"] = [s for s in cast(list[object], skills) if isinstance(s, str) and body.skill(s, names)]
+
+
+def ground(data: dict[str, object], source_text: str, names: SkillNames) -> dict[int, list[str]]:
+    """Empty every value in ``data`` the résumé does not support; returns each entry's header lines by ``id``."""
+    lines = _lines(source_text)
+    everything = _Text([source_text])
+    entries = [(field, row) for field in _IDENTITY for row in _rows(data, field)]
+    keys = [
+        tuple(str(row.get(name) or "").split(" — ")[0] if name else "" for name in _IDENTITY[field])
+        for field, row in entries
+    ]
+    primaries = [set(_mentions(lines, key[0])) if key[0] else set[int]() for key in keys]
+    anchors = [
+        _anchors(
+            lines, key[0], key[1], set().union(*(p for k, p in zip(keys, primaries, strict=True) if k != key)),
+            [k[1] for k in keys if k[0] == key[0] and set(_words(k[1])) > set(_words(key[1]))] if key[1] else [],
+        )
+        for key in keys
+    ]
+    headers: dict[int, list[str]] = {}
+    for (_, row), (starts, employers) in zip(entries, anchors, strict=True):
+        own = starts | employers
+        others = set().union(*(s | e for s, e in anchors)) - own
+        head: set[int] = set()
+        body: set[int] = set()
+        for start in starts:
+            top, whole = _block(lines, start, others)
+            head.update(top)
+            body.update(whole)
+        for above in employers:
+            shared = [above, *(i for i in (above + 1,) if i < len(lines) and not (lines[i].prose or i in others))]
+            head.update(shared)
+            body.update(shared)
+        headers[id(row)] = [lines[i].text for i in sorted(head)]
+        _ground_entry(row, _Text(headers[id(row)]), _Text(lines[i].text for i in sorted(body)), names)
+
+    if "skills" in data:
+        data["skills"] = [r for r in _rows(data, "skills") if everything.skill(str(r.get("name") or ""), names)]
+    for row in _rows(data, "skills"):
+        _keep(row, "source_category", everything)
+    for row in _rows(data, "languages"):
+        _keep(row, "name", everything)
+        said = _Text(x.text for x in lines if _Text([x.text]).has(str(row.get("name") or "")))
+        _keep(row, "proficiency", said)
+    _keep(data, "interests", everything, "mostly")
+    _keep(data, "professional_summary", everything, "mostly")
+    country = data.get("location_country")
+    if isinstance(country, str) and not everything.names_country(recognize_country_name(country) or country):
+        data["location_country"] = None
+    return headers

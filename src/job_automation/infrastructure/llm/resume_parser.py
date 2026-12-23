@@ -43,7 +43,7 @@ from job_automation.shared.llm_trace import ErrorCode, TracePublisher
 
 DEFAULT_LLM_NUM_CTX: Final = 16_384
 DEFAULT_LLM_MAX_TOKENS: Final = 8_192
-RESUME_EXTRACTION_VERSION = "resume-extraction-v14"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v15"
 _MAX_CALLS: Final = 5
 _EXPERIENCE_RETRY: Final = 1  # the one call only a failed Experience section may spend, at a halved output cap
 _LARGE_SKILLS_SECTION: Final = 2_000

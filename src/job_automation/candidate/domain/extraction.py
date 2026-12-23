@@ -20,6 +20,7 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
     parse_partial_date,
 )
+from job_automation.candidate.domain.grounding import ground
 from job_automation.candidate.domain.intake import (
     ExtractedCredential,
     ExtractedEducation,
@@ -241,9 +242,6 @@ def _supported_url(url: object, source_text: str) -> bool:
     return probe is not None and any(
         probe == _url_parts(_with_scheme(source_text[start:end])) for start, end in url_spans(source_text)
     )
-
-
-_MODEL_NOTE = re.compile(r"^\s*(?:reasoning|thinking|analysis|chain[- ]of[- ]thought)\s*:", re.IGNORECASE)
 
 
 def _role_identity(text: str) -> str:
@@ -899,34 +897,17 @@ def _split_education_credential(entry: dict[str, object], source_text: str | Non
                 return
 
 
-def _lines_near(source_text: str, keys: set[str]) -> Iterator[str]:
-    """Each line that names one of the keys, with up to two plain lines that follow it."""
-    lines = source_text.splitlines()
-    for index, raw in enumerate(lines):
-        clean = _plain_line(raw)
-        if not clean or not any(key in match_text(clean) for key in keys):
-            continue
-        yield clean
-        for following in lines[index + 1 : index + 3]:
-            stripped = strip_control_glyphs(following).strip()
-            if not stripped or stripped[0] in "-•*" or resume_heading(stripped) is not None:
-                break
-            yield stripped.replace("**", "").strip()
-
-
 def _is_city_or_remote(text: str) -> bool:
     location, unparsed = normalize_position_location(text)
     return not unparsed and (location == "remote" or (isinstance(location, Location) and location.city is not None))
 
 
-def _backfill_position_location(entry: dict[str, object], source_text: str) -> None:
-    """A location the model left out, read from the lines beside the company or title."""
+def _backfill_position_location(entry: dict[str, object], header: Sequence[str]) -> None:
+    """A location the model left out, read from the entry's own header lines."""
     if _text(entry.get("location")) is not None:
         return
-    company = _text(entry.get("company"))
-    title = _text(entry.get("title"))
-    keys = {key for key in (match_text(company or ""), match_text(title or "")) if key}
-    for line in _lines_near(source_text, keys):
+    keys = {match_text(_text(entry.get(field)) or "") for field in ("company", "title")}
+    for line in header:
         for segment in re.split(r"\s*[|·•;—–]\s*", line):
             text = segment.strip()
             if text and match_text(text) not in keys and _is_city_or_remote(text):
@@ -1090,8 +1071,9 @@ def _filter_entry_skills(entry: dict[str, object], lines: Planned) -> None:
     ]
 
 
-def _normalize_experience(data: dict[str, object], source: _Source, *, role_evidence_only: bool) -> None:
-    source_key = match_text(source.text).replace("-", " ")
+def _normalize_experience(
+    data: dict[str, object], source: _Source, headers: Mapping[int, list[str]], *, role_evidence_only: bool
+) -> None:
     verified = source.lines[0]
     headings = {
         _role_identity(h["label"]) for line in verified if (h := resume_heading(line)) and not h["inline"]
@@ -1104,15 +1086,10 @@ def _normalize_experience(data: dict[str, object], source: _Source, *, role_evid
     for index, entry in enumerate(experience):
         if not role_evidence_only:
             _restore_position_evidence(entry, verified)
-        kind = _text(entry.get("employment_type"))
-        if kind and (
-            _MODEL_NOTE.match(kind) or len(kind) > 300 or match_text(kind).replace("-", " ") not in source_key
-        ):
-            entry["employment_type"] = None
         _recover_employment_type(entry, index, source)
         _normalize_entry_dates(entry, "position", index, source)
         if not role_evidence_only:
-            _backfill_position_location(entry, source.text)
+            _backfill_position_location(entry, headers.get(id(entry), []))
         _filter_entry_skills(entry, source.lines)
 
 
@@ -1173,7 +1150,8 @@ def validate_and_normalize_extraction(
     source = _Source(source_text, partition_planned_lines(source_text), [])
     if not payload.role_evidence_only:  # Partial recovery permits only the rows proved by the role scanner.
         _recover_leadership_entries(data, source_text)
-    _normalize_experience(data, source, role_evidence_only=payload.role_evidence_only)
+    headers = ground(data, source_text, names)
+    _normalize_experience(data, source, headers, role_evidence_only=payload.role_evidence_only)
     _normalize_projects(data, source)
     _drop_planned_entries(data, source)
     for index, entry in enumerate(_rows(data.get("education"))):
