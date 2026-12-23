@@ -13,7 +13,6 @@ import httpx
 from pydantic import BaseModel, SecretStr
 
 from job_automation.shared.llm import (
-    LLMChatMessage,
     LLMContextOverflow,
     LLMError,
     LLMPort,
@@ -21,15 +20,10 @@ from job_automation.shared.llm import (
     LLMResult,
     LLMSchemaError,
     LLMTimeout,
-    LLMToolPort,
-    LLMToolRequest,
-    LLMToolResponse,
     LLMUnavailable,
     LLMUnsupportedCapability,
     ModelRole,
     SchemaFailure,
-    ToolCallItem,
-    ToolSpec,
     UsageSnapshot,
 )
 
@@ -132,24 +126,6 @@ def _retry_after(response: httpx.Response) -> float | None:
     return max((when - datetime.now(UTC)).total_seconds(), 0.0)
 
 
-def _to_chat_message(msg: LLMChatMessage) -> dict[str, Any]:
-    if msg.role == "assistant" and msg.tool_calls:
-        calls = [
-            {"id": c.id, "type": "function",
-             "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
-            for c in msg.tool_calls
-        ]  # fmt: skip
-        return {"role": "assistant", "content": msg.content or None, "tool_calls": calls}
-    if msg.role == "tool":
-        return {"role": "tool", "tool_call_id": msg.tool_call_id or "", "content": msg.content}
-    return {"role": msg.role, "content": msg.content}
-
-
-def _tool_definition(tool: ToolSpec) -> dict[str, Any]:
-    function = {"name": tool.name, "description": tool.description, "parameters": dict(tool.parameters_schema)}
-    return {"type": "function", "function": function}
-
-
 _TRANSPORT_ERRORS = (TimeoutError, httpx.HTTPError, ConnectionError, OSError)
 
 
@@ -169,7 +145,7 @@ def _body(response: httpx.Response, role: ModelRole) -> object:
     raise LLMSchemaError("Non-JSON response envelope", reason=SchemaFailure.INVALID_ENVELOPE)
 
 
-class NvidiaLLMAdapter(LLMPort, LLMToolPort):
+class NvidiaLLMAdapter(LLMPort):
     """NVIDIA Build `/chat/completions` over httpx."""
 
     def __init__(
@@ -178,12 +154,10 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
         role: ModelRole,
         *,
         async_transport: httpx.AsyncBaseTransport | None = None,
-        sync_transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._settings = settings
         self._role = role
         self._async_transport = async_transport
-        self._sync_transport = sync_transport
 
     def model_name(self) -> str:
         own = {"MODEL_WRITER": self._settings.nvidia_writer_model, "MODEL_EXTRACT": self._settings.nvidia_extract_model}
@@ -291,20 +265,6 @@ class NvidiaLLMAdapter(LLMPort, LLMToolPort):
             error.raw_text = raw_text
         raise error from None
 
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        messages = [_to_chat_message(msg) for msg in request.messages]
-        payload = self._payload(request.model_role, messages, request.temperature, request.max_tokens)
-        payload["tools"] = [_tool_definition(tool) for tool in request.tools]
-        failure: LLMError
-        try:
-            with httpx.Client(timeout=self._settings.llm_timeout_s, transport=self._sync_transport) as client:
-                response = client.post(self._endpoint(), headers=self._headers(), json=payload)
-        except _TRANSPORT_ERRORS as exc:
-            failure = _transport_error(exc)
-        else:
-            return _parse_tool_response(_body(response, self._role))
-        raise failure
-
 
 def _completion_text(body: object, *, require_finished: bool) -> str:
     choices = body.get("choices") if isinstance(body, Mapping) else None
@@ -327,39 +287,3 @@ def _completion_text(body: object, *, require_finished: bool) -> str:
     if not content or not content.strip():
         raise LLMSchemaError("No final text content", reason=SchemaFailure.EMPTY_CONTENT)
     return content
-
-
-def _parse_call(index: int, call: object) -> ToolCallItem:
-    function = call.get("function") if isinstance(call, Mapping) else None
-    if not isinstance(call, Mapping) or not isinstance(function, Mapping):
-        raise LLMSchemaError("tool call entry invalid")
-    arguments = function.get("arguments", {})
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments) if arguments.strip() else {}
-        except ValueError:
-            raise LLMSchemaError("tool call arguments failed JSON parsing") from None
-    name = str(function.get("name") or "")
-    if not isinstance(arguments, dict) or not name:
-        raise LLMSchemaError("tool call payload invalid")
-    return ToolCallItem(id=str(call.get("id") or f"call_{index}"), name=name, arguments=arguments)
-
-
-def _parse_tool_response(body: object) -> LLMToolResponse:
-    choices = body.get("choices") if isinstance(body, Mapping) else None
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
-        raise LLMSchemaError("tool response missing choices")
-    message = choices[0].get("message")
-    if not isinstance(message, Mapping):
-        raise LLMSchemaError("tool response missing message")
-    content = message.get("content")
-    raw_calls = message.get("tool_calls") or ()
-    if not isinstance(raw_calls, list | tuple):
-        raise LLMSchemaError("tool_calls must be a list")
-    usage = _usage(body)
-    return LLMToolResponse(
-        content=content if isinstance(content, str) else "",
-        tool_calls=tuple(_parse_call(index, call) for index, call in enumerate(raw_calls, start=1)),
-        input_tokens=_count(usage.get("prompt_tokens")),
-        output_tokens=_count(usage.get("completion_tokens")),
-    )

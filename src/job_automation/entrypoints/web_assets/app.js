@@ -213,27 +213,6 @@ function renderDecision(decision) {
   }
 }
 
-function showAnswers(answers) {
-  const rows = answers.map((answer) => {
-    const text = answer.label.split(" — choose one: ")[0].replace(/[ *]+$/, "");
-    const input = el("input", { value: answer.value });
-    const scope = answer.scope === "any employer" ? "Used whenever an employer asks this."
-      : `Only used for ${answer.scope}.`;
-    const save = () => act(async () => {
-      showAnswers(await call("/api/answers", { scope: answer.scope, label: answer.label, value: input.value }));
-      $("saved-state").textContent = input.value.trim() ? "Changed." : "Removed.";
-    });
-    return el("div", {}, el("label", {}, text, input), el("p", { className: "hint" }, scope),
-      button("Save", save, "quiet"));
-  });
-  $("answers").replaceChildren(...(rows.length ? rows : [el("p", {}, "Nothing here yet.")]));
-}
-
-$("saved-details").addEventListener("toggle", () => {
-  $("saved-state").textContent = "";
-  if ($("saved-details").open) act(async () => showAnswers(await call("/api/answers")));
-});
-
 // The key box is a masked text field: Chrome offers to save anything that was ever a password field.
 if (!CSS.supports("-webkit-text-security", "disc")) $("key").type = "password";
 

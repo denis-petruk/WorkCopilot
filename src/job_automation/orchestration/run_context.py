@@ -74,7 +74,7 @@ class RunContext:
     def persist(self, item: Scored, status: OutcomeStatus, reason: str) -> None:
         facts = item.posting.facts
         self.ports.outcomes.record(self.ports.run_id, item.identity, OutcomeRecord(
-            status, reason, None, self.ports.versions(), (), item.key,
+            status, reason, None, self.ports.versions(), item.key,
             seen_as=posting_print(facts.company, facts.title, place_of(facts), item.jd), url=self.link(item.posting),
         ))  # fmt: skip
 

@@ -23,10 +23,8 @@ from urllib.parse import parse_qs, urlsplit
 from job_automation.entrypoints._owner import (
     NotAllowed,
     Owner,
-    change_answer,
     chrome_found,
     plain_error,
-    saved_answers,
     search_terms,
 )
 from job_automation.entrypoints._search import Ending, search_jobs
@@ -192,8 +190,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(self.server.state())
             if url.path == "/api/details":
                 return self._json(self.server.owner.details())
-            if url.path == "/api/answers":
-                return self._json(saved_answers())
             parts = url.path.split("/")
             if len(parts) == 4 and parts[1] == "files" and (data := self.server.run.person.file(parts[2], parts[3])):
                 return self._send(200, data, "application/pdf", csp=_PDF_CSP)
@@ -252,9 +248,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._change(lambda owner: owner.change(data))
         if path == "/api/begin":
             return self._change(lambda _owner: server.begin(data))
-        if path == "/api/answers":
-            change_answer(str(data["scope"]), str(data["label"]), str(data["value"]))
-            return self._json(saved_answers())
         if path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":

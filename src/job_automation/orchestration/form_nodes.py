@@ -9,7 +9,6 @@ from langgraph.types import interrupt
 
 from job_automation.orchestration.run_context import RunContext, ends_this_job
 from job_automation.orchestration.run_edges import UNCONFIRMED, RunState
-from job_automation.shared.llm_trace import run_trace
 
 _WHY: Final[Mapping[str, str]] = {
     "OWNER_SKIPPED": "You skipped it, so it won’t come up again.",
@@ -44,10 +43,7 @@ class FormNodes:
         # written again from memory: what is uploaded is what the owner read, whatever happened to the folder
         paths = {name: str(ports.save(key, name, data)) for name, data in documents.files.items()}
         run.page = page = await run.form.enter_async_context(ports.open_form(job.apply_page))
-        with run_trace("form_fill", ports.run_id, {}):
-            still_empty = await ports.fill_form(
-                page, job, documents.pair, paths["resume.pdf"], paths.get("letter.pdf", "")
-            )
+        still_empty = await ports.fill_form(page, job, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
         await page.arm_confirmation()  # before the owner can click
         # from here on it may have been sent: a crash or a stop never offers the posting again
         run.persist(item, "parked", UNCONFIRMED)

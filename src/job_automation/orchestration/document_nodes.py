@@ -14,7 +14,6 @@ from job_automation.orchestration.run_edges import MAX_REWRITES, RunState
 from job_automation.orchestration.run_ports import Documents
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
-from job_automation.shared.llm_trace import run_trace
 from job_automation.shared.threads import in_thread
 from job_automation.tailoring.ports import Kind
 
@@ -38,8 +37,7 @@ class DocumentNodes:
             return {"outcome": ("skipped", "REPEAT_APPLICATION")}
         run.job = job = tailoring_job(item.posting, item.jd, item.model)
         run.say("posting", "Writing your résumé and letter.", item)
-        with run_trace("tailor", run.ports.run_id, {}):
-            run.documents = documents = await in_thread(lambda: asyncio.run(writer.write(job)))
+        run.documents = documents = await in_thread(lambda: asyncio.run(writer.write(job)))
         for name, data in documents.files.items():
             run.ports.save(item.key, name, data)
         if documents.refused:
@@ -53,8 +51,7 @@ class DocumentNodes:
         job, documents = run.job, run.documents
         assert job is not None and documents is not None
         try:
-            with run_trace("tailor", run.ports.run_id, {}):
-                return await in_thread(lambda: asyncio.run(run.ports.writer.rewrite(job, documents.pair, kind)))
+            return await in_thread(lambda: asyncio.run(run.ports.writer.rewrite(job, documents.pair, kind)))
         except LLMUnavailable:
             raise
         except (DomainError, ValueError) as exc:

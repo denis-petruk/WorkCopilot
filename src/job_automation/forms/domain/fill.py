@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import Final, Literal
+from collections.abc import Collection, Mapping, Sequence
+from typing import Literal
 
 import pycountry
 
@@ -255,40 +255,10 @@ def country_codes(label: str) -> list[str]:
     ]
 
 
-GENERAL: Final = "any employer"  # the scope of a saved answer to a question every employer asks alike
-_GENERAL_QUESTION = re.compile(
-    r"\b(how|where) did you (first )?(hear|find|learn)\b|\brelocat|"
-    r"\b(salary|compensation|pay|wage|rate) (expectations?|requirements?)\b|"
-    r"\b(expected|desired|target|current|minimum)\b[^.?]{0,30}\b(salary|compensation|pay|wage|rate)\b|"
-    r"^(salary|compensation)\W*$"
-)
-_NOT_SHARED = re.compile(  # legal wording: an answer given once is never given again
-    r"\b(legal\w*|laws?|lawful\w*|permit|agree\w*|consent\w*|certif\w*|acknowledg\w*|attest\w*|accept|declare|"
-    r"privacy|gdpr|non.?compete|non.?solicit\w*|restrictive covenant)\b"
-)
-
-
 def is_legal_fact(label: str) -> bool:
     """An authorization or sponsorship question: only the confirmed answer for its country is ever used."""
     text = normalize_label(label)
     return bool(_AUTH.search(text) or _SPONSOR.search(text))
-
-
-def is_reusable(label: str) -> bool:
-    """A question whose saved answer may be used on another form: pay, notice, relocation, where you heard of us."""
-    text = normalize_label(label)
-    blocked = (_NOT_SHARED, _CONSENT, _ATTESTATION, _PERSONAL, _HARD, _EEO, _IMMIGRATION, _AUTH, _SPONSOR)
-    if len(label) >= QUESTION_CUT or any(p.search(text) for p in blocked):
-        return False
-    return is_notice_question(label) or bool(_GENERAL_QUESTION.search(text))
-
-
-def saved_answer(lookup: Callable[[str, str], str | None], company: str, label: str) -> str | None:
-    """What the owner once answered to a general question: for this employer, else for any."""
-    if not is_reusable(label):
-        return None
-    found = lookup(company, label)
-    return found if found is not None else lookup(GENERAL, label)
 
 
 def is_notice_question(label: str) -> bool:

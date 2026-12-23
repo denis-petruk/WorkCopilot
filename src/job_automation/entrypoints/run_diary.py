@@ -169,8 +169,7 @@ class RunDiary:
             lines = [
                 f"- **Actual:** stopped `{report.stopped}`" + (f", error `{code_of(report.error) or 'other'}`."
                                                               if report.error else "."),
-                f"  - Counts: {' · '.join(f'{name} {n}' for name, n in counts.items())}; "
-                f"model calls {report.model_calls}.",
+                f"  - Counts: {' · '.join(f'{name} {n}' for name, n in counts.items())}.",
                 f"  - Search: boards listed {search.boards_listed}; boards failed {search.boards_failed}; "
                 f"descriptions fetched {search.descriptions_fetched}.",
                 _VERSIONS,
@@ -184,14 +183,14 @@ class RunDiary:
         with contextlib.suppress(Exception):
             self._append("run", run_id, [f"- **Actual:** the run ended on an unexpected `{_class_name(exc)}`."])
 
-    def record_load(self, exc: BaseException | None, *, model_calls: int) -> None:
+    def record_load(self, exc: BaseException | None) -> None:
         """One upload: the profile was saved, or the error that ended it."""
         with contextlib.suppress(Exception):
             if exc is not None:
                 self.collect(exc, "load", "", "", "")
             actual = "the profile was saved" if exc is None else f"error `{exception_code(exc)}`"
             load_id = datetime.now(UTC).strftime("load-%Y%m%dT%H%M%SZ")
-            self._append("load", load_id, [f"- **Actual:** {actual}.", f"  - Model calls {model_calls}.", _VERSIONS])
+            self._append("load", load_id, [f"- **Actual:** {actual}.", _VERSIONS])
 
     def _append(self, command: str, run_id: str, lines: Sequence[str]) -> None:
         issues, self._issues = self._issues, []

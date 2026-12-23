@@ -34,8 +34,6 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.bootstrap import (
-    CallCounter,
-    build_answer_store,
     build_intake_container,
     resume_decoder,
     search_country,
@@ -330,15 +328,15 @@ class Owner:
     async def _save(
         self, info: PersonalInfo, work: list[WorkAuthorization], private: list[str], stopped: threading.Event
     ) -> None:
-        settings, draft, calls = AppSettings(), self.draft, CallCounter()
-        service = build_intake_container(settings, calls=calls).service
+        settings, draft = AppSettings(), self.draft
+        service = build_intake_container(settings).service
         if draft is not None:
             try:
                 await self._ingest(service, draft.data, draft.name, private)
             except Exception as exc:
-                build_run_diary(settings).record_load(exc, model_calls=calls())
+                build_run_diary(settings).record_load(exc)
                 raise
-            build_run_diary(settings).record_load(None, model_calls=calls())
+            build_run_diary(settings).record_load(None)
         if stopped.is_set():
             return  # the owner pressed Stop while it was read: the page still shows the check
         found = service.get_active_state()
@@ -374,19 +372,3 @@ def search_terms(title: str, location: str, candidate: Candidate | None) -> tupl
         if parts[-1].upper() not in {fact.country_code for fact in answered}:
             raise NotAllowed("Say first if you can work there. It’s under “Change my details”.")
     return title, location
-
-
-def saved_answers() -> list[dict[str, str]]:
-    """General answers from earlier versions; they still fill forms and can be changed or removed."""
-    rows = build_answer_store(AppSettings()).saved_answers()
-    return [{"scope": scope, "label": label, "value": value} for scope, label, value in rows]
-
-
-def change_answer(scope: str, label: str, value: str) -> None:
-    store, value = build_answer_store(AppSettings()), value.strip()[:4000]
-    if store.answer(scope, label) is None:
-        raise NotAllowed("That answer is gone. Reload the page.")
-    if value:
-        store.save_answer(scope, label, value)
-    else:
-        store.forget_answer(scope, label)

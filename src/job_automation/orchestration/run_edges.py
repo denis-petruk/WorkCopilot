@@ -18,14 +18,6 @@ UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, a
 Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"] | SkipReason
 
 
-class DocRef(TypedDict):
-    job_key: str
-    kind: Literal["resume", "letter", "writer_raw"]
-    revision: int
-    sha256: str
-    relpath: str
-
-
 @dataclass(frozen=True)
 class VersionStamp:
     """Versions a recorded outcome was decided with; a changed stamp makes some skips worth another look."""
@@ -43,8 +35,6 @@ class SeenRecord:
     outcome: str
     reason: str | None
     stamp: VersionStamp | None
-    retries: int
-    docs: tuple[DocRef, ...]
 
 
 # Skip reasons that depend on the profile or on this version of the app. "form:" and "docs:" ones do as well.
@@ -72,7 +62,7 @@ class PrecheckResult(NamedTuple):
 
 def maybe_sent(seen: SeenRecord) -> bool:
     """The application went out, or it may have: neither it nor a repost of it is ever offered again."""
-    return seen.outcome == "applied" or (seen.reason or "").startswith(UNCONFIRMED)
+    return seen.outcome == "applied" or UNCONFIRMED in (seen.reason or "")
 
 
 @dataclass(frozen=True)
@@ -83,21 +73,9 @@ class OutcomeRecord:
     reason: str | None
     detail: str | None
     stamp: VersionStamp | None
-    documents: tuple[DocRef, ...]
     artifact_dir: str | None
     seen_as: PostingPrint | None = None  # kept so a repost is recognised after the run folders are gone
     url: str = ""
-
-
-@dataclass(frozen=True)
-class ParkedRecord:
-    """A posting an earlier run left with the owner."""
-
-    job_key: str
-    reason: str | None
-    resumable: bool
-    documents: tuple[DocRef, ...]
-    employer: str = ""
 
 
 OutcomeStatus = Literal["applied", "parked", "failed", "skipped"]

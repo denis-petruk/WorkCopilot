@@ -36,13 +36,11 @@ from job_automation.infrastructure.llm.job_inference import (
 )
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
-from job_automation.infrastructure.locking.local_lock import SerializedLLMPort, job_locks
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
@@ -74,7 +72,6 @@ from job_automation.orchestration.run_ports import CandidateFacts, Documents, Pe
 from job_automation.shared.egress import EgressGuard, Identifiers, loading
 from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMPort, ModelRole
-from job_automation.shared.llm_counting import CountingLLMPort
 from job_automation.shared.llm_retry import RetryingLLMPort
 from job_automation.skills.application.catalog_names import CatalogSkillNames
 from job_automation.skills.application.service import SkillCatalogService
@@ -102,20 +99,6 @@ def app_database(settings: AppSettings) -> SQLiteDatabase:
 # --- model ports -------------------------------------------------------------------------------------------------
 
 
-class CallCounter:
-    """Counts the model calls of one run or upload, over every port built with it."""
-
-    def __init__(self) -> None:
-        self._ports: list[CountingLLMPort] = []
-
-    def wrap(self, port: LLMPort) -> LLMPort:
-        self._ports.append(CountingLLMPort(port))
-        return self._ports[-1]
-
-    def __call__(self) -> int:
-        return sum(port.dispatched_calls for port in self._ports)
-
-
 def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
     return NvidiaLLMAdapter(settings, role)
 
@@ -141,22 +124,20 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
 
 def _guarded(settings: AppSettings, port: LLMPort) -> EgressGuard:
     """Every model port goes through this: nothing that identifies the candidate leaves in a request."""
-    record = build_trace_sink(settings.app_data_root).record_direct if settings.trace_enabled else None
+    record = build_trace_sink(settings.app_data_root) if settings.trace_enabled else None
     return EgressGuard(port, _known_identifiers(settings), record=record)
 
 
 def model_port(
-    settings: AppSettings, role: ModelRole, *, given: LLMPort | None = None, calls: CallCounter | None = None,
-    traced_as: str | None = None,
+    settings: AppSettings, role: ModelRole, *, given: LLMPort | None = None, traced_as: str | None = None,
 ) -> LLMPort:
-    """The port of one model role: guarded, one request at a time, counted, and tried again when the service is busy.
+    """The port of one model role: guarded, and tried once more when the service is busy.
 
     A ``given`` port is only guarded. ``traced_as`` names the workflow of a port whose caller writes no traces.
     """
     port: LLMPort = _guarded(settings, given or _llm_adapter(settings, role))
     if given is None:
-        port = SerializedLLMPort(port, job_locks(settings.app_data_root)[1])
-        port = RetryingLLMPort((calls or CallCounter()).wrap(port))
+        port = RetryingLLMPort(port)
     if traced_as is None or not settings.trace_enabled:
         return port
     sink = build_trace_sink(settings.app_data_root)
@@ -186,7 +167,6 @@ def resume_decoder(settings: AppSettings) -> LocalDocumentDecoder:
 
 def build_intake_container(
     settings: AppSettings, *, llm_port: LLMPort | None = None, clock: Callable[[], datetime] = utc_now,
-    calls: CallCounter | None = None,
 ) -> IntakeContainer:
     database = app_database(settings)
     grace = settings.artifact_pending_grace_seconds
@@ -197,7 +177,7 @@ def build_intake_container(
         artifact_store=LocalFileArtifactStore(settings.app_data_root, grace_seconds=grace),
         decoder=resume_decoder(settings),
         extractor=LLMResumeParser(
-            model_port(settings, "MODEL_EXTRACT", given=llm_port, calls=calls),
+            model_port(settings, "MODEL_EXTRACT", given=llm_port),
             max_chars=settings.max_extract_chars, max_tokens=settings.llm_max_tokens,
             max_retries=settings.max_extract_retries, **_extraction_options(settings),
         ),
@@ -218,30 +198,22 @@ def _active_candidate(database: SQLiteDatabase) -> Callable[[], Candidate | None
     return candidate
 
 
-def build_answer_store(settings: AppSettings) -> FileFormRepository:
-    """The owner's saved form answers: local files, never part of a model request."""
-    return FileFormRepository(settings.app_data_root)
-
-
-def build_form_service(
-    settings: AppSettings, *, llm_port: LLMPort | None = None, calls: CallCounter | None = None
-) -> FormService:
+def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None) -> FormService:
     writer = FormOpenWriter(
-        model_port(settings, "MODEL_WRITER", given=llm_port, calls=calls, traced_as="forms"),
+        model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="forms"),
         writer_temperature=settings.writer_temperature,
         max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
     )
-    return FormService(answers=build_answer_store(settings).answer, open_writer=writer)
+    return FormService(open_writer=writer)
 
 
 def build_tailoring_service(
     settings: AppSettings, database: SQLiteDatabase, *, llm_port: LLMPort | None = None,
-    calls: CallCounter | None = None,
 ) -> TailoringService:
     """The candidate is read-only here; the skill catalog is read again for every posting."""
-    llm = model_port(settings, "MODEL_WRITER", given=llm_port, calls=calls, traced_as="tailoring")
+    llm = model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="tailoring")
     catalog = SQLiteSkillRepository(database).load_catalog
 
     def expand(candidate: Candidate, terms: Sequence[str]) -> tuple[str, ...]:
@@ -487,6 +459,10 @@ def _cache_version(settings: AppSettings) -> str:
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{hashlib.sha256(json.dumps(options).encode()).hexdigest()}"
 
 
+def _untraced(row: dict[str, object]) -> None:
+    pass
+
+
 @contextmanager
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
@@ -505,7 +481,7 @@ def open_run(
         hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest(), str(active.revision),
     )
     query = search_query(title, location or search_country(active), settings.greenhouse_boards or CATALOG_BOARDS)
-    outcomes, applied, calls = build_outcome_store(database), _AppliedBefore(database).posting, CallCounter()
+    outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
     adapter = GreenhouseAdapter(
         plan=_search_plan(active) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(found, outcomes.latest(), applied, versions),
@@ -513,10 +489,11 @@ def open_run(
         page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database),
         concurrency=settings.greenhouse_concurrency,
     )  # fmt: skip
-    forms = build_form_service(settings, calls=calls)
+    forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     output = settings.app_data_root / "output"
     save = _run_folder(output / run_id)
+    trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else _untraced
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
         return await forms.fill(page, job, pair, active, resume=resume, letter=letter)
@@ -538,20 +515,20 @@ def open_run(
             facts=lambda: candidate_facts(active, catalog, names, utc_now().date()),
             chunk=lambda text: chunk_jd(text, names),
             extractor=LLMJobModelExtractor(
-                model_port(settings, "MODEL_EXTRACT", calls=calls),
+                model_port(settings, "MODEL_EXTRACT"),
                 max_tokens=settings.job_extraction_max_tokens, **_extraction_options(settings),
             ),
             cache=SQLiteJobModelCache(database),
             cache_key=job_model_input_digest,
             cache_version=_cache_version(settings),
-            writer=DocumentWriter(build_tailoring_service(settings, database, calls=calls)),
+            writer=DocumentWriter(build_tailoring_service(settings, database)),
             open_form=lambda url: open_chrome(settings, url),
             fill_form=fill,
             save=save,
             person=person,
             say=say,
             room=room,
-            model_calls=calls,
+            trace=trace,
             finish=finish,
             on_failure=diary.collect,
         )

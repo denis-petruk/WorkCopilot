@@ -22,7 +22,6 @@ from job_automation.orchestration.run_context import RunContext, error_code, fol
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, RunState
 from job_automation.shared.errors import DomainError, ExtractionInvalid
 from job_automation.shared.llm import LLMUnavailable
-from job_automation.shared.llm_trace import run_trace
 from job_automation.shared.threads import in_thread
 
 
@@ -59,7 +58,7 @@ class PostingNodes:
         except _Ruled as out:
             run.report(key, out.status, out.reason, match=out.match, detail=out.detail)
             run.ports.outcomes.record(run.ports.run_id, posting_key(posting), OutcomeRecord(
-                out.status, out.reason, out.detail or None, run.ports.versions(), (), key
+                out.status, out.reason, out.detail or None, run.ports.versions(), key
             ))  # fmt: skip
         return {"queue": queue, "ranked": [item.key for item in rank(list(run.scored.values()))]}
 
@@ -101,8 +100,7 @@ class PostingNodes:
         model = ports.cache.get(digest, ports.cache_version)
         if model is None:
             try:
-                with run_trace("extract", ports.run_id, {}):
-                    model = await in_thread(lambda: asyncio.run(ports.extractor.extract(chunks)))
+                model = await in_thread(lambda: asyncio.run(ports.extractor.extract(chunks)))
             except ExtractionInvalid as exc:
                 raise _Ruled("extraction_invalid", exc.code) from None
             ports.cache.put(digest, ports.cache_version, model)  # before this posting's own facts are added

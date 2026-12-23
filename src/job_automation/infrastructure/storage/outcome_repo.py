@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import cast
 
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.policies import PostingPrint
-from job_automation.orchestration.run_edges import DocRef, OutcomeRecord, ParkedRecord, SeenRecord, VersionStamp
+from job_automation.orchestration.run_edges import OutcomeRecord, SeenRecord, VersionStamp
 
 
 def _stamp(row: sqlite3.Row) -> VersionStamp | None:
@@ -24,40 +23,18 @@ def _stamp(row: sqlite3.Row) -> VersionStamp | None:
     return VersionStamp(extractor=values[0], matcher=values[1], catalog_rev=values[2], profile_rev=values[3])
 
 
-REOPENED = "reopened"  # a ``failed`` row the owner wrote: the posting is offered again
-_ATTEMPTS = "attempts="  # a failed row's detail carries its attempt count (the UNIQUE rule keeps one row per run)
-
-
-def _attempts(detail: str | None) -> int:
-    if detail is not None and detail.startswith(_ATTEMPTS) and detail[len(_ATTEMPTS) :].isdigit():
-        return int(detail[len(_ATTEMPTS) :])
-    return 1
-
-
-def _documents(row: sqlite3.Row) -> tuple[DocRef, ...]:
-    if row["documents_json"] is None:
-        return ()
-    return tuple(cast(list[DocRef], json.loads(row["documents_json"])))
-
-
 class SQLiteOutcomeStore:
     """OutcomeStore over ``posting_outcomes``; ``applied_identity`` reports a terminal APPLIED identity per key."""
 
-    def __init__(
-        self,
-        database: SQLiteDatabase,
-        applied_identity: Callable[[str], bool],
-        employer_of: Callable[[str], str] = lambda key: "",
-    ) -> None:
+    def __init__(self, database: SQLiteDatabase, applied_identity: Callable[[str], bool]) -> None:
         self._database = database
         self._applied_identity = applied_identity
-        self._employer_of = employer_of  # the recorded posting's company, looked up by key for the parked list
 
     def latest(self) -> Mapping[str, SeenRecord]:
         with self._database.transaction(write=False) as connection:
             rows = connection.execute(
                 "SELECT id, posting_key, outcome, reason, extractor_version, matcher_version, catalog_rev, "
-                "profile_rev, documents_json, detail FROM posting_outcomes ORDER BY id"
+                "profile_rev FROM posting_outcomes ORDER BY id"
             ).fetchall()
             legacy = connection.execute("SELECT fingerprint, outcome, reason FROM pipeline_postings").fetchall()
         by_key: dict[str, list[sqlite3.Row]] = {}
@@ -85,31 +62,27 @@ class SQLiteOutcomeStore:
         """Append one outcome (idempotent on run, key, outcome) and dual-write the first outcome of the key."""
         stamp = row.stamp
         now = datetime.now(UTC).isoformat()
-        detail = row.detail
         with self._database.transaction() as connection:
             if (seen := row.seen_as) is not None:
                 connection.execute(
                     "INSERT OR REPLACE INTO posting_prints VALUES (?, ?, ?, ?, ?, ?)",
                     (key, seen.company, seen.title, seen.location, row.url, json.dumps(seen.sketch)),
                 )
-            # One row per run and outcome. A repeated failure or park replaces its row, so it is the newest.
-            if row.outcome in ("failed", "parked"):
-                same = (run_id, key, row.outcome)
-                where = "FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = ?"
-                if row.outcome == "failed":  # every attempt counts, also within one run (D13)
-                    old = connection.execute(f"SELECT detail {where}", same).fetchone()
-                    detail = f"{_ATTEMPTS}{_attempts(old['detail']) + 1 if old else 1}"
-                connection.execute(f"DELETE {where}", same)
+            if row.outcome in ("failed", "parked"):  # a repeated one replaces its row, so it is the newest
+                connection.execute(
+                    "DELETE FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = ?",
+                    (run_id, key, row.outcome),
+                )
             connection.execute(
                 "INSERT INTO posting_outcomes (run_id, posting_key, outcome, reason, detail, "
-                "extractor_version, matcher_version, catalog_rev, profile_rev, documents_json, artifact_dir, "
-                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "extractor_version, matcher_version, catalog_rev, profile_rev, artifact_dir, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (run_id, posting_key, outcome) DO NOTHING",  # only the UNIQUE conflict; CHECK raises
                 (
-                    run_id, key, row.outcome, row.reason, detail,
+                    run_id, key, row.outcome, row.reason, row.detail,
                     stamp.extractor if stamp else None, stamp.matcher if stamp else None,
                     stamp.catalog_rev if stamp else None, stamp.profile_rev if stamp else None,
-                    json.dumps(list(row.documents), sort_keys=True), row.artifact_dir, now,
+                    row.artifact_dir, now,
                 ),
             )
             connection.execute(
@@ -127,34 +100,16 @@ class SQLiteOutcomeStore:
             ).fetchone()
         return int(row[0])
 
-    def parked(self) -> Sequence[ParkedRecord]:
-        return [
-            ParkedRecord(
-                job_key=key,
-                reason=seen.reason,
-                resumable=bool(seen.docs),
-                documents=seen.docs,
-                employer=self._employer_of(key),
-            )
-            for key, seen in sorted(self.latest().items(), key=lambda item: item[0])
-            if seen.outcome == "parked"
-        ]
-
     def _from_rows(self, key: str, rows: list[sqlite3.Row]) -> SeenRecord:
-        retries = sum(  # neither a board outage nor the owner reopening the posting uses up its retries
-            _attempts(row["detail"])
-            for row in rows
-            if row["outcome"] == "failed" and row["reason"] not in ("jd_unavailable", REOPENED)
-        )
-        applied_rows = [row for row in rows if row["outcome"] == "applied"]
-        if not applied_rows and self._applied_identity(key):
-            return SeenRecord("applied", None, None, retries, ())
-        row = (applied_rows or rows)[-1]
-        return SeenRecord(row["outcome"], row["reason"], _stamp(row), retries, _documents(row))
+        applied = [row for row in rows if row["outcome"] == "applied"]
+        if not applied and self._applied_identity(key):
+            return SeenRecord("applied", None, None)
+        row = (applied or rows)[-1]
+        return SeenRecord(row["outcome"], row["reason"], _stamp(row))
 
     def _from_legacy(self, key: str, row: sqlite3.Row) -> SeenRecord:
         if self._applied_identity(key):
-            return SeenRecord("applied", None, None, 0, ())
-        if row["outcome"] == "tailored":
-            return SeenRecord("parked", None, None, 0, ())
-        return SeenRecord(row["outcome"], row["reason"], None, 0, ())
+            return SeenRecord("applied", None, None)
+        if row["outcome"] == "tailored":  # its form may have been open: the owner has it, so it is not offered
+            return SeenRecord("parked", None, None)
+        return SeenRecord(row["outcome"], row["reason"], None)

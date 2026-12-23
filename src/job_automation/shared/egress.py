@@ -11,20 +11,15 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
-from typing import cast
 
 from pydantic import BaseModel
 
 from job_automation.shared.llm import (
-    LLMChatMessage,
     LLMPort,
     LLMRequest,
     LLMResult,
-    LLMToolPort,
-    LLMToolRequest,
-    LLMToolResponse,
 )
 from job_automation.shared.llm_trace import run_trace_fields
 
@@ -377,22 +372,8 @@ def mask(text: str, identifiers: Identifiers) -> tuple[str, Counter[str]]:
     return masking.text, masking.found
 
 
-def _mask_value(value: object, identifiers: Identifiers, found: Counter[str]) -> object:
-    if isinstance(value, str):
-        clean, hits = mask(value, identifiers)
-        found.update(hits)
-        return clean
-    if isinstance(value, list):
-        return [_mask_value(item, identifiers, found) for item in value]
-    if isinstance(value, dict):
-        return {
-            _mask_value(k, identifiers, found): _mask_value(v, identifiers, found) for k, v in value.items()
-        }
-    return value
-
-
-class EgressGuard(LLMPort, LLMToolPort):
-    """Wrap a model port: every system, user, tool-call and tool-result text is masked just before it leaves.
+class EgressGuard(LLMPort):
+    """Wrap a model port: every text is masked just before it leaves.
 
     ``identifiers`` is read on each call, and a failure to read it stops the call. ``record`` receives a count
     and the kinds, never a value.
@@ -400,7 +381,7 @@ class EgressGuard(LLMPort, LLMToolPort):
 
     def __init__(
         self,
-        inner: LLMPort | LLMToolPort,
+        inner: LLMPort,
         identifiers: Callable[[], Identifiers] = Identifiers,
         *,
         record: Callable[[dict[str, object]], None] | None = None,
@@ -422,24 +403,11 @@ class EgressGuard(LLMPort, LLMToolPort):
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         known, found = self._known(), Counter[str]()
-        messages = tuple(
-            m.model_copy(update={"content": _mask_value(m.content, known, found)}) for m in request.messages
-        )
-        self._report(found)
-        clean = request.model_copy(update={"messages": messages})
-        return await cast(LLMPort, self.inner).invoke(clean, schema)
-
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        if not isinstance(self.inner, LLMToolPort):
-            raise TypeError(f"{type(self.inner).__name__} does not implement LLMToolPort")
-        known, found = self._known(), Counter[str]()
-        messages: list[LLMChatMessage] = []
+        messages = []
         for message in request.messages:
-            calls = tuple(
-                c.model_copy(update={"arguments": _mask_value(c.arguments, known, found)}) for c in message.tool_calls
-            )
-            content = _mask_value(message.content, known, found)
-            messages.append(message.model_copy(update={"content": content, "tool_calls": calls}))
+            text, hits = mask(message.content, known)
+            found.update(hits)
+            messages.append(message.model_copy(update={"content": text}))
         self._report(found)
-        return self.inner.invoke_tools(replace(request, messages=tuple(messages)))
-
+        clean = request.model_copy(update={"messages": tuple(messages)})
+        return await self.inner.invoke(clean, schema)

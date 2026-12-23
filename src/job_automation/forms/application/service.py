@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from job_automation.candidate.domain.models import Candidate
@@ -62,7 +61,6 @@ def _signature(snap: PageSnapshot) -> tuple[object, ...]:
 
 @dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
 class FormService:
-    answers: Callable[[str, str], str | None] = lambda scope, label: None  # the owner's saved general answers
     open_writer: FormOpenWriterPort | None = None
 
     async def fill(
@@ -114,7 +112,7 @@ class FormService:
             new = [f for f in snap.fields if f.kind != "file" and f.id not in run.wanted]
             if not new:
                 break
-            answers = page_answers(snap.fields, run.candidate, run.posting, self.answers)
+            answers = page_answers(snap.fields, run.candidate, run.posting)
             for item in new:
                 run.wanted[item.id] = answers[item.id]
                 await self._type(run, item, answers[item.id])

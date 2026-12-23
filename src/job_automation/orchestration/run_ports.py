@@ -98,7 +98,6 @@ class RunReport(DomainModel):
     stopped: Literal["finished", "nothing_left", "stopped", "model_unavailable", "error"]
     error: str = ""
     postings: tuple[PostingOutcome, ...] = ()
-    model_calls: int = 0
     search: SearchStats = SearchStats()
 
     def count(self, status: OutcomeStatus) -> int:
@@ -128,7 +127,7 @@ class RunPorts:
     person: Person
     say: Callable[[RunEvent], None]
     room: Callable[[], int]  # applications left under today's limit
-    model_calls: Callable[[], int]
     finish: Callable[[RunReport], None]  # keeps the report, also of a run that was stopped
+    trace: Callable[[dict[str, object]], None]  # one row per step: ids, codes and seconds, never text
     # (exception, step, posting key, company, title); company and title only scrub labels
     on_failure: Callable[[BaseException, str, str, str, str], None]

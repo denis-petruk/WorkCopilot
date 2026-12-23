@@ -7,7 +7,7 @@ option that says it means no answer. Neither yes nor no is ever a default.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -23,7 +23,6 @@ from job_automation.forms.domain.fill import (
     is_user_only,
     legal_question,
     legal_value,
-    saved_answer,
 )
 from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
@@ -234,8 +233,7 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
 
 
 def page_answers(
-    fields: Sequence[FormField], candidate: Candidate, posting: PostingContext,
-    saved: Callable[[str, str], str | None],
+    fields: Sequence[FormField], candidate: Candidate, posting: PostingContext
 ) -> Mapping[str, str | None]:
     """The answer for every field but uploads, by id. A radio group is one question: only its button is ticked."""
     answers: dict[str, str | None] = {}
@@ -248,7 +246,5 @@ def page_answers(
             offered = tuple(f.label.rpartition(" — ")[2] for f in fields if f.group == field.group)
             asked = field.model_copy(update={"label": question, "kind": "select", "options": offered})
         value = confirmed_answer(asked, candidate, posting)
-        if value is None:
-            value = _fit(asked, saved_answer(saved, posting.employer, question))
         answers[field.id] = value if not field.group else ("true" if value and value == option else None)
     return answers

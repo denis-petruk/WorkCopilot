@@ -62,7 +62,7 @@ class AppSettings(BaseSettings):
     nvidia_api_key: SecretStr = _setting(SecretStr(""), "NVIDIA_API_KEY")
     nvidia_base_url: str = _setting("https://integrate.api.nvidia.com/v1", "NVIDIA_BASE_URL")
     nvidia_model: str = _setting("nvidia/nemotron-3.5-lightning-30b-a3b", "NVIDIA_MODEL")
-    # Per role; empty means ``nvidia_model``, which also answers when the role's model is unavailable.
+    # Per role; empty means ``nvidia_model``. No other model answers when the role's own is unavailable.
     nvidia_writer_model: str = _setting("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_WRITER_MODEL")
     nvidia_extract_model: str = _setting("", "NVIDIA_EXTRACT_MODEL")
     llm_num_ctx: int = _setting(DEFAULT_LLM_NUM_CTX, "LLM_NUM_CTX", ge=1)

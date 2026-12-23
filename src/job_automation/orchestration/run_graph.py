@@ -10,9 +10,12 @@ reached Submit is never offered again.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import time
+from collections.abc import Mapping
+from typing import Any, Protocol
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -33,21 +36,53 @@ from job_automation.orchestration.run_edges import (
 from job_automation.orchestration.run_ports import RunPorts, RunReport
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
+from job_automation.shared.llm_trace import run_trace
 
 _START: RunState = {"queue": [], "ranked": [], "answer": None, "rewrites": 0, "still_empty": [], "outcome": None}
 _MAX_STEPS = 1000  # far above what one page of postings can take
 
 
+class Node(Protocol):
+    async def __call__(self, state: RunState) -> Mapping[str, Any]: ...
+
+
+def _traced(run: RunContext, name: str, node: Node) -> Node:
+    """Leave one trace line per step: which posting, how long and how it ended, in codes only."""
+    async def step(state: RunState) -> Mapping[str, Any]:
+        posting = next(iter(state["queue"] if name == "match" else state["ranked"]), "")
+        started, reported, ended = time.perf_counter(), len(run.outcomes), "ok"
+        try:
+            with run_trace(name, run.ports.run_id):
+                result = await node(state)
+            if outcome := result.get("outcome"):
+                ended = ":".join(outcome)
+            elif len(run.outcomes) > reported:
+                ended = f"{run.outcomes[-1].status}:{run.outcomes[-1].reason}"
+            return result
+        except GraphInterrupt:
+            ended = "waiting_for_owner"
+            raise
+        except BaseException as exc:
+            ended = type(exc).__name__
+            raise
+        finally:
+            seconds = round(time.perf_counter() - started, 1)
+            run.ports.trace({"event": "step", "node": name, "run_id": run.ports.run_id, "posting": posting,
+                             "seconds": seconds, "outcome": ended})
+
+    return step
+
+
 def build_graph(run: RunContext) -> CompiledStateGraph[Any, Any, Any, Any]:
     postings, documents, form = PostingNodes(run), DocumentNodes(run), FormNodes(run)
     graph = StateGraph(RunState)
-    graph.add_node("search", postings.search)
-    graph.add_node("match", postings.match)
-    graph.add_node("write", documents.write)
-    graph.add_node("approve", documents.approve)
-    graph.add_node("fill", form.fill)
-    graph.add_node("hand_over", form.hand_over)
-    graph.add_node("record", form.record)
+    graph.add_node("search", _traced(run, "search", postings.search))
+    graph.add_node("match", _traced(run, "match", postings.match))
+    graph.add_node("write", _traced(run, "write", documents.write))
+    graph.add_node("approve", _traced(run, "approve", documents.approve))
+    graph.add_node("fill", _traced(run, "fill", form.fill))
+    graph.add_node("hand_over", _traced(run, "hand_over", form.hand_over))
+    graph.add_node("record", _traced(run, "record", form.record))
     graph.add_edge(START, "search")
     graph.add_conditional_edges("search", after_search)
     graph.add_conditional_edges("match", after_match)
@@ -87,7 +122,7 @@ async def run_round(ports: RunPorts) -> RunReport:
     def report(stopped: Any, error: str = "") -> RunReport:
         made = RunReport(
             run_id=ports.run_id, stopped=stopped, error=error, postings=tuple(run.outcomes),
-            model_calls=ports.model_calls(), search=ports.search_stats(),
+            search=ports.search_stats(),
         )  # fmt: skip
         ports.finish(made)
         return made
