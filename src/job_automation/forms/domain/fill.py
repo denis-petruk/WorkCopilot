@@ -407,7 +407,7 @@ def still_empty(
     }  # fmt: skip
     names: dict[str, None] = {}  # an insertion-ordered set
     for field in fields:
-        if not field.required or field.group in ticked or not question_text(field):  # no name: a list's own hidden input
+        if not field.required or field.group in ticked or not question_text(field):  # nameless: a list's own
             continue
         want = wanted.get(field.id)
         empty = not field.value.strip() or field.value == "false"
