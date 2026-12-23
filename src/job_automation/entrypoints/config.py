@@ -6,7 +6,7 @@ import stat
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationError, field_validator
+from pydantic import AliasChoices, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
@@ -34,43 +34,17 @@ class ConfigurationError(ValueError):
 class AppSettings(BaseSettings):
     """Central configuration for the models and extraction."""
 
-    _public_start: bool = PrivateAttr(default=False)
-    _expected_candidate: tuple[str, int] | None = PrivateAttr(default=None)
-
-    @property
-    def expected_candidate(self) -> tuple[str, int] | None:
-        return self._expected_candidate
-
-    def pin_candidate(self, candidate_id: str, revision: int) -> None:
-        if not self._public_start or self._expected_candidate is not None:
-            raise ConfigurationError("config:unexpected_candidate")
-        self._expected_candidate = candidate_id, revision
-
-    @property
-    def public_start(self) -> bool:
-        """Set only by the one-PDF command, never by environment or saved preferences."""
-        return self._public_start
-
-    def without_public_start(self) -> AppSettings:
-        """The same validated settings for a run that asks the owner everything (`auto`)."""
-        settings = self.model_copy()
-        settings._public_start, settings._expected_candidate = False, None
-        return settings
-
     def effective_model_name(self, role: ModelRole) -> str:
         """Resolved model identifier for ``role``."""
         chosen = {"MODEL_WRITER": self.nvidia_writer_model, "MODEL_EXTRACT": self.nvidia_extract_model}
         return chosen.get(role, "").strip() or self.nvidia_model.strip()
 
-    def for_public_start(self) -> AppSettings:
-        """Validate the key and model before processing a file, without changing saved settings."""
+    def require_provider_key(self) -> None:
+        """Fail before a file is read when the provider has no key or model."""
         if not self.nvidia_api_key.get_secret_value().strip():
             raise ConfigurationError("config:nvidia_api_key_required")
         if not self.nvidia_model.strip():
             raise ConfigurationError("config:nvidia_model_required")
-        settings = self.model_copy()
-        settings._public_start = True
-        return settings
 
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
@@ -113,16 +87,13 @@ class AppSettings(BaseSettings):
     run_location: str = _setting("", "RUN_LOCATION")
     run_max_postings: int | None = _setting(None, "RUN_MAX_POSTINGS", ge=1)
     daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # `auto` stops after this many in a day
-    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list; --form-site overrides it
+    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list of application site kinds to keep
     trace_enabled: bool = _setting(True, "TRACE")
-    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: docs/run-diary, else the data root
+    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: <app_data_root>/run-diary
 
     def diary_dir(self) -> Path:
-        """Where the run diary is written: the explicit setting, the source checkout's docs, or the app data root."""
-        if self.run_diary_dir is not None:
-            return self.run_diary_dir
-        checkout = Path(__file__).resolve().parents[3]
-        return checkout / "docs/run-diary" if _is_checkout(checkout) else self.app_data_root / "run-diary"
+        """Where the run diary is written: the explicit setting, else the app data root. Never the checkout."""
+        return self.run_diary_dir or self.app_data_root / "run-diary"
 
     @field_validator("run_diary_dir")
     @classmethod

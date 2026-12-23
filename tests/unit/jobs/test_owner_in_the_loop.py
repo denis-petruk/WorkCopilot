@@ -19,14 +19,12 @@ from job_automation.jobs.application.pipeline import (
     PipelinePorts,
     TailoredPosting,
     posting_key,
-    resume_pipeline,
     run_pipeline,
 )
 from job_automation.jobs.domain.models import Job, JobModel
 from job_automation.jobs.ports import JobChunks, JobModelExtractor, ResolvePort
 from job_automation.orchestration.run_context import ScratchSession
 from job_automation.orchestration.run_edges import OutcomeRecord, QuestionItem
-from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.shared.llm_trace import TracePublisher
 from tests.support.pipeline_fakes import _Fakes, posting
 from tests.support.sample_data import make_pair
@@ -175,38 +173,6 @@ def test_twenty_parked_postings_are_asked_about_and_finished_without_graph_limit
     assert report.error == "" and len(clicks) == 20
     assert ports.outcomes is not None
     assert {record.outcome for record in ports.outcomes.latest().values()} == {"applied"}
-
-
-def test_resumed_report_keeps_the_postings_settled_before_the_pause(tmp_path: Path) -> None:
-    ports, _ = _ports(tmp_path, ["a", "b"])
-    saver = open_sqlite_checkpointer(tmp_path / "run-state.db")
-    reviews: list[str] = []
-
-    def owner(payload: Any) -> Literal["approve"]:
-        reviews.append(payload["job_key"])
-        if len(reviews) == 2:
-            raise KeyboardInterrupt
-        return "approve"
-
-    files: dict[tuple[str, str], bytes] = {}
-    stored: dict[str, Any] = {}
-
-    def write(key: str, name: str, data: object) -> None:
-        files[key, name] = data.encode() if isinstance(data, str) else json.dumps(data).encode()
-
-    async def tailor(job: Job) -> TailoredPosting:
-        stored[job.job_id] = make_pair(job.job_id)
-        return tailored(stored[job.job_id])
-
-    ports = replace(
-        ports, checkpointer=saver, write=write, read=lambda key, name: files.get((key, name)), tailor=tailor,
-        stored_pair=stored.get, interrupts=owner, on_form_ready=lambda: "submitted",
-    )
-    assert _run(ports).stopped == "paused"
-    report = asyncio.run(resume_pipeline(replace(ports, interrupts=lambda payload: "approve"), run_id=None))
-    assert [p.status for p in report.postings] == ["applied", "applied"]
-    assert report.counts.applied == 2 and len({name.split("/")[0] for name in report.documents}) == 2
-    saver.conn.close()
 
 
 def test_extraction_trace_rows_carry_the_run_id(tmp_path: Path) -> None:

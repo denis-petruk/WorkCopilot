@@ -235,19 +235,6 @@ const views = {
         button("I didn’t send this one", () => send(d.id, { result: "not_submitted" }), "quiet"),
         button("I sent it, but nothing happened here", () => send(d.id, { result: "submitted" }), "quiet"))]];
   },
-  select(d) {
-    const rows = d.parked.map((entry) => {
-      const choice = el("select", {}, el("option", { value: "" }, "Later"),
-        ...(entry.resumable ? [el("option", { value: "finish" }, "Finish now")] : []),
-        el("option", { value: "close" }, "Drop it"));
-      choice.dataset.key = entry.job_key;
-      return el("label", {}, `${entry.employer}: ${entry.reasons.join(", ")}`, choice);
-    });
-    const picked = (value) => rows.map((row) => row.querySelector("select"))
-      .filter((s) => s.value === value).map((s) => s.dataset.key);
-    return ["These aren’t finished", [...rows,
-      button("Continue", () => send(d.id, { finish: picked("finish"), close: picked("close") }))]];
-  },
 };
 
 function renderDecision(decision) {

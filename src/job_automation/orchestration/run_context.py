@@ -1,4 +1,4 @@
-"""What one run knows outside its checkpoint, and the helpers its nodes share.
+"""What one run knows outside its graph state, and the helpers its nodes share.
 
 Graph state carries keys and counters only. Postings, documents and page objects live here for this process;
 what a restart needs is read back from stored files and checked by sha256.
@@ -40,7 +40,7 @@ from job_automation.orchestration.run_edges import (
     RunState,
 )
 from job_automation.shared.errors import CandidateNotReadyError, DomainError
-from job_automation.shared.llm import LLMSchemaError, LLMTimeout, LLMUnavailable
+from job_automation.shared.llm import LLMUnavailable
 
 if TYPE_CHECKING:
     from job_automation.forms.ports import PagePort
@@ -56,20 +56,6 @@ MODEL_UNAVAILABLE = "run:model_unavailable"  # rate limit or outage that outlast
 CAPTCHA_SECONDS = 900  # how long a CAPTCHA may stay unsolved before the posting parks (security.md)
 MAX_ROUNDS = 3  # question rounds per resolved posting
 MAX_RETRIES = 3  # failed attempts of one posting before it parks RETRY_LIMIT
-ParkNode = Literal["score_posting", "tailor", "form_fill"]
-# Per-posting failures a bounded run parks before it goes on to the next posting (closed list, deny by default).
-_PDF_PARKS: dict[str, str] = {
-    "run:pdf_failed:charset": "tailor:pdf_charset",
-    "run:pdf_failed:too_long": "tailor:pdf_too_long",
-    "run:pdf_failed:empty": "tailor:pdf_empty",
-}
-_FORM_PARKS: dict[str, str] = {"option_not_found": "form:option_not_found", "field_missing": "form:field_missing"}
-STEP_PARKS: frozenset[str] = frozenset({
-    "extract:timeout", "extract:schema_invalid", "tailor:timeout", "tailor:schema_invalid",
-    *_PDF_PARKS.values(), *_FORM_PARKS.values(),
-})
-
-
 class NoRunLoop(DomainError):
     """A port was called before the facade attached its event loop (fail-closed)."""
 
@@ -92,12 +78,6 @@ def doc_kind(name: str) -> str | None:
 def folder_key(identity: str) -> str:
     """The short hashed name a posting's files are stored under."""
     return hashlib.sha256(identity.encode()).hexdigest()[:12]
-
-
-def bounded_key(posting: ProviderPosting) -> str:
-    # Different board IDs can share an employer URL; retain each admitted ordinal's own evidence key.
-    source = posting.alias.source
-    return folder_key(f"{source.provider}:{source.provider_job_id}")
 
 
 class ScratchSession:
@@ -154,7 +134,6 @@ class RunContext:
     job: Job | None = None
     gated: TailoredPosting | None = None
     parked: bool = False
-    step_park: str | None = None  # `<step>:<code>` when a bounded run parked the active posting at tailor
     loop: asyncio.AbstractEventLoop | None = None
     pair: DocumentPair | None = None
     files: dict[str, str | bytes] = field(default_factory=dict)
@@ -196,7 +175,7 @@ class RunContext:
     def reset_posting(self) -> None:
         self.reserved = False
         self.files, self.pair, self.revisions, self.cursor, self.job = {}, None, {}, None, None
-        self.form, self.gated, self.parked, self.step_park = FormOutcome("not_run"), None, False, None
+        self.form, self.gated, self.parked = FormOutcome("not_run"), None, False
         self.skipped_form, self.applied_elsewhere = None, False
 
     def stamp(self) -> Any:
@@ -231,12 +210,7 @@ class RunContext:
     def fail(self, exc: BaseException) -> None:
         """A typed error while a tailored posting was in progress: record it failed, or parked after the cap."""
         item, store = self.active, self.ports.outcomes
-        if item is not None and self.ports.max_postings is not None:
-            self.next_step = NEXT_STEPS["error"]
-            self.settle("failed", detail=type(exc).__name__)
-            self.active = None
-            return
-        if item is None or store is None or self.ports.provisional:
+        if item is None or store is None:
             return
         if isinstance(exc, LLMUnavailable):  # an outage never uses up the posting's retries: nothing is recorded
             self.active = None
@@ -319,8 +293,8 @@ class RunContext:
         async def _await() -> _T:
             return await factory()
 
-        if self.loop is None:  # fail closed: ports run only on the facade's loop (run_pipeline / resume_pipeline)
-            raise NoRunLoop("the run graph must be driven through run_pipeline or resume_pipeline")
+        if self.loop is None:  # fail closed: ports run only on the facade's loop (run_pipeline)
+            raise NoRunLoop("the run graph must be driven through run_pipeline")
         return asyncio.run_coroutine_threadsafe(_await(), self.loop).result()
 
     def begin(self) -> None:
@@ -368,7 +342,7 @@ class RunContext:
 
     def outranked(self) -> list[PostingOutcome]:
         """Ranked postings no tailoring reached: reported, never persisted."""
-        if not self.handled or self.ports.max_postings is not None:
+        if not self.handled:
             return []
         status: OutcomeStatus | None = "outranked" if self.ports.outcomes is not None else None
         return [
@@ -399,26 +373,7 @@ def posting_state(key: str, identity: str, employer: str, route: str) -> Posting
         "reason": None,
         "detail": None,
         "score": None,
-        "artifacts": {},
     }
-
-
-def park_reason(exc: BaseException, node: ParkNode, run: RunContext, ports: PipelinePorts) -> str | None:
-    """``<step>:<code>`` when a bounded run parks this one posting and goes on; ``None`` keeps the run-ending path.
-
-    Unbounded runs and a handed-over form never continue. Provider auth, rate-limit and connection failures are plain
-    ``LLMError`` (never ``LLMTimeout``/``LLMSchemaError``), so they still stop the run.
-    """
-    if ports.max_postings is None or run.reserved:
-        return None
-    if node in ("score_posting", "tailor") and isinstance(exc, (LLMTimeout, LLMSchemaError)):
-        step = "extract" if node == "score_posting" else "tailor"
-        return f"{step}:{'timeout' if isinstance(exc, LLMTimeout) else 'schema_invalid'}"
-    if node == "tailor" and type(exc) is ValueError:
-        return _PDF_PARKS.get(str(exc))
-    if node == "form_fill" and isinstance(exc, PageError):
-        return _FORM_PARKS.get(exc.code)
-    return None
 
 
 def report_failure(ports: PipelinePorts, run: RunContext, exc: BaseException, key: str | None = None) -> None:

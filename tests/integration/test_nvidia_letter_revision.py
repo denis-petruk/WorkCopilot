@@ -15,11 +15,12 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_sink, read_recent_traces
+from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_sink
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import LLMPriority, LLMRequest, LLMSchemaError
 from job_automation.tailoring.application.service import TailoringService
 from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
+from tests.support.traces import read_recent_traces
 
 
 @pytest.mark.parametrize(("scenario", "reason"), [

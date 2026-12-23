@@ -5,12 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from job_automation.jobs.application.pipeline import (
-    NEXT_STEPS,
     FormOutcome,
     OutcomeStatus,
     Scored,
 )
-from job_automation.jobs.domain.policies import PROVISIONAL_DRAFT
 from job_automation.orchestration.run_context import (
     RunContext,
     resolve_opens,
@@ -41,7 +39,7 @@ class RecordNodes:
 
     def record(self, state: RunState) -> dict[str, Any]:
         """Settle the active posting: decide its outcome, persist it, and choose what comes next."""
-        run, ports = self.run, self.run.ports
+        run = self.run
         item = run.active
         assert item is not None
         if state.get("interactive", False) and not run.parked:
@@ -49,8 +47,7 @@ class RecordNodes:
             if run.form.status == "not_run":
                 run.form = _undecided(state)
         status, reasons = run.verdict()
-        if ports.max_postings is None:
-            run.count(status)
+        run.count(status)
         resolving = state["resolve_mode"] == "ask_current"  # a parked posting being resolved: the loop is over
         update: dict[str, Any] = {} if resolving else {"tailored_count": state["tailored_count"] + 1}
         update.update(self._settle(item, status, reasons))
@@ -66,16 +63,9 @@ class RecordNodes:
     def _settle(self, item: Scored, status: OutcomeStatus, reasons: tuple[str, ...]) -> dict[str, Any]:
         """Report the posting and, for a durable run, record its outcome."""
         run, ports = self.run, self.run.ports
-        if not ports.provisional and ports.outcomes is not None and status == "parked" and run.job is not None:
+        if ports.outcomes is not None and status == "parked" and run.job is not None:
             run.kept[item.identity] = (item, run.job, run.pair, dict(run.files), dict(run.revisions))
-        if ports.max_postings is not None:
-            self._settle_bounded(item, status, reasons)
-        elif ports.provisional:
-            run.next_step = "Provisional draft only. Confirm work authorization and sponsorship before any form."
-            if run.parked:
-                run.next_step += " Document checks also require review."
-            run.settle("skipped", detail=PROVISIONAL_DRAFT)
-        elif ports.outcomes is None:  # legacy path: a cancelled or gate-parked posting is not recorded
+        if ports.outcomes is None:  # legacy path: a cancelled or gate-parked posting is not recorded
             run.settle(None)
             if run.form.status != "cancelled" and not run.parked and ports.record is not None:
                 ports.record(item.identity, item.posting.apply_url, "tailored", None, ports.run_id)
@@ -99,30 +89,9 @@ class RecordNodes:
             "form_site_landed": run.landed.get(item.key, ""),
         }
 
-    def _settle_bounded(self, item: Scored, status: OutcomeStatus, reasons: tuple[str, ...]) -> None:
-        """A bounded run reports the posting and persists nothing."""
-        run, ports = self.run, self.run.ports
-        if run.step_park is not None:  # tailoring failed for this posting
-            run.settle("parked", reasons=(run.step_park,))
-            run.next_step = "Tailoring failed for a posting; it was parked and the cohort went on. No form was opened."
-            return
-        assert run.gated is not None
-        if run.parked:
-            run.settle("parked", reasons=tuple(f"DOCS:{flag}" for flag in run.gated.hard))
-        elif run.form.status == "not_run":
-            run.settle("document_ready")
-        else:  # the form stage ran; its outcome is the posting's verdict, never persisted
-            run.settle(status, reasons=reasons, detail=",".join(reasons or run.form.reasons))  # keeps NO_SUBMIT
-        if run.form.status == "not_run":
-            run.next_step = "Review the document checks and files listed in report.json. No form was opened."
-        elif "NO_SUBMIT" in run.form.reasons:
-            run.next_step = NEXT_STEPS["after_form:no_submit"]
-        else:
-            run.next_step = NEXT_STEPS["after_form:parked"].format(run=ports.run_id, key=item.key)
-
     def _advance(self, state: RunState, item: Scored) -> dict[str, Any]:
         """The next queued posting, the next page, the resolve phase, or the end of the loop."""
-        run, ports, max_requests = self.run, self.run.ports, self.run.max_requests
+        run, max_requests = self.run, self.run.max_requests
         update: dict[str, Any] = {}
         rest = [k for k in state["ranked"] if k != item.key]
         update.update(ranked=rest, current=rest[0] if rest else None)
@@ -131,10 +100,6 @@ class RecordNodes:
         update["requests_left"] = requests_left  # read by route_after_record
         more_queued = filled < cap and not eof and bool(rest)  # queued postings need no request
         loop_over = not (more_queued or loop_continues(filled, cap, requests_left, eof))
-        if ports.max_postings is not None and not rest:  # never refill an exhausted cohort
-            update["stopped"] = run.stopped
-            run.loop_stop = "quota_met" if filled == cap else "no_more_results"
-            return update
         if loop_over:  # the explicit cause the ranked loop ended
             stop = loop_stop_reason(filled=filled, cap=cap, requests_left=requests_left, eof=eof, error=False)
             if stop is not None:

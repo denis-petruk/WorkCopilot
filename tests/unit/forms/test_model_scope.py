@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from job_automation.forms.application.toolbox import FormToolbox
@@ -28,7 +29,6 @@ from job_automation.forms.ports import (
 )
 from job_automation.jobs.domain.models import Job, JobLocation
 from job_automation.orchestration.form_graph import LangGraphFormToolLoop
-from job_automation.orchestration.run_graph import open_sqlite_checkpointer
 from job_automation.resolve.domain.models import Parked
 from job_automation.shared.llm import LLMToolRequest, LLMToolResponse, ToolCallItem
 from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
@@ -466,13 +466,9 @@ def test_tool_loop_inside_a_checkpointed_run_stores_no_transcript(tmp_path: Path
     builder.add_node("fill", fill)  # type: ignore[arg-type]  # a plain node
     builder.add_edge(START, "fill")
     builder.add_edge("fill", END)
-    saver = open_sqlite_checkpointer(tmp_path / "run-state.db")
+    saver = InMemorySaver()
     graph = builder.compile(checkpointer=saver)
     state = graph.invoke({"status": ""}, {"configurable": {"thread_id": "run-1"}})
     assert state["status"] == "completed"
-    stored = b""
-    for table in ("checkpoints", "writes"):
-        for row in saver.conn.execute(f"SELECT * FROM {table}"):  # noqa: S608
-            stored += b"".join(v if isinstance(v, bytes) else str(v).encode() for v in row)
-    saver.conn.close()
+    stored = repr((dict(saver.storage), dict(saver.writes), saver.blobs)).encode()
     assert b"run-1" in stored and b"zz-transcript-marker" not in stored and b"inspect_page" not in stored

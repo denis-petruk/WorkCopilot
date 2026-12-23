@@ -44,7 +44,7 @@ from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
 from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import Decision, TailoringService
-from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.domain.documents import DocumentPair, preview_lines
 from job_automation.tailoring.ports import Kind
 
 PER_CYCLE: Final = 5  # postings prepared from one reading of the boards
@@ -374,11 +374,11 @@ def _run_round(
     per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, owner.remaining())
     tailoring = build_tailoring_container(settings, database).service
     pipeline = replace(
-        pipeline, run_lock=None, checkpointer=None, run_max_postings=per_cycle, owner_submits=True,
+        pipeline, run_max_postings=per_cycle, owner_submits=True,
         tailor=_with_fallback(pipeline.tailor, tailoring, owner),
     )  # fmt: skip
     _confirm_work_authorization(pipeline, owner)
-    wired, session = _job_search.attach_form_stage(settings, pipeline, pronouns=None, prompts=owner)
+    wired, session = _job_search.attach_form_stage(settings, pipeline, prompts=owner)
     assert wired.form_steps is not None
     wired = replace(wired, on_form_ready=_handoff(session, owner), form_steps=_FormSteps(wired.form_steps, owner))
     return asyncio.run(
@@ -443,10 +443,10 @@ def _profile_problem(settings: AppSettings) -> str | None:
     found = container.service.get_active_state()
     if found is None:
         if container.repo.has_outdated_profile():
-            return "Your saved profile is from an older version: run `load /path/to/resume.pdf` again."
-        return "No résumé is loaded yet: run `load /path/to/resume.pdf` first."
+            return "Your saved profile is from an older version: upload your résumé again on the page."
+        return "No résumé is loaded yet: add it on the page, or run `load /path/to/resume.pdf` first."
     if found[0].intake_status != "ready":
-        return "Your profile is not confirmed yet: check it with `profile`, then run `confirm`."
+        return "Your profile is not confirmed yet: check it on the page (`python -m job_automation`)."
     return None
 
 
@@ -535,8 +535,11 @@ class TerminalPrompts:
         self._rewrite: tuple[str, str, str] | None = None  # job, kind and the text the rewrite was asked for
 
     async def review(self, pair: DocumentPair) -> Decision:
-        print(f"\n=== RÉSUMÉ ===\n{pair.resume.text}")
-        print(f"\n=== COVER LETTER ===\n{pair.letter.text or '(none will be attached)'}\n")
+        for name, document in (("RÉSUMÉ", pair.resume), ("COVER LETTER", pair.letter)):
+            print(f"\n{name}\n")
+            for kind_of_line, words in preview_lines(document.text):
+                print({"heading": f"\n{words}", "item": f"    {words}"}.get(kind_of_line, words))
+        print()
         for line in _job_search.review_warnings(pair):
             print(line)
         asked, self._rewrite = self._rewrite, None
@@ -558,9 +561,6 @@ class TerminalPrompts:
 
     async def pause(self, reason: str) -> bool:
         return await _job_search._terminal_pause(reason)
-
-    async def select(self, parked: list[Any]) -> dict[str, list[str]]:
-        return await _job_search._terminal_resolve_select(parked)
 
     async def ask(self, question: Any) -> str:
         hint = "yes/no, " if list(question.get("choices") or ()) == ["yes", "no"] else ""

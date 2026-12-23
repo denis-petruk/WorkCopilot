@@ -19,7 +19,6 @@ from job_automation.skills.domain.models import CandidateSkill, SkillCatalog, Sk
 from job_automation.skills.domain.resolver import (
     SkillQualificationResult,
     resolve_skill_qualification,
-    resolve_skill_qualifications,
     total_experience_months,
 )
 from job_automation.skills.domain.seed import build_seed_catalog
@@ -97,9 +96,7 @@ def test_qualification_status_and_duration(
 
 
 def test_qualification_evidence_is_named() -> None:
-    sql, ml, web, postgres = resolve_skill_qualifications(
-        _candidate(), _catalog(), ["SQL", "ML", "Backend Web APIs", "PostgreSQL"], reference_date=REFERENCE
-    )
+    sql, ml, web, postgres = [_resolve(name) for name in ("SQL", "ML", "Backend Web APIs", "PostgreSQL")]
     assert (sql.supporting_position_ids, sql.direct_skill_ids, sql.unknown_years) == (
         ("pos-api",), ("csk-sql",), False,
     )  # fmt: skip

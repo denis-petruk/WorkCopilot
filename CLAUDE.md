@@ -22,7 +22,6 @@ python3 .claude/hooks/guard.py --check          # what CI runs on tracked files
 ## Scope of v1
 
 - NVIDIA Build is the only model provider and Greenhouse the only job site.
-- Ollama, Groq, mail and sign-in code is frozen: leave it working, do not extend it, because effort there does not move v1.
 - `auto` and the web page run until nothing is left. Only the owner clicks Submit; do not add or describe an automatic one.
 
 ## Safety boundaries
@@ -48,8 +47,8 @@ Changing any of these needs the owner's approval first. Details are in [docs/sec
 
 ## Traps
 
-- `--no-submit` still sends typed values and uploads files to the site. Use `--no-form` when nothing may reach it.
-- Every `load` or `run` appends to the tracked `docs/run-diary/YYYY-MM.md`. Set `JOB_AGENT_RUN_DIARY_DIR` for experiments, and read the diff before committing diary entries.
+- A form run sends typed values and uploads files to the site before anyone clicks Submit, so never point an experiment at a real board's form.
+- Every `load` and search round appends to `<app data root>/run-diary/YYYY-MM.md`, which is private and never committed. Set `JOB_AGENT_RUN_DIARY_DIR` for experiments.
 - A run without `JOB_AGENT_APP_DATA_ROOT` uses the user's real profile and history.
 - Cached results hide prompt, renderer and matcher changes unless you bump the matching version constant (search for `_VERSION` in `src/`).
 

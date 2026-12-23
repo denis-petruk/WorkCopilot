@@ -57,7 +57,7 @@ def test_load_success_exits_zero(
     monkeypatch.setattr(app, "load_resume", lambda *args, **kwargs: waiting)
     assert app.main(["load", str(_resume(tmp_path))]) == 0
     out = capsys.readouterr().out
-    assert "Loaded and ready" not in out and "run `confirm`" in out
+    assert "Loaded and ready" not in out and "confirm them" in out
 
 
 def test_load_without_a_key_reports_config_code_before_reading(

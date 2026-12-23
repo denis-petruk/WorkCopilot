@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hmac
 import json
-import os
 import secrets
 import sys
 import threading
@@ -267,7 +266,6 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def serve(port: int = 0, *, open_browser: bool = True) -> int:
-    os.environ["JOB_AGENT_LLM_PROVIDER"] = "nvidia"  # v1 has one provider, and the page says so
     server = Server(port)
     link = server.spare_url if open_browser else server.url
     print(f"WorkCopilot is ready. If your browser didn’t open, use this link. It works once:\n\n  {link}\n")

@@ -21,7 +21,6 @@ from job_automation.shared.llm import (
     LLMResult,
     LLMSchemaError,
 )
-from job_automation.shared.llm_trace import DRAFT_RETRY
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     TAILORING_VERSION,
@@ -194,11 +193,7 @@ class LLMTailoringWriter:
             return (await self._call(*args, result_meta=hook)).as_draft()
         except LLMSchemaError:
             pass  # any reason: one retry below, outside the handler so the first error is not chained to it
-        token = DRAFT_RETRY.set(True)  # spends the posting's retry slot, not one of its 4 dispatches
-        try:
-            return (await self._call(*args, result_meta=hook)).as_draft()
-        finally:
-            DRAFT_RETRY.reset(token)
+        return (await self._call(*args, result_meta=hook)).as_draft()
 
     async def revise(
         self, request: TailorInput, kind: Kind, current: str, feedback: str, *, result_meta: ResultMeta | None = None

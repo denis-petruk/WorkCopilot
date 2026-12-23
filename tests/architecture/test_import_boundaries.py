@@ -169,7 +169,6 @@ def test_each_table_is_owned_by_its_migration() -> None:
 def test_langgraph_dependency_pinned() -> None:
     project = tomllib.loads((SOURCE.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     specs = {re.split(r"[<>=!~\[ ;]", entry, maxsplit=1)[0]: entry for entry in project["dependencies"]}
-    for name in ("langgraph", "langgraph-checkpoint-sqlite"):
-        match = re.match(r"^[\w.-]+>=(\d+)\.\d+,<(\d+)$", specs[name])
-        assert match and int(match[2]) == int(match[1]) + 1, specs[name]
+    match = re.match(r"^[\w.-]+>=(\d+)\.\d+,<(\d+)$", specs["langgraph"])
+    assert match and int(match[2]) == int(match[1]) + 1, specs["langgraph"]
     assert specs["langgraph"].startswith("langgraph>=1.0,<2")

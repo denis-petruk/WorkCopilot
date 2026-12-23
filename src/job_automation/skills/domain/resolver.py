@@ -151,19 +151,6 @@ def resolve_skill_qualification(
     )
 
 
-def resolve_skill_qualifications(
-    candidate: Candidate,
-    catalog: SkillCatalog,
-    requested_skills: Sequence[str],
-    *,
-    reference_date: date,
-) -> tuple[SkillQualificationResult, ...]:
-    return tuple(
-        resolve_skill_qualification(candidate, catalog, name, reference_date=reference_date)
-        for name in requested_skills
-    )
-
-
 _EmploymentSpan = tuple[PartialDate, PartialDate]
 
 
