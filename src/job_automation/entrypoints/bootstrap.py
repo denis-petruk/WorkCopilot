@@ -82,7 +82,7 @@ from job_automation.skills.domain.resolver import (
 from job_automation.skills.domain.seed import build_seed_catalog, offer_catalog
 from job_automation.tailoring.application.files import document_files, writer_raw_files
 from job_automation.tailoring.application.service import TailoringService
-from job_automation.tailoring.domain.documents import DocumentPair
+from job_automation.tailoring.domain.documents import NO_PDF, DocumentPair
 from job_automation.tailoring.ports import Kind
 
 HELD = ("confirmed_direct", "confirmed_inherited")
@@ -193,12 +193,13 @@ def _printed(pair: DocumentPair, job: Job) -> dict[str, str | bytes]:
     return document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
 
 
-def _prints(job: Job, pair: DocumentPair) -> bool:
-    """Both PDFs can be made: one page each, in characters their fonts have."""
+def _unprintable(job: Job, pair: DocumentPair) -> str:
+    """Why the PDFs cannot be made: a second page, or a character their fonts lack. Empty when they can."""
     try:
-        return bool(_printed(pair, job))
-    except ValueError:
-        return False
+        _printed(pair, job)
+    except ValueError as exc:
+        return "too_long" if str(exc).endswith("too_long") else "not_printable"
+    return ""
 
 
 def build_tailoring_service(
@@ -218,7 +219,7 @@ def build_tailoring_service(
         port=LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
         repository=FileDocumentRepository(settings.app_data_root),
         candidate=SQLiteCandidateRepository(database).get_active_candidate,
-        term_expander=expand, term_kin=kin, prints=_prints,
+        term_expander=expand, term_kin=kin, unprintable=_unprintable,
     )  # fmt: skip
 
 
@@ -230,7 +231,7 @@ class DocumentWriter:
 
     async def write(self, job: Job) -> Documents:
         result = await self.service.gated(job)
-        printed = {} if "not_printable" in result.hard else _printed(result.pair, job)
+        printed = {} if NO_PDF & set(result.hard) else _printed(result.pair, job)
         files = {**printed, **writer_raw_files(result.raw)}
         return Documents(result.pair, files, result.hard)
 

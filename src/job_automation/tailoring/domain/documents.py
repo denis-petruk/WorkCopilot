@@ -18,12 +18,13 @@ from job_automation.shared.errors import DomainError
 LETTER_WORDS: Final = (60, 400)
 LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter, but needs these
 MAX_BULLETS: Final = 4
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v10"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v18"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v11"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v19"
 
 GateOutcome = Literal["passed", "revised", "parked"]
 # With one of these the job is skipped; a letter is written once more first.
-HARD_FLAGS: Final = frozenset({"letter_length", "not_printable"})
+NO_PDF: Final = frozenset({"not_printable", "too_long"})  # a character the fonts lack; more than one page
+HARD_FLAGS: Final = NO_PDF | {"letter_length"}
 # A closed table; what cp1252 already has (dashes, curly quotes, bullet, ellipsis) stays as it is.
 _FOLDED: Final = str.maketrans(
     {
@@ -33,6 +34,20 @@ _FOLDED: Final = str.maketrans(
         **dict.fromkeys("\u200b\u2060\ufeff", ""),
     }
 )  # fmt: skip
+_LINE_CHARS: Final = 108  # what a printed line holds at body size
+_PAGE_LINES: Final = 55  # what a page holds below the name and contact line
+# The most a résumé shows, richest first, and the first that fits its page is used: lines per job from the newest on,
+# projects, lines per project, certificates, whether the coursework is there.
+_Amounts = tuple[tuple[int, int, int, int], int, int, int, bool]
+_AMOUNTS: Final[tuple[_Amounts, ...]] = (
+    ((4, 4, 4, 4), 2, 3, 3, True),
+    ((4, 4, 3, 2), 2, 2, 3, True),
+    ((4, 3, 2, 2), 2, 2, 3, False),
+    ((4, 3, 2, 1), 2, 1, 2, False),
+    ((3, 2, 1, 1), 1, 1, 1, False),
+    ((2, 1, 1, 1), 1, 1, 1, False),
+    ((1, 1, 1, 1), 0, 0, 1, False),
+)
 _LINE_START: Final = re.compile(r"^(?:(?:#{1,6}|[-+•>])\s+)+")
 LineKind = Literal["heading", "strong", "item", "text"]
 
@@ -93,16 +108,8 @@ class GateResult:
     raw: dict[str, object] | None  # what the writer returned, unchanged; None when a stored pair was reused
 
     @property
-    def resume_flags(self) -> tuple[str, ...]:
-        return self.pair.resume.flags
-
-    @property
-    def letter_flags(self) -> tuple[str, ...]:
-        return self.pair.letter.flags
-
-    @property
     def hard(self) -> tuple[str, ...]:
-        return hard_flags((*self.resume_flags, *self.letter_flags))
+        return hard_flags((*self.pair.resume.flags, *self.pair.letter.flags))
 
 
 def hard_flags(flags: Iterable[str]) -> tuple[str, ...]:
@@ -120,7 +127,6 @@ class EvidencePosition(DomainModel):
 class EvidenceProject(DomainModel):
     name: str
     highlights: tuple[str, ...]
-    tagline: str = ""
     tech_stack: str = ""
 
 
@@ -138,6 +144,7 @@ class TailoringFacts(DomainModel):
     contact: EvidenceHeader | None = None
     positions: tuple[EvidencePosition, ...] = ()
     skills: tuple[str, ...] = ()
+    """All of them, for the truth check. ``skill_lines`` are the ones chosen to be printed and told to the writer."""
     skill_lines: tuple[str, ...] = ()
     projects: tuple[EvidenceProject, ...] = ()
     certifications: tuple[str, ...] = ()
@@ -173,32 +180,50 @@ def written_part(text: str) -> str:
     return "".join(s for s in sections if s.startswith(("## Summary\n", "## Experience\n"))).strip()
 
 
+def printed_lines(text: str) -> int:
+    """About how many lines of the page a line of the résumé takes."""
+    return -(-len(text) // _LINE_CHARS)
+
+
 def _section(title: str, rows: Sequence[str]) -> list[str]:
     return ["", f"## {title}", *rows] if rows else []
 
 
-def _project_lines(project: EvidenceProject) -> list[str]:
+def _project_lines(project: EvidenceProject, most: int) -> list[str]:
     title = f"**{plain(project.name)}**" + (f" · {plain(project.tech_stack)}" if project.tech_stack.strip() else "")
-    return [title, *(f"- {plain(line)}" for line in project.highlights or (project.tagline,) if line)]
+    return [title, *(f"- {plain(line)}" for line in project.highlights[:most])]
 
 
 def render_resume(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]]) -> str:
-    """The résumé text. ``bullets`` holds the checked lines of each position, in order; the rest is the profile."""
+    """The résumé text. ``bullets`` holds the checked lines of each position, in order; the rest is the profile. What
+    does not fit one page is left out here, so the person reads what the PDF prints."""
+    text = ""
+    for amounts in _AMOUNTS:
+        text = _resume_text(evidence, summary, bullets, amounts)
+        body = text.splitlines()[2 if evidence.contact else 0 :]
+        if sum(2 if line.startswith("## ") else printed_lines(line) for line in body) <= _PAGE_LINES:
+            break
+    return text
+
+
+def _resume_text(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]], amounts: _Amounts) -> str:
+    per_job, projects, per_project, certificates, courses = amounts
     lines = []
     if contact := evidence.contact:
         parts = (contact.place, contact.phone, contact.email, *contact.links)
         lines += [f"# {plain(contact.name)}", " | ".join(p for p in parts if p)]
     work: list[str] = []
-    for position, own in zip(evidence.positions, bullets, strict=True):
+    for position, own, most in zip(evidence.positions, bullets, per_job, strict=False):
         where = f", {position.location}" if position.location else ""
         work.append(f"**{plain(position.title)}**, {plain(position.company)}{plain(where)} ({position.dates})")
-        work += [f"- {line}" for line in own]
+        work += [f"- {line}" for line in own[:most]]
     lines += _section("Summary", [summary] if summary else [])
     lines += _section("Skills", [plain(line) for line in evidence.skill_lines])
     lines += _section("Experience", work)
-    lines += _section("Projects", [line for p in evidence.projects for line in _project_lines(p)])
-    lines += _section("Certifications", [plain(line) for line in evidence.certifications])
-    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if evidence.coursework else []
+    shown = [line for p in evidence.projects[:projects] for line in _project_lines(p, per_project)]
+    lines += _section("Projects", shown)
+    lines += _section("Certifications", [plain(line) for line in evidence.certifications[:certificates]])
+    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if courses and evidence.coursework else []
     lines += _section("Education", [plain(line) for line in (*evidence.education, *coursework)])
     lines += _section("Languages", [plain(" · ".join(evidence.spoken_languages))] if evidence.spoken_languages else [])
     return "\n".join(lines)

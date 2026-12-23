@@ -26,18 +26,21 @@ from job_automation.tailoring.domain.documents import (
     EvidenceProject,
     TailoringError,
     TailoringFacts,
+    printed_lines,
 )
 
 _T = TypeVar("_T")
 _MAX_POSITIONS: Final = 4
 _MAX_HIGHLIGHTS: Final = 8  # facts offered per position; the résumé prints at most four
 _MAX_PROJECTS: Final = 2
+_MAX_SKILLS, _MAX_SKILL_LINES = 30, 5
 _MAX_COURSEWORK: Final = 6
 _POSTING_CAP: Final = 2_200
 _FACTS_CAP: Final = 9_000
 MONTHS: Final = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # Group -> (words that mark a profile's own category as this group, skills that belong to it); printed in this order.
 _SKILL_GROUPS: Final[Mapping[str, tuple[str, str]]] = {
+    "AI & ML": ("generative machine artificial llm evaluation", "pytorch tensorflow langchain langgraph openai mcp"),
     "Languages": ("language programming", "python java kotlin go c# typescript javascript ruby rust scala"),
     "Backend & APIs": (
         "backend back-end api server", "rest graphql fastapi django spring flask .net asp.net entity_framework"
@@ -47,12 +50,13 @@ _SKILL_GROUPS: Final[Mapping[str, tuple[str, str]]] = {
         "cloud devops infra ci/cd platform", "aws azure gcp docker kubernetes terraform github github_actions ci/cd git"
     ),
     "Testing": ("test qa quality", "pytest junit xunit nunit mstest tdd"),
-    "Databases": (
-        "database data storage warehouse sql", "sql postgresql mysql redis mongodb sqlite t-sql sql_server"
+    "Data": (
+        "database data storage warehouse sql analytics",
+        "sql postgresql mysql redis mongodb sqlite t-sql sql_server power_bi tableau excel pandas",
     ),
-    "Data & BI": ("analytics", "power_bi tableau excel"),
     "Other": ("", ""),
 }  # fmt: skip
+_MAKERS: Final = frozenset({"amazon", "apache", "aws", "google", "microsoft"})  # "Microsoft Azure" is Azure
 _NEGATED: Final = re.compile(r"\b(?:not|never|without|no)\b|n['’]t\b", re.IGNORECASE)
 _SENTENCES: Final = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
 _OFFER: Final = re.compile(
@@ -120,12 +124,13 @@ def posting_text(job: Job, reqs: JobRequirements) -> str:
 def writer_facts(evidence: TailoringFacts, wanted: frozenset[str]) -> tuple[str, tuple[Fact, ...]]:
     """The numbered facts as the writer reads them. When they are too long the least fitting go, whole."""
     rows = [(i, h) for i, p in enumerate(evidence.positions) for h in p.highlights if not negated(h)]
-    others = [f"Project {p.name}: {line}" for p in evidence.projects for line in p.highlights or (p.tagline,)]
+    others = [f"Project {p.name}: {line}" for p in evidence.projects for line in p.highlights]
     others += [f"Certificate: {c}" for c in evidence.certifications]
     others += [f"Coursework: {c}" for c in evidence.coursework]
     others += [f"Summary: {evidence.summary}"] if evidence.summary else []
-    others = [line for line in others if not negated(line) and not line.endswith(": ")]
-    rest = f"Skills: {', '.join(evidence.skills)}\n" + "\n".join(others)
+    others = [line for line in others if not negated(line) ]
+    skills = f"Skills: {', '.join(line.partition(': ')[2] for line in evidence.skill_lines)}"
+    rest = f"{skills}\n" + "\n".join(others)
     while len(rest) + sum(len(text) for _, text in rows) > _FACTS_CAP:
         owners = [i for i, _ in rows]
         spare = [row for row in rows if owners.count(row[0]) > 1]
@@ -138,8 +143,8 @@ def writer_facts(evidence: TailoringFacts, wanted: frozenset[str]) -> tuple[str,
     for i, p in enumerate(evidence.positions):
         out.append(f"[P{i + 1}] {p.title} at {p.company} ({p.dates})")
         out += [f"{f.fact_id}: {f.text}" for f in facts if f.position == i]
-    if evidence.skills:
-        out.append(f"Skills: {', '.join(evidence.skills)}")
+    if evidence.skill_lines:
+        out.append(skills)
     out += [f"{f.fact_id}: {f.text}" for f in facts if f.position is None]
     return "\n".join(out), tuple(facts)
 
@@ -203,15 +208,48 @@ def _skill_group(skill: CandidateSkill) -> str:
     return next((group for group, (_, names) in _SKILL_GROUPS.items() if name in names.split()), "Other")
 
 
-def _skills(candidate: Candidate, wanted: frozenset[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Every confirmed skill, the asked ones first: a reader notices a missing one, not a longer line."""
-    chosen = {skill.name.casefold(): skill for skill in candidate.skills}
-    ranked = _by_fit(chosen.values(), wanted, lambda skill: skill.name)
-    lines = []
-    for group in _SKILL_GROUPS:
-        if names := [s.name for s in ranked if _skill_group(s) == group]:
-            lines.append(f"{group}: {', '.join(names)}")
-    return tuple(s.name for s in ranked), tuple(lines)
+def _spaced(text: str) -> str:
+    """The words of a text between single spaces, so a whole name can be looked for in it."""
+    return f" {' '.join(w.strip('.') or w for w in re.findall(r'[a-z0-9+#.]+', text.casefold()))} "
+
+
+def _is_name(name: str) -> bool:
+    """Not a description of work: at most three words, or five that are written like a proper name."""
+    words = re.sub(r"\([^)]*\)", "", name).split()
+    return len(words) <= 3 and "and" not in words or len(words) <= 5 and not any(w[0].islower() for w in words)
+
+
+def _repeats(name: str, held: Mapping[str, str]) -> bool:
+    """A shorter skill of the profile says it already: "Python integration" and "Microsoft Azure" add nothing."""
+    words = name.split()
+    tails = (" ".join(words[:n]) for n in range(1, len(words)) if words[n].islower() or words[n] in ("API", "APIs"))
+    maker = words[0].casefold() in _MAKERS and " ".join(words[1:]).casefold() in held
+    return maker or any(tail.casefold() in held for tail in tails)
+
+
+def _skill_lines(candidate: Candidate, wanted: frozenset[str], asked: Iterable[str], shown: str) -> tuple[str, ...]:
+    """The skills this posting asks for, then those the printed jobs and projects show, then others while there is
+    room. Only names count, each once; a long profile would otherwise fill the page with them."""
+    skills = [s for s in candidate.skills if "certif" not in s.name.casefold() or not candidate.credentials]
+    held = {skill.name.casefold(): skill.name for skill in skills}
+    terms, used = [_spaced(term) for term in asked], _spaced(shown)
+    known = {tool.replace("_", " ") for _, tools in _SKILL_GROUPS.values() for tool in tools.split()}
+    order: dict[str, tuple[int, bool]] = {}
+    for name in held.values():
+        own = _spaced(name)
+        named = any(term.strip() and term in own for term in terms)
+        rank = 0 if named else 1 if content_words([name]) <= wanted else 2 if own in used else 3
+        if (_is_name(name) or named and len(name.split()) <= 4) and not _repeats(name, held):
+            order[name] = (rank, name.islower() and name not in known)  # tools before notions
+    groups = {skill.name: _skill_group(skill) for skill in skills}
+    lines: dict[str, str] = {}
+    count = 0
+    for name in sorted(order, key=lambda name: order[name]):
+        group = groups[name]
+        longer = {**lines, group: f"{lines[group]}, {name}" if group in lines else f"{group}: {name}"}
+        if count < _MAX_SKILLS and sum(map(printed_lines, longer.values())) <= _MAX_SKILL_LINES:
+            count, lines = count + 1, longer
+    return tuple(lines[group] for group in _SKILL_GROUPS if group in lines)
 
 
 def _credential_line(credential: Credential) -> str:
@@ -227,32 +265,41 @@ def _is_expected(education: Education, today: date) -> bool:
 
 def _education_line(education: Education, today: date) -> str:
     when = ("expected" if _is_expected(education, today) else "", date_label(education.end_date))
-    parts = (education.credential, education.program, education.institution, education.location)
+    degree = "" if (education.program or "").startswith(education.credential or "") else education.credential
+    parts = (degree, education.program, education.institution, education.location)
     line = ", ".join(p for p in parts if p)
     return f"{line} ({' '.join(w for w in when if w)})" if any(when) else line
 
 
-def _project(project: Project) -> EvidenceProject:
+def _project(project: Project, wanted: frozenset[str]) -> EvidenceProject:
+    """The first line says what it is; the ones that fit best follow."""
+    lines = project.highlights or sentences(project.description or "")
     return EvidenceProject(
-        name=project.name, highlights=tuple(project.highlights[:3]), tagline=project.description or "",
-        tech_stack=project.tech_stack or "",
+        name=project.name, tech_stack=project.tech_stack or "",
+        highlights=(*lines[:1], *_by_fit(lines[1:], wanted, str)[:2]),
     )  # fmt: skip
 
 
-def select_evidence(candidate: Candidate, wanted: frozenset[str], today: date) -> TailoringFacts:
-    """The confirmed facts for one posting, best fit first; no model is involved."""
+def select_evidence(
+    candidate: Candidate, wanted: frozenset[str], today: date, asked: Iterable[str] = ()
+) -> TailoringFacts:
+    """The confirmed facts for one posting, best fit first; no model is involved. ``asked`` names its skills."""
     if candidate.intake_status != "ready":
         raise TailoringError("tailoring:candidate_not_ready")
     jobs = [(e, p) for e in candidate.employment for p in e.positions if p.highlights]
     jobs.sort(key=lambda job: (_is_current(job[1]), job[1].start_date or ""), reverse=True)  # current, then newest
-    skills, skill_lines = _skills(candidate, wanted)
     described = [p for p in candidate.projects if p.highlights or p.description]
-    projects = _by_fit(described, wanted, lambda p: " ".join((p.name, p.description or "", *p.highlights)))
+    best = _by_fit(described, wanted, lambda p: " ".join((p.name, p.description or "", *p.highlights)))
+    best.sort(key=lambda p: not p.highlights)  # one with its own lines says more than a description
+    projects = tuple(_project(p, wanted) for p in best[:_MAX_PROJECTS])
+    positions = tuple(_position(e, p, wanted) for e, p in jobs[:_MAX_POSITIONS])
+    shown = [line for p in positions for line in p.highlights]
+    shown += [line for p in projects for line in (*p.highlights, p.tech_stack)]
     courses = [course for education in candidate.education for course in education.coursework]
     return TailoringFacts(
-        contact=_contact(candidate), positions=tuple(_position(e, p, wanted) for e, p in jobs[:_MAX_POSITIONS]),
-        skills=skills, skill_lines=skill_lines,
-        projects=tuple(_project(p) for p in projects[:_MAX_PROJECTS]),
+        contact=_contact(candidate), positions=positions, projects=projects,
+        skill_lines=_skill_lines(candidate, wanted, asked, "\n".join(shown)),
+        skills=tuple({skill.name.casefold(): skill.name for skill in candidate.skills}.values()),
         certifications=tuple(_by_fit(map(_credential_line, candidate.credentials), wanted, str)[:3]),
         education=tuple(_education_line(e, today) for e in candidate.education),
         coursework=tuple(_by_fit(courses, wanted, str)[:_MAX_COURSEWORK]), summary=candidate.professional_summary or "",

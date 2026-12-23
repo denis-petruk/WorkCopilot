@@ -6,7 +6,6 @@ import hashlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import Job
@@ -15,6 +14,7 @@ from job_automation.tailoring.domain.documents import (
     LETTER_FACTS,
     LETTER_WORDS,
     MAX_BULLETS,
+    NO_PDF,
     RESUME_RENDERER_VERSION,
     TAILORING_VERSION,
     Document,
@@ -51,13 +51,6 @@ from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, Tailori
 
 
 @dataclass(frozen=True, slots=True)
-class Decision:
-    action: Literal["approve", "revise", "skip"]
-    kind: Kind = "letter"
-    feedback: str = ""
-
-
-@dataclass(frozen=True, slots=True)
 class _Work:
     """One job prepared for writing: what the model sees, and what its answer is checked against."""
 
@@ -77,7 +70,8 @@ class TailoringService:
     candidate: Callable[[], Candidate | None]
     today: Callable[[], date] = date.today
     term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] = lambda candidate, terms: ()
-    prints: Callable[[Job, DocumentPair], bool] = lambda job, pair: True
+    unprintable: Callable[[Job, DocumentPair], str] = lambda job, pair: ""
+    """Why the two cannot be printed: one of ``NO_PDF``, or nothing."""
     term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] = lambda names: {}
 
     def _profile(self) -> Candidate:
@@ -97,10 +91,9 @@ class TailoringService:
             raise TailoringError("tailoring:missing_inputs")
         reqs = job.requirements.requirements
         terms = requirement_terms(reqs)
-        wanted = content_words(
-            (*terms, *self.term_expander(profile, terms), *job.asks.requirement_lines, *job.asks.duties)
-        )
-        evidence = select_evidence(profile, wanted, self.today())
+        asked = (*terms, *self.term_expander(profile, terms))
+        wanted = content_words((*asked, *job.asks.requirement_lines, *job.asks.duties))
+        evidence = select_evidence(profile, wanted, self.today(), asked)
         text, facts = writer_facts(evidence, wanted)
         credentials = credential_status(profile, self.today())
         request = TailorInput(
@@ -147,7 +140,7 @@ class TailoringService:
         work = self._prepare(job)
         stored = self.repository.latest(job.job_id)
         if stored is not None and stored[1] == work.digest and not self.outdated(stored[0]):
-            if "not_printable" not in stored[0].resume.flags and self.prints(job, stored[0]):
+            if not NO_PDF & set(stored[0].resume.flags) and not self.unprintable(job, stored[0]):
                 return self._result(stored[0], 0, None)
         draft = await self.port.draft(work.request)
         raw: dict[str, object] = {"draft": draft.model_dump(mode="json")}
@@ -166,10 +159,8 @@ class TailoringService:
                 raw["letter_rewrite"] = again
                 letter, _ = self._letter(work, again, number + 1, last=True)
         pair = DocumentPair(job_id=job.job_id, resume=resume, letter=letter)
-        if not self.prints(job, pair):
-            pair = pair.model_copy(
-                update={"resume": resume.model_copy(update={"flags": (*resume.flags, "not_printable")})}
-            )
+        if reason := self.unprintable(job, pair):
+            pair = pair.model_copy(update={"resume": resume.model_copy(update={"flags": (*resume.flags, reason)})})
         self.repository.save(job.job_id, (pair.resume, pair.letter), work.digest)
         return self._result(pair, rewrites, raw)
 
@@ -178,11 +169,6 @@ class TailoringService:
         failed = hard_flags((*pair.resume.flags, *pair.letter.flags))
         outcome: GateOutcome = "parked" if failed else "revised" if rewrites else "passed"
         return GateResult(pair, outcome, rewrites, raw)
-
-    async def rewrite_outdated(self, job: Job) -> DocumentPair | None:
-        """Both documents written again from the reviewed profile, when the stored ones are outdated."""
-        stored = self.repository.latest(job.job_id)
-        return (await self.gated(job)).pair if stored is not None and self.outdated(stored[0]) else None
 
     async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:
         """The owner's rewrite: one call for one document. An answer that fails the check changes nothing."""
@@ -201,7 +187,7 @@ class TailoringService:
         else:
             document = self._resume(work, answer, current.revision + 1)
         changed = pair.model_copy(update={kind: document})
-        if hard_flags(document.flags) or not self.prints(job, changed):
+        if hard_flags(document.flags) or self.unprintable(job, changed):
             return pair
         self.repository.save(job.job_id, (document,), digest)
         return changed

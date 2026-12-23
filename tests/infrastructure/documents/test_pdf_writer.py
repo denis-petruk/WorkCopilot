@@ -99,25 +99,6 @@ def test_resume_shrinks_gently_then_refuses_a_second_page() -> None:
         render_resume_pdf(TEXT + "\n" + "\n".join(f"- Filler {i} " + "word " * 12 for i in range(120)))
 
 
-def _stacked(roles: int, bullets: int, projects: int) -> str:
-    lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
-    for r in range(roles):
-        lines.append(f"**Engineer {r}**, Co{r} (20{10 + r} – 20{11 + r})")
-        lines += [f"- R{r}B{b} " + "synthetic delivery detail " * 9 for b in range(bullets)]
-    lines += ["", "## Projects"]
-    for p in range(projects):
-        lines += [f"**Project{p}**", f"- P{p}B0 small thing"]
-    return "\n".join(lines)
-
-
-def test_a_long_resume_loses_its_least_important_lines_before_it_is_refused() -> None:  # BP-02
-    data = render_resume_pdf(_stacked(4, 6, 2))
-    text = _text(data)
-    assert len(PdfReader(io.BytesIO(data)).pages) == 1
-    assert "R3B5 " not in text and all(f"R{role}B{b} " in text for role in range(4) for b in range(2))
-    assert all(part in text for part in ("Pat Doe", "Languages: Go, SQL", "Co3", "Project1"))
-
-
 @pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
 def test_pdf_bad_input_raises(text: str, kind: str) -> None:
     with pytest.raises(ValueError, match=f"run:pdf_failed:{kind}"):

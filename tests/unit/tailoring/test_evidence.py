@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import io
 from datetime import date
 from typing import Any
 
 import pytest
+from pypdf import PdfReader
 
 from evals.runtime import candidates
 from job_automation.candidate.domain.models import Candidate
-from job_automation.tailoring.domain.documents import TailoringError, render_resume
+from job_automation.infrastructure.documents.pdf_writer import render_resume_pdf
+from job_automation.tailoring.domain.documents import TailoringError, printed_lines, render_resume
 from job_automation.tailoring.domain.evidence import (
     content_words,
     context_block,
@@ -100,13 +103,73 @@ def test_a_student_job_is_called_one(title: str, kind: str, printed: str) -> Non
     assert evidence.positions[0].title == printed
 
 
-def test_every_skill_is_printed_once_and_the_asked_ones_lead() -> None:
-    extra = [{"candidate_skill_id": f"x{n}", "name": f"Inhouse Tool {n}"} for n in range(20)]
-    skills = [*candidates()["software"]["skills"], *extra]
-    evidence = select_evidence(_candidate(skills=skills), content_words(["Linux"]), TODAY)
-    assert set(evidence.skills) == {s["name"] for s in skills} and evidence.skills[0] == "Linux"
-    printed = "\n".join(evidence.skill_lines)
-    assert all(printed.count(f"Inhouse Tool {n}") >= 1 for n in range(20)) and "Languages: Python" in printed
+def _held(*names: str) -> list[dict[str, str]]:
+    return [{"candidate_skill_id": f"s{n}", "name": name} for n, name in enumerate(names)]
+
+
+def _printed_skills(names: tuple[str, ...], *asked: str, **changes: object) -> list[str]:
+    candidate = _candidate(skills=_held(*names), **changes)
+    lines = select_evidence(candidate, content_words(asked), TODAY, asked).skill_lines
+    assert len(lines) <= 5 and sum(map(printed_lines, lines)) <= 5
+    return [name for line in lines for name in line.partition(": ")[2].split(", ")]
+
+
+def test_a_short_profile_prints_every_skill() -> None:
+    names = ("First aid", "Git", "Python", "SQL", "Welding")
+    assert sorted(_printed_skills(names, "Git")) == sorted(names)
+
+
+def test_a_long_profile_prints_what_is_asked_then_what_its_work_shows() -> None:
+    names = (*(f"Inhouse Tool {n}" for n in range(180)), "Shown Widget", "Linux")
+    job = candidates()["software"]["employment"][0]
+    work = [job | {"positions": [job["positions"][0] | {"highlights": ["Ran the Shown Widget for 3 teams"]}]}]
+    printed = _printed_skills(names, "Linux", employment=work, projects=[])
+    assert printed[:2] == ["Linux", "Shown Widget"] and 10 < len(printed) <= 30
+
+
+def test_a_skill_is_a_name_and_is_said_once() -> None:
+    names = (
+        "Python", "Python integration", "Python microservices", "python", "REST", "REST APIs", "Azure",
+        "Microsoft Azure", "Azure OpenAI", "LLM-powered website generation pipeline", "Google Cloud Vertex AI",
+        "structured extraction and exception handling", "Infection prevention and control",
+    )  # fmt: skip
+    kept = {"python", "REST", "Azure", "Azure OpenAI", "Google Cloud Vertex AI"}
+    assert set(_printed_skills(names)) == kept
+    assert set(_printed_skills(names, "infection prevention and control")) == {*kept, names[-1]}
+
+
+def _large(jobs: int, bullets: int, words: int, projects: int, names: int) -> Candidate:
+    """An invented profile of any size."""
+    text = "Kept the harbour ledger current for the night crew and checked each entry against the paper record "
+    line = (text * 9)[: words * 6]
+    work = [
+        {"employment_id": f"e{n}", "company": f"Harbour Company {n}", "positions": [{
+            "position_id": f"p{n}", "title": f"Senior Ledger Coordinator {n}", "start_date": f"{2024 - n}-01",
+            "end_date": f"{2025 - n}-01", "is_current": False,
+            "highlights": [f"J{n}B{b} {line}" for b in range(bullets)],
+        }]}
+        for n in range(jobs)
+    ]  # fmt: skip
+    own = [{"project_id": f"r{n}", "name": f"Project {n}", "highlights": [line] * 5} for n in range(projects)]
+    school = {"education_id": "ed", "institution": "Harbor College", "credential": "BSc", "end_date": "2015"}
+    return _candidate(
+        employment=work, projects=own, skills=_held(*(f"Inhouse Tool {n}" for n in range(names))),
+        professional_summary="Coordinator.", education=[school | {"coursework": [f"Course {n}" for n in range(30)]}],
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "size",
+    [(1, 1, 6, 0, 5), (2, 4, 20, 1, 20), (3, 13, 45, 4, 200), (8, 8, 30, 6, 200), (8, 8, 75, 6, 200)],
+)
+def test_any_profile_becomes_one_page_with_most_lines_for_the_newest_job(size: tuple[int, ...]) -> None:
+    evidence = select_evidence(_large(*size), frozenset(), TODAY)
+    summary = "Coordinator with ten years of work. " * 8
+    text = render_resume(evidence, summary, [p.highlights[:4] for p in evidence.positions])
+    assert len(PdfReader(io.BytesIO(render_resume_pdf(text))).pages) == 1
+    counts = [text.count(f"- J{n}B") for n in range(min(size[0], 4))]
+    assert counts == sorted(counts, reverse=True) and min(counts) >= 1
+    assert "BSc, Harbor College (2015)" in text
 
 
 def test_a_project_without_highlights_shows_its_description() -> None:
@@ -114,6 +177,14 @@ def test_a_project_without_highlights_shows_its_description() -> None:
                "highlights": [], "tech_stack": "Python, SQLite"}  # fmt: skip
     text = _rendered(_candidate(projects=[project]))
     assert "## Projects\n**Tide Table** · Python, SQLite\n- Answers tide questions." in text
+
+
+def test_a_degree_its_programme_already_names_is_printed_once() -> None:
+    school = {"education_id": "e", "institution": "Harbor College", "credential": "Diploma"}
+    assert "\nDiploma, Welding, Harbor College" in _rendered(_candidate(education=[school | {"program": "Welding"}]))
+    assert "\nDiploma in Welding, Harbor College" in _rendered(
+        _candidate(education=[school | {"program": "Diploma in Welding"}])
+    )
 
 
 def test_an_unconfirmed_or_nameless_profile_is_refused() -> None:

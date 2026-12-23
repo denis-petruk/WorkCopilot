@@ -30,6 +30,7 @@ def facts(**changes: Any) -> TailoringFacts:
         ),
         "projects": (EvidenceProject(name="Shelfwise", highlights=("A stock app with automated tests",)),),
         "skills": ("Python", "Git", "MongoDB"),
+        "skill_lines": ("Languages: Python", "Other: Git, MongoDB"),
         "education": ("BSc, Computing, Harbor College (expected Apr 2027)",),
         "summary": "Python developer with five years of experience.",
     }  # fmt: skip

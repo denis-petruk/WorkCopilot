@@ -1,8 +1,8 @@
 """One-page résumé and letter PDFs: structured layout in reportlab's built-in Times family, no bundled fonts.
 
 The résumé text from ``render_resume`` is the contract (``# name``, contact line, ``## section``, ``**Title**,
-Company (dates)``, ``- bullet``); it is parsed into sections and laid out. Body size shrinks gently to a floor, and a
-résumé that still needs a second page loses its least important lines; past that it is refused. Output is
+Company (dates)``, ``- bullet``); it is parsed into sections and laid out. ``render_resume`` chose
+what fits; the body size shrinks gently to a floor for the rest, and past that the document is refused. Output is
 byte-for-byte reproducible for the same input.
 """
 
@@ -37,7 +37,7 @@ from job_automation.tailoring.domain.documents import fold
 
 _REG, _BOLD, _ITAL = "Times-Roman", "Times-Bold", "Times-Italic"
 _INK, _MUTED, _ACCENT = HexColor("#1a1a1a"), HexColor("#555555"), HexColor("#1f4e79")
-_START, _FLOOR, _STEP = 10.5, 9.0, 0.25
+_START, _FLOOR, _STEP = 10.5, 9.5, 0.25
 _ROLE = re.compile(r"^\*\*(?P<title>.+?)\*\*, (?P<company>.*) \((?P<dates>[^()]*)\)$")
 _MARGIN: Final = 0.6 * inch
 _WIDTH: Final = LETTER[0] - 2 * _MARGIN - 12  # minus frame padding
@@ -156,28 +156,13 @@ def _build(flow: list[object], title: str, author: str) -> bytes | None:
     return buffer.getvalue() if doc.page <= 1 else None
 
 
-def _fit(story: Callable[[float], list[object]], title: str, author: str) -> bytes | None:
-    """The largest body size that fits one page, down to the floor."""
+def _fit(story: Callable[[float], list[object]], title: str, author: str) -> bytes:
+    """The PDF at the largest body size that fits one page, down to the floor."""
     sizes = (_START - _STEP * n for n in range(round((_START - _FLOOR) / _STEP) + 1))
-    return next((data for size in sizes if (data := _build(story(size), title, author))), None)
-
-
-def _shorter(sections: list[_Section]) -> bool:
-    """Take out the least important line: the last one of the longest job while one has over two, then a project."""
-    lines = {s.title.casefold(): s.lines for s in sections}
-    longest: list[int] = []
-    run: list[int] = []
-    work = lines.get("experience", [])
-    for i, line in enumerate(work):
-        run = [*run, i] if line.startswith("- ") else []
-        longest = run if len(run) >= len(longest) else longest
-    if len(longest) > 2:
-        del work[longest[-1]]
-    elif lines.get("projects"):
-        lines["projects"].pop()
-    else:
-        return False
-    return True
+    for size in sizes:
+        if data := _build(story(size), title, author):
+            return data
+    raise ValueError("run:pdf_failed:too_long")
 
 
 def _heading_line(line: str, styles: _Styles) -> list[object]:
@@ -230,13 +215,7 @@ def render_resume_pdf(text: str, title: str = "Resume") -> bytes:
         styles = _styles(size)
         return [*_header(name, contact, styles), *(part for s in sections for part in _section_story(s, styles))]
 
-    label = f"{name} - {title}"
-    data = _fit(story, label, name)
-    while data is None and _shorter(sections):
-        data = _build(story(_FLOOR), label, name)
-    if data is None:
-        raise ValueError("run:pdf_failed:too_long")
-    return data
+    return _fit(story, f"{name} - {title}", name)
 
 
 def render_letter_pdf(
@@ -257,7 +236,4 @@ def render_letter_pdf(
         rule = HRFlowable(width="100%", thickness=0.6, color=_ACCENT, spaceBefore=5, spaceAfter=14)
         return [*_header(name, contact, styles), rule, *(Paragraph(line, styles["letter"]) for line in lines)]
 
-    data = _fit(story, f"{name} - {title}" if name else title, name)
-    if data is None:
-        raise ValueError("run:pdf_failed:too_long")
-    return data
+    return _fit(story, f"{name} - {title}" if name else title, name)

@@ -69,6 +69,7 @@ _LOOSE_END: Final = re.compile(
 )
 _HALF: Final = re.compile(r"(?:while|when|because|since|after|before|as|if)\b[^,]*$", re.IGNORECASE)
 _LEANING: Final = re.compile(r"(?:it|there|this|that|these|those|they)\b", re.IGNORECASE)
+_OPENING: Final = re.compile(r"^(Earlier, |Before that, |Previously, |Additionally, )?(I|My)\b")
 _THERE: Final = re.compile(r"\bthere\b(?! (?:is|are|was|were)\b)", re.IGNORECASE)
 _NOW: Final = re.compile(r"\b(?:current|currently|since|now)\b", re.IGNORECASE)
 _SINCE: Final = re.compile(r"\b(?:since|until|from) (?:[A-Z]\w+ )?(?:19|20)\d\d\b")
@@ -194,7 +195,7 @@ def grounding(
     ]
     for p in evidence.projects:
         what = f". Built {p.highlights[0]}" if p.highlights and re.match(r"(?:An?|The) ", p.highlights[0]) else ""
-        lines = _usable((*p.highlights, p.tagline, p.tech_stack))
+        lines = _usable((*p.highlights, p.tech_stack))
         entries.append(Entry(p.name, f"Built the project {p.name}{what}", lines))  # the person's own work
     about = (*_usable(sentences(evidence.summary)), *evidence.certifications)
     other = (*about, *evidence.education, *evidence.coursework, ", ".join(evidence.skills))
@@ -421,18 +422,22 @@ def check_prose(text: str, known: Grounding, *, voice: Callable[[str], str] | No
     facts = [line for entry in known.entries for line in entry.lines]
     work = {line for entry in known.entries if entry.owner for line in entry.lines}
     place: Entry | None = None  # the one employer or project the last kept sentence was about
+    shown = ""  # the one the reader takes the last printed sentence to be about
     follows = True  # the sentence before this one is still there
+    told: set[str] = set()  # the facts it retold
     backed, named = 0, False
     for paragraph in re.split(r"\n\s*\n", text):
         kept: list[str] = []
         for raw in sentences(plain(paragraph)):
-            leans = _LEANING.match(raw) is not None and not follows
             there = _THERE.search(raw) is not None
-            if _COURTESY.search(raw) or leans or (there and place is None):
+            leans = _LEANING.match(raw) is not None
+            if _COURTESY.search(raw) or (leans and not follows) or (there and place is None):
                 removed += [f'"{raw[:160]}": it leans on a sentence that is gone'] if leans or there else []
                 place, follows = None, False
                 continue
             sources = _sources(raw, known, place if there else None)
+            if leans and not there:  # "This cut costs" says the work just told did it, so that fact has to say so
+                sources = [source for source in sources if told.issuperset(source.lines)]
             sentence, problem = _keep(voice(raw) if voice else raw, sources, known)
             if problem:
                 removed.append(f'"{raw[:160]}": {problem}')
@@ -450,12 +455,31 @@ def check_prose(text: str, known: Grounding, *, voice: Callable[[str], str] | No
             seen.add(key)
             said |= told
             follows = True
+            if voice and not owned and (owner := _owner(sentence, known)):
+                owned, place = [owner], owner
+                sentence = sentence if shown == owner.owner else _placed(sentence, owner)
+            if len(names := {entry.owner for entry in owned}) == 1:
+                shown = names.pop()
             kept.append(sentence)
             backed += bool(told & work)
             named = named or bool(owned and told & work)
         if kept:
             paragraphs.append(tuple(kept))
     return Checked(tuple(paragraphs), tuple(removed[:_REASONS_SHOWN]), backed, named)
+
+
+def _owner(sentence: str, known: Grounding) -> Entry | None:
+    """The one employer or project whose facts say all of a sentence, when no other's do."""
+    owned = (e for e in known.entries if e.owner and _OPENING.match(sentence))
+    owners = [e for e in owned if _keep(sentence, _sources(sentence, known, e), known)[0] == sentence]
+    return owners[0] if len(owners) == 1 else None
+
+
+def _placed(sentence: str, owner: Entry) -> str:
+    where = f"at {owner.owner}" if owner.title else f"in my project {owner.owner.split(' — ')[0]}"
+    when, who = _OPENING.findall(sentence)[0]
+    start = when + where if when and not owner.present else where[0].upper() + where[1:]
+    return f"{start}, {'I' if who == 'I' else 'my'}{sentence[len(when + who) :]}"
 
 
 def first_person(sentence: str) -> str:

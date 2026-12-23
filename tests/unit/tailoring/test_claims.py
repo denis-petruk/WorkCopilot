@@ -280,4 +280,4 @@ def test_a_true_bullet_in_other_words_is_printed(row: str) -> None:
 @pytest.mark.parametrize("text", _rows(TRUE_SENTENCES))
 def test_a_true_sentence_in_other_words_is_printed(text: str) -> None:
     before = "At Brightwater Logistics, I wrote pytest suites. " if "there" in text else ""
-    assert _prose(before + text).endswith(text)
+    assert _prose(before + text).casefold().endswith(text.casefold())

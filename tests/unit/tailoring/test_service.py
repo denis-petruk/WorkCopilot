@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -94,8 +95,8 @@ def test_a_letter_that_fails_twice_skips_the_job_and_nothing_stands_in_for_it(tm
 def test_after_the_rewrite_two_sentences_about_the_work_are_enough_and_one_is_not(tmp_path: Path) -> None:
     one = "At Harbor Tools I built a REST API in Python and FastAPI used by 12 internal teams."
     two = f"{one} I maintained Postgres reporting tables."
-    nameless = "I built a REST API in Python and FastAPI. I maintained Postgres reporting tables for 3 offices."
-    for name, body, outcome in (("a", two, "revised"), ("b", one, "parked"), ("c", nameless, "parked")):
+    nameless = two.replace("At Harbor Tools I", "I")  # one employer's facts, so code names it
+    for name, body, outcome in (("a", two, "revised"), ("b", one, "parked"), ("c", nameless, "revised")):
         writer = _Writer(GOOD.model_copy(update={"letter": SHORT}), body)
         assert asyncio.run(_service(tmp_path / name, writer).gated(JOB)).outcome == outcome
 
@@ -104,7 +105,7 @@ def test_an_untrue_bullet_is_left_out_with_a_note_and_the_job_goes_on(tmp_path: 
     parts = _resume(F1="Built a REST API in Python", F2="Reduced costs by 90%", F3="Maintained Postgres tables")
     result = asyncio.run(_service(tmp_path, _Writer(GOOD.model_copy(update={"resume": parts}))).gated(JOB))
     text = result.pair.resume.text
-    assert result.outcome == "passed" and result.resume_flags == ("bullet_dropped",)
+    assert result.outcome == "passed" and result.pair.resume.flags == ("bullet_dropped",)
     assert "90%" not in text and "report generation" not in text  # nor the profile's own line in its place
     assert "- Built a REST API in Python\n" in text and "- Maintained Postgres tables" in text
 
@@ -113,7 +114,8 @@ def test_a_job_left_without_a_usable_line_shows_the_persons_own_words_and_says_s
     parts = _resume(F1="Led 90 engineers", F3="Maintained Postgres tables")
     writer = _Writer(GOOD.model_copy(update={"resume": parts}))
     result = asyncio.run(_service(tmp_path, writer).gated(JOB))
-    assert (result.outcome, writer.asked) == ("passed", []) and result.resume_flags == ("bullet_dropped", "own_words")
+    assert (result.outcome, writer.asked) == ("passed", [])
+    assert result.pair.resume.flags == ("bullet_dropped", "own_words")
     for own in ("Built a REST API in Python and FastAPI used by 12 internal teams", "Maintained Postgres tables"):
         assert f"- {own}\n" in result.pair.resume.text + "\n"
     assert "90" not in result.pair.resume.text.split("## Skills")[1]
@@ -131,13 +133,14 @@ def test_a_stored_pair_that_cannot_be_printed_is_written_again_and_still_failing
     writer = _Writer()
     service = _service(tmp_path, writer)
     asyncio.run(service.gated(JOB))
-    service.prints = lambda job, pair: pair.resume.revision > 1  # the stored one does not print, a new one does
+    service.unprintable = lambda job, pair: "" if pair.resume.revision > 1 else "too_long"  # only the stored one
     assert asyncio.run(service.gated(JOB)).outcome == "passed" and len(writer.requests) == 2
-    service.prints = lambda job, pair: False
-    result = asyncio.run(service.gated(JOB))
-    assert (result.outcome, result.hard) == ("parked", ("not_printable",))
-    asyncio.run(service.gated(JOB))
-    assert len(writer.requests) == 4  # never reused
+    for calls, reason in ((3, "not_printable"), (4, "too_long")):
+        service.unprintable = partial(lambda why, job, pair: why, reason)
+        result = asyncio.run(service.gated(JOB))
+        assert (result.outcome, result.hard, len(writer.requests)) == ("parked", (reason,), calls)
+    service.unprintable = lambda job, pair: ""
+    assert asyncio.run(service.gated(JOB)).outcome == "passed" and len(writer.requests) == 5  # never reused
 
 
 def test_an_outage_is_not_the_jobs_fault(tmp_path: Path) -> None:
@@ -157,7 +160,8 @@ def test_the_owners_rewrite_changes_one_document_and_a_failed_one_changes_nothin
     service = _service(tmp_path, writer)
     before = asyncio.run(service.gated(JOB)).pair
     after = asyncio.run(service.revise(JOB, "letter", "Shorter."))
-    assert better in after.letter.text and after.resume == before.resume and after.letter.revision == 2
+    assert "I also built a REST API in Python." in after.letter.text
+    assert after.resume == before.resume and after.letter.revision == 2
     assert asyncio.run(service.revise(JOB, "letter", "Shorter.")) == after
     stored = service.repository.latest(JOB.job_id)
     assert stored is not None and stored[0] == after
@@ -172,9 +176,8 @@ def test_an_outdated_document_is_never_sent_for_a_rewrite(tmp_path: Path, basis:
     with pytest.raises(TailoringError, match="^tailoring:documents_outdated$"):
         asyncio.run(service.revise(JOB, "letter", "Shorter."))
     assert writer.asked == []
-    pair = asyncio.run(service.rewrite_outdated(JOB))
-    assert pair is not None and pair.resume.revision == 2 and not service.outdated(pair)
-    assert asyncio.run(service.rewrite_outdated(JOB)) is None
+    pair = asyncio.run(service.gated(JOB)).pair  # nor used: both are written again
+    assert pair.resume.revision == 2 and not service.outdated(pair)
 
 
 def test_instructions_in_a_posting_change_nothing_even_when_the_writer_obeys(tmp_path: Path) -> None:
