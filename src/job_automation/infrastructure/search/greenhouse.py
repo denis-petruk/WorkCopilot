@@ -14,7 +14,7 @@ import httpx
 
 from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.search.location import match_location
-from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog, shipped_boards
+from job_automation.infrastructure.storage.board_catalog import BOARD_SLUG, SQLiteBoardCatalog, shipped_boards
 from job_automation.jobs.domain.models import (
     JobAlias,
     JobLocation,
@@ -235,6 +235,8 @@ class GreenhouseAdapter:
     async def describe(self, posting: ProviderPosting) -> str | SkipReason:
         """The full post for one survivor, from ``{board}:{id}`` (never a response URL); a skip reason otherwise."""
         board, _, number = posting.alias.source.provider_job_id.rpartition(":")
+        if not BOARD_SLUG.fullmatch(board) or not re.fullmatch(r"[1-9][0-9]{0,18}", number):
+            return "jd_not_found"
         try:
             async with self._client() as client:
                 payload = json.loads(await self._get(client, f"{_API}/{board}/jobs/{number}", _MAX_DETAIL_BYTES))

@@ -258,3 +258,15 @@ def test_catalog_mode_fails_closed_without_a_usable_catalog(tmp_path: Path, monk
     for given, error in ((None, "unavailable"), (catalog, "empty")):
         with pytest.raises(ValueError, match=f"jobs:board_catalog_{error}"):
             asyncio.run(GreenhouseAdapter(catalog=given).search(_query(greenhouse_board="*")))
+
+
+@pytest.mark.parametrize("stored", ["../users:1", "example/x:1", "example:0", "example:1?x=2", "example:", "1"])
+def test_only_a_board_name_and_a_number_become_an_address(stored: str) -> None:
+    listed = _search(_adapter(lambda request: httpx.Response(200, json={"jobs": [_listed(1, "example")]}))).postings[0]
+    source = listed.alias.source.model_copy(update={"provider_job_id": stored})
+    posting = listed.model_copy(update={"alias": listed.alias.model_copy(update={"source": source})})
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(request.url)
+
+    assert asyncio.run(_adapter(refuse).describe(posting)) == "jd_not_found"

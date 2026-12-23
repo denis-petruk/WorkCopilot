@@ -4,8 +4,8 @@ I wanted a third of the code. The first pass kept every feature and saved almost
 
 | Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **15,849** |
-| Test lines | 19,728 | 14,953 | **11,749** |
+| App lines | 35,690 | 34,248 | **15,851** |
+| Test lines | 19,728 | 14,953 | **11,761** |
 | App files | 145 | 145 | 113 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
 | Worst function | 82 | 20 | 20 |
@@ -24,7 +24,7 @@ Complexity counts the paths through a function. No line got longer to make these
 
 ## The third pass
 
-The second pass ended at 15,539 lines. New form rules then took the app back up to 16,474. I went over it once more for code that does nothing for the user, and got to 15,849. Without blank lines, comments and docstrings that is 12,742 lines before and 12,205 after.
+The second pass ended at 15,539 lines. New form rules then took the app back up to 16,474. I went over it once more for code that does nothing for the user, and got to 15,851. Without blank lines, comments and docstrings that is 12,742 lines before and 12,207 after.
 
 What went: job fields nobody reads, a second way to fetch a posting's text, four of the eight search fields, skill links nothing follows, a table of provinces that `pycountry` already has, and reading Word files, which the page never accepted.
 
@@ -39,7 +39,7 @@ I had hoped for 6,000. Most of what is left is rules: what to mask, what a posti
 
 ## How I know it still works
 
-- **1,890 tests pass** on my Mac, in a fresh copy installed the way the README says.
+- **1,896 tests pass** on my Mac, in a fresh copy installed the way the README says.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). I repeated the invented one after the last change to the code.
 - **The live evaluation** passes every mark: [latest results](../evals/results/latest.md).
 - **The last untangling changed nothing:** old and new code gave identical output on the recorded answers, on the attack sets, and on thousands of random cases.
