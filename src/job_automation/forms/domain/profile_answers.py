@@ -18,6 +18,7 @@ from job_automation.candidate.domain.models import Candidate, Location, Personal
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.fill import (
     HOME_COUNTRY,
+    WHERE_YOU_LIVE,
     country_codes,
     is_eeo,
     is_legal_fact,
@@ -325,7 +326,8 @@ def shown_to_owner(label: str) -> bool:
     """Code answers more than the owner said in so many words, so the owner is shown the answer."""
     text = normalize_label(label)
     return bool(_TIES.search(text) or _WORKED_HERE.search(text) or _NEWS.search(text) or _AT_THE_OFFICE.search(text)
-                or is_pay_expectation(label) or "unrestricted" in text)
+                or is_pay_expectation(label)
+                or re.search("unrestricted|immigration-related support", text))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -360,17 +362,40 @@ def _detail(text: str, info: PersonalInfo) -> str | None:
     return info.phone_number if re.search(r"phone|mobile", text) else None
 
 
+_BUT_NOT = re.compile(r"\b(?:outside|excluding|except|other than|not)\b", re.IGNORECASE)
+
+
+def _home_country_option(field: FormField, home: Location) -> str | None:
+    """"Canada (outside of Quebec)" for someone in Ontario: the home country, unless the option shuts them out."""
+    country, region = _iso(home.country), (home.region or "").strip()
+    if country is None:
+        return None
+    code = f"{country}-{region.upper()}"  # "ON" is Ontario
+    own = {region.casefold(), *(str(s.name).casefold() for s in pycountry.subdivisions if s.code == code)}
+    hits = []
+    for option in field.options:
+        head, *rest = _BUT_NOT.split(option, maxsplit=1)
+        if _iso(head.strip(" (,-")) == country:
+            if rest and (not region or any(re.search(rf"\b{re.escape(o)}\b", rest[0].casefold()) for o in own)):
+                return None
+            hits.append(option)
+    return hits[0] if len(hits) == 1 else None
+
+
 def _place(field: FormField, text: str, home: Location) -> str | None:
     """Where the candidate lives; a preference or a right that only mentions a place is not that."""
     if re.search(r"\bcountry\b", text):
         return None if _NOT_WHERE_YOU_LIVE.search(text) else _country(field, home.country)
     if _REGION.search(text):
         return _fit(field, home.region)
-    if _NOT_AN_ADDRESS.search(text) or not re.search(r"\b(location|city)\b", text):
+    if _NOT_AN_ADDRESS.search(text) or not (
+        re.search(r"\b(location|city)\b", text) or WHERE_YOU_LIVE.search(text)
+    ):
         return None
-    if not re.search(r"\blocation\b", text):
+    if not re.search(r"\blocation\b", text) and not WHERE_YOU_LIVE.search(text):
         return _fit(field, home.city)
-    return _fit(field, ", ".join(part for part in (home.city, home.region, home.country) if part))
+    where = ", ".join(part for part in (home.city, home.region, home.country) if part)
+    return _fit(field, where) or _home_country_option(field, home)
 
 
 def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:

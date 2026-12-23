@@ -83,6 +83,12 @@ _SPONSOR_US = re.compile(  # "will you require Example Corp to sponsor you for a
     r"(?: for (?:an? )?(?:employment |work )?(?:visa|permit|authori[sz]ation))?(?: (?:to work )?(?:for|in) <c>)?"
 )
 _SPONSOR_HEADING = re.compile(rf"(?:visa )?sponsorship requirements?(?: for employment)?{_AT}")  # options state it
+_COMPANY = r"(?:<us>|us|(?:the|our|this) company)"
+_SUPPORT_FORM = re.compile(  # examples may follow, but no second question ("you"); the owner sees the answer
+    r"(?:will|do) you (?:require|need)(?: or will you (?:require|need))? (?:any )?immigration-related support or "
+    rf"sponsorship(?: from {_COMPANY})?(?: (?:in order )?to (?:begin|start|continue)(?: or continue)? (?:your )?"
+    rf"employment(?: (?:with|at) {_COMPANY})?)?(?:\W+this includes (?:(?!\byou\b)[^?])*)?"
+)
 _WITHOUT_FORM = re.compile(
     rf"(?:are you |can you )?{_LAWFULLY}(?:(?:{_ALLOWED}|able) to )?{_LAWFULLY}work{_AT} without "
     rf"(?:the need for |needing |requiring )?(?:any )?{_SPONSOR_KIND}sponsorship{_AT}"
@@ -195,6 +201,8 @@ def legal_question(label: str) -> LegalKind | None:
         text = re.sub(pattern, " ", text)
     text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
     if _SPONSOR_FORM.fullmatch(text) or _SPONSOR_US.fullmatch(text) or _SPONSOR_HEADING.fullmatch(text):
+        return "sponsorship"
+    if _SUPPORT_FORM.fullmatch(text):
         return "sponsorship"
     if _WITHOUT_FORM.fullmatch(text) or _UNRESTRICTED_FORM.fullmatch(text):
         return "without_sponsorship"
@@ -361,6 +369,10 @@ def may_draft(field: FormField) -> bool:
     return field.required and field.visible and not field.value.strip() and is_open_question(field)
 
 
+WHERE_YOU_LIVE = re.compile(  # the model is not told, so it would guess a country
+    r"\byour (?:current|present) location\b|"
+    r"\bwhere (?:are|do) you (?:currently )?(?:based|located|live|living|reside|residing)\b"
+)
 _NEVER_THE_MODEL = re.compile(  # what `is_sensitive` names in other words, and contacts and links it was never shown
     # legal status and limits on working
     r"\b(itar|u\.?s\.? person|green card|opt|cpt|h-?1b|refugee|protected person|asylum|residen(?:t|cy)|permits?|"
@@ -404,6 +416,7 @@ def may_ask(field: FormField) -> bool:
         and not is_sensitive(question.label) and hard_pii_category(question.label) is None
         and not is_person_name(question.label) and not _OWNER_TOPICS.search(normalize_label(question.label))
         and not _NEVER_THE_MODEL.search(normalize_label(question.label))
+        and not WHERE_YOU_LIVE.search(normalize_label(question.label))
         and not any(c.isalpha() and not c.isascii() for c in question.label.replace("é", "e"))
         and (len(question.label) < QUESTION_CUT or bool(field.options or field.group))
     )  # fmt: skip

@@ -11,6 +11,8 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **Sensitive questions in unusual words stay with me.** *Why:* I tried 116 invented questions, and 63 that only I should answer (a police record, limits on a permit, age, pay) could reach the model.
 - **"Production mindset" is not a missing skill.** *Why:* praise and whole sentences from chatty postings counted against me, so jobs were skipped.
 - **Joining a company's talent community or newsletter is answered "Yes", and so is working from an office in my own city, also when the form does not require it.** *Why:* a real form left both to me: "career-related" was read as a question about relatives, and optional questions were skipped.
+- **Where I live is answered by code and never by a model.** "Canada (outside of Quebec)" now counts as Canada for someone in Ontario. *Why:* a model that was not told where I live picked "United States".
+- **A long sponsorship question with a list of examples is answered from the profile,** and shown to me before Submit. *Why:* a real form left it to me.
 - **"Do you have the unrestricted right to work?" is "Yes" when I may work there and need no sponsorship,** and shown to me before Submit. *Why:* a real form left it to me although both answers were known.
 - **Salary expectations are answered with the top of the range posted for my country.** Without a range the small model estimates the median for the role and the city. *Why:* the form left them to me although the posting had the answer.
 - **A form that redraws itself while loading still gets the résumé.** *Why:* one real form was given up on.

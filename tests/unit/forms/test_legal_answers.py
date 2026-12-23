@@ -39,6 +39,11 @@ _CASES = [
     ("Are you legally authorized to work?", AUTH),
     ("Do you have the unrestricted right to work in the country where this role is located?*", WITHOUT),
     ("Do you have unrestricted authorization to work in Canada?", WITHOUT),
+    ("Do you need, or will you need in the future, any immigration-related support or sponsorship from the Company in "
+     "order to begin or continue employment with the Company? This includes support (such as J-1), visa sponsorship "
+     "for employment (H-1B, or TN), and any EAD holders that will need longer term authorization. (required)",
+     SPONSOR),
+    ("Do you need any immigration-related support or sponsorship? This includes visas. Are you a citizen?", OWNER),
     ("Will you now or in the future require sponsorship for an employment visa?", SPONSOR),
     ("Will you now, or in the future, require sponsorship for employment visa status (e.g., H-1B visa status)?",
      SPONSOR),

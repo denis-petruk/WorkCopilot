@@ -186,3 +186,27 @@ def test_a_joined_heading_opens_its_first_section(line: str, label: str | None) 
 def test_the_nameless_input_behind_a_list_is_nobodys_question() -> None:
     shim = FormField(id="x", label="", required=True)
     assert not may_ask(shim) and still_empty((shim,), {}) == ()
+
+
+_WHERE = "What is your current location? Please note we are unable to hire candidates based in Quebec at this time."
+_COUNTRIES = ("United States", "Canada (outside of Quebec)")
+
+
+@pytest.mark.parametrize(("label", "options", "region", "expected"), [
+    (_WHERE, _COUNTRIES, "ON", "Canada (outside of Quebec)"),
+    (_WHERE, _COUNTRIES, "Ontario", "Canada (outside of Quebec)"),
+    (_WHERE, _COUNTRIES, "QC", None), (_WHERE, _COUNTRIES, "Quebec", None), (_WHERE, _COUNTRIES, None, None),
+    ("Where are you currently based?", ("USA", "Canada"), "ON", "Canada"),
+    ("Where are you currently based?", ("USA", "Vancouver, Canada"), "ON", None),
+    ("Where are you currently based?", ("USA", "Germany"), "ON", None),
+])  # fmt: skip
+def test_where_the_owner_lives_is_never_guessed(
+    label: str, options: tuple[str, ...], region: str | None, expected: str | None
+) -> None:
+    candidate = _candidate()
+    home = Location(city="Toronto", region=region, country="CA")
+    info = candidate.personal_info.model_copy(update={"location": home})
+    field = FormField(id="q", label=label, kind="select", options=options, required=True)
+    given = confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
+                             PostingContext("Acme", "CA", "Greenhouse"))  # fmt: skip
+    assert given == expected and not may_ask(field)
