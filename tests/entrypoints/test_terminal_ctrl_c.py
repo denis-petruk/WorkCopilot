@@ -10,7 +10,7 @@ from pathlib import Path
 _LEFT_WAITING = """
 import threading, time
 from job_automation.entrypoints import app
-app.main(["traces"])
+app.main(["reset", "--yes"])
 threading.Thread(target=input, args=("review: ",), daemon=True).start()
 time.sleep(0.5)
 """

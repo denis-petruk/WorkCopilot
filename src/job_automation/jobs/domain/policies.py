@@ -251,9 +251,6 @@ class AuthorizationFact(Protocol):
     def requires_sponsorship(self) -> bool | None: ...
 
 
-PROVISIONAL_DRAFT = "provisional_draft:unconfirmed_work_authorization_or_sponsorship"
-
-
 def states_no_required_skills(lines: Iterable[str]) -> bool:
     """The posting says itself that no skill is required."""
     return any(_NO_REQUIRED_SKILLS.search(line) for line in lines)
@@ -372,20 +369,11 @@ def _experience_check(model: JobModel, background: CandidateBackground | None) -
     return years, years_reason
 
 
-def _location_skip(
-    model: JobModel, authorizations: Sequence[AuthorizationFact], draft_country: str | None
-) -> SkipReason | None:
+def _location_skip(model: JobModel, authorizations: Sequence[AuthorizationFact]) -> SkipReason | None:
     """Country and sponsorship disqualifiers, from the confirmed authorizations only."""
     allowed = {country_code(fact.country_code) for fact in authorizations if fact.authorized}
     posted = {country_code(code) for code in model.countries}
-    if draft_country is not None:
-        # This isolated search can only return skips. Keep every known disqualifier in force.
-        if (posted and draft_country not in posted) or any(
-            not fact.authorized and fact.country_code.strip().upper() == draft_country for fact in authorizations
-        ):
-            return "hard_country"
-        posted = {draft_country}
-    elif posted and not posted & allowed:  # one authorized country among those listed is enough
+    if posted and not posted & allowed:  # one authorized country among those listed is enough
         return "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
     if model.sponsorship == "not_offered":
         eligible = [
@@ -412,8 +400,6 @@ def match_job(
     model: JobModel,
     evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]],
     background: CandidateBackground | None = None,
-    *,
-    draft_country: str | None = None,
 ) -> MatchResult:
     """Apply verified hard requirements and compare parsed skill evidence."""
     supported, authorizations = evidence
@@ -440,7 +426,7 @@ def match_job(
             detail=detail or cover.not_checked,
         )
 
-    if location := _location_skip(model, authorizations, draft_country):
+    if location := _location_skip(model, authorizations):
         return result("skip", location, 0.0)
     if model.clearance_required:
         return result("skip", "hard_clearance", 0.0)
@@ -452,9 +438,6 @@ def match_job(
         return result("skip", "skills_below_60", cover.value)
     if not cover.listed_total and not cover.stated_no_skills:  # nothing to compare: not a match
         return result("skip", "no_required_skills", 0.0, _UNREAD_SKILLS)
-    if draft_country is not None:
-        reason: SkipReason = "hard_visa" if model.sponsorship == "not_offered" else "hard_country"
-        return result("skip", reason, cover.value, PROVISIONAL_DRAFT)
     return result("proceed", None, cover.value)
 
 

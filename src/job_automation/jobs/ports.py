@@ -160,18 +160,6 @@ class InterruptHandler(Protocol):
     def __call__(self, payload: InterruptPayload) -> ResumeValue: ...
 
 
-class RunLease(Protocol):
-    """An acquired run lock; releasing twice is harmless."""
-
-    def release(self) -> None: ...
-
-
-class RunLock(Protocol):
-    """A non-blocking advisory lock: a releasable lease, or None while another run or resume holds it (R8)."""
-
-    def try_acquire(self) -> RunLease | None: ...
-
-
 class OutcomeStore(Protocol):
     """Append-only posting outcomes; ``record`` is idempotent on (run_id, key, outcome) (D14)."""
 

@@ -23,9 +23,8 @@ from job_automation.candidate.domain.models import (
     intake_gap,
 )
 from job_automation.candidate.domain.review import build_review_readiness_snapshot
-from job_automation.forms.ports import ProfileWriteError
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
-from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
+from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     CandidateNotReadyError,
@@ -344,13 +343,3 @@ def test_database_rejects_unsafe_sidecar(tmp_path: Path) -> None:
     with pytest.raises(PathTraversalError):
         db.apply_migrations()
     assert target.read_bytes() == b"untouched"
-
-
-def test_profile_writer_saves_pronouns_once_and_never_overwrites(storage: Storage) -> None:
-    db, repo, _ = storage
-    with pytest.raises(ProfileWriteError):  # no profile yet
-        CandidateProfileWriter(repo).save_pronouns("she/her")
-    _seed(repo)
-    CandidateProfileWriter(repo).save_pronouns("she/her")
-    CandidateProfileWriter(SQLiteCandidateRepository(SQLiteDatabase(db.path))).save_pronouns("they/them")
-    assert _reload(db)[0].application_profile.pronouns == "she/her"

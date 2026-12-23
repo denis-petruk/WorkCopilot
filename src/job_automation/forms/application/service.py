@@ -42,9 +42,6 @@ from job_automation.forms.ports import (
     PageError,
     PagePort,
     ParkStore,
-    ProfileWriteError,
-    ProfileWriter,
-    PronounPrompt,
 )
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import DomainError
@@ -144,7 +141,6 @@ class _Prefill:
     owned: dict[str, Resolution] = field(default_factory=dict)
     refused: dict[str, str] = field(default_factory=dict)
     reasons: set[str] = field(default_factory=set)
-    pronoun_asked: int = 0
 
 
 @dataclass
@@ -201,12 +197,9 @@ class FormService:
     tool_loop: FormToolLoopPort
     answers: Callable[[str, str], str | None] | None = None
     trace: Callable[[str, Mapping[str, str]], None] | None = None
-    pronoun_prompt: PronounPrompt | None = None
-    profile_writer: ProfileWriter | None = None
     open_writer: FormOpenWriterPort | None = None
     hand_over: bool = False  # an owner waits at the browser: a box that cannot be filled is left to them
     _left: set[str] | None = field(default=None, init=False)  # this page's unfillable fields; None: a failure raises
-    _pronoun_asked: set[str] = field(default_factory=set, init=False)  # job ids asked, at most once per form
 
     def _candidate(self) -> Candidate:
         found = self.candidate()
@@ -301,11 +294,6 @@ class FormService:
             if pre.wanted.get(item.id) is not None:
                 continue
             res = resolve_field(item, facts, posting)
-            if res is None and self._may_ask_pronouns(job, item, facts):
-                given = self._ask_pronouns(job, item, pre)
-                if given is not None:
-                    facts = replace(facts, pronouns=given)
-                    res = resolve_field(item, facts, posting)
             if res is None:
                 continue
             pre.owned[item.id] = res
@@ -316,27 +304,6 @@ class FormService:
             elif res.reason is not None and is_ambiguous(item, res):
                 pre.refused[item.id] = res.reason
         pre.reasons |= {r.reason for r in pre.owned.values() if r.reason}
-
-    def _may_ask_pronouns(self, job: Job, item: FormField, facts: ProfileFacts) -> bool:
-        return (
-            facts.pronouns is None
-            and classify_question(item.label) == "pronouns"
-            and self.pronoun_prompt is not None
-            and job.job_id not in self._pronoun_asked
-        )
-
-    def _ask_pronouns(self, job: Job, item: FormField, pre: _Prefill) -> str | None:
-        """Ask the owner once per form and save what they give; None when they give nothing."""
-        assert self.pronoun_prompt is not None
-        self._pronoun_asked.add(job.job_id)
-        pre.pronoun_asked += 1
-        given = self.pronoun_prompt.ask_pronouns(item.options)
-        if given is not None and self.profile_writer is not None:
-            try:
-                self.profile_writer.save_pronouns(given)
-            except ProfileWriteError:
-                pre.reasons.add("pronoun_persist_failed")
-        return given
 
     async def _refill_newly_mounted(
         self, job: Job, candidate: Candidate, page: PagePort, wanted: dict[str, str | None]
@@ -366,7 +333,7 @@ class FormService:
             "page": str(page_index), "fields_count": str(len(fields)), "action": action, "reason": reason,
             "fields": str(len(sent)), "resolved": str(sum(1 for f in sent if pre.wanted.get(f.id) is not None)),
             "owned": str(len(pre.owned)), "asked": str(asked), "calls": str(calls), "accepted": str(accepted),
-            "pronoun_asked": str(pre.pronoun_asked), "reasons": ",".join(sorted(pre.reasons)),
+            "reasons": ",".join(sorted(pre.reasons)),
         }
         if extra:
             payload.update(extra)

@@ -1,4 +1,4 @@
-"""The skill catalog repository port."""
+"""The skill catalog's storage port."""
 
 from __future__ import annotations
 

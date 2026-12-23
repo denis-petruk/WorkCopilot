@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from job_automation.candidate.application.service import CandidateIntakeService
+from job_automation.candidate.domain.intake import UpfrontPersonalFactsCommand
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
     Candidate,
@@ -17,7 +19,7 @@ from job_automation.candidate.domain.models import (
     WorkAuthorization,
 )
 from job_automation.candidate.domain.review import replace_resume
-from job_automation.entrypoints import _intake, _web_owner, app
+from job_automation.entrypoints import _web_owner, app
 from job_automation.entrypoints.bootstrap import build_intake_container, build_pipeline_ports
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -80,6 +82,13 @@ def test_an_unconfirmed_value_the_new_resume_lacks_is_dropped() -> None:
     assert found.personal_info == PersonalInfo()
 
 
+def _save(service: CandidateIntakeService, candidate: Candidate, personal: dict[str, object]) -> None:
+    """Save facts the owner typed, as the page does before it confirms them."""
+    service.submit_upfront_facts(UpfrontPersonalFactsCommand.model_validate(
+        {"expected_revision": candidate.revision, "personal_info": PersonalInfo.model_validate(personal)}
+    ))
+
+
 def test_the_owner_is_told_what_is_replaced_and_the_same_file_changes_nothing(tmp_path: Path) -> None:
     settings = AppSettings(app_data_root=tmp_path / "data")
     resume = tmp_path / "resume.pdf"
@@ -91,7 +100,7 @@ def test_the_owner_is_told_what_is_replaced_and_the_same_file_changes_nothing(tm
     form = _web_owner._personal_values(loaded.personal_info, {
         "first_name": "Ada", "last_name": "Example", "email": "mine@example.test", "country": "Canada",
     })  # fmt: skip
-    _intake.save_facts(service, stored[0], form, None)
+    _save(service, stored[0], form)
 
     other = tmp_path / "newer.pdf"
     other.write_bytes(resume_pdf() + b"\n%newer")
@@ -109,9 +118,7 @@ def test_an_unchanged_file_is_not_read_again(tmp_path: Path) -> None:
     load = partial(app.load_resume, settings, resume, llm_port=SyntheticExtract(), private_lines=())
     first = load()
     service = build_intake_container(settings).service
-    _intake.save_facts(
-        service, first, {"location": Location(country="Canada"), "first_name": "Ada", "last_name": "Example"}, None
-    )
+    _save(service, first, {"location": Location(country="Canada"), "first_name": "Ada", "last_name": "Example"})
     stored = service.get_active_state()
     assert stored is not None
     with_name = partial(load, owner_name="Ada Example")  # as the page does: it always sends the name

@@ -110,9 +110,6 @@ class ScriptedRun:
             )
             self.answers["pause"] = await prompts.pause("CAPTCHA")
             self.answers["handoff"] = await prompts.handoff("j1", self.submitted.is_set)
-            self.answers["select"] = await prompts.select(
-                [{"job_key": "j2", "employer": "Example Works", "reasons": ["CAPTCHA"], "resumable": True}]
-            )
             on_event(RunEvent("submitted", "You submitted it.", job_key="j1", company="Example Robotics"))
             on_event(RunEvent("skipped", "Skipped: it asks for a licence your profile does not list.", job_key="j3"))
 

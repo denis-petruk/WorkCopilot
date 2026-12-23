@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,24 +22,17 @@ from job_automation.jobs.application.pipeline import (
     resolve_jd,
     with_posting_facts,
 )
-from job_automation.jobs.domain.models import JobModel, JobSourceKey, MatchResult, ProviderPosting, SkipReason
-from job_automation.jobs.domain.policies import PROVISIONAL_DRAFT, match_job
+from job_automation.jobs.domain.models import JobModel, MatchResult, ProviderPosting, SkipReason
+from job_automation.jobs.domain.policies import match_job
 from job_automation.jobs.domain.sites import form_site
 from job_automation.jobs.ports import PostingScratch
-from job_automation.orchestration.run_artifacts import (
-    json_ref,
-)
 from job_automation.orchestration.run_context import (
     RunContext,
-    bounded_key,
     folder_key,
-    park_reason,
-    posting_state,
     report_failure,
     resolve_opens,
 )
 from job_automation.orchestration.run_edges import (
-    ArtifactRef,
     OutcomeRecord,
     RunState,
 )
@@ -62,7 +55,6 @@ class _Screening:
     screened: bool = False  # ruled out by the code prescreen, so no model call was made
     model: JobModel | None = None
     match: MatchResult | None = None
-    artifacts: dict[str, ArtifactRef] = field(default_factory=dict)  # what a restart reloads (durable runs only)
 
 
 class PostingNodes:
@@ -93,17 +85,8 @@ class PostingNodes:
                 return {"stopped": run.stopped, "error": run.error, "requests_used": batches.requests}
             if page:
                 break
-        if ports.max_postings is not None:
-            # A board returns its public list in one response. Admit unique source IDs before any scoring.
-            cohort: dict[JobSourceKey, ProviderPosting] = {}
-            for posting in page:
-                cohort.setdefault(posting.alias.source, posting)
-                if len(cohort) == ports.max_postings:
-                    break
-            page = tuple(cohort.values())
         run.page = page
-        keys = ([bounded_key(p) for p in page] if ports.max_postings is not None else
-                [folder_key(posting_key(p)) for p in page])
+        keys = [folder_key(posting_key(p)) for p in page]
         update: dict[str, Any] = {
             "batch": keys,
             "batch_index": 0,
@@ -111,10 +94,8 @@ class PostingNodes:
             "requests_used": batches.requests,
             "page_offset": state["page_offset"] + len(page),
         }
-        if ports.read is not None:  # durable run: the page is stored, so a restart needs no new search
-            name, dump = f"batch-{batches.requests}.json", [p.model_dump(mode="json") for p in page]
-            ports.write("", name, dump)
-            update["batch_ref"] = json_ref(name, dump)
+        # stored, so a later run can reopen a posting parked from this page
+        ports.write("", f"batch-{batches.requests}.json", [p.model_dump(mode="json") for p in page])
         return update
 
     def score_posting(self, state: RunState) -> dict[str, Any]:
@@ -123,13 +104,6 @@ class PostingNodes:
             return self._score(state)
         except (DomainError, ValueError, OSError, PageError) as exc:
             report_failure(ports, run, exc, run.key)  # names the scored posting; _execute's report is then a no-op
-            if (reason := park_reason(exc, "score_posting", run, ports)) is not None:  # park it, go on
-                run.outcomes.append(PostingOutcome(key=run.key, last_step=run.step, status="parked", reason=reason))
-                return {"batch_index": state["batch_index"] + 1, "calls": run.calls}
-            if ports.max_postings is not None:
-                run.outcomes.append(
-                    PostingOutcome(key=run.key, last_step=run.step, status="failed", reason="scoring_failed")
-                )
             raise
 
     def _score(self, state: RunState) -> dict[str, Any]:
@@ -200,7 +174,7 @@ class PostingNodes:
         text = run.call(lambda: resolve_jd(posting, ports.describe))
         if text == "jd_unavailable":  # a transient fetch failure, recorded failed so the next run retries
             run.outcomes.append(PostingOutcome(key=key, last_step="jd", status="failed", reason=text))
-            if store is not None and not ports.provisional:  # unrecorded (legacy) also means retried
+            if store is not None:  # unrecorded (legacy) also means retried
                 store.record(ports.run_id, identity, OutcomeRecord("failed", text, None, stamp, (), key))
             return False
         found.reason = text if is_skip(text) else None
@@ -210,13 +184,11 @@ class PostingNodes:
     def _extract(self, found: _Screening) -> None:
         """Store the description, prescreen it in code, then ask the model (or the cache) for the job's facts."""
         run, ports = self.run, self.run.ports
-        index, posting, key, jd, artifacts = found.index, found.posting, found.key, found.jd, found.artifacts
+        posting, key, jd = found.posting, found.key, found.jd
         reason: SkipReason | None = None
         detail, model = "", None
         facts = posting.facts
-        jd_file = {"title": facts.title, "company": facts.company, "text": jd}
-        ports.write(key, "jd.json", jd_file)
-        artifacts["jd.json"] = json_ref("jd.json", jd_file)
+        ports.write(key, "jd.json", {"title": facts.title, "company": facts.company, "text": jd})
         chunks = ports.chunk(jd)
         ports.write(key, "chunks.json", chunks.model_dump())
         run.step = "extract"
@@ -232,15 +204,14 @@ class PostingNodes:
         if reason is None and cached is None:
             run.calls += 1
             try:
-                ordinal = {} if ports.max_postings is None else {"posting_ordinal": index + 1}
-                with run_trace("extract", ports.run_id, ordinal):
+                with run_trace("extract", ports.run_id, {}):
                     model = run.call(lambda: ports.extractor.extract(chunks))
                 # Cache extraction only, before binding each posting's facts or candidate authorization.
                 if cache is not None:
                     cache.put(digest, ports.prompt_version, model)
             except ExtractionInvalid as exc:
                 reason, detail = "extraction_invalid", exc.code
-                if exc.raw and ports.max_postings is None:
+                if exc.raw:
                     ports.write(key, "extract_raw.txt", exc.raw)
         elif cached is not None:
             model = cached
@@ -265,43 +236,29 @@ class PostingNodes:
     def _match(self, found: _Screening) -> None:
         """Match the job's facts against the profile, in code."""
         run, ports = self.run, self.run.ports
-        key, model, artifacts = found.key, found.model, found.artifacts
+        key, model = found.key, found.model
         assert model is not None
-        job_file = model.model_dump(mode="json")
-        ports.write(key, "job.json", job_file)
-        artifacts["job.json"] = json_ref("job.json", job_file)
+        ports.write(key, "job.json", model.model_dump(mode="json"))
         run.step, run.evidence = "match", run.evidence or ports.evidence()
-        if ports.provisional:
-            match = match_job(model, run.evidence, run.background, draft_country=ports.query.country_code)
-        else:
-            match = match_job(model, run.evidence, run.background)
-        match_file = match.model_dump(mode="json")
-        ports.write(key, "match.json", match_file)
-        artifacts["match.json"] = json_ref("match.json", match_file)
+        match = match_job(model, run.evidence, run.background)
+        ports.write(key, "match.json", match.model_dump(mode="json"))
         found.match, found.reason = match, match.reason
 
     def _keep(self, state: RunState, found: _Screening) -> dict[str, Any] | None:
-        """An eligible posting (or a provisional draft) joins the ranking."""
-        run, ports, session = self.run, self.run.ports, self.run.session
+        """An eligible posting joins the ranking."""
+        run, session = self.run, self.run.session
         index, posting, identity, key, jd = found.index, found.posting, found.identity, found.key, found.jd
-        model, match, reason, artifacts = found.model, found.match, found.reason, found.artifacts
+        model, match, reason = found.model, found.match, found.reason
         update: dict[str, Any] = {"batch_index": index + 1, "calls": run.calls}
-        draft = ports.provisional and match is not None and match.detail == PROVISIONAL_DRAFT
-        if (draft or reason is None) and model is not None and match is not None:
-            if not draft:
-                run.eligible += 1
+        if reason is None and model is not None and match is not None:
+            run.eligible += 1
             session.keep(key, PostingScratch(index, posting, identity, jd, model, match))
             update["ranked"] = [*state["ranked"], key]
-            if ports.read is not None:
-                route = match.reason if draft and match.reason is not None else "proceed"
-                entry = posting_state(key, identity, posting.facts.company, route)
-                entry["artifacts"] = artifacts
-                update["postings"] = {**state["postings"], key: entry}
             return update
         return None
 
     def _skip(self, state: RunState, found: _Screening) -> dict[str, Any]:
-        """A posting ruled out: reported and, unless the search is provisional, recorded."""
+        """A posting ruled out: reported and recorded."""
         run, ports = self.run, self.run.ports
         index, posting, identity, key = found.index, found.posting, found.identity, found.key
         match, reason, detail, screened = found.match, found.reason, found.detail, found.screened
@@ -314,14 +271,12 @@ class PostingNodes:
                 last_step=run.step,
                 reason=reason,
                 detail=detail,
-                status="skipped" if store or ports.max_postings is not None else None,
+                status="skipped" if store else None,
                 matched=len(match.matched) if match else 0,
                 missing=len(match.missing) if match else 0,
                 prescreen=screened,
             )
         )
-        if ports.provisional:
-            return update  # No candidate history, resolve queue, or replayable state for a provisional search.
         if store is not None:
             store.record(
                 ports.run_id, identity, OutcomeRecord("skipped", reason, detail or None, stamp, (), key)

@@ -55,7 +55,6 @@ from job_automation.jobs.ports import (
     JobModelExtractor,
     OutcomeStore,
     ResolvePort,
-    RunLock,
     RunSession,
     SearchQuery,
     SearchStats,
@@ -224,15 +223,8 @@ class Batches:
         self.requests = 0
         self.capped = False
 
-    def resume_at(self, offset: int, requests: int) -> None:
-        """Continue after ``requests`` pages already read, starting at ``offset`` (restart of a stored run)."""
-        self._query = self._query.model_copy(update={"offset": offset})
-        self.requests = requests
-
     async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
         offset = self._query.offset
-        if self._query.greenhouse_board and offset:
-            return  # a resumed run has already saved its one bounded board pool
         while True:
             if self.requests >= self._max:
                 self.capped = True
@@ -329,7 +321,6 @@ class PipelinePorts:
     prompt_version: str = ""  # cache key part
     session: RunSession | None = None  # run-scoped scratch objects; None = a private in-memory session
     run_max_postings: int = 1  # tailored postings per run (P1 = one)
-    checkpointer: object | None = None  # opaque here (None -> InMemorySaver); keeps langgraph out of jobs/
     interrupts: InterruptHandler | None = None  # answers each pending interrupt
     resolver: ResolvePort | None = None  # P3 (D21): the split resolve methods; None = no resolve after the run
     form_steps: FormStepPort | None = None  # the form stage; None stops after the documents
@@ -339,46 +330,22 @@ class PipelinePorts:
     revise: Callable[[Job, str], Awaitable[TailoredPosting]] | None = None  # P2: one targeted revision (D26)
     outcomes: OutcomeStore | None = None  # P3: latest outcomes; replaces seen/record in precheck and record
     versions: Callable[[], VersionStamp] | None = None  # P3: current version stamp (D18)
-    read: Callable[[str, str], bytes | None] | None = None  # P3: (posting key, file name) -> stored bytes; restart (D5)
     stored_pair: Callable[[str], DocumentPair | None] | None = None  # P3: job id -> the recorded document pair
     # P4-F5: (posting identity, path relative to its run folder) -> bytes of an EARLIER run's stored file, else None
     earlier: Callable[[str, str], bytes | None] | None = None
     # P4b-F7: (earlier posting identity or None for this run, relpath) -> absolute path of that stored file, else None
     locate: Callable[[str | None, str], str | None] | None = None
     on_posting: Callable[[Job | None, DocumentPair | None], None] | None = None  # P4-F3: the posting the graph loaded
-    run_lock: RunLock | None = None  # P3 (R8): one run or resume at a time; None = unlocked (tests, benches)
     dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
     form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
     no_submit: bool = False  # recorded in the run state; no code path clicks Submit
     # manual handoff while the browser session is still open; may answer "submitted", "not_submitted" or "stop"
     on_form_ready: Callable[[], object] | None = None
     owner_submits: bool = False  # the handoff waits for the owner's click: mark the posting before it
-    provisional: bool = False  # Unknown eligibility: rank a local draft, never a live or resumable form.
     cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
     # 45a D3: the detail text of a listed (deferred) posting; None = such a posting fails closed as jd_not_found
     describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None
     search_stats: Callable[[], SearchStats] | None = None  # 45a: boards listed/failed for the report and diary
-
-    max_postings: int | None = None  # opt-in bounded cohort: documents, then a form stage that stops before Submit
-
-    def __post_init__(self) -> None:
-        if self.max_postings is not None:
-            # S44B: the step-API form stage (session, form_steps, interrupts, handoff) may run; it always stops
-            # before Submit because no_submit is required. Nothing durable or submitting is ever wired.
-            forbidden = (
-                self.resolver, self.checkpointer, self.outcomes, self.record,
-            )
-            if (type(self.max_postings) is not int or not 1 <= self.max_postings <= 3
-                    or not self.query.greenhouse_board or "," in self.query.greenhouse_board
-                    or self.run_max_postings != self.max_postings or not self.no_submit or self.provisional
-                    or any(port is not None for port in forbidden)):
-                raise ValueError("run:unsafe_document_ports")
-        if not self.provisional:
-            return
-        live = (self.form_steps, self.interrupts, self.resolver, self.checkpointer, self.on_form_ready)
-        if not self.query.greenhouse_board or not self.no_submit or any(port is not None for port in live):
-            raise ValueError("run:unsafe_draft_ports")
-
 
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
 Stopped = Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error", "paused"]
@@ -399,17 +366,13 @@ NEXT_STEPS = {
         "You cancelled at the review, so nothing was submitted and the posting is not recorded;"
         " the next run offers it again."
     ),
-    "paused": "Paused at a review; continue with: python -m job_automation run --resume {run}.",
+    "paused": "Paused at a review. Start again to continue.",
     "no_postings": "No new posting passed; run again later or change the title or location.",
     "nothing_left": "Nothing left: every matching posting is already handled. Run again when boards add more.",
     "request_cap": "Request cap reached; run again to continue with unseen postings.",
     "error": "Fix the reported error and run again; the failed posting was not recorded.",
     "model_unavailable": "The model service is rate limiting or not answering; run again later. Nothing was recorded.",
-    "not_ready": (
-        "Finish intake first: python -m job_automation profile, "
-        "or python -m job_automation ingest,"
-        " python -m job_automation gaps, python -m job_automation confirm."
-    ),
+    "not_ready": "Finish your details first: open the page with python -m job_automation.",
 }
 
 
@@ -594,12 +557,3 @@ async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: floa
     from job_automation.orchestration.run_graph import run_graph_pipeline  # lazy: keeps langgraph out of jobs/ (D2)
 
     return await run_graph_pipeline(ports, max_requests=max_requests, backoff=backoff)
-
-
-async def resume_pipeline(
-    ports: PipelinePorts, *, run_id: str | None, max_requests: int = 3, backoff: float = 0.0
-) -> RunReport:
-    """Continue an unfinished run from its checkpoint (S31-04); ``run_id=None`` takes the latest unfinished one."""
-    from job_automation.orchestration.run_graph import resume_graph_pipeline  # lazy, as in ``run_pipeline`` (D2)
-
-    return await resume_graph_pipeline(ports, run_id=run_id, max_requests=max_requests, backoff=backoff)

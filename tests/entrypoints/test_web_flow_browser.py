@@ -94,6 +94,8 @@ def _decide(tab: Page, run: ScriptedRun, title: str, shots: str | None) -> None:
     assert tab.evaluate("window.pwned") is None and tab.locator("#events img, #decision img").count() == 0
     assert title in tab.locator("#decision").inner_text()
     assert run.search == ("", "CA")  # empty title: every title of the résumé
+    papers = tab.locator("#decision .papers").inner_text()
+    assert not [line for line in papers.splitlines() if "*" in line or line.lstrip().startswith(("-", "#"))]
     _shoot(tab, shots, "review")
     assert tab.get_by_role("button", name="Skip this job").is_visible()
     # the writer never reads typed text, so the page offers no box that would be ignored
@@ -114,8 +116,6 @@ def _decide(tab: Page, run: ScriptedRun, title: str, shots: str | None) -> None:
     assert tab.get_by_role("button", name="Submit", exact=True).count() == 0
     _shoot(tab, shots, "handoff")
     run.submitted.set()
-    _heading(tab, "These aren’t finished")
-    tab.get_by_role("button", name="Continue").click()
     tab.get_by_text("That’s everything for now.").wait_for()
 
 

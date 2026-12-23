@@ -1,14 +1,11 @@
-"""Idempotent skill catalog seeding and read-only resolution."""
+"""Idempotent skill catalog seeding."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
 
-from job_automation.candidate.domain.models import Candidate
 from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import SkillCatalog, SkillRelation
-from job_automation.skills.domain.resolver import SkillQualificationResult, resolve_skill_qualifications
 from job_automation.skills.domain.seed import build_seed_catalog, seed_upgrade_rows
 from job_automation.skills.ports import SkillRepository
 
@@ -36,17 +33,6 @@ class SkillCatalogService:
         # A shipped relation that would close a cycle with a stored one is left out, not fatal.
         self._persist_new(self.catalog(), relations)
         return self.catalog()
-
-    def resolve(
-        self,
-        candidate: Candidate,
-        requested_skills: Sequence[str],
-        *,
-        reference_date: date,
-    ) -> tuple[SkillQualificationResult, ...]:
-        return resolve_skill_qualifications(
-            candidate, self.catalog(), requested_skills, reference_date=reference_date
-        )
 
     def _persist_new(self, catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> None:
         """Store the relations the catalog does not have yet and can take without breaking it."""

@@ -464,6 +464,25 @@ def writer_prose(text: str) -> str:
     return plain
 
 
+_RULE = re.compile(r"\s*(?:[*_-]\s*){3,}")
+_LINE_MARK = re.compile(r"\s*(#{1,6}|[-*+•])\s+")
+
+
+def preview_lines(text: str) -> list[tuple[Literal["heading", "strong", "item", "text"], str]]:
+    """The document as a person reads it: what each line is, and its words without any markup."""
+    out: list[tuple[Literal["heading", "strong", "item", "text"], str]] = []
+    for line in text.splitlines():
+        mark = _LINE_MARK.match(line)
+        words = re.sub(r"[*`]+", "", line[mark.end():] if mark else line).strip()
+        if not words or _RULE.fullmatch(line):
+            continue
+        if mark:
+            out.append(("heading" if mark[1].startswith("#") else "item", words))
+        else:
+            out.append(("strong" if line.lstrip().startswith("**") else "text", words))
+    return out
+
+
 class FactBullet(DomainModel):
     fact_id: str
     text: str
