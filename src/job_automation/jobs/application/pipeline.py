@@ -8,11 +8,10 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, TypeGuard, get_args
+from typing import Literal, TypeGuard, get_args
 
 from job_automation.jobs.domain.models import (
     AdministrativeRequirement,
-    DomainModel,
     ExperienceRequirement,
     Job,
     JobDescription,
@@ -30,9 +29,7 @@ from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
     RANK_SCHEME,
     REQUIREMENT_HEADING,
-    AuthorizationFact,
     CandidateBackground,
-    Qualification,
     RankScheme,
     country_code,
     former_fingerprints,
@@ -48,19 +45,10 @@ from job_automation.jobs.domain.policies import (
     supports_name,
 )
 from job_automation.jobs.ports import (
-    FormStepPort,
-    InterruptHandler,
     JobChunks,
-    JobModelCache,
-    JobModelExtractor,
-    OutcomeStore,
-    ResolvePort,
-    RunSession,
     SearchQuery,
-    SearchStats,
 )
 from job_automation.orchestration.run_edges import (
-    LoopStop,
     PrecheckResult,
     SeenRecord,
     VersionStamp,
@@ -70,94 +58,8 @@ from job_automation.orchestration.run_edges import (
 from job_automation.shared.ids import stable_id
 from job_automation.skills.domain.models import normalize_skill_name
 
-if TYPE_CHECKING:
-    from job_automation.tailoring.domain.documents import DocumentPair
-
-Step = Literal["search", "precheck", "jd", "extract", "match", "tailor", "tailored", "form"]
-FormStatus = Literal["applied", "parked", "cancelled", "not_run"]
 PAGE_SIZE = 10
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
-
-
-# mirrors tailoring.domain.documents.GateOutcome; a local alias avoids a cross-layer import
-GateOutcome = Literal["passed", "revised", "parked"]
-
-
-OutcomeStatus = Literal["applied", "parked", "failed", "skipped", "cancelled", "outranked", "site_filtered"]
-
-
-class PostingOutcome(DomainModel):
-    key: str
-    last_step: Step
-    reason: str | None = None  # parked outcomes carry structural form or document reasons too
-    detail: str = ""
-    coverage: float | None = None
-    resume_flags: tuple[str, ...] = ()
-    letter_flags: tuple[str, ...] = ()
-    gate: GateOutcome | None = None
-    status: OutcomeStatus | Literal["document_ready"] | None = None  # P3: set when the run has an outcome store
-    original_reason: str | None = None  # P3: the recorded skip reason a ``duplicate`` route carries (D17)
-    matched: int = 0  # P4 (F46): required/preferred groups the candidate covers (a count, never labels)
-    missing: int = 0
-    documents: tuple[str, ...] = ()  # file names written for this posting
-    facts_dropped: int | None = None  # facts the brief could not fit; None = not carried yet (never a fake 0)
-    prescreen: bool = False  # the skip came from the pre-screen, before any model call (F48)
-    form_site: str = ""  # S35 D2: FormSite.label() of the apply URL at screening ("" = not screened)
-    form_site_landed: str = ""  # S35: FormSite.label() of the opened form page ("" = no browser page)
-
-
-@dataclass(frozen=True)
-class TailoredPosting:
-    """A tailored posting with the document gate's result (D2, D4); a plain mapping of files is the old path."""
-
-    files: Mapping[str, str | bytes]
-    resume_flags: tuple[str, ...]
-    letter_flags: tuple[str, ...]
-    gate: GateOutcome
-    hard: tuple[str, ...]
-    gate_calls: int
-    pair: DocumentPair | None = None  # P2: the reviewed pair the form step fills from
-    facts_dropped: int | None = None  # facts the writer brief left out; None until the gated writer carries it
-
-
-@dataclass(frozen=True)
-class FormOutcome:
-    """What the form stage did with one posting: submitted, parked for the human, or cancelled at the review."""
-
-    status: FormStatus
-    reasons: tuple[str, ...] = ()
-
-
-class RunCounts(DomainModel):
-    """S35 D6: how many postings reached each stage, so a low tailor count is explained."""
-
-    screened: int = 0
-    site_filtered: int = 0
-    eligible: int = 0
-    tailored: int = 0
-    parked: int = 0
-    cancelled: int = 0
-    applied: int = 0
-    duplicates: int = 0  # S41 D3: screened postings skipped as a repeat of an earlier one in this run
-
-
-class RunReport(DomainModel):
-    run_id: str
-    last_step: Step
-    stopped: Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error", "paused"]
-    form_status: FormStatus = "not_run"
-    form_reasons: tuple[str, ...] = ()
-    error: str = ""
-    postings: tuple[PostingOutcome, ...] = ()
-    documents: tuple[str, ...] = ()  # "<posting key>/<file name>" of every document written
-    jobspy_requests: int = 0
-    model_calls: int = 0
-    loop_stop: LoopStop | Literal[""] = ""  # S35 D6: why the ranked loop ended ("" = it did not run to an end)
-    counts: RunCounts = RunCounts()
-    search: SearchStats = SearchStats()  # boards listed/failed, descriptions fetched (counts only)
-    # the search held no unhandled posting (on the boards that answered): another run would find nothing
-    nothing_left: bool = False
-    next_step: str
 
 
 def posting_key(posting: ProviderPosting) -> str:
@@ -193,19 +95,6 @@ def unhandled(
         elif route == "retry":
             retries.append(posting)
     return (*fresh, *retries)
-
-
-def dedupe_postings(postings: Sequence[PostingOutcome]) -> tuple[PostingOutcome, ...]:
-    """One outcome per job key (D7): the last real outcome wins, at the first occurrence's position.
-
-    A later precheck ``duplicate`` (the key was only seen again) never replaces an earlier row.
-    """
-    latest: dict[str, PostingOutcome] = {}
-    for outcome in postings:
-        if outcome.key in latest and outcome.last_step == "precheck" and outcome.reason == "duplicate":
-            continue
-        latest[outcome.key] = outcome  # re-assigning keeps the first insertion position
-    return tuple(latest.values())
 
 
 class Batches:
@@ -270,24 +159,6 @@ def precheck_route(
     return PrecheckResult("proceed" if record is None else "reevaluate", None)
 
 
-def precheck(
-    posting: ProviderPosting,
-    batch_seen: set[str],
-    seen: dict[str, str],
-    applied: Callable[[ProviderPosting], bool],
-    versions: VersionStamp | None = None,
-) -> SkipReason | None:
-    """Legacy string view of ``precheck_route`` (R5): None when the posting proceeds."""
-    records = {key: SeenRecord(value, None, None, 0, ()) for key, value in seen.items()}
-    key = next((k for k in (posting_key(posting), *former_keys(posting)) if k in seen), posting_key(posting))
-    if seen.get(key) == "tailored":  # read rule (D16): applied when the identity says so, else parked
-        records[key] = SeenRecord("applied" if applied(posting) else "parked", None, None, 0, ())
-    result = precheck_route(posting, batch_seen, records, applied, versions)
-    if result.route in ("proceed", "reevaluate"):
-        return None
-    return "applied" if result.route == "applied" else "duplicate"
-
-
 async def resolve_jd(
     posting: ProviderPosting,
     describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None,
@@ -300,81 +171,9 @@ async def resolve_jd(
     return posting.description or "jd_not_found"  # an inline row is the full post
 
 
-@dataclass(frozen=True, slots=True)
-class PipelinePorts:
-    run_id: str
-    query: SearchQuery
-    search: Callable[[SearchQuery], Awaitable[Sequence[ProviderPosting]]]
-    seen: Callable[[Sequence[str]], dict[str, str]]
-    record: Callable[[str, str | None, str, str | None, str], None] | None
-    applied: Callable[[ProviderPosting], bool]
-    chunk: Callable[[str], JobChunks]
-    extractor: JobModelExtractor
-    evidence: Callable[[], tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]]
-    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]]  # file name -> text or PDF bytes
-    write: Callable[[str, str, object], None]  # (posting key or "", file name, JSON data or text)
-    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
-    ready: Callable[[], str | None] = lambda: None  # a not-ready reason such as "run:no_candidate"
-    close: Callable[[], None] = lambda: None  # releases the run's resources, called once in ``finally``
-    profile: Callable[[], PrescreenProfile] | None = None  # owned skills and clearance; None skips the pre-screen
-    background: Callable[[], CandidateBackground] | None = None  # None = years and degree stay unknown (D5)
-    cache: JobModelCache | None = None
-    prompt_version: str = ""  # cache key part
-    session: RunSession | None = None  # run-scoped scratch objects; None = a private in-memory session
-    run_max_postings: int = 1  # tailored postings per run (P1 = one)
-    interrupts: InterruptHandler | None = None  # answers each pending interrupt
-    resolver: ResolvePort | None = None  # P3 (D21): the split resolve methods; None = no resolve after the run
-    form_steps: FormStepPort | None = None  # the form stage; None stops after the documents
-    trace: Callable[[dict[str, Any]], None] | None = None  # S41 D8: orchestration-only trace rows; None = no trace
-    # (exception, step, posting key, company, title) of a run-stopping failure; company/title only scrub labels
-    on_failure: Callable[[BaseException, str, str | None, str | None, str | None], None] | None = None
-    revise: Callable[[Job, str], Awaitable[TailoredPosting]] | None = None  # P2: one targeted revision (D26)
-    outcomes: OutcomeStore | None = None  # P3: latest outcomes; replaces seen/record in precheck and record
-    versions: Callable[[], VersionStamp] | None = None  # P3: current version stamp (D18)
-    stored_pair: Callable[[str], DocumentPair | None] | None = None  # P3: job id -> the recorded document pair
-    # P4-F5: (posting identity, path relative to its run folder) -> bytes of an EARLIER run's stored file, else None
-    earlier: Callable[[str, str], bytes | None] | None = None
-    # P4b-F7: (earlier posting identity or None for this run, relpath) -> absolute path of that stored file, else None
-    locate: Callable[[str | None, str], str | None] | None = None
-    on_posting: Callable[[Job | None, DocumentPair | None], None] | None = None  # P4-F3: the posting the graph loaded
-    dispatched_calls: Callable[[], int] | None = None  # P4 (R8): model calls that reached a port; None = logical count
-    form_sites: frozenset[str] | None = None  # S35 D3: site kinds to keep after precheck; None = no filter
-    no_submit: bool = False  # recorded in the run state; no code path clicks Submit
-    # manual handoff while the browser session is still open; may answer "submitted", "not_submitted" or "stop"
-    on_form_ready: Callable[[], object] | None = None
-    owner_submits: bool = False  # the handoff waits for the owner's click: mark the posting before it
-    cache_input_digest: Callable[[JobChunks], str] | None = None  # None: legacy raw posting digest
-    # 45a D3: the detail text of a listed (deferred) posting; None = such a posting fails closed as jd_not_found
-    describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]] | None = None
-    search_stats: Callable[[], SearchStats] | None = None  # 45a: boards listed/failed for the report and diary
-
 _SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
-Stopped = Literal["after_tailoring", "after_form", "no_postings", "request_cap", "error", "paused"]
-
-
 def is_skip(value: str) -> TypeGuard[SkipReason]:
     return value in _SKIPS
-
-
-NEXT_STEPS = {
-    "after_tailoring": "Review the résumé and cover letter in output/{run}/{key}/.",
-    "after_form:applied": "Submitted. The files that were sent are in output/{run}/{key}/.",
-    "after_form:parked": (
-        "Parked: finish this application yourself. The reasons are in report.json; files: output/{run}/{key}/."
-    ),
-    "after_form:no_submit": "Stopped before Submit. No automatic submission was made.",
-    "after_form:cancelled": (
-        "You cancelled at the review, so nothing was submitted and the posting is not recorded;"
-        " the next run offers it again."
-    ),
-    "paused": "Paused at a review. Start again to continue.",
-    "no_postings": "No new posting passed; run again later or change the title or location.",
-    "nothing_left": "Nothing left: every matching posting is already handled. Run again when boards add more.",
-    "request_cap": "Request cap reached; run again to continue with unseen postings.",
-    "error": "Fix the reported error and run again; the failed posting was not recorded.",
-    "model_unavailable": "The model service is rate limiting or not answering; run again later. Nothing was recorded.",
-    "not_ready": "Finish your details first: open the page with python -m job_automation.",
-}
 
 
 _CLEARANCE = re.compile(
@@ -549,10 +348,3 @@ class Scored:
 def rank(scored: Sequence[Scored], scheme: RankScheme = RANK_SCHEME) -> list[Scored]:
     """Best rank key first (D10); equal keys keep batch order."""
     return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match, scheme)), item.index)))
-
-
-async def run_pipeline(ports: PipelinePorts, *, max_requests: int, backoff: float) -> RunReport:
-    """One bounded batch: score each page, then tailor in coverage order until the first stop."""
-    from job_automation.orchestration.run_graph import run_graph_pipeline  # lazy: keeps langgraph out of jobs/ (D2)
-
-    return await run_graph_pipeline(ports, max_requests=max_requests, backoff=backoff)

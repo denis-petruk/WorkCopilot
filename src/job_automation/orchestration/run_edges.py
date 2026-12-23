@@ -18,9 +18,6 @@ UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, a
 Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"] | SkipReason
 
 
-LoopStop = Literal["quota_met", "requests_exhausted", "no_more_results", "error"]
-
-
 class DocRef(TypedDict):
     job_key: str
     kind: Literal["resume", "letter", "writer_raw"]

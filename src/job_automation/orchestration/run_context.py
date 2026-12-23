@@ -22,7 +22,6 @@ from job_automation.orchestration.run_ports import CandidateFacts, Documents, Po
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
 
-
 _CODE: Final = re.compile(r"[A-Za-z0-9_]{1,40}(:[A-Za-z0-9_.,-]{1,80}){0,3}")
 
 

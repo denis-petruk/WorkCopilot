@@ -2,45 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, Self
+from typing import Annotated, Final, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
 from job_automation.jobs.domain.models import (
     DomainModel,
-    Job,
     JobChunks,
     JobModel,
-    MatchResult,
     ProviderPosting,
 )
-from job_automation.shared.errors import DomainError
-
-if TYPE_CHECKING:
-    from job_automation.forms.application.service import FillStep, FormCursor
-    from job_automation.forms.ports import PagePort
-    from job_automation.orchestration.run_edges import (
-        InterruptPayload,
-        OutcomeRecord,
-        ParkedItem,
-        ParkedRecord,
-        QuestionItem,
-        ResumeValue,
-        SeenRecord,
-    )
-    from job_automation.tailoring.domain.documents import DocumentPair
 
 __all__ = ["JobChunks"]  # value type owned by the domain, re-exported
-
-
-class ReviewCancelled(DomainError):
-    """The user ended a review without an answer (end of input); nothing is submitted."""
-
-    def __init__(self) -> None:
-        super().__init__("review:cancelled")
 
 
 CATALOG_BOARDS: Final = "*"
@@ -130,63 +105,3 @@ class JobModelCache(Protocol):
 
 class JobModelExtractor(Protocol):
     async def extract(self, chunks: JobChunks) -> JobModel: ...
-
-
-@dataclass(frozen=True)
-class PostingScratch:
-    """What one scored posting keeps in the run's memory: domain objects only, never in graph state."""
-
-    index: int
-    posting: ProviderPosting
-    identity: str
-    jd: str
-    model: JobModel
-    match: MatchResult
-
-
-class RunSession(Protocol):
-    """Driver-held, run-scoped objects that are not serializable and never enter graph state."""
-
-    def page(self, job_key: str) -> PagePort | None: ...
-    def open_page(self, job_key: str, url: str) -> PagePort: ...
-    def scratch(self, job_key: str) -> PostingScratch | None: ...
-    def keep(self, job_key: str, scratch: PostingScratch) -> None: ...
-    def close(self) -> None: ...
-
-
-class InterruptHandler(Protocol):
-    """Driver callback for one pending interrupt; KeyboardInterrupt propagates and stops the run as paused."""
-
-    def __call__(self, payload: InterruptPayload) -> ResumeValue: ...
-
-
-class OutcomeStore(Protocol):
-    """Append-only posting outcomes; ``record`` is idempotent on (run_id, key, outcome) (D14)."""
-
-    def latest(self) -> Mapping[str, SeenRecord]: ...
-    def record(self, run_id: str, key: str, row: OutcomeRecord) -> None: ...
-    def parked(self) -> Sequence[ParkedRecord]: ...
-
-
-class ResolvePort(Protocol):
-    """Resolve split (D21): list parked, batch questions, close; backed by ResolveService."""
-
-    def pending(self, parked: Sequence[ParkedRecord]) -> Sequence[ParkedItem]: ...
-    def questions(self, selected: Sequence[str]) -> Sequence[QuestionItem]: ...
-    def close(self, key: str) -> None: ...
-
-
-class FormStepPort(Protocol):
-    """Step API of the form service (S5): fill stops at a CAPTCHA or at the end. There is no submit."""
-
-    async def fill(
-        self,
-        page: PagePort,
-        job: Job,
-        pair: DocumentPair,
-        cursor: FormCursor | None,
-        *,
-        resume_path: str,
-        letter_path: str | None = None,
-        resume_context: str | None = None,
-    ) -> FillStep: ...
