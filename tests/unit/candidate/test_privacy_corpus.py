@@ -115,6 +115,7 @@ _WORK = """
 - Built credit report parser for 3 banks
 - Born from a hackathon, the tool has 400 users
 - Passport.js login for 40 clients
+- Birth registry migration for 12 councils
 - Rebuilt 12 Wall Street trading feeds
 - Opened 5 Avenue stores in 2020
 - Built 21 Drive integrations with Google Drive

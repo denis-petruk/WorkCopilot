@@ -130,8 +130,8 @@ _SPELLED_EMAIL = re.compile(
 )
 _YEAR_19 = r"(?:19\d\d|200[0-8])"
 _BIRTH = re.compile(  # a birth or age label with a number after it, or a line that is only an early full date
-    r"(?<!\w)(?:bday|birth\w*|date of birth|dob|yob|born(?! (?:from|out of))|geb\.|geboren|geburts\w*|nat[oa] il|"
-    r"nascita|nacimiento|nascimento|naissance|nacid[oa]|nascid[oa]|né\(?e?\)? le|род\.|родил\w*|рожд\w+|туған|туылған)"
+    r"(?<!\w)(?:b(?:irth)?day|birth[ -]?date|of birth|dob|yob|born(?! (?:from|out of))|geb\.|geboren|geburts\w*|"
+    r"nat[oa] il|nascita|nacimiento|nascimento|naissance|nacid[oa]|nascid[oa]|né\(?e?\)? le|род\.|родил\w*|рожд\w+|туған|туылған)"
     r"[^\d\n]{0,25}\d|^\W*b\.\s*\d|\d\s*г\.\s?р\b|"
     r"^\W*(?:age|aged|alter|âge|edad|idade|età|возраст|жасы)\s*[:-]?\s*\d\d\b|^\W*(?:fe)?male\s*[,|/]\s*\d\d\b|"
     rf"^\W*(?:\d{{1,2}}[./-]\d{{1,2}}[./-]{_YEAR_19}|\d{{1,2}}\.?\s+[^\W\d_]+\s+{_YEAR_19}|{_YEAR_19}-\d\d-\d\d)"
