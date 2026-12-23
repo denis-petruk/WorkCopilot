@@ -167,16 +167,11 @@ def expand_terms(catalog: SkillCatalog, terms: Sequence[str], owned: Sequence[st
 
 
 def skill_kin(catalog: SkillCatalog, terms: Iterable[str]) -> dict[str, frozenset[str]]:
-    """Per known term: itself, its aliases, implies ancestors and direct implies children. ``related_to``
-    never contributes; unknown terms are omitted."""
+    """Per known term: what naming it also says, which is itself, its aliases and the broader skills it implies. A
+    narrower or sibling skill never counts (Python does not show Django); unknown terms are omitted."""
     out: dict[str, frozenset[str]] = {}
     for term in terms:
         key = normalize_skill_name(term)
-        canonical = catalog.resolve_canonical(term)
-        if not key or canonical is None or key in out:
-            continue
-        children = catalog.linked({canonical.skill_id}, upward=False)
-        kin = {key, *skill_closure(catalog, term), *catalog.names_of(children)}
-        kin.discard("")
-        out[key] = frozenset(kin)
+        if key and key not in out and catalog.resolve_canonical(term) is not None:
+            out[key] = frozenset({key, *skill_closure(catalog, term)} - {""})
     return out

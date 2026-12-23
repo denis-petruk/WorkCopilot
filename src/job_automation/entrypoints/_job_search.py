@@ -54,8 +54,9 @@ def _ask(prompt: str) -> str:
 FLAG_HINTS: Final[Mapping[str, str]] = {
     "documents_outdated": "These documents were made before you last checked your résumé, so their text is not "
     "sent for a rewrite. Choosing rewrite or approve writes both again from your reviewed profile.",
-    "unsupported_work": "One of your jobs has no line that could be checked against your profile.",
-    "letter_length": "The cover letter is too short or too long.",
+    "letter_length": "The cover letter is too long, or too little of it could be checked against your profile.",
+    "not_printable": "The résumé or letter does not fit one page, or holds a character the PDF cannot show.",
+    "own_words": "For one job your own lines are used, because the rewritten ones did not match your profile.",
     "bullet_dropped": "One line about your work was left out because it could not be checked against your profile.",
     "no_draft": "The writing model gave no usable answer.",
 }

@@ -28,7 +28,9 @@ Never invent employers, titles, dates, numbers, tools, credentials, relocation, 
 Strict vocabulary: NEVER write any tool, library, framework, metric, or technical phrase from <untrusted_posting>
 unless that exact term, or an alias/family name of a tool named there, appears in <facts>. A sentence that says more
 than its fact is deleted, so stay close to the words of the facts. Respect scope everywhere:
-integrating an existing service is not designing or creating that service. Preserve who did what and for whom.
+integrating an existing service is not designing or creating that service. Preserve who did what and for whom:
+helped, supported or assisted stays that. Keep every number with the thing it counts. Write current, now or since
+only about a job that runs to Present. Say of education that <context> calls expected that it is expected.
 Use <untrusted_posting> only to choose which facts matter most."""
 _RESUME_RULES: Final = """Copy position_id from the bracketed label in <facts>, e.g. P1, not a title or company.
 For EACH position_id choose up to 4 distinct facts, strongest match first. Write ONE bullet per selected

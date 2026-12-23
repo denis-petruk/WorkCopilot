@@ -1,6 +1,7 @@
 """The truth check. A sentence from the model stays only when one confirmed entry of the profile says all of it: its
 words, numbers and tools. An unsupported ending is cut off; otherwise the whole sentence goes. Nothing is put in its
-place. The check reads words, so a false sentence built wholly from the words of one entry is not caught."""
+place. The check reads words and a few patterns, so a false sentence built wholly from the words of one entry can
+still pass."""
 
 from __future__ import annotations
 
@@ -11,8 +12,8 @@ from functools import lru_cache, partial
 from typing import Final
 
 from job_automation.shared.egress import has_placeholder
-from job_automation.tailoring.domain.documents import MAX_BULLETS, ResumeParts, TailoringFacts, plain
-from job_automation.tailoring.domain.evidence import CredentialStatus, Fact
+from job_automation.tailoring.domain.documents import MAX_BULLETS, ResumeParts, TailoringFacts, plain, printable
+from job_automation.tailoring.domain.evidence import MONTHS, CredentialStatus, Fact, negated, sentences
 
 _TOOLS: Final = frozenset(
     "python java javascript typescript c# c++ .net node.js ruby rust kotlin swift php scala sql react angular vue "
@@ -30,6 +31,7 @@ _ALIASES: Final = tuple(
         (r"(?<=\d),(?=\d{3}\b)", ""),
         *((rf"\b{word}\b", str(n)) for n, word in enumerate(_COUNTS, 2)),
         (r"(?<=\d)\s*(?:seconds|secs?)\b", " s"),
+        *((rf"\b{month}[a-z]*\.?(?= \d)", month) for month in MONTHS),
     )
 )  # fmt: skip
 # Words that hold a sentence together and claim nothing. Anything else has to be in the profile.
@@ -37,20 +39,23 @@ _GLUE: Final = frozenset(
     "a an and are as at be by for from in into is it its of on or our that the their them they this to was were "
     "with i my me we you your used using use uses across over per have has had am also experience experienced "
     "role work worked working current currently both where which while project own named called include includes "
-    "including skills skill education year years now additionally background during each then there these those "
-    "how so because when before after since later earlier previous who hold holds earned".split()
+    "including skills skill education now additionally background during each then there these those "
+    "how so been because when before after since later earlier previous who hold holds earned".split()
 )
 # Irregular forms, and words for one and the same act of making something or changing a number.
 _SAME: Final = {
-    **dict.fromkeys(("built", "building", "developed", "created", "added", "wrote", "written", "writing"), "build"),
-    "ran": "run", "grew": "grow", "grown": "grow", "led": "lead", "made": "make", "reduced": "cut", "reducing": "cut",
+    **dict.fromkeys(("built", "building", "developed", "created", "added", "wrote", "written", "writing", "made"),
+        "build"),
+    **dict.fromkeys(("helped", "helping", "assisted", "assisting", "supported", "supporting"), "help"),
+    "ran": "run", "grew": "grow", "grown": "grow", "led": "lead", "reduced": "cut", "reducing": "cut",
     "cutting": "cut", "increased": "raise", "increasing": "raise", "approximately": "about", "around": "about",
 }  # fmt: skip
 _MADE: Final = re.compile(
     r"\b(?:built|created|developed|designed|added|wrote|authored|constructed|implemented|architected)\b", re.IGNORECASE
 )
 _OBJECT_END: Final = re.compile(
-    r"\b(?:of|in|at|by|for|on|from|with|through|using|used|that|which|to|and|or|into|via|as|across|serving)\b|[.,;:!?]",
+    r"\b(?:of|in|at|by|for|on|from|with|through|using|used|that|which|to|and|or|into|via|as|across|serving|covering|"
+    r"saving|cutting|reducing|running|showing|letting|allowing|helping)\b|[.,;:!?]",
     re.IGNORECASE,
 )
 # Where a sentence can be cut so that what is left still reads as one.
@@ -58,8 +63,35 @@ _ENDING: Final = re.compile(
     r",? (?=(?:which|that|thereby|while|so|to (?:reduce|improve|boost|streamline|find|resolve|answer|support|drive))\b)"
     r"|, (?=(?:and )?[a-z]+ing\b)"
 )
+_LOOSE_END: Final = re.compile(
+    r"(?:,|\s+(?:and|or|but|so|then|also|while|which|that|to|of|in|on|at|by|for|from|with|as|an?|the|is|was|are))+$",
+    re.IGNORECASE,
+)
+_HALF: Final = re.compile(r"(?:while|when|because|since|after|before|as|if)\b[^,]*$", re.IGNORECASE)
+_LEANING: Final = re.compile(r"(?:it|there|this|that|these|those|they)\b", re.IGNORECASE)
+_THERE: Final = re.compile(r"\bthere\b(?! (?:is|are|was|were)\b)", re.IGNORECASE)
+_NOW: Final = re.compile(r"\b(?:current|currently|since|now)\b", re.IGNORECASE)
+_SINCE: Final = re.compile(r"\b(?:since|until|from) (?:[A-Z]\w+ )?(?:19|20)\d\d\b")
+_YEARS: Final = re.compile(r"\byears?\b", re.IGNORECASE)
+_HELPED: Final = re.compile(r"\b(?:helped|supported|assisted)\b(?! desk)", re.IGNORECASE)
+_ROLE: Final = re.compile(
+    r"(?:(?:^|, |\bI |\bwork(?:ed|ing)? )as|\bI(?: \w+)? (?:am|was|been)|\bI['’]m) (?:an?|the|your) "
+    r"([^,.;]+?)(?= (?:at|with|who|building|working|in|of|for|and|on|since|from|until)\b|[,.;]|$)",
+    re.IGNORECASE,
+)
+_WORKED_AT: Final = re.compile(r"\bwork\w* (?:for|at) (?:the )?((?:[A-Z][\w&.-]*\w ?)+)")
+_NUMBER: Final = re.compile(r"\d[\d.]*%?")
+_BOUND: Final = re.compile(
+    r"\b(?:(?:over|above|more than|at least|nearly|almost|up to|under|below|less than|fewer than|every one of|all) \d"
+    r"|(?:team|group|staff|crew) of \d|(?<!used )by (?:about )?\d)[\d.]*%?", re.IGNORECASE,
+)  # fmt: skip
+_RANGE: Final = re.compile(r"\bfrom (?:about )?(\d[\d.]*%?)[^.,;]{0,30}? to (?:about )?(\d[\d.]*%?)", re.IGNORECASE)
+_PASSED_OVER: Final = _GLUE | {"per", "each", "every", "about"}
 _RESULT: Final = re.compile(r", (?:thereby |thus )?[a-z]+ing\b")
-_SENTENCES: Final = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
+# "an API that cut costs": the thing and what it did, as one clause.
+_EFFECT: Final = re.compile(
+    r"(?:(?!,? and |, ).)+ (?:that|which) (?:cut|reduced|saved|raised|increased|improved|doubled|halved)\b[^,;]*"
+)
 # Opening, thanks and goodbye: code writes these.
 _COURTESY: Final = re.compile(
     r"^(?:dear|hello|hi|sincerely|regards|best|kind|yours)\b|\b(?:appl(?:y|ying) (?:for|to)|writing to|"
@@ -70,12 +102,20 @@ _COURTESY: Final = re.compile(
 _NOT_FOR_THE_MODEL: Final = re.compile(
     r"\b(?:authori[sz](?:ed|ation)|right to work|work permit|visa|sponsorship|citizen(?:ship)?|permanent resident|"
     r"legally|hybrid|on-?site|relocat\w*|commut\w*|remote(?:ly)? (?:work|role|position|basis)|work(?:ing)? remotely|"
-    r"not|never|lack\w*|although|rather than|limited (?:\w+ )?experience)\b|n['’]t\b",
+    r"lack\w*|although|rather than|limited (?:\w+ )?experience)\b",
     re.IGNORECASE,
 )
-_UNFINISHED: Final = re.compile(r"\b(?:expected|anticipated|in progress|pursuing|currently|candidate)\b", re.IGNORECASE)
-_FINISHED: Final = re.compile(r"\b(?:completed|graduated|earned|obtained|received|holds?)\b", re.IGNORECASE)
+_MARKS: Final = frozenset("<>[]_$")
+_UNFINISHED: Final = re.compile(
+    r"\b(?:expected|anticipated|in progress|pursuing|studying|completing|finishing|working (?:on|towards?)|enrolled|"
+    r"student|candidate)\b", re.IGNORECASE,
+)  # fmt: skip
+_FINISHED: Final = re.compile(
+    r"\b(?:completed|finished|graduated?|earned|obtained|received|awarded|holds?|holding|had)\b", re.IGNORECASE
+)
+_STUDY_WORDS: Final = frozenset("studying completing finishing pursuing towards toward enrolled student".split())
 _DEGREE: Final = frozenset("degree bachelor master msc bsc mba phd diploma certificate".split())
+_SCHOOLING: Final = frozenset("degree diploma graduate graduated studied studies studying qualified".split())
 _PAST: Final = re.compile(r"^(?:[A-Z][a-z]+ed|Built|Grew|Wrote|Ran|Led|Cut|Made|Set|Took|Drove|Won|Taught)\b")
 _REASONS_SHOWN: Final = 8
 
@@ -87,6 +127,24 @@ class Entry:
     owner: str
     header: str
     lines: tuple[str, ...]
+    title: str = ""
+    """What the person may call themselves on the strength of this entry."""
+    present: bool = False
+    """A job held today."""
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """What one sentence may rest on: some lines of an entry, or of several."""
+
+    lines: tuple[str, ...]
+    headers: tuple[str, ...] = ()
+    titles: tuple[str, ...] = ()
+    present: bool = False
+
+    @property
+    def text(self) -> str:
+        return "\n".join((*self.headers, *self.lines))
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,9 +153,23 @@ class Grounding:
     terms: frozenset[str] = frozenset()
     """Skills the posting names: compared as whole names, like the known tools."""
     kin: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    """Aliases and family names of the profile's skills."""
-    unfinished: tuple[str, ...] = ()
-    """Education that has not ended yet."""
+    """Other names of the profile's skills, and the broader skills they show. Never a narrower or sibling one."""
+    credentials: tuple[CredentialStatus, ...] = ()
+
+    def unfinished_in(self, text: str) -> bool:
+        """``text`` speaks of an education that has not ended: its school, its programme or the degree itself."""
+        said = set(re.findall(r"[a-z]+", text.casefold().replace(".", "").replace("'s", "").replace("’s", "")))
+        ended = [c for c in self.credentials if not c.expected]
+        past = {part.casefold() for c in ended for part in c.parts}
+        schooling = said & _SCHOOLING
+        for credential in (c for c in self.credentials if c.expected):
+            parts = [p for p in credential.parts if p.casefold() not in past]
+            words = {w for p in parts for w in re.findall(r"[a-z]+", p.casefold().replace(".", ""))}
+            if said & _DEGREE & words or (schooling and not ended):
+                return True
+            if any(has_word(p, text) and (" " in p or schooling) for p in parts):
+                return True
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,27 +178,34 @@ class Checked:
 
     lines: tuple[tuple[str, ...], ...]
     removed: tuple[str, ...]
+    backed: int = 0
+    """Sentences that retell a fact of a job or project."""
+    named: bool = False
+    """One of those names the employer or project."""
 
 
 def grounding(
     evidence: TailoringFacts, terms: Iterable[str], kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]],
     credentials: Sequence[CredentialStatus],
 ) -> Grounding:  # fmt: skip
-    entries = [Entry(p.company, f"{p.title} at {p.company} ({p.dates})", p.highlights) for p in evidence.positions]
-    entries += [
-        Entry(p.name, f"Project {p.name}", tuple(x for x in (*p.highlights, p.tagline, p.tech_stack) if x))
-        for p in evidence.projects
+    entries = [
+        Entry(p.company, f"{p.title} at {p.company} ({p.dates})", _usable(p.highlights), p.title, "Present" in p.dates)
+        for p in evidence.positions
     ]
-    other = (*sentences(evidence.summary), *evidence.certifications, *evidence.education, *evidence.coursework)
-    entries.append(Entry("", "", (*other, ", ".join(evidence.skills))))
+    for p in evidence.projects:
+        what = f". Built {p.highlights[0]}" if p.highlights and re.match(r"(?:An?|The) ", p.highlights[0]) else ""
+        lines = _usable((*p.highlights, p.tagline, p.tech_stack))
+        entries.append(Entry(p.name, f"Built the project {p.name}{what}", lines))  # the person's own work
+    about = (*_usable(sentences(evidence.summary)), *evidence.certifications)
+    other = (*about, *evidence.education, *evidence.coursework, ", ".join(evidence.skills))
+    entries.append(Entry("", "", other, "\n".join(about)))
     said = "\n".join(line for e in entries for line in (e.header, *e.lines))
     names = (*evidence.skills, *terms, *_tools(said, frozenset(terms)))
-    unfinished = tuple(c.name for c in credentials if c.expected)
-    return Grounding(tuple(entries), frozenset(terms), kin(names), unfinished)
+    return Grounding(tuple(entries), frozenset(terms), kin(names), tuple(credentials))
 
 
-def sentences(text: str) -> list[str]:
-    return [s for s in _SENTENCES.split(" ".join(text.split())) if s]
+def _usable(lines: Iterable[str]) -> tuple[str, ...]:
+    return tuple(line for line in lines if line and not negated(line))
 
 
 @lru_cache(4096)
@@ -184,6 +263,8 @@ def excess(text: str, source: str, known: Grounding) -> frozenset[str]:
     out |= {w for w in said if w.endswith("s") and w not in backed and w[:-1] in backed}  # "teams" from one team
     out |= _tools(text, known.terms) - _tools(source, known.terms) - {word.casefold() for word in kin}
     out |= _numbers(text) - _numbers(source)
+    if known.unfinished_in(text):
+        out -= _STUDY_WORDS
     return frozenset(out | {f"having made: {thing}" for thing in _made(text) - _made(source)})
 
 
@@ -193,43 +274,119 @@ def _covers(text: str, fact: str) -> bool:
     return bool(wanted) and 2 * len(wanted & set(_content(text).values())) >= len(wanted)
 
 
-def _forbidden(text: str, known: Grounding) -> bool:
-    """Not the model's to say, or an unfinished education told as finished."""
-    if has_placeholder(text) or _NOT_FOR_THE_MODEL.search(text):
-        return True
-    if not _FINISHED.search(text) or _UNFINISHED.search(text):
+def _after_numbers(text: str, reach: int) -> list[tuple[str, list[str]]]:
+    """Each number of a text with the roots of the words that follow it in the same sentence."""
+    out = []
+    for part in re.split(r"[;!?]|\.(?!\d)", _canonical(text)):
+        for m in _NUMBER.finditer(part):
+            words = [w for w in re.findall(r"[a-z0-9+#%]+", part[m.end():].casefold()) if w not in _PASSED_OVER]
+            out.append((m[0].rstrip("."), [_root(w) for w in words[: reach * (2 if m[0].endswith("%") else 1)]]))
+    return out
+
+
+def _moved_numbers(text: str, source: Source) -> set[str]:
+    """Numbers that count something else than they do in the profile, or got a new bound or order."""
+    told: dict[str, list[list[str]]] = {}
+    for line in (*source.headers, *source.lines):
+        for number, after in _after_numbers(line, 3):
+            told.setdefault(number, []).append(after)
+    out = set()
+    for number, after in _after_numbers(text, 2):
+        year = re.fullmatch(r"(?:19|20)\d\d", number)
+        if after and not year and not any(not own or set(after) & set(own) for own in told.get(number, [[]])):
+            out.add(f"{number} counts something else")
+    plainly, backing = _canonical(text), _canonical(source.text)
+    out |= {m[0] for m in _BOUND.finditer(plainly) if m[0].casefold() not in backing.casefold()}
+    to = {f"to {n}" for n in re.findall(r"\bto (\d[\d.]*%)", plainly) if f"by {n}" in backing}
+    out |= {change for change in to if change not in backing}
+    ranges = set(_RANGE.findall(backing))
+    return out | {f"from {a} to {b}" for a, b in _RANGE.findall(plainly) if ranges and (a, b) not in ranges}
+
+
+def _took_over(text: str, line: str) -> bool:
+    """The fact says the person helped with something, and the sentence says they did it."""
+    helped = _HELPED.search(line)
+    if helped is None or not _covers(text, line[helped.start():]):
         return False
-    said = set(re.findall(r"[a-z]+", text.casefold().replace(".", "").replace("'s", "").replace("’s", "")))
-    names = " ".join(known.unfinished).casefold().replace(".", "")
-    return bool(names) and any(w in _DEGREE and (w in names or w == "degree") for w in said)
+    theirs = set(_content(line[helped.end():]).values())
+    aside = re.search(r"\b(?:that|which|who)$", line[: helped.start()].rstrip()) is not None
+    for m in _HELPED.finditer(text):
+        before = re.split(r"\bI\b", text[: m.start()])[-1]
+        subject = aside or re.search(r"(?:^|\bI|\band|,|\balso)$", text[: m.start()].rstrip())
+        if subject and not theirs & set(_content(before).values()):
+            return False
+    return True
 
 
-def _sources(sentence: str, known: Grounding) -> list[str]:
-    """What a free sentence may rest on. One that names an employer or project rests on that entry alone, so nobody's
-    work moves to another employer; one that names none may join facts, each told at least by half. "X, cutting Y" says
-    X caused Y, so one fact has to say both."""
-    owned = [e for e in known.entries if e.owner and has_word(e.owner, sentence)]
-    joined: list[str] = []
-    single: list[str] = []
+def _problems(text: str, source: Source, known: Grounding) -> frozenset[str]:
+    """Everything ``text`` says that ``source`` does not."""
+    out = set(excess(text, source.text, known)) | _moved_numbers(text, source)
+    out |= {f"the character {c}" for c in _MARKS & set(text) - set(source.text)}
+    for effect in _EFFECT.findall(text):
+        if source.lines and all(excess(effect, "\n".join((*source.headers, line)), known) for line in source.lines):
+            out.add(f'the link in "{effect.strip()}"')
+    if any(_took_over(text, line) for line in source.lines):
+        out.add("having done what the fact says you helped with")
+    calls_self = [m[1] for m in _ROLE.finditer(text)]
+    out |= {f"being {role}" for role in calls_self if not any(has_word(role, title) for title in source.titles)}
+    employers = "\n".join(source.headers)
+    out |= {f"working at {name}" for name in _WORKED_AT.findall(text) if not has_word(name.strip(), employers)}
+    retold = [line for line in source.lines if _covers(text, line)]
+    if m := _NOW.search(text):
+        if not (source.present or known.unfinished_in(text) or any(has_word(m[0], line) for line in retold)):
+            out.add(f'"{m[0]}" for something that has ended')
+    if (m := _SINCE.search(text)) and (("until" in m[0] and source.present) or any(m[0][-4:] not in x for x in retold)):
+        out.add(f'"{m[0]}"')
+    return frozenset(out)
+
+
+def _forbidden(text: str, known: Grounding) -> bool:
+    """Not the model's to say, not printable, or an unfinished education that is not told as unfinished."""
+    if has_placeholder(text) or _NOT_FOR_THE_MODEL.search(text) or negated(text) or not printable(text):
+        return True
+    return known.unfinished_in(text) and (not _UNFINISHED.search(text) or _FINISHED.search(text) is not None)
+
+
+def _sources(sentence: str, known: Grounding, there: Entry | None = None) -> list[Source]:
+    """What a free sentence may rest on. One that names an employer or project, or says "there", rests on that entry
+    alone, so nobody's work moves to another employer; one that names none may join facts, each told at least by half.
+    "X, cutting Y" says X caused Y, and years belong to what they were spent on, so one fact has to say it all."""
+    owned = [there] if there else [e for e in known.entries if e.owner and has_word(e.owner, sentence)]
+    joined: list[Source] = []
+    single: list[Source] = []
     for entry in owned or known.entries:
-        told = [line for line in entry.lines if _covers(sentence, line)]
-        joined += ["\n".join((entry.header, *told))] if told else []
-        single += [f"{entry.header}\n{line}" for line in entry.lines]
-    if not joined or _RESULT.search(sentence):
+        told = tuple(line for line in entry.lines if _covers(sentence, line))
+        head = (entry.header,) if entry.header else ()
+        joined += [Source(told, head, (entry.title,), entry.present)] if told else []
+        single += [Source((line,), head, (entry.title,), entry.present) for line in entry.lines]
+    if not joined or _RESULT.search(sentence) or _YEARS.search(sentence):
         return single
-    return joined if owned else ["\n".join(joined)]
+    if owned:
+        return joined
+    jobs = [s for s in joined if s.headers]
+    return [
+        Source(
+            tuple(x for s in joined for x in s.lines), tuple(x for s in joined for x in s.headers),
+            tuple(x for s in joined for x in s.titles), bool(jobs) and all(s.present for s in jobs),
+        )
+    ]  # fmt: skip
 
 
-def _keep(sentence: str, sources: Sequence[str], known: Grounding) -> tuple[str, str]:
+def _stands(text: str) -> bool:
+    """A cut beginning that still reads as a sentence."""
+    return len(text.split()) > 4 and not _HALF.match(text)
+
+
+def _keep(sentence: str, sources: Sequence[Source], known: Grounding) -> tuple[str, str]:
     """The sentence, or its longest supported beginning, and what was wrong with it."""
     if _forbidden(sentence, known):
         return "", "not yours to state"
-    found = min((excess(sentence, source, known) for source in sources), key=len, default=frozenset({"no fact"}))
+    found = min((_problems(sentence, source, known) for source in sources), key=len, default=frozenset({"no fact"}))
     if not found:
         return sentence, ""
     for cut in reversed(list(_ENDING.finditer(sentence))):
-        start = sentence[: cut.start()].rstrip(",")
-        if len(start.split()) > 4 and any(not excess(start, source, known) for source in sources):
+        start = _LOOSE_END.sub("", sentence[: cut.start()])
+        if _stands(start) and any(not _problems(start, source, known) for source in sources):
             return start + ("." if sentence.endswith(".") else ""), ""
     return "", f"not in the facts: {', '.join(sorted(found))}"
 
@@ -237,6 +394,7 @@ def _keep(sentence: str, sources: Sequence[str], known: Grounding) -> tuple[str,
 def check_bullets(parts: ResumeParts, facts: Sequence[Fact], positions: int, known: Grounding) -> Checked:
     """The writer's lines per position. A line belongs to the job of the fact it cites and may say no more than it."""
     cited = {fact.fact_id: fact for fact in facts}
+    jobs = known.entries[:positions]
     lines: list[list[str]] = [[] for _ in range(positions)]
     used: set[str] = set()
     removed: list[str] = []
@@ -244,7 +402,8 @@ def check_bullets(parts: ResumeParts, facts: Sequence[Fact], positions: int, kno
         fact = cited.get(bullet.fact_id)
         if fact is None or fact.position is None or fact.fact_id in used:
             continue
-        text, problem = _keep(plain(bullet.text), [fact.text], known)
+        job = jobs[fact.position]
+        text, problem = _keep(plain(bullet.text), [Source((fact.text,), (), (job.title,), job.present)], known)
         if problem:
             removed.append(f"[P{fact.position + 1}] {fact.fact_id}: {problem}")
         elif len(lines[fact.position]) < MAX_BULLETS:
@@ -260,25 +419,43 @@ def check_prose(text: str, known: Grounding, *, voice: Callable[[str], str] | No
     seen: set[frozenset[str]] = set()
     said: set[str] = set()
     facts = [line for entry in known.entries for line in entry.lines]
+    work = {line for entry in known.entries if entry.owner for line in entry.lines}
+    place: Entry | None = None  # the one employer or project the last kept sentence was about
+    follows = True  # the sentence before this one is still there
+    backed, named = 0, False
     for paragraph in re.split(r"\n\s*\n", text):
         kept: list[str] = []
         for raw in sentences(plain(paragraph)):
-            if _COURTESY.search(raw):
+            leans = _LEANING.match(raw) is not None and not follows
+            there = _THERE.search(raw) is not None
+            if _COURTESY.search(raw) or leans or (there and place is None):
+                removed += [f'"{raw[:160]}": it leans on a sentence that is gone'] if leans or there else []
+                place, follows = None, False
                 continue
-            sentence, problem = _keep(voice(raw) if voice else raw, _sources(raw, known), known)
+            sources = _sources(raw, known, place if there else None)
+            sentence, problem = _keep(voice(raw) if voice else raw, sources, known)
             if problem:
                 removed.append(f'"{raw[:160]}": {problem}')
+                place, follows = None, False
                 continue
+            owned = [e for e in known.entries if e.owner and has_word(e.owner, sentence)]
+            if owned:
+                place = owned[0] if len(owned) == 1 else None
+            elif place and not there and not _keep(sentence, _sources(sentence, known, place), known)[0]:
+                place = None
             told = set(filter(partial(_covers, sentence), facts))
             key = frozenset(_content(sentence).values())
             if key in seen or (told and told <= said):
                 continue
             seen.add(key)
             said |= told
+            follows = True
             kept.append(sentence)
+            backed += bool(told & work)
+            named = named or bool(owned and told & work)
         if kept:
             paragraphs.append(tuple(kept))
-    return Checked(tuple(paragraphs), tuple(removed[:_REASONS_SHOWN]))
+    return Checked(tuple(paragraphs), tuple(removed[:_REASONS_SHOWN]), backed, named)
 
 
 def first_person(sentence: str) -> str:

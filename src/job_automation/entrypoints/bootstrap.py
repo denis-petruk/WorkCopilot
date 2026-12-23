@@ -69,6 +69,7 @@ from job_automation.jobs.application.pipeline import (
 )
 from job_automation.jobs.domain.models import (
     DegreeLevel,
+    Job,
     JobFingerprint,
     JobSourceKey,
     ProviderPosting,
@@ -112,6 +113,7 @@ from job_automation.skills.domain.resolver import (
     total_experience_months,
 )
 from job_automation.skills.domain.seed import offer_catalog
+from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import TAILORING_VERSION, DocumentPair
 
@@ -456,12 +458,21 @@ def _term_expander(database: SQLiteDatabase) -> Callable[[Candidate, Sequence[st
 
 
 def _term_kin(database: SQLiteDatabase) -> Callable[[Iterable[str]], Mapping[str, frozenset[str]]]:
-    """Catalog read per call; alias and implies kin of the given skill names (never related_to)."""
+    """Catalog read per call; the aliases and broader skills of the given skill names."""
 
     def kin(terms: Iterable[str]) -> Mapping[str, frozenset[str]]:
         return skill_kin(SQLiteSkillRepository(database).load_catalog(), terms)
 
     return kin
+
+
+def _prints(job: Job, pair: DocumentPair) -> bool:
+    """Both PDFs can be made: one page each, in characters their fonts have."""
+    try:
+        document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,7 +496,7 @@ def build_tailoring_container(
     writer = LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     service = TailoringService(
         port=writer, repository=repo, candidate=_active_candidate(candidates),
-        term_expander=_term_expander(database), term_kin=_term_kin(database),
+        term_expander=_term_expander(database), term_kin=_term_kin(database), prints=_prints,
     )  # fmt: skip
     return TailoringContainer(service, repo)
 

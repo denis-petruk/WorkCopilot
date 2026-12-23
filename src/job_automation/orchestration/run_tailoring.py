@@ -38,9 +38,11 @@ def gated_tailor(
 
     async def tailor(job: Job) -> TailoredPosting:
         result = await service.gated(job)
-        files: dict[str, str | bytes] = dict(
-            document_files(result.pair, job, render_resume=render_resume, render_letter=render_letter, today=None)
-        )
+        files: dict[str, str | bytes] = {}
+        if "not_printable" not in result.hard:
+            files.update(
+                document_files(result.pair, job, render_resume=render_resume, render_letter=render_letter, today=None)
+            )
         files.update(writer_raw_files(result.raw))
         if result.raw is None and trace is not None:  # cache hit: no model call, still one row (keys only, no PII)
             trace({

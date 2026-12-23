@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
-from job_automation.entrypoints import _auto, _job_search, app
+from job_automation.entrypoints import _auto, _job_search, app, bootstrap
 from job_automation.entrypoints._prompts import HandoffResult, RunEvent
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
@@ -307,7 +307,19 @@ def test_a_letter_that_stays_too_short_costs_the_job_and_nothing_is_shown_in_its
     rig.wire.letter_too_short = True
     assert rig.run() == 0
     assert rig.owner.reviews == [] and rig.owner.handoffs == 0
-    assert any("Skipped" in event.text and "too short" in event.text for event in rig.events)
+    assert any("Skipped" in event.text and "too little of it" in event.text for event in rig.events)
+
+
+def test_documents_that_cannot_be_printed_cost_the_job_and_not_the_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> bytes:
+        raise ValueError("run:pdf_failed:too_long")
+
+    rig = _rig(monkeypatch, tmp_path, jobs=2)
+    monkeypatch.setattr(bootstrap, "render_letter_pdf", refuse)
+    assert rig.run() == 0
+    assert rig.owner.reviews == [] and sum("does not fit one page" in event.text for event in rig.events) >= 2
 
 
 def test_a_posting_that_always_fails_ends_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

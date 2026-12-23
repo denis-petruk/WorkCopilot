@@ -8,6 +8,13 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **Code no longer writes "You ask for X:" or fills gaps with profile lines.** *Why:* letters read like a list, and one told MongoDB "You ask for MongoDB:".
 - **A line that says more than the profile is cut or left out, never replaced.** *Why:* the other lines are still true, so one bad bullet should not cost the job.
 
+## 2026-12-23: a stricter check after an adversarial review
+
+- **The check now looks at more than words:** what a number counts, "helped" against "did", past jobs told as current, unfinished studies, sibling tools (Python no longer backs Django) and characters a PDF cannot show. *Why:* a review got 181 of 821 invented claims past it. The same claims now pass 34 times.
+- **A letter needs two sentences that retell your work, one naming the employer.** *Why:* a true letter that says nothing is not worth sending. More letters need their one rewrite because of it.
+- **A job with no usable line shows your own words.** *Why:* you confirmed them, so nothing is invented, and an empty job looks worse.
+- **Documents that cannot be printed cost that job, not the run.**
+
 ## 2026-12-22: simpler code, same app
 
 - **I broke up every tangled function and removed code nothing used.** The app has 4% fewer lines and the tests 24% fewer. *Why:* 87 functions were too tangled to change safely. The numbers, and what I did not check, are in [the cleanup](docs/cleanup.md).

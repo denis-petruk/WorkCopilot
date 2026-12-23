@@ -12,9 +12,10 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import (
+    LETTER_FACTS,
     LETTER_WORDS,
+    MAX_BULLETS,
     RESUME_RENDERER_VERSION,
-    SHORTEST_LETTER,
     TAILORING_VERSION,
     Document,
     DocumentPair,
@@ -24,7 +25,9 @@ from job_automation.tailoring.domain.documents import (
     TailoringError,
     TailoringFacts,
     hard_flags,
+    plain,
     render_resume,
+    written_part,
 )
 from job_automation.tailoring.domain.evidence import (
     Fact,
@@ -74,6 +77,7 @@ class TailoringService:
     candidate: Callable[[], Candidate | None]
     today: Callable[[], date] = date.today
     term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] = lambda candidate, terms: ()
+    prints: Callable[[Job, DocumentPair], bool] = lambda job, pair: True
     term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] = lambda names: {}
 
     def _profile(self) -> Candidate:
@@ -96,7 +100,7 @@ class TailoringService:
         wanted = content_words(
             (*terms, *self.term_expander(profile, terms), *job.asks.requirement_lines, *job.asks.duties)
         )
-        evidence = select_evidence(profile, wanted)
+        evidence = select_evidence(profile, wanted, self.today())
         text, facts = writer_facts(evidence, wanted)
         credentials = credential_status(profile, self.today())
         request = TailorInput(
@@ -110,61 +114,62 @@ class TailoringService:
             digest=hashlib.sha256(repr(inputs).encode("utf-8")).hexdigest(),
         )  # fmt: skip
 
-    def _document(
-        self, work: _Work, answer: ResumeParts | str, revision: int, *, last: bool = False
-    ) -> tuple[Document, str]:
-        """The checked document, and what to tell the writer when it has to be written again. A ``last`` attempt may
-        be short, or leave an older job without lines: what is there is true, and the owner still reads it."""
-        kind: Kind = "letter" if isinstance(answer, str) else "resume"
-        if isinstance(answer, str):
-            checked = check_prose(answer, work.known, voice=first_person)
-            text = letter_text(checked, title=work.job.posting.title, company=work.job.posting.company)
-            count, high = len(text.split()), LETTER_WORDS[1]
-            low = SHORTEST_LETTER if last else LETTER_WORDS[0]
-            failed = () if low <= count <= high else ("letter_length",)
-            problem = f"The letter has {count} usable words and needs {low} to {high}."
-            removed = checked.removed
-            flags = failed
-        else:
-            work_lines = check_bullets(answer, work.facts, len(work.evidence.positions), work.known)
-            summary = check_prose(answer.summary, work.known)
-            text = render_resume(work.evidence, " ".join(s for p in summary.lines for s in p), work_lines.lines)
-            needed = work_lines.lines[:1] if last else work_lines.lines
-            empty = [f"P{i}" for i, own in enumerate(needed, 1) if not own]
-            failed = ("unsupported_work",) if empty else ()
-            problem = f"No usable line for {', '.join(empty)}. Each needs one that only restates a fact of its own."
-            removed = (*work_lines.removed, *summary.removed)
-            flags = (*failed, *(("bullet_dropped",) if work_lines.removed else ()))
-        document = Document(kind=kind, revision=revision, text=text, flags=flags, basis=work.basis)
-        return document, "\n".join((problem, *(("Removed, because untrue or unproven:", *removed) if removed else ())))
+    def _letter(self, work: _Work, answer: str, revision: int, *, last: bool = False) -> tuple[Document, str]:
+        """The checked letter, and what to tell the writer when it has to be written again. The ``last`` attempt may be
+        short: what is there is true, and the owner still reads it."""
+        checked = check_prose(answer, work.known, voice=first_person)
+        text = letter_text(checked, title=work.job.posting.title, company=work.job.posting.company)
+        (low, high), count = LETTER_WORDS, len(text.split())
+        enough = checked.backed >= LETTER_FACTS and checked.named and (last or count >= low)
+        flags = () if enough and count <= high else ("letter_length",)
+        feedback = (
+            f"The letter has {count} usable words and needs {low} to {high}, with at least {LETTER_FACTS} sentences "
+            "that each retell a fact, one of them naming its employer or project.",
+            *(("Removed, because untrue or unproven:", *checked.removed) if checked.removed else ()),
+        )
+        return Document(kind="letter", revision=revision, text=text, flags=flags, basis=work.basis), "\n".join(feedback)
+
+    def _resume(self, work: _Work, answer: ResumeParts, revision: int) -> Document:
+        """The checked résumé. A job without one usable line shows the person's own lines, and the review says so."""
+        checked = check_bullets(answer, work.facts, len(work.evidence.positions), work.known)
+        lines = list(checked.lines)
+        for i, position in enumerate(work.evidence.positions):
+            if not lines[i]:
+                offered = tuple(fact.text for fact in work.facts if fact.position == i)
+                lines[i] = tuple(map(plain, (offered or position.highlights)[:MAX_BULLETS]))
+        summary = [s for p in check_prose(answer.summary, work.known).lines for s in p][:2]
+        flags = [flag for flag, on in (("bullet_dropped", checked.removed), ("own_words", () in checked.lines)) if on]
+        text = render_resume(work.evidence, " ".join(summary), lines)
+        return Document(kind="resume", revision=revision, text=text, flags=tuple(flags), basis=work.basis)
 
     async def gated(self, job: Job) -> GateResult:
-        """One draft; a document that fails its check is written once more. Still failing means the job is skipped."""
+        """One draft; a letter that fails its check is written once more. Still failing means the job is skipped."""
         work = self._prepare(job)
         stored = self.repository.latest(job.job_id)
         if stored is not None and stored[1] == work.digest and not self.outdated(stored[0]):
-            return self._result(stored[0], 0, None)
+            if "not_printable" not in stored[0].resume.flags and self.prints(job, stored[0]):
+                return self._result(stored[0], 0, None)
         draft = await self.port.draft(work.request)
         raw: dict[str, object] = {"draft": draft.model_dump(mode="json")}
         number = 1 + (max(stored[0].resume.revision, stored[0].letter.revision) if stored is not None else 0)
-        done: dict[Kind, Document] = {}
-        rewrites = 0
-        answers: tuple[tuple[Kind, ResumeParts | str], ...] = (("resume", draft.resume), ("letter", draft.letter))
-        for kind, answer in answers:
-            document, feedback = self._document(work, answer, number)
-            if hard_flags(document.flags):
-                rewrites += 1
-                try:
-                    again = await self.port.revise(work.request, kind, document.text, feedback)
-                except LLMUnavailable:
-                    raise  # an outage is not this posting's fault
-                except LLMError:
-                    pass  # no usable answer: the document keeps its flag and the job is skipped
-                else:
-                    raw[f"{kind}_rewrite"] = again if isinstance(again, str) else again.model_dump(mode="json")
-                    document, _ = self._document(work, again, number + 1, last=True)
-            done[kind] = document
-        pair = DocumentPair(job_id=job.job_id, resume=done["resume"], letter=done["letter"])
+        resume = self._resume(work, draft.resume, number)
+        letter, feedback = self._letter(work, draft.letter, number)
+        rewrites = len(letter.flags)
+        if rewrites:
+            try:
+                again = str(await self.port.revise(work.request, "letter", letter.text, feedback))
+            except LLMUnavailable:
+                raise  # an outage is not this posting's fault
+            except LLMError:
+                pass  # no usable answer: the letter keeps its flag and the job is skipped
+            else:
+                raw["letter_rewrite"] = again
+                letter, _ = self._letter(work, again, number + 1, last=True)
+        pair = DocumentPair(job_id=job.job_id, resume=resume, letter=letter)
+        if not self.prints(job, pair):
+            pair = pair.model_copy(
+                update={"resume": resume.model_copy(update={"flags": (*resume.flags, "not_printable")})}
+            )
         self.repository.save(job.job_id, (pair.resume, pair.letter), work.digest)
         return self._result(pair, rewrites, raw)
 
@@ -189,9 +194,14 @@ class TailoringService:
             raise TailoringError("tailoring:documents_outdated")
         work = self._prepare(job)
         current = pair.resume if kind == "resume" else pair.letter
-        answer = await self.port.revise(work.request, kind, current.text, feedback)
-        document, _ = self._document(work, answer, current.revision + 1, last=True)
-        if hard_flags(document.flags):
+        seen = written_part(current.text) if kind == "resume" else current.text
+        answer = await self.port.revise(work.request, kind, seen, feedback)
+        if isinstance(answer, str):
+            document, _ = self._letter(work, answer, current.revision + 1, last=True)
+        else:
+            document = self._resume(work, answer, current.revision + 1)
+        changed = pair.model_copy(update={kind: document})
+        if hard_flags(document.flags) or not self.prints(job, changed):
             return pair
         self.repository.save(job.job_id, (document,), digest)
-        return pair.model_copy(update={kind: document})
+        return changed

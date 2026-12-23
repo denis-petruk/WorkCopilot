@@ -195,7 +195,7 @@ def _tailoring(
             result = TailoredPosting({}, (), (), "parked", ("no_draft",), 0)
         if isinstance(result, TailoredPosting) and result.gate == "parked":
             why = " ".join(_job_search.flag_text(flag) for flag in result.hard)
-            owner.say("skipped", f"Skipped, because the résumé and letter could not be written truthfully. {why}")
+            owner.say("skipped", f"Skipped, because its résumé and letter could not be finished. {why}")
         return result
 
     return wrapped

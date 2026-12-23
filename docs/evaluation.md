@@ -124,6 +124,19 @@ A model may draft only text questions that code recognises as open. The last att
 
 Each was then blocked by topic, with neighbouring wordings, in `tests/unit/forms/test_model_scope.py`. These tests cover known wordings only. A new wording can still pass, so read every drafted answer before you click Submit.
 
+## How many false claims reach a document
+
+On 2026-12-23 invented claims were put into scripted model answers, offline, and counted when they reached the résumé or letter. The rules were written after reading the first set, so that figure flatters them. The second set was written after the rules were frozen, for another trade (a nurse), and is the fairer one. Its author also wrote the rules.
+
+| Set | Before | After |
+|---|---|---|
+| False claims that inspired the rules (821) | 181 | 34 |
+| True rewordings kept, same profile (100) | 42 | 50 |
+| Fresh false claims (100) | 16 | 5 |
+| Fresh true rewordings kept (40) | 25 | 28 |
+
+The fresh figures are from the frozen rules. Reading them led to small fixes, after which the same sets gave 4 and 29; that is no longer a fresh result. About a third of the fresh true rewordings are still dropped. Of 21 recorded drafts from an older prompt, 7 letters pass without a rewrite (19 before): 10 of the others never name an employer, which a letter now has to. What the live model does with the new prompt and the one rewrite is not measured yet.
+
 ## What these graders cannot judge
 
 - Whether a letter is persuasive, well written or honest in meaning. The claim check sees numbers, years, a fixed list of tools, employer names and some credentials. A false sentence with none of these passes.

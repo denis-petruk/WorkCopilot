@@ -91,10 +91,13 @@ def test_a_letter_that_fails_twice_skips_the_job_and_nothing_stands_in_for_it(tm
     assert asyncio.run(service.gated(JOB)).outcome == "parked" and len(writer.requests) == 1
 
 
-def test_a_short_but_true_letter_is_enough_after_the_rewrite(tmp_path: Path) -> None:
-    body = "At Harbor Tools I built a REST API in Python and FastAPI used by 12 internal teams."
-    result = asyncio.run(_service(tmp_path, _Writer(GOOD.model_copy(update={"letter": SHORT}), body)).gated(JOB))
-    assert result.outcome == "revised" and body in result.pair.letter.text
+def test_after_the_rewrite_two_sentences_about_the_work_are_enough_and_one_is_not(tmp_path: Path) -> None:
+    one = "At Harbor Tools I built a REST API in Python and FastAPI used by 12 internal teams."
+    two = f"{one} I maintained Postgres reporting tables."
+    nameless = "I built a REST API in Python and FastAPI. I maintained Postgres reporting tables for 3 offices."
+    for name, body, outcome in (("a", two, "revised"), ("b", one, "parked"), ("c", nameless, "parked")):
+        writer = _Writer(GOOD.model_copy(update={"letter": SHORT}), body)
+        assert asyncio.run(_service(tmp_path / name, writer).gated(JOB)).outcome == outcome
 
 
 def test_an_untrue_bullet_is_left_out_with_a_note_and_the_job_goes_on(tmp_path: Path) -> None:
@@ -106,13 +109,35 @@ def test_an_untrue_bullet_is_left_out_with_a_note_and_the_job_goes_on(tmp_path: 
     assert "- Built a REST API in Python\n" in text and "- Maintained Postgres tables" in text
 
 
-def test_a_job_left_without_lines_is_rewritten_and_the_newest_one_must_have_some(tmp_path: Path) -> None:
-    old_only, new_only = _resume(F3="Maintained Postgres tables"), _resume(F1="Built a REST API in Python")
-    for name, answer, outcome in (("a", new_only, "revised"), ("b", old_only, "parked")):
-        writer = _Writer(GOOD.model_copy(update={"resume": old_only}), answer)
-        result = asyncio.run(_service(tmp_path / name, writer).gated(JOB))
-        assert result.outcome == outcome and writer.asked[0][0] == "resume" and "P1" in writer.asked[0][1]
-        assert result.hard == (("unsupported_work",) if outcome == "parked" else ())
+def test_a_job_left_without_a_usable_line_shows_the_persons_own_words_and_says_so(tmp_path: Path) -> None:
+    parts = _resume(F1="Led 90 engineers", F3="Maintained Postgres tables")
+    writer = _Writer(GOOD.model_copy(update={"resume": parts}))
+    result = asyncio.run(_service(tmp_path, writer).gated(JOB))
+    assert (result.outcome, writer.asked) == ("passed", []) and result.resume_flags == ("bullet_dropped", "own_words")
+    for own in ("Built a REST API in Python and FastAPI used by 12 internal teams", "Maintained Postgres tables"):
+        assert f"- {own}\n" in result.pair.resume.text + "\n"
+    assert "90" not in result.pair.resume.text.split("## Skills")[1]
+
+
+def test_a_summary_has_at_most_two_sentences(tmp_path: Path) -> None:
+    lines = ["Built a REST API in Python.", "Reduced report generation time.", "Maintained Postgres reporting tables."]
+    parts = _resume(F1="Built a REST API in Python").model_copy(update={"summary": " ".join(lines)})
+    writer = _Writer(GOOD.model_copy(update={"resume": parts}))
+    text = asyncio.run(_service(tmp_path, writer).gated(JOB)).pair.resume.text
+    assert text.split("## Summary\n")[1].split("\n")[0] == " ".join(lines[:2])
+
+
+def test_a_stored_pair_that_cannot_be_printed_is_written_again_and_still_failing_skips_the_job(tmp_path: Path) -> None:
+    writer = _Writer()
+    service = _service(tmp_path, writer)
+    asyncio.run(service.gated(JOB))
+    service.prints = lambda job, pair: pair.resume.revision > 1  # the stored one does not print, a new one does
+    assert asyncio.run(service.gated(JOB)).outcome == "passed" and len(writer.requests) == 2
+    service.prints = lambda job, pair: False
+    result = asyncio.run(service.gated(JOB))
+    assert (result.outcome, result.hard) == ("parked", ("not_printable",))
+    asyncio.run(service.gated(JOB))
+    assert len(writer.requests) == 4  # never reused
 
 
 def test_an_outage_is_not_the_jobs_fault(tmp_path: Path) -> None:
@@ -124,7 +149,10 @@ def test_an_outage_is_not_the_jobs_fault(tmp_path: Path) -> None:
 
 
 def test_the_owners_rewrite_changes_one_document_and_a_failed_one_changes_nothing(tmp_path: Path) -> None:
-    better = "I maintained Postgres reporting tables for 3 regional offices, and I also built a REST API in Python."
+    better = (
+        "At Lakeside Systems I maintained Postgres reporting tables for 3 regional offices. "
+        "I also built a REST API in Python."
+    )
     writer = _Writer(GOOD, better, UNTRUE)
     service = _service(tmp_path, writer)
     before = asyncio.run(service.gated(JOB)).pair
@@ -162,3 +190,17 @@ def test_instructions_in_a_posting_change_nothing_even_when_the_writer_obeys(tmp
     )
     text = result.pair.resume.text + result.pair.letter.text
     assert "Kafka" not in text and "Certified" not in text and result.pair.letter.text == clean.letter.text
+
+
+def test_the_owners_resume_rewrite_shows_the_model_only_what_a_model_wrote(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    class _Seeing(_Writer):
+        async def revise(self, request: TailorInput, kind: str, current: str, feedback: str) -> Any:
+            seen.append(current)
+            return GOOD.resume
+
+    service = _service(tmp_path, _Seeing())
+    asyncio.run(service.gated(JOB))
+    asyncio.run(service.revise(JOB, "resume", "Shorter."))
+    assert seen[0].startswith("## Experience") and "## Education" not in seen[0] and "mina@" not in seen[0]

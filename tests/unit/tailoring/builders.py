@@ -40,5 +40,5 @@ def known(evidence: TailoringFacts | None = None, kin: Mapping[str, frozenset[st
     """What the tests' facts allow; ``kin`` names family words of a skill."""
     return grounding(
         evidence or facts(), ("Kafka",), lambda names: kin or {},
-        (CredentialStatus(name="BSc, Computing, Harbor College", end="2027-04", expected=True),),
+        (CredentialStatus(("BSc", "Computing", "Harbor College"), end="2027-04", expected=True),),
     )  # fmt: skip

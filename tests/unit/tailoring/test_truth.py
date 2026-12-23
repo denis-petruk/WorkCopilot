@@ -85,7 +85,11 @@ def test_a_true_sentence_in_other_words_stays_as_the_writer_wrote_it(sentence: s
 
 
 def test_an_unsupported_ending_is_cut_and_the_true_part_stays() -> None:
-    for tail in (", ensuring reliable releases", ", which delights customers", " to improve quality"):
+    unsupported = (
+        ", ensuring reliable releases", ", which delights customers", " to improve quality", " so that users wait less",
+        ", and that helps", " but, so that all is well",
+    )  # fmt: skip
+    for tail in unsupported:
         assert _letter(TRUE.replace(".", f"{tail}.")) == TRUE
     lines, removed = _bullets(("F1", f"{HIGHLIGHTS[0]}, reducing manual work"))
     assert lines[0] == (HIGHLIGHTS[0],) and not removed
@@ -131,3 +135,46 @@ def test_aliases_and_family_names_of_a_fact_are_the_same_fact() -> None:
 def test_go_is_a_tool_only_as_the_capitalised_language() -> None:
     assert has_word("Go", "Wrote services in Go")
     assert not has_word("Go", "Helped teams go to market") and not has_word("Go", "The Go-to-market launch")
+
+
+def test_a_cut_sentence_that_no_longer_stands_is_dropped() -> None:
+    assert _letter("While I worked at Lakeside Systems, delighting customers, I led it.") == ""
+    assert _letter("I wrote pytest suites, thrilling everyone.") == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I wrote pytest suites for a billing API in Python 领导.",
+        "I wrote pytest suites for a billing API in Python 🚀.",
+        "I wrote pytest suites for a <b>billing</b> API in Python.", "I wrote pytest suites for a __billing__ API.",
+        "I wrote pytest suites for a $billing API in Python.", "I wrote pytest suites for a billing\x07 API in Python.",
+        "I wrote pytest suites for a billing\u202e API in Python.",
+    ],
+)  # fmt: skip
+def test_a_sentence_with_a_character_its_fact_lacks_is_dropped(text: str) -> None:
+    assert _letter(text) == ""
+
+
+def test_an_invisible_character_cannot_hide_a_changed_number() -> None:
+    assert _letter("I built a retrieval assistant used by 30\u200b0 support staff.") == ""
+
+
+def test_a_sentence_leaning_on_a_dropped_one_goes_with_it() -> None:
+    assert _letter(f"I ran Kafka clusters. It served a billing API in Python. {TRUE}") == TRUE
+    assert _letter(f"I ran Kafka clusters. There I wrote pytest suites for a billing API. {TRUE}") == TRUE
+
+
+def test_there_means_the_employer_of_the_sentence_before() -> None:
+    first = "At Lakeside Systems, I maintained REST endpoints for 3 regional offices."
+    assert _letter(f"{first} There, I also moved services to Docker on AWS.") == first
+    here = "At Northwind Ledger, I moved services to Docker on AWS."
+    both = f"{here} While there, I also wrote pytest suites."
+    assert _letter(both) == both
+    assert _letter("There I moved services to Docker on AWS.") == ""
+
+
+def test_the_check_counts_the_sentences_that_retell_work() -> None:
+    checked = check_prose(f"At Northwind Ledger, {TRUE} I use MongoDB and Git.", known())
+    assert (checked.backed, checked.named) == (1, True)
+    assert not check_prose(TRUE, known()).named

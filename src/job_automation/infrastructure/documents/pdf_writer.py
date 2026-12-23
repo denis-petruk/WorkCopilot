@@ -33,6 +33,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from job_automation.tailoring.domain.documents import fold
+
 _REG, _BOLD, _ITAL = "Times-Roman", "Times-Bold", "Times-Italic"
 _INK, _MUTED, _ACCENT = HexColor("#1a1a1a"), HexColor("#555555"), HexColor("#1f4e79")
 _START, _FLOOR, _STEP = 10.5, 9.0, 0.25
@@ -51,22 +53,6 @@ class _Section:
 
 def _esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-# A closed table of typographic characters outside WinAnsi and their plain forms; no other normalization. Characters
-# cp1252 already has (dashes, curly quotes, bullet, ellipsis, no-break space) stay; anything else still fails _check.
-_WINANSI_FOLD: Final = str.maketrans(
-    {
-        "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-",
-        "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u21d2": "=>", "\u2265": ">=", "\u2264": "<=",
-        **dict.fromkeys("\u2002\u2003\u2005\u2006\u2007\u2008\u2009\u200a\u202f", " "),
-        **dict.fromkeys("\u200b\u2060\ufeff", ""),
-    }
-)  # fmt: skip
-
-
-def _fold(text: str) -> str:
-    return text.translate(_WINANSI_FOLD)
 
 
 def _check(text: str) -> None:
@@ -234,7 +220,7 @@ def _section_story(section: _Section, styles: _Styles) -> list[object]:
 
 def render_resume_pdf(text: str, title: str = "Resume") -> bytes:
     """Structured one-page résumé: header, summary, skills, experience, projects, certifications, education."""
-    text = _fold(text)
+    text = fold(text)
     _check(text)
     name, contact, sections = _parse(text)
     if not name or not sections:
@@ -257,7 +243,7 @@ def render_letter_pdf(
     letter: str, resume_text: str, *, company: str, role: str, today: date, title: str = "Cover letter"
 ) -> bytes:
     """Cover letter under the résumé's header: date, company and role, greeting, paragraphs, sign-off."""
-    letter, resume_text = _fold(letter), _fold(resume_text)
+    letter, resume_text = fold(letter), fold(resume_text)
     _check(letter)
     name, contact, _ = _parse(resume_text)
 

@@ -142,10 +142,10 @@ One suggestion remains: the country of the résumé address is offered as a plac
 
 ## 20. Remove what is untrue, rewrite once, then skip
 
-**What:** Code writes the letter's opening and closing. In between, a sentence stays only if one confirmed entry of the profile says all of it. An unsupported ending is cut, any other unsupported sentence is dropped, and nothing is put in its place. A letter under 60 words, or a job left without a bullet, goes back to the model once with the reasons. After that rewrite a letter of 45 words is enough, and only the newest job must have a bullet. Otherwise the job is skipped.
+**What:** Code writes the letter's opening and closing. In between, a sentence stays only if one confirmed entry of the profile says all of it. An unsupported ending is cut, any other unsupported sentence is dropped, and nothing is put in its place. A letter goes back to the model once, with the reasons, when it is under 60 words or has fewer than two sentences that retell a fact, one of them naming its employer or project. After that rewrite the two sentences are enough; without them the job is skipped. A job left without a usable bullet prints the person's own lines word for word, and the review says so. Facts that say what was not done are not given to the model.
 **Why:** Code used to fill the gaps with profile lines and "You ask for X:". That was true, but it read like a list, and at MongoDB it wrote "You ask for MongoDB:".
 **Rejected:** Offering the full résumé or no letter instead, which hides that the writing failed. Skipping a job for one bad bullet, because the other lines are still true.
-**Costs:** Some jobs are skipped that used to go ahead, and a résumé can have fewer bullets or no summary. The check reads words, so a false sentence made only of one entry's words passes it. The low minimum means length is no evidence of quality.
+**Costs:** Some jobs are skipped that used to go ahead, and a résumé can have fewer bullets or no summary. The check reads words and a few patterns (numbers with what they count, helped against did, present against past, unfinished studies), so a false sentence made only of one entry's words can pass it. The low minimum means length is no evidence of quality.
 
 ## 21. Open Greenhouse's embedded form
 

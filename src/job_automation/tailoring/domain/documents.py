@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
@@ -15,14 +16,24 @@ from job_automation.shared.errors import DomainError
 
 # Under about 60 words, opening and closing included, a letter says nothing; above 400 nobody reads it.
 LETTER_WORDS: Final = (60, 400)
-SHORTEST_LETTER: Final = 45  # accepted from the rewrite: about 30 words are code's, the rest is a real sentence or two
+LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter, but needs these
 MAX_BULLETS: Final = 4
-RESUME_RENDERER_VERSION: Final[str] = "resume-render-v9"
-TAILORING_VERSION: Final[str] = "tailoring-draft-v17"
+RESUME_RENDERER_VERSION: Final[str] = "resume-render-v10"
+TAILORING_VERSION: Final[str] = "tailoring-draft-v18"
 
 GateOutcome = Literal["passed", "revised", "parked"]
-# A document with one of these gets one rewrite; if it is still there, the job is skipped.
-HARD_FLAGS: Final = frozenset({"unsupported_work", "letter_length"})
+# With one of these the job is skipped; a letter is written once more first.
+HARD_FLAGS: Final = frozenset({"letter_length", "not_printable"})
+# A closed table; what cp1252 already has (dashes, curly quotes, bullet, ellipsis) stays as it is.
+_FOLDED: Final = str.maketrans(
+    {
+        "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-",
+        "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u21d2": "=>", "\u2265": ">=", "\u2264": "<=",
+        **dict.fromkeys("\u2002\u2003\u2005\u2006\u2007\u2008\u2009\u200a\u202f", " "),
+        **dict.fromkeys("\u200b\u2060\ufeff", ""),
+    }
+)  # fmt: skip
+_LINE_START: Final = re.compile(r"^(?:(?:#{1,6}|[-+•>])\s+)+")
 LineKind = Literal["heading", "strong", "item", "text"]
 
 
@@ -138,7 +149,28 @@ class TailoringFacts(DomainModel):
 
 def plain(text: str) -> str:
     """One line without markup: model or profile text can neither style itself nor start a section."""
-    return " ".join(re.sub(r"[*`]+", "", text).split())
+    return _LINE_START.sub("", " ".join(re.sub(r"[*`]+", "", fold(text)).split()))
+
+
+def fold(text: str) -> str:
+    """Typographic characters the PDF fonts lack, in their plain form."""
+    return text.translate(_FOLDED)
+
+
+def printable(text: str) -> bool:
+    """The built-in PDF fonts cover WinAnsi only, and an invisible character can hide what a line says."""
+    text = fold(text)
+    try:
+        text.encode("cp1252")
+    except UnicodeEncodeError:
+        return False
+    return not any(unicodedata.category(c) in {"Cc", "Cf"} for c in text)
+
+
+def written_part(text: str) -> str:
+    """The sections of a rendered résumé a model wrote. The rest is the profile's and is not the model's to see."""
+    sections = re.split(r"^(?=## )", text, flags=re.MULTILINE)
+    return "".join(s for s in sections if s.startswith(("## Summary\n", "## Experience\n"))).strip()
 
 
 def _section(title: str, rows: Sequence[str]) -> list[str]:
@@ -159,16 +191,16 @@ def render_resume(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequ
     work: list[str] = []
     for position, own in zip(evidence.positions, bullets, strict=True):
         where = f", {position.location}" if position.location else ""
-        work.append(f"**{plain(position.title)}**, {plain(position.company)}{where} ({position.dates})")
+        work.append(f"**{plain(position.title)}**, {plain(position.company)}{plain(where)} ({position.dates})")
         work += [f"- {line}" for line in own]
     lines += _section("Summary", [summary] if summary else [])
-    lines += _section("Skills", evidence.skill_lines)
+    lines += _section("Skills", [plain(line) for line in evidence.skill_lines])
     lines += _section("Experience", work)
     lines += _section("Projects", [line for p in evidence.projects for line in _project_lines(p)])
-    lines += _section("Certifications", evidence.certifications)
+    lines += _section("Certifications", [plain(line) for line in evidence.certifications])
     coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if evidence.coursework else []
-    lines += _section("Education", [*evidence.education, *coursework])
-    lines += _section("Languages", [" · ".join(evidence.spoken_languages)] if evidence.spoken_languages else [])
+    lines += _section("Education", [plain(line) for line in (*evidence.education, *coursework)])
+    lines += _section("Languages", [plain(" · ".join(evidence.spoken_languages))] if evidence.spoken_languages else [])
     return "\n".join(lines)
 
 
