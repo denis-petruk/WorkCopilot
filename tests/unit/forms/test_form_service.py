@@ -8,11 +8,8 @@ import pytest
 
 from job_automation.forms.application.service import CAPTCHA, LATER_PAGES, FormUnusable
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
-from job_automation.jobs.domain.models import JobFingerprint, JobLocation
-from job_automation.jobs.domain.policies import apply_key
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync, _values
 from tests.support.html_page import HtmlPage
-from tests.support.sample_data import build_job
 
 _RC = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
 
@@ -115,22 +112,6 @@ async def test_challenge_detection_uses_dom_signals_only(snippet: str, expected:
     page = HtmlPage([_form(*_KNOWN, extra=snippet)])
     assert detect_challenge(await page.snapshot()) is expected
     assert detect_challenge(PageSnapshot()) is False
-
-
-def test_apply_page_prefers_apply_key_url_else_alias() -> None:
-    """S07-01: the form opens the employer apply URL from the apply key, else the board alias."""
-    job = build_job("job-1", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]})
-    key = apply_key("https://Careers.Example.com/jobs/7?gh_jid=7&utm_source=indeed", "Example Corp", None)
-    assert key is not None
-    applying = job.model_copy(
-        update={"fingerprint": JobFingerprint(company=key, title="apply-key", location=JobLocation(city="apply-key"))}
-    )
-    requisition = job.model_copy(
-        update={"fingerprint": JobFingerprint(company="example corp#r-1", title="apply-key",
-                                              location=JobLocation(city="apply-key"))}
-    )  # fmt: skip
-    assert applying.apply_page == "https://careers.example.com/jobs/7?gh_jid=7"
-    assert requisition.apply_page == job.apply_page == job.aliases[0].url
 
 
 _QUERY = "ar=1&k=SITEKEY&co=ORIGIN&hl=en&v=VERSION"

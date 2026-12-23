@@ -1,232 +1,89 @@
-"""The pure steps of handling one posting: seen before, its text, what it asks for, how well it fits."""
+"""The pure steps of handling one posting: seen before, whether it is ruled out, and the job the writer gets."""
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeGuard, get_args
+from typing import Final
 
-from job_automation.jobs.domain.models import (
-    Job,
-    JobDescription,
-    JobModel,
-    JobPostingFacts,
-    JobRequirements,
-    JobRequirementsSnapshot,
-    MatchResult,
-    PostingAsks,
-    ProviderPosting,
-    SkillReq,
-    SkipReason,
-)
-from job_automation.jobs.domain.policies import (
-    EVIDENCE_CHUNKS,
-    REQUIREMENT_HEADING,
-    CandidateBackground,
-    former_fingerprints,
-    identity_fingerprint,
-    overall_years_short,
-    posting_countries,
-    rank_key,
-    requirement_groups,
-    skill_identity,
-    supports_name,
-)
-from job_automation.jobs.ports import JobChunks
-from job_automation.orchestration.run_edges import (
-    Route,
-    SeenRecord,
-    VersionStamp,
-    is_reevaluable,
-    stamp_differs,
-)
+from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkipReason
+from job_automation.jobs.domain.policies import AuthorizationFact, legal_skip
+from job_automation.orchestration.run_edges import SeenRecord, VersionStamp, worth_another_look
 from job_automation.shared.ids import stable_id
 
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
+_ENOUGH_SKILLS: Final = 0.6  # share of the required skills
 
 
 def posting_key(posting: ProviderPosting) -> str:
-    """A08 identity: the employer apply key when known, else the facts or board identity."""
-    identity = identity_fingerprint(posting)
-    if identity is not None:
-        return identity.model_dump_json()
-    return f"{posting.alias.source.provider}:{posting.alias.source.provider_job_id}"
-
-
-def former_keys(posting: ProviderPosting) -> tuple[str, ...]:
-    """Keys this posting may be stored under from before its host was normalised."""
-    return tuple(item.model_dump_json() for item in former_fingerprints(posting))
+    """One stored name per job, whichever of its links was read. The shape is that of the first stored keys."""
+    board, _, number = posting.source_id.partition(":")
+    host = f"job-boards{'.eu' if '.eu.' in posting.url else ''}.greenhouse.io"
+    return (f'{{"company":"{host}/{board}/jobs/{number}?","title":"apply-key",'
+            '"location":{"country_code":null,"region":null,"city":"apply-key"}}')
 
 
 def unhandled(
-    postings: Sequence[ProviderPosting],
-    seen: Mapping[str, SeenRecord],
-    applied: Callable[[ProviderPosting], bool],
-    versions: VersionStamp | None,
+    postings: Sequence[ProviderPosting], seen: Mapping[str, SeenRecord], versions: VersionStamp
 ) -> tuple[ProviderPosting, ...]:
-    """Postings that still need work, by ``precheck_route``: new and re-evaluable first, failed retries after.
-
-    Retries go last so a posting that keeps failing cannot hold the batch. An empty result means nothing is left.
-    """
-    batch_seen: set[str] = set()
-    fresh: list[ProviderPosting] = []
-    retries: list[ProviderPosting] = []
+    """Postings that still need work. Failed ones go last, so one that keeps failing cannot hold the batch."""
+    fresh: dict[str, ProviderPosting] = {}
+    retries: dict[str, ProviderPosting] = {}
     for posting in postings:
-        route = precheck_route(posting, batch_seen, seen, applied, versions)
-        if route in ("proceed", "reevaluate"):
-            fresh.append(posting)
-        elif route == "retry":
-            retries.append(posting)
-    return (*fresh, *retries)
+        key = posting_key(posting)
+        record = seen.get(key)
+        if record is not None and record.outcome == "failed":
+            retries.setdefault(key, posting)
+        elif record is None or worth_another_look(record, versions):
+            fresh.setdefault(key, posting)
+    return (*fresh.values(), *retries.values())
 
 
-def precheck_route(
-    posting: ProviderPosting,
-    batch_seen: set[str],
-    seen: Mapping[str, SeenRecord],
-    applied: Callable[[ProviderPosting], bool],
-    versions: VersionStamp | None,
-) -> Route:
-    """Route one posting from its recorded outcome (D16, D17): applied, parked, retry, reevaluate, duplicate."""
-    key = posting_key(posting)
-    record = next((seen[k] for k in (key, *former_keys(posting)) if k in seen), None)
-    if record is not None:
-        if record.outcome == "applied":
-            return "applied"
-        if record.outcome == "parked":
-            return "parked"
-        if record.outcome == "failed":
-            return "retry"
-        if not (
-            record.outcome == "skipped" and is_reevaluable(record.reason) and stamp_differs(record.stamp, versions)
-        ):
-            return "duplicate"
-    if key in batch_seen:
-        return "duplicate"
-    batch_seen.add(key)
-    if applied(posting):
-        return "applied"
-    return "proceed" if record is None else "reevaluate"
+@dataclass(frozen=True, slots=True)
+class CandidateFacts:
+    """What the owner has confirmed about where they may work. It decides in code and never reaches a model."""
+
+    rights: tuple[AuthorizationFact, ...]
+    cleared: bool  # a security clearance is on the profile
+    citizen: bool
+
+    @property
+    def countries(self) -> frozenset[str]:
+        return frozenset(fact.country_code for fact in self.rights)
 
 
-_SKIPS: frozenset[str] = frozenset(get_args(SkipReason))
-def is_skip(value: str) -> TypeGuard[SkipReason]:
-    return value in _SKIPS
-
-
-_CLEARANCE = re.compile(
-    # "SC" and "DV" alone are also a state and an abbreviation: they need clearance words next to them
-    r"(?-i:\bTS/SCI\b|\b(?:SC|DV)[ -](?=[Cc]lear|[Vv]ett)"
-    r"|(?:(?<=[Cc]learance )|(?<=[Cc]learance: )|(?<=[Aa]ctive )|(?<=[Vv]etting ))(?:SC|DV)\b)"
-    r"|security clearance|must be an? (?:\w+ )?citizen|citizenship (?:is )?required",
-    re.IGNORECASE,
-)
-_HEADING = re.compile(REQUIREMENT_HEADING, re.I)
-_PREFERRED = re.compile(r"nice to have|preferred|bonus|a plus", re.IGNORECASE)
-_RELIEF = re.compile(r"\b(?:no|not|without)\b|" + _PREFERRED.pattern, re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class PrescreenProfile:
-    skills: frozenset[str]  # owned skill names as confirmed by the resolver, any case; prescreen normalises them
-    has_clearance: bool
-    citizenship_confirmed: bool
-
-
-def _lacks_clearance(chunks: JobChunks, profile: PrescreenProfile) -> bool:
-    """A line asks for clearance or citizenship that the profile has no confirmed fact for."""
-    for key in EVIDENCE_CHUNKS:
-        for line in (r.strip() for r in getattr(chunks, key).splitlines()):
-            if (cue := _CLEARANCE.search(line)) and not _RELIEF.search(line):
-                citizen = "citizen" in cue.group().casefold()
-                if not (profile.citizenship_confirmed if citizen else profile.has_clearance):
-                    return True
-    return False
-
-
-def _required_section(lines: Sequence[str]) -> Sequence[str]:
-    """The lines from the first real heading to the first preferred one; lines above never count as required."""
-    real = (i for i, line in enumerate(lines) if len(line) <= 60 and line[:2] != "- " and _HEADING.search(line))
-    headed = lines[next(real, len(lines)) :]
-    cut = next((i for i, line in enumerate(headed) if _PREFERRED.search(line)), len(headed))
-    return headed[:cut]
-
-
-def _owns_too_few(required: Sequence[str], section: Sequence[str], skills: frozenset[str]) -> bool:
-    """A clear mismatch: under a third of three or more required skills, counted as ``match_job`` counts them.
-
-    The keyword list is noisier than the model's reading, so this leaves the 60% rule to ``match_job``.
-    """
-    have = {skill_identity(s) for s in skills}
-    model = JobModel(required_skills=tuple(SkillReq(name=n) for n in required), requirements=tuple(section))
-    groups = requirement_groups(model)
-    held = sum(any(skill_identity(t.name) in have for t in group.terms) for group in groups)
-    return len(groups) >= 3 and held * 3 < len(groups)
-
-
-def prescreen(
-    chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
-) -> SkipReason | None:
-    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or a clear
-    skill mismatch."""
-    if _lacks_clearance(chunks, profile):
+def ruled_out(model: JobModel, facts: CandidateFacts) -> SkipReason | None:
+    """Why not to apply. Legal grounds come first and from confirmed answers only; the rest is the model's reading."""
+    if (legal := legal_skip(model, facts.rights)) is not None:
+        return legal
+    if model.clearance and not (facts.citizen if model.clearance == "citizenship" else facts.cleared):
         return "hard_clearance"
-    names = [n.strip() for n in chunks.keywords.split(",") if n.strip()]
-    lines = chunks.requirements.splitlines()
-    section = _required_section(lines)
-    if overall_years_short(section or lines, background) is not None:
+    if model.role_years is not None and model.role_years < (model.min_years or 0):
         return "hard_years"
-    required = [n for n in names if supports_name("\n".join(section), n)]
-    return "skills_below_60" if _owns_too_few(required, section, profile.skills) else None
-
-
-def with_posting_facts(model: JobModel, facts: JobPostingFacts, jd_text: str) -> JobModel:
-    posting_country = facts.location.country_code if facts.location and facts.location.country_code else ""
-    return model.model_copy(
-        update={
-            "title": facts.title,
-            "company": facts.company,
-            "countries": posting_countries(model.countries, posting_country, jd_text),
-        }
-    )
+    if model.lacks_degree:
+        return "hard_degree"
+    held = sum(bool(skill.shown_by) for skill in model.required_skills)
+    too_few = held < _ENOUGH_SKILLS * len(model.required_skills)
+    return "skills_below_60" if too_few or model.other_profession else None
 
 
 def tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
-    """The pipeline posting as a tailoring input: JD text plus the extracted skills as requirements."""
-    source = posting.alias.source
-    asks = PostingAsks(
-        requirement_lines=model.requirements,
-        duties=model.duties,
-        non_skill=model.non_skill_requirements,
-        degree=model.degree,
-        min_years=model.min_years,
-    )
     return Job(
-        asks=asks,
-        job_id=stable_id("pipeline-job", posting_key(posting)),
-        canonical_source=source,
-        aliases=(posting.alias,),
-        fingerprint=identity_fingerprint(posting),  # S35-04: keeps the employer apply URL, so the form opens there
-        posting=posting.facts,
-        description=JobDescription(text=jd_text.encode("utf-8")[:131072].decode("utf-8", "ignore")),
-        requirements=JobRequirementsSnapshot(requirements=JobRequirements(professional=requirement_groups(model))),
+        job_id=stable_id("pipeline-job", posting_key(posting)), posting=posting, text=jd_text, asks=model
     )
 
 
 @dataclass(frozen=True)
 class Scored:
-    """A posting that passed every skip check on its page, with what the tailor step consumes."""
+    """A posting worth applying to, with what the writer needs."""
 
-    index: int
     posting: ProviderPosting
     identity: str
     key: str
     jd: str
     model: JobModel
-    match: MatchResult
 
 
 def rank(scored: Sequence[Scored]) -> list[Scored]:
-    """Best rank key first (D10); equal keys keep batch order."""
-    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match)), item.index)))
+    """Best fit first; equal ones keep the order they were found in."""
+    return sorted(scored, key=lambda item: -item.model.score)

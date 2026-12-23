@@ -19,7 +19,6 @@ from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.entrypoints import bootstrap
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import PagePort
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
 from job_automation.jobs.application.pipeline import tailoring_job
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import SendReviewRequiredError
@@ -84,7 +83,7 @@ def scripted() -> Responder:
     position = record["employment"][0]["positions"][-1]
     values: dict[str, Any] = {
         "summary": _SUMMARY, "letter": _LETTER, "positions": [], "countries": ["CA"], "sponsorship": "",
-        "clearance_required": False, "min_years": 3, "required_skills": [{"name": "Python"}],
+        "clearance": "", "min_years": 3, "required_skills": [{"name": "Python"}],
         "preferred_skills": [], "requirement_lines": [], "duty_lines": [], "preferred_lines": [],
         "non_skill_requirements": [], "degree": None, "professional_summary": _SUMMARY, "education": [],
         "experience": [{"company": record["employment"][0]["company"], "title": position["title"],
@@ -238,7 +237,9 @@ def _load_two_pages(context: World) -> None:
 
 
 def _extraction(context: World, case: Case) -> None:
-    asyncio.run(LLMJobModelExtractor(context.router).extract(chunk_jd(case.text, context.skill_names)))
+    assert context.confirmed is not None
+    reader = bootstrap.build_job_reader(context.settings, context.database, context.confirmed, llm_port=context.router)
+    asyncio.run(reader.read(case.posting, case.text))
 
 
 def _documents(context: World, case: Case) -> tuple[DocumentPair, TailoringService]:

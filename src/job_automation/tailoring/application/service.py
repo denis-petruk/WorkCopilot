@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
@@ -68,10 +68,8 @@ class TailoringService:
     repository: DocumentRepositoryPort
     candidate: Callable[[], Candidate | None]
     today: Callable[[], date] = date.today
-    term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] = lambda candidate, terms: ()
     unprintable: Callable[[Job, DocumentPair], str] = lambda job, pair: ""
     """Why the two cannot be printed: one of ``NO_PDF``, or nothing."""
-    term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] = lambda names: {}
 
     def _profile(self) -> Candidate:
         found = self.candidate()
@@ -85,23 +83,19 @@ class TailoringService:
 
     def _prepare(self, job: Job) -> _Work:
         profile = self._profile()
-        if job.requirements is None:
-            raise TailoringError("tailoring:missing_inputs")
-        reqs = job.requirements.requirements
-        terms = requirement_terms(reqs)
-        asked = (*terms, *self.term_expander(profile, terms))
-        wanted = content_words((*asked, *job.asks.requirement_lines, *job.asks.duties))
-        evidence = select_evidence(profile, wanted, self.today(), asked)
+        terms = requirement_terms(job.asks)
+        wanted = content_words((*terms, *job.asks.requirements, *job.asks.duties))
+        evidence = select_evidence(profile, wanted, self.today(), terms)
         text, facts = writer_facts(evidence, wanted)
         credentials = credential_status(profile, self.today())
         request = TailorInput(
-            job_id=job.job_id, posting=posting_text(job, reqs), facts=text,
+            job_id=job.job_id, posting=posting_text(job), facts=text,
             context=context_block(self.today(), credentials),
         )  # fmt: skip
         inputs = (TAILORING_VERSION, RESUME_RENDERER_VERSION, evidence, credentials, request.posting, text)
         return _Work(
             job=job, request=request, evidence=evidence, facts=facts,
-            known=grounding(evidence, terms, self.term_kin, credentials), basis=profile.review_stamp,
+            known=grounding(evidence, terms, credentials), basis=profile.review_stamp,
             digest=hashlib.sha256(repr(inputs).encode("utf-8")).hexdigest(),
         )  # fmt: skip
 

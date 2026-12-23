@@ -6,7 +6,7 @@ from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot
+from job_automation.forms.domain.page import FormField, PageSnapshot
 
 PageErrorCode = Literal[
     "browser_error", "browser_timeout", "target_closed",
@@ -17,18 +17,13 @@ PageStep = Literal["snapshot", "fill", "click", "upload", "navigate"]
 
 
 class PageError(Exception):
-    """A typed browser failure. Carries no typed value and no vendor text.
-
-    For the run diary it names the field's public label and kind.
-    """
+    """A typed browser failure. Carries no typed value and no vendor text."""
 
     def __init__(self, code: PageErrorCode, step: PageStep, field_id: str | None = None) -> None:
         super().__init__(code, step, field_id)
         self.code = code
         self.step = step
         self.field_id = field_id
-        self.label: str | None = None
-        self.kind: FieldKind | None = None
 
     def __str__(self) -> str:
         return f"{self.code}:{self.step}"

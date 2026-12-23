@@ -59,7 +59,7 @@ async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> No
     page = _Stubborn([_form(*_KNOWN, _CITY, final=True)], raises={"city": "browser_error"})
     with pytest.raises(PageError) as caught:
         await _Rig(tmp_path).fill(page)
-    assert (caught.value.code, caught.value.label, caught.value.kind) == ("browser_error", "Location (City) *", "text")
+    assert caught.value.code == "browser_error"
 
 
 @pytest.mark.parametrize("question", [

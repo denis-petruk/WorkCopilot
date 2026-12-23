@@ -20,13 +20,16 @@ from tests.support.pipeline_fakes import posting
 from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "from_main"
-_OLD = ("done", "waiting", "no")  # applied, parked, skipped
-_VERSIONS = VersionStamp("e", "m", "c", "p")
+_OLD = {"done": 1, "waiting": 2, "no": 3}  # applied, parked, skipped
+_VERSIONS = VersionStamp("e", "p")
 
 
 def _restore(name: str, target: Path) -> None:
     with sqlite3.connect(target) as connection:
-        connection.executescript((_FIXTURES / name).read_text(encoding="utf-8"))
+        script = (_FIXTURES / name).read_text(encoding="utf-8")
+        for old, number in _OLD.items():
+            script = script.replace(f"jobs.example.test/{old}?", f"job-boards.greenhouse.io/example/jobs/{number}?")
+        connection.executescript(script)
     target.chmod(0o600)
 
 
@@ -36,7 +39,6 @@ def database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SQLiteDatabase:
     private_directory(root)
     _restore("application.sql", root / "application.db")
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
-    monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(tmp_path / "diary"))
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic")
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: SyntheticExtract())
     upgraded = SQLiteDatabase(root / "application.db")
@@ -50,9 +52,9 @@ def test_the_released_database_loads_and_keeps_its_history(database: SQLiteDatab
     assert found is not None and "alex@example.test" in found.model_dump_json()
 
     store = bootstrap.build_outcome_store(database)
-    offered = unhandled([posting(name) for name in (*_OLD, "new")], store.latest(), lambda _: False, _VERSIONS)
-    names = {item.alias.source.provider_job_id for item in offered}
-    assert names == {"no", "new"}  # sent or parked never comes back; a skip by older rules is judged again
+    offered = unhandled([posting(number) for number in range(1, 5)], store.latest(), _VERSIONS)
+    assert {item.source_id for item in offered} == {"example:3", "example:4"}
+    # sent or parked never comes back; a skip by older rules is judged again
 
     again = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
     assert again.revision > found.revision and again.candidate_id == found.candidate_id

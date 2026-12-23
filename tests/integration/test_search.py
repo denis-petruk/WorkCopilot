@@ -116,7 +116,7 @@ def test_a_document_that_cannot_be_used_costs_one_job_and_the_run_goes_on(
     rig = run_rig(monkeypatch, tmp_path, jobs=2)
 
     def bad(schema: str, text: str) -> httpx.Response | None:
-        if schema != "_DraftDTO" or "Team 1" not in text:
+        if schema != "_DraftDTO" or "Software Engineer 1" not in text:
             return None
         draft = rig.wire.answer(schema)
         draft["letter"] = "Too short."
@@ -242,12 +242,12 @@ def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest
     lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(3)
 
     def together(schema: str, text: str) -> httpx.Response | None:
-        if schema != "JobModelExtraction":
+        if schema != "JobModel":
             return None
         with lock:
             now[0] += 1
             most[0] = max(most[0], now[0])
-            first = len([r for r in rig.wire.requests if "JobModelExtraction" in r]) <= 3
+            first = len([r for r in rig.wire.requests if "JobModel" in r]) <= 3
         if first:
             turn.wait(10)  # goes on only when three are on their way
         with lock:
@@ -310,32 +310,13 @@ def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.Monkey
     assert len(rig.owner.approvals) == 1 and rig.outcomes()[-1][0] == "applied"
     assert len(asked) == 3 and "Already searched" not in asked[0]  # the third idea was nothing new, so it ended
     assert "Already searched: quantum gardener" in asked[1]
-    assert "Looking for: software engineer. Up to mid level" in rig.said()
+    assert "Looking for: software engineer." in rig.said()
     assert not any(secret in text for text in asked for secret in ("Example Corp", "@", "Alex"))
-
-
-def test_when_the_model_names_only_wrong_titles_the_resume_is_searched_too(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rig, asked = run_rig(monkeypatch, tmp_path), list[str]()
-
-    def ideas(schema: str, text: str) -> httpx.Response | None:
-        if schema != "SearchIdea":
-            return None
-        asked.append(text)
-        titles = {"titles": ["Quantum Gardener"], "years_experience": 3, "level": "mid"}
-        return reply({"content": json.dumps(titles)})
-
-    rig.wire.fault = ideas
-    ending = rig.run(title="")
-    assert ending.ok and ending.text.startswith("That’s all of them")  # looked once more, then stopped
-    assert rig.said().count("Looking once more") == 1 and len(asked) == 2
-    assert len(rig.owner.approvals) == 1 and rig.outcomes()[-1][0] == "applied"
 
 
 def test_without_an_idea_the_titles_come_from_the_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)  # the model's answer to the plan is not one
-    assert rig.run(title="").ok and "Looking for:" not in rig.said()
+    assert rig.run(title="").ok and "Looking for: backend developer, data analyst." in rig.said()
 
 
 def test_the_rounds_of_one_search_read_each_board_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

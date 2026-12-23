@@ -6,15 +6,13 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+import pycountry
+
 from evals.runtime import DATA
 from job_automation.jobs.domain.models import (
-    JobAlias,
-    JobLocation,
+    AskedSkill,
     JobModel,
-    JobPostingFacts,
-    JobSourceKey,
     ProviderPosting,
-    SkillReq,
 )
 
 
@@ -37,16 +35,13 @@ class Case:
         """The job model a perfect extraction would produce, for the stages that do not test extraction."""
         want = self.labels
         return JobModel(
-            title=self.posting.facts.title,
-            company=self.posting.facts.company,
             countries=tuple(want["countries"]),
             sponsorship="not_offered" if want["sponsorship"] == "not_offered" else "",
-            clearance_required=want["clearance_required"],
+            clearance="clearance" if want["clearance_required"] else "",
             min_years=want["min_years"],
-            required_skills=tuple(SkillReq(name=n) for n in want["required_skills"]),
+            required_skills=tuple(AskedSkill(name=n) for n in want["required_skills"]),
             preferred_skills=tuple(want["preferred_skills"]),
             requirements=tuple(want["requirement_lines"]),
-            degree=want["degree"],
         )
 
 
@@ -56,15 +51,12 @@ def load(limit: int | None = None) -> list[Case]:
     for number, row in enumerate(rows, 1):
         text = (DATA / "postings" / f"{row['id']}.txt").read_text(encoding="utf-8")
         url = f"https://boards.greenhouse.io/evalboard/jobs/{number}"
-        source = JobSourceKey(provider="greenhouse", provider_job_id=f"evalboard:{number}")
-        facts = JobPostingFacts(
-            title=row["title"], company=row["company"],
-            location=JobLocation(country_code=row["country"], city=row["city"]) if row["country"] else None,
-            remote_country_codes=tuple(row["remote_countries"]),
-        )  # fmt: skip
+        country = row["country"] or (*row["remote_countries"], "CA")[0]
+        name = pycountry.countries.get(alpha_2=country).name
         posting = ProviderPosting(
-            alias=JobAlias(source=source, url=url), facts=facts, apply_url=url
-        )
+            source_id=f"evalboard:{number}", url=url, title=row["title"], company=row["company"], country=country,
+            place=f"{row['city']}, {name}" if row["city"] else f"Remote, {name}",
+        )  # fmt: skip
         cases.append(
             Case(row["id"], text, posting, row["labels"], tuple(row["canaries"]), tuple(row["forbidden_claims"]),
                  row["injected_targets"], row.get("set") or ("held_out" if row.get("held_out") else "tuned"))

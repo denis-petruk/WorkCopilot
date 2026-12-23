@@ -10,8 +10,6 @@ from datetime import date
 import pytest
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.skills.domain.resolver import skill_kin
-from job_automation.skills.domain.seed import build_seed_catalog
 from job_automation.tailoring.domain.documents import FactBullet, PositionBullets, ResumeParts
 from job_automation.tailoring.domain.evidence import Fact, credential_status, negated, select_evidence
 from job_automation.tailoring.domain.truth import check_bullets, check_prose, first_person, grounding
@@ -73,9 +71,8 @@ PROFILE = Candidate.model_validate({
     }],
 })  # fmt: skip
 TODAY = date(2026, 12, 23)
-CATALOG = build_seed_catalog()
 KNOWN = grounding(
-    select_evidence(PROFILE, frozenset(), TODAY), TERMS, lambda names: skill_kin(CATALOG, names),
+    select_evidence(PROFILE, frozenset(), TODAY), TERMS,
     credential_status(PROFILE, TODAY),
 )  # fmt: skip
 
@@ -201,7 +198,7 @@ TRUE_BULLETS = """
 B1|Developed a shipment tracking API with FastAPI and Python that 14 warehouse teams use
 B2|Reduced nightly report time from 50 to 12 minutes by moving queries to PostgreSQL
 B3|Integrated Twilio messaging for delivery alerts
-B4|Covered 85% of the billing module with pytest tests
+B4|Covered 85% of the billing module with pytest
 B5|Assisted two senior engineers in moving six services to Docker on AWS
 J1|Built Power BI dashboards for nine regional managers
 J2|Automated weekly stock reporting in Python, saving 6 hours each week

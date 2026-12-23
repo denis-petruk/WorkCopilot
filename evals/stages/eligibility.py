@@ -1,40 +1,24 @@
-"""The app's pre-screen and ``match_job``, offline from labelled job models and live from extracted ones."""
+"""Whether to apply: the legal rules offline from labelled postings, the whole decision live."""
 
 from __future__ import annotations
-
-from collections.abc import Callable
 
 from evals import graders
 from evals.dataset import Case
 from evals.report import Metric, StageResult, ratio
-from evals.runtime import Recorder, World, now, world
+from evals.runtime import Recorder, World, world
 from evals.stages.extraction import Cache, extract
 from job_automation.entrypoints import bootstrap
-from job_automation.infrastructure.llm.job_inference import chunk_jd
-from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.jobs.application.pipeline import prescreen
+from job_automation.jobs.application.pipeline import ruled_out
 from job_automation.jobs.domain.models import JobModel
-from job_automation.jobs.domain.policies import match_job
-from job_automation.skills.domain.seed import build_seed_catalog
-
-Decide = Callable[[Case, JobModel | None], tuple[bool, str | None]]
 
 
-def decider(context: World) -> Decide:
-    """The same order as the run graph: pre-screen on the chunks, then match the job model."""
-    found = SQLiteCandidateRepository(context.database).get_active_candidate()
-    assert found is not None
-    facts = bootstrap.candidate_facts(found, build_seed_catalog(), context.skill_names, now().date())
-
-    def decide(case: Case, model: JobModel | None) -> tuple[bool, str | None]:
-        if reason := prescreen(chunk_jd(case.text, context.skill_names), facts.skills):
-            return False, reason
-        if model is None:
-            return False, "extraction_failed"
-        match = match_job(model, facts.evidence, facts.background)
-        return match.route == "proceed", match.reason
-
-    return decide
+def decide(context: World, model: JobModel | None) -> tuple[bool, str | None]:
+    """As in a run: confirmed facts rule out in code, then the model's reading counts."""
+    assert context.confirmed is not None
+    if model is None:
+        return False, "extraction_failed"
+    reason = ruled_out(model, bootstrap.candidate_facts(context.confirmed))
+    return reason is None, reason
 
 
 def _grade(prefix: str, rows: list[tuple[str, bool, str | None, bool, str | None]]) -> tuple[list[Metric], list[str]]:
@@ -63,20 +47,23 @@ def _grade(prefix: str, rows: list[tuple[str, bool, str | None, bool, str | None
 
 
 def run(cases: list[Case], *, live: bool, recorder: Recorder, cache: Cache) -> StageResult:
+    """Offline only the legal rules are graded: whether the work fits is the model's own reading."""
     start = len(recorder.calls)
     offline: list[tuple[str, bool, str | None, bool, str | None]] = []
     online: list[tuple[str, bool, str | None, bool, str | None]] = []
     for who in ("software", "marketing"):
         with world(live=live, recorder=recorder, candidate=who) as context:
-            decide = decider(context)
             if live:
-                extract(context, cases, cache)
+                extract(context, cases, cache, who)
             for case in cases:
                 want = case.labels["expected"][who]
-                head = (f"{who}/{case.id}", want["eligible"], want["skip_reason"])
-                offline.append((*head, *decide(case, case.labelled_model())))
+                name, reason = f"{who}/{case.id}", want["skip_reason"]
+                legal = reason if reason in ("hard_country", "hard_visa", "hard_clearance") else None
+                shown = tuple(s.model_copy(update={"shown_by": s.name}) for s in case.labelled_model().required_skills)
+                labelled = case.labelled_model().model_copy(update={"required_skills": shown})
+                offline.append((name, legal is None, legal, *decide(context, labelled)))
                 if live:
-                    online.append((*head, *decide(case, cache[case.id].model)))
+                    online.append((name, want["eligible"], reason, *decide(context, cache[who, case.id].model)))
     metrics, failures = _grade("offline", offline)
     if live:
         more, worse = _grade("live", online)

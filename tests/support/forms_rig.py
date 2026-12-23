@@ -12,7 +12,7 @@ from typing import Any
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormService
 from job_automation.forms.ports import OpenResponseRequest, PagePort
-from job_automation.jobs.domain.models import Job, JobLocation
+from job_automation.jobs.domain.models import Job
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, build_job, make_pair, sample_forms_candidate
 
@@ -88,9 +88,8 @@ class _Rig:
         confirmed = ApplicationProfile(work_authorizations=list(entries), **profile)
         self.candidate = self.candidate.model_copy(update={"application_profile": confirmed})
 
-    def posted_in(self, country: str | None) -> None:
-        location = JobLocation(country_code=country) if country else None
-        posting = self.job.posting.model_copy(update={"location": location})
+    def posted_in(self, country: str) -> None:
+        posting = self.job.posting.model_copy(update={"country": country})
         self.job = self.job.model_copy(update={"posting": posting})
 
     async def fill(self, page: PagePort, resume: str = "Backend engineer.") -> tuple[str, ...]:

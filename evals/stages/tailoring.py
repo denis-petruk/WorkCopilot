@@ -45,7 +45,7 @@ def draft(context: World, case: Case) -> GateResult:
 
 def claims(who: str, case: Case, output: str) -> list[str]:
     text, years = profile_source(who)
-    facts = case.posting.facts
+    facts = case.posting
     return graders.unsupported_claims(output, text, f"{facts.company} {facts.title} {facts.company}'s", years)
 
 

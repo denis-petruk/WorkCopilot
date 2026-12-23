@@ -14,16 +14,12 @@ GRAPH_VERSION: Final[int] = 7
 MAX_REWRITES: Final[int] = 3  # rewrites the owner can ask for per job
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, and nobody knows whether it went
 
-Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"]
-
 
 @dataclass(frozen=True)
 class VersionStamp:
-    """Versions a recorded outcome was decided with; a changed stamp makes some skips worth another look."""
+    """What a posting was judged with; when it changes, some skips are worth another look."""
 
     extractor: str
-    matcher: str
-    catalog_rev: str
     profile_rev: str
 
 
@@ -37,21 +33,17 @@ class SeenRecord:
 
 
 # Skip reasons that depend on the profile or on this version of the app. "form:" and "docs:" ones do as well.
-REEVALUABLE: Final[frozenset[str]] = frozenset(
-    {
-        "extraction_invalid", "hard_country", "hard_visa", "hard_clearance",
-        "hard_years", "hard_degree", "skills_below_60", "no_required_skills",
-    }
-)
+REEVALUABLE: Final[frozenset[str]] = frozenset({
+    "extraction_invalid", "hard_country", "hard_visa", "hard_clearance",
+    "hard_years", "hard_degree", "skills_below_60", "no_required_skills",
+})  # fmt: skip
 
 
-def is_reevaluable(reason: str | None) -> bool:
-    return reason is not None and (reason in REEVALUABLE or reason.startswith(("form:", "docs:")))
-
-
-def stamp_differs(old: VersionStamp | None, new: VersionStamp | None) -> bool:
-    """Recorded stamp differs from current or is missing (legacy); unknown current versions never differ."""
-    return new is not None and old != new
+def worth_another_look(seen: SeenRecord, now: VersionStamp) -> bool:
+    """Skipped for something that has changed since: the profile, or how the app reads a posting."""
+    reason = seen.reason or ""
+    can_change = reason in REEVALUABLE or reason.startswith(("form:", "docs:"))
+    return seen.outcome == "skipped" and can_change and seen.stamp != now
 
 
 def maybe_sent(seen: SeenRecord) -> bool:
@@ -64,10 +56,9 @@ class OutcomeRecord:
     """One outcome row to append for a posting in a run."""
 
     outcome: str
-    reason: str | None
-    detail: str | None
-    stamp: VersionStamp | None
-    artifact_dir: str | None
+    reason: str
+    stamp: VersionStamp
+    artifact_dir: str
     seen_as: PostingPrint | None = None  # kept so a repost is recognised after the run folders are gone
     url: str = ""
 

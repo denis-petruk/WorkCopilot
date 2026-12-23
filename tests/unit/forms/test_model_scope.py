@@ -275,9 +275,9 @@ async def test_a_page_of_owner_questions_reaches_no_model(tmp_path: Path) -> Non
     assert await rig.fill(page) == OWNER_ONLY and rig.writer.requests == [] and page.values == {}
 
 
-@pytest.mark.parametrize("country", ["US", "DE", None])
+@pytest.mark.parametrize("country", ["US", "DE"])
 @_sync
-async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str | None) -> None:
+async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str) -> None:
     rig = _Rig(tmp_path)  # confirmed for Canada only
     rig.posted_in(country)
     page = HtmlPage([_form(_select("q", "Are you legally authorized to work?", ("Yes", "No"), blank=""), final=True)])

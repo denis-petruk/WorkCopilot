@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import re
 from collections.abc import Callable, Coroutine, Mapping
@@ -14,11 +13,10 @@ from typing import Any, Final, Literal, TypeVar, cast
 from job_automation.forms.application.service import FormUnusable
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.jobs.application.pipeline import Scored
-from job_automation.jobs.domain.models import Job, MatchResult, ProviderPosting
-from job_automation.jobs.domain.policies import place_of, posting_print, same_application
-from job_automation.jobs.domain.sites import form_site
+from job_automation.jobs.domain.models import Job, ProviderPosting
+from job_automation.jobs.domain.policies import posting_print, same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, RunState, maybe_sent
-from job_automation.orchestration.run_ports import CandidateFacts, Documents, PostingOutcome, RunEvent, RunPorts, Step
+from job_automation.orchestration.run_ports import Documents, PostingOutcome, RunEvent, RunPorts, Step
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMUnavailable
 
@@ -35,7 +33,6 @@ class RunContext:
     """Shared by the nodes of one run. Graph state carries keys and small values only."""
 
     ports: RunPorts
-    facts: CandidateFacts
     found: dict[str, ProviderPosting] = field(default_factory=dict)
     scored: dict[str, Scored] = field(default_factory=dict)
     outcomes: list[PostingOutcome] = field(default_factory=list)
@@ -52,52 +49,31 @@ class RunContext:
     ) -> None:
         if item is None:
             return self.ports.say(RunEvent(kind, text))
-        facts = item.posting.facts
-        self.ports.say(RunEvent(kind, text, item.key, facts.company, facts.title, self.link(item.posting)))
-
-    @staticmethod
-    def link(posting: ProviderPosting) -> str:
-        return posting.apply_url or posting.alias.url
+        posting = item.posting
+        self.ports.say(RunEvent(kind, text, item.key, posting.company, posting.title, posting.url))
 
     def sent_before(self, item: Scored) -> bool:
         """This job, or the same job under another id, was applied to or may have been."""
-        facts = item.posting.facts
-        this, store = posting_print(facts.company, facts.title, place_of(facts), item.jd), self.ports.outcomes
+        this, store = posting_print(item.posting.company, item.posting.title, item.jd), self.ports.outcomes
         prints = store.prints()
-        for key, seen in store.latest().items():
-            if maybe_sent(seen):
-                earlier = prints[key][0] if key in prints else self.ports.older_print(key)
-                if key == item.identity or (earlier is not None and same_application(this, earlier)):
-                    return True
-        return False
+        sent = [key for key, seen in store.latest().items() if maybe_sent(seen)]
+        return item.identity in sent or any(same_application(this, prints[key]) for key in sent if key in prints)
 
     def persist(self, item: Scored, status: OutcomeStatus, reason: str) -> None:
-        facts = item.posting.facts
+        posting = item.posting
         self.ports.outcomes.record(self.ports.run_id, item.identity, OutcomeRecord(
-            status, reason, None, self.ports.versions(), item.key,
-            seen_as=posting_print(facts.company, facts.title, place_of(facts), item.jd), url=self.link(item.posting),
+            status, reason, self.ports.versions, item.key,
+            seen_as=posting_print(posting.company, posting.title, item.jd), url=posting.url,
         ))  # fmt: skip
 
-    def report(
-        self, key: str, status: OutcomeStatus, reason: str, *, match: MatchResult | None = None, detail: str = ""
-    ) -> None:
+    def report(self, key: str, status: OutcomeStatus, reason: str) -> None:
         documents = self.documents
         pair = documents.pair if documents else None
         self.outcomes.append(PostingOutcome(
-            key=key, last_step=self.step, status=status, reason=reason, detail=detail,
-            coverage=match.coverage if match else None,
-            matched=len(match.matched) if match else 0, missing=len(match.missing) if match else 0,
+            key=key, last_step=self.step, status=status, reason=reason,
             flags=(*pair.resume.flags, *pair.letter.flags) if pair else (),
             documents=tuple(sorted(documents.files)) if documents else (),
-            form_site=form_site(self.found[key].apply_url),
         ))  # fmt: skip
-
-    def failed(self, exc: BaseException, key: str) -> None:
-        """Tell the run diary; it never changes what happens next."""
-        with contextlib.suppress(Exception):
-            facts = self.found[key].facts if key in self.found else None
-            company, title = (facts.company, facts.title) if facts else ("", "")
-            self.ports.on_failure(exc, self.step, key, company, title)
 
     async def submitted(self) -> bool:
         """Whether the open page shows a confirmation that appeared after the handover."""
@@ -137,7 +113,6 @@ def ends_this_job(step: Step, prefix: Literal["docs", "form"]) -> Callable[[Node
             except FormUnusable as exc:
                 reason = exc.reason
             except (DomainError, PageError, ValueError, OSError) as exc:
-                run.failed(exc, state["ranked"][0])
                 reason = error_code(exc)
             return {"outcome": ("skipped", f"{prefix}:{reason}")}
 

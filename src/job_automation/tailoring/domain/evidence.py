@@ -18,7 +18,7 @@ from job_automation.candidate.domain.models import (
     Project,
     plausible_person_name,
 )
-from job_automation.jobs.domain.models import Job, JobRequirements
+from job_automation.jobs.domain.models import Job, JobModel
 from job_automation.skills.domain.models import CandidateSkill
 from job_automation.tailoring.domain.documents import (
     EvidenceHeader,
@@ -97,23 +97,21 @@ def content_words(lines: Iterable[str]) -> frozenset[str]:
     return frozenset(w.rstrip(".") for w in words if len(w) > 2 or w in {"go", "c#", "ml", "ai"})
 
 
-def requirement_terms(reqs: JobRequirements) -> tuple[str, ...]:
-    names = [t.name for g in reqs.professional for t in g.terms]
-    return tuple(dict.fromkeys((*names, *(e.subject for e in reqs.experience if e.subject))))
+def requirement_terms(asks: JobModel) -> tuple[str, ...]:
+    named = (*(skill.name for skill in asks.required_skills), *asks.preferred_skills)
+    return tuple(dict.fromkeys(part.strip() for name in named for part in name.split(" or ") if part.strip()))
 
 
-def posting_text(job: Job, reqs: JobRequirements) -> str:
+def posting_text(job: Job) -> str:
     """The posting for the writer, from extracted fields only: no pay, benefits or equal-opportunity text."""
-    where, asks = job.posting.location, job.asks
-    place = [where.city, where.region] if where else []
-    lines = [f"{job.posting.title} - {', '.join(p for p in (job.posting.company, *place) if p)}"]
+    asks, lines = job.asks, [f"{job.posting.title} - {job.posting.company}"]
     if asks.min_years:
         lines.append(f"{asks.min_years:g}+ years of experience")
-    for importance, label in (("required", "Must have"), ("preferred", "Nice to have")):
-        names = dict.fromkeys(t.name for g in reqs.professional if g.importance == importance for t in g.terms)
-        if names:
-            lines.append(f"{label}: {', '.join(names)}")
-    lines += [f"- {line}" for line in (*asks.requirement_lines, *asks.duties, *(n.line for n in asks.non_skill))]
+    if asks.required_skills:
+        lines.append(f"Must have: {', '.join(skill.name for skill in asks.required_skills)}")
+    if asks.preferred_skills:
+        lines.append(f"Nice to have: {', '.join(asks.preferred_skills)}")
+    lines += [f"- {line}" for line in (*asks.requirements, *asks.duties)]
     kept: list[str] = []
     for line in dict.fromkeys(" ".join(line.split()) for line in lines):
         if not _OFFER.search(line) and len("\n".join((*kept, line))) <= _POSTING_CAP:

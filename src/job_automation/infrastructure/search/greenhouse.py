@@ -13,21 +13,13 @@ from itertools import zip_longest
 import httpx
 
 from job_automation.infrastructure.search.description import sanitize_description
-from job_automation.infrastructure.search.location import match_location
+from job_automation.infrastructure.search.location import open_to
 from job_automation.infrastructure.storage.board_catalog import BOARD_SLUG, SQLiteBoardCatalog, shipped_boards
 from job_automation.jobs.domain.models import (
-    JobAlias,
-    JobLocation,
-    JobPostingFacts,
-    JobSourceKey,
     ProviderPosting,
-    SkipReason,
 )
-from job_automation.jobs.domain.policies import normalize_label
-from job_automation.jobs.domain.search_plan import SearchPlan
 from job_automation.jobs.ports import (
     CATALOG_BOARDS,
-    PROFILE_TITLE,
     BoardListing,
     BoardSearchResult,
     CoverageStatus,
@@ -57,19 +49,8 @@ _HOSTED = re.compile(r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/[A-Za-z0
 _EMBED = "https://job-boards.greenhouse.io/embed/job_app?for={board}&token={number}"
 
 
-def _title_wanted(title: str, query: SearchQuery, plan: SearchPlan | None) -> bool:
-    if query.title == PROFILE_TITLE:
-        if plan is None:
-            raise ValueError("jobs:search_plan_required")
-        return plan.accepts(title)
-    term = normalize_label(query.title)
-    aliases = {"software engineer", "software developer"}
-    pattern = r"software (?:engineer|developer)" if term in aliases else re.escape(term)
-    return term == "*" or re.search(r"(?<!\w)" + pattern + r"(?!\w)", normalize_label(title)) is not None
-
-
 def _posting(
-    row: Mapping[str, object], query: SearchQuery, board: str, plan: SearchPlan | None
+    row: Mapping[str, object], query: SearchQuery, board: str
 ) -> ProviderPosting | None:
     number, url, location = row.get("id"), row.get("absolute_url"), row.get("location")
     if type(number) is not int or number <= 0:
@@ -81,31 +62,17 @@ def _posting(
     title, _ = sanitize_description(row.get("title"), max_bytes=256)
     if not title:
         raise ValueError("invalid_posting_title")
-    if not (where := match_location(place, query.country_code, query.city, query.region)):
-        return None
-    if not _title_wanted(title, query, plan):
+    if not query.plan.accepts(title) or not open_to(place, query.country_code, query.city, query.region):
         return None
     company, _ = sanitize_description(row.get("company_name") or board, max_bytes=256)
     if not company:
         raise ValueError("invalid_board_company")
     # an employer-domain link is never followed: use Greenhouse's own form for that posting
     url = re.split(r"[?#]", url, maxsplit=1)[0] if _HOSTED.match(url) else _EMBED.format(board=board, number=number)
-    alias = JobAlias(
-        source=JobSourceKey(provider="greenhouse", provider_job_id=f"{board}:{number}"),
-        url=url,
-    )
     return ProviderPosting(
-        alias=alias,
-        facts=JobPostingFacts(
-            title=title, company=company,
-            place=sanitize_description(place, max_bytes=256)[0] or None,
-            # no country for a region-wide posting: the job description decides, never the query
-            location=JobLocation(country_code=where.country, city=where.city, region=where.region)
-            if where.country else None,
-            remote_country_codes=(query.country_code,) if where.mode == "remote" else (),
-        ),
-        apply_url=alias.url,
-    )
+        source_id=f"{board}:{number}", url=url, title=title, company=company, country=query.country_code,
+        place=sanitize_description(place, max_bytes=256)[0] or "",
+    )  # fmt: skip
 
 
 def _status(exc: BaseException) -> tuple[CoverageStatus, int | None]:
@@ -130,13 +97,12 @@ class GreenhouseAdapter:
         self, *, page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
         concurrency: int = 8, catalog: SQLiteBoardCatalog | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        plan: SearchPlan | None = None,
         unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
         listings: Listings | None = None,
     ) -> None:
         self.page_size, self.transport, self.concurrency = page_size, transport, concurrency
         self.catalog, self.sleep = catalog, sleep
-        self.plan, self.unhandled = plan, unhandled
+        self.unhandled = unhandled
         # shared by the rounds of one search: reading every board again each round got "too many requests"
         self._listings: Listings = {} if listings is None else listings
         self._fetched = 0
@@ -198,18 +164,18 @@ class GreenhouseAdapter:
     def _filter(self, query: SearchQuery, board: str) -> tuple[CoverageStatus, tuple[ProviderPosting, ...]]:
         listing, rows = self._listings[board]
         status = listing.status
-        unique: dict[JobSourceKey, ProviderPosting] = {}
+        unique: dict[str, ProviderPosting] = {}
         for row in rows:
             if not isinstance(row, dict):
                 status = "coverage_unknown"
                 continue
             try:
-                posting = _posting(row, query, board, self.plan)
+                posting = _posting(row, query, board)
             except (ValueError, RecursionError):  # field validation, unsupported apply URL, or malformed text
                 status = "coverage_unknown"
                 continue
             if posting is not None:
-                unique.setdefault(posting.alias.source, posting)
+                unique.setdefault(posting.source_id, posting)
         return status, tuple(unique.values())
 
     async def search(self, query: SearchQuery) -> BoardSearchResult:
@@ -232,29 +198,29 @@ class GreenhouseAdapter:
             postings=fresh[: self.page_size], coverage=tuple(result[0] for result in results), matched=len(found)
         )
 
-    async def describe(self, posting: ProviderPosting) -> str | SkipReason:
-        """The full post for one survivor, from ``{board}:{id}`` (never a response URL); a skip reason otherwise."""
-        board, _, number = posting.alias.source.provider_job_id.rpartition(":")
+    async def describe(self, posting: ProviderPosting) -> str:
+        """The full post for one survivor, from ``{board}:{id}`` (never a response URL); an error says why not."""
+        board, _, number = posting.source_id.rpartition(":")
         if not BOARD_SLUG.fullmatch(board) or not re.fullmatch(r"[1-9][0-9]{0,18}", number):
-            return "jd_not_found"
+            raise ValueError("jd_not_found")
         try:
             async with self._client() as client:
                 payload = json.loads(await self._get(client, f"{_API}/{board}/jobs/{number}", _MAX_DETAIL_BYTES))
         except _TooLarge:
-            return "jd_blocked"
+            raise ValueError("jd_blocked") from None
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if code in (401, 403):
-                return "jd_blocked"
-            return "jd_unavailable" if code == 429 or code >= 500 else "jd_not_found"
+                raise ValueError("jd_blocked") from None
+            raise ValueError("jd_unavailable" if code == 429 or code >= 500 else "jd_not_found") from None
         except (TimeoutError, httpx.HTTPError):
-            return "jd_unavailable"
+            raise ValueError("jd_unavailable") from None
         except (ValueError, RecursionError):
-            return "jd_not_found"
+            raise ValueError("jd_not_found") from None
         content = payload.get("content") if isinstance(payload, dict) else None
         raw = html.unescape(content) if isinstance(content, str) else None
         text, issue = sanitize_description(raw, max_bytes=_MAX_DESCRIPTION_BYTES)
         if text is None:
-            return "jd_not_found" if issue == "missing" else "jd_blocked"
+            raise ValueError("jd_not_found" if issue == "missing" else "jd_blocked")
         self._fetched += 1
         return text

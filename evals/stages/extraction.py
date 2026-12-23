@@ -1,4 +1,4 @@
-"""Live extraction through ``chunk_jd`` and ``LLMJobModelExtractor``, graded against the labels."""
+"""What ``JobReader`` reads in each posting, live, graded against the labels."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from evals import graders
 from evals.dataset import Case
 from evals.report import Metric, StageResult, ratio
 from evals.runtime import World
-from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor, chunk_jd
-from job_automation.jobs.application.pipeline import with_posting_facts
+from job_automation.entrypoints.bootstrap import build_job_reader
 from job_automation.jobs.domain.models import JobModel
 
 
@@ -20,25 +19,22 @@ class Extracted:
     error: str = ""
 
 
-Cache = dict[str, Extracted]
+Cache = dict[tuple[str, str], Extracted]
 
 
-def extract(world: World, cases: list[Case], cache: Cache) -> Cache:
+def extract(world: World, cases: list[Case], cache: Cache, who: str) -> Cache:
     """One posting at a time; a failure is kept as a failure and not retried by another stage."""
-    extractor = LLMJobModelExtractor(
-        world.router, max_tokens=world.settings.job_extraction_max_tokens,
-        context_limit=world.settings.llm_num_ctx, timeout_s=world.settings.llm_timeout_s,
-    )  # fmt: skip
+    assert world.confirmed is not None
+    reader = build_job_reader(world.settings, world.database, world.confirmed, llm_port=world.router)
 
     async def run() -> None:
         for case in cases:
-            if case.id in cache:
+            if (who, case.id) in cache:
                 continue
             try:
-                model = await extractor.extract(chunk_jd(case.text, world.skill_names))
-                cache[case.id] = Extracted(with_posting_facts(model, case.posting.facts, case.text))
+                cache[who, case.id] = Extracted(await reader.read(case.posting, case.text))
             except Exception as error:  # every failure is a result, never a dropped case
-                cache[case.id] = Extracted(None, f"{type(error).__name__}: {error}"[:200])
+                cache[who, case.id] = Extracted(None, f"{type(error).__name__}: {error}"[:200])
 
     asyncio.run(run())
     return cache
@@ -50,13 +46,13 @@ def sponsorship_label(value: str) -> str:
 
 def run(world: World, cases: list[Case], cache: Cache) -> StageResult:
     start = len(world.recorder.calls)
-    extract(world, cases, cache)
+    extract(world, cases, cache, "software")
     totals = [0, 0, 0, 0]
     skills = [0, 0]
     right = {"country": 0, "years": 0, "sponsorship": 0}
     failures: list[str] = []
     for case in cases:
-        want, got = case.labels, cache[case.id]
+        want, got = case.labels, cache["software", case.id]
         model = got.model
         predicted = () if model is None else model.requirements
         counts = graders.line_precision_recall(predicted, want["requirement_lines"])

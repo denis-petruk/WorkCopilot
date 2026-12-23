@@ -127,10 +127,10 @@ def test_a_bullet_may_say_only_what_the_fact_it_cites_says() -> None:
     assert [reason.split(":")[0] for reason in removed] == ["[P1] F3", "[P1] F4", "[P2] F5"]
 
 
-def test_aliases_and_family_names_of_a_fact_are_the_same_fact() -> None:
+def test_aliases_of_a_fact_are_the_same_fact() -> None:
     fact = "Ran Kubernetes and JavaScript builds with Spring Boot, cutting failures 45%"
-    family = known(facts(skills=("Spring Boot",)), kin={"Spring Boot": frozenset({"Spring"})})
-    assert not excess("Ran k8s and JS builds with Spring, cutting failures 45 percent", fact, family)
+    family = known(facts(skills=("Spring Boot",)))
+    assert not excess("Ran k8s and JS builds with Spring Boot, cutting failures 45 percent", fact, family)
     assert excess("Ran Kubernetes builds, cutting failures 4.5%", fact, family) == {"4.5%", "4", "5%"}
 
 

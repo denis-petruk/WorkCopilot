@@ -117,7 +117,7 @@ async def _drive(run: RunContext) -> None:
 
 async def run_round(ports: RunPorts) -> RunReport:
     """Run the graph to its end. Cancelling the task stops it at any point; a form left at Submit stays recorded."""
-    run = RunContext(ports, ports.facts())
+    run = RunContext(ports)
 
     def report(stopped: Any, error: str = "") -> RunReport:
         made = RunReport(
@@ -139,14 +139,9 @@ async def run_round(ports: RunPorts) -> RunReport:
         report("stopped")
         raise
     except LLMUnavailable as exc:
-        run.failed(exc, "")
         return report("model_unavailable", error_code(exc))
     except (DomainError, ValueError, OSError) as exc:  # the search failed, or an answer could not be stored
-        run.failed(exc, "")
         return report("error", error_code(exc))
-    except Exception as exc:
-        run.failed(exc, "")
-        raise
     finally:
         await run.close_form()
     return report("finished" if run.found else "nothing_left")

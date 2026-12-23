@@ -14,8 +14,7 @@ from typing import Any
 from evals.thresholds import THRESHOLDS
 from job_automation.forms.application.service import FORM_VERSION
 from job_automation.infrastructure.llm.form_open_writer import FORM_OPEN_WRITER_VERSION
-from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION
-from job_automation.jobs.domain.policies import MATCHER_VERSION
+from job_automation.infrastructure.llm.job_reader import JOB_MODEL_VERSION
 from job_automation.tailoring.domain.documents import RESUME_RENDERER_VERSION, TAILORING_VERSION
 
 RESULTS = Path(__file__).parent / "results"
@@ -96,7 +95,7 @@ def versions(model: str, live: bool) -> dict[str, str]:
     return {
         "model": model if live else "none (scripted offline transport)",
         "commit": commit, "python": platform.python_version(), "extraction_prompt": JOB_MODEL_VERSION,
-        "matcher": MATCHER_VERSION, "tailoring_prompt": TAILORING_VERSION, "renderer": RESUME_RENDERER_VERSION,
+        "tailoring_prompt": TAILORING_VERSION, "renderer": RESUME_RENDERER_VERSION,
         "form_prompt": FORM_VERSION, "open_writer_prompt": FORM_OPEN_WRITER_VERSION,
     }  # fmt: skip
 

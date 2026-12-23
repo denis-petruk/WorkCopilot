@@ -27,7 +27,6 @@ from job_automation.shared.llm import (
     LLMResult,
     ModelRole,
 )
-from job_automation.skills.domain.seed import build_seed_catalog
 
 DATA = Path(__file__).parent / "data"
 MAX_429_RETRIES = 4
@@ -124,13 +123,12 @@ def candidates() -> dict[str, dict[str, Any]]:
 
 @dataclass
 class World:
-    """A throwaway app data root: seeded skill catalog, optional synthetic candidate."""
+    """A throwaway app data root: an optional synthetic candidate."""
 
     settings: AppSettings
     database: SQLiteDatabase
     recorder: Recorder
     router: Router
-    skill_names: tuple[str, ...] = ()
     confirmed: Candidate | None = None  # handed to the services that require a confirmed profile
 
 
@@ -152,14 +150,12 @@ def world(*, live: bool, recorder: Recorder, candidate: str | None = None) -> It
         settings = settings_for(Path(folder).resolve() / "data", live=live)  # macOS: /var is a symlink
         database = SQLiteDatabase(settings.app_data_root / "application.db")
         database.apply_migrations()
-        catalog = build_seed_catalog()
-        names = tuple(n for s in catalog.skills for n in (s.canonical_name, *s.aliases))
         confirmed: Candidate | None = None
         if candidate is not None:
             found = Candidate.model_validate(candidates()[candidate])
             confirmed = found.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # its lines were checked
             SQLiteCandidateRepository(database).save(confirmed, expected_revision=None)
-        yield World(settings, database, recorder, Router(settings, recorder), names, confirmed)
+        yield World(settings, database, recorder, Router(settings, recorder), confirmed)
 
 
 def now() -> datetime:

@@ -1,267 +1,73 @@
-"""Strict job search domain contracts."""
+"""A posting, what the model read in it, and the job the documents are written for."""
 
 from __future__ import annotations
 
 import re
-from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Final, Literal, Self
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DomainModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
 
-def _not_blank(value: str) -> str:
-    if not value.strip():
-        raise ValueError("blank_label")
-    return value
+_PAGES: Final = (
+    re.compile(r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)"),
+    re.compile(r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)"),
+)
 
 
-Label = Annotated[str, AfterValidator(_not_blank)]
+class ProviderPosting(DomainModel):
+    """One posting of a public Greenhouse board."""
 
-
-class JobSourceKey(DomainModel):
-    provider: Label  # "greenhouse"; rows stored by earlier releases may name a source that is gone
-    provider_job_id: Label
-
-
-class JobAlias(DomainModel):
-    source: JobSourceKey
+    source_id: str  # board:number
     url: str
+    title: str = Field(pattern=r"\S")
+    company: str = Field(pattern=r"\S")
+    country: str = Field(pattern=r"^[A-Z]{2}$")  # the country it was searched for
+    place: str = ""  # where the board says the job is, in its own words
 
     @model_validator(mode="after")
-    def validate_url(self) -> Self:
-        """Only Greenhouse's own pages for the selected board, never an employer URL or a redirect."""
-        if self.source.provider != "greenhouse":
-            return self
-        match = re.fullmatch(
-            r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
-        ) or re.fullmatch(
-            r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", self.url
-        )
-        if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
+    def _own_page(self) -> Self:
+        """Only Greenhouse's own page of this posting, never an employer URL or a redirect."""
+        found = next((match for page in _PAGES if (match := page.fullmatch(self.url))), None)
+        if found is None or self.source_id != f"{found[1]}:{found[2]}":
             raise ValueError("invalid_board_url")
         return self
 
 
-class JobLocation(DomainModel):
-    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    region: Label | None = None
-    city: Label | None = None
-
-    @model_validator(mode="after")
-    def location_not_empty(self) -> Self:
-        if not any((self.country_code, self.region, self.city)):
-            raise ValueError("empty_location")
-        return self
+SkipReason = Literal["hard_country", "hard_visa", "hard_clearance", "hard_years", "hard_degree", "skills_below_60"]
 
 
-class JobPostingFacts(DomainModel):
-    title: Label = Field(min_length=1)
-    company: Label = Field(min_length=1)
-    location: JobLocation | None = None
-    place: Label | None = None  # where the board says the job is, in its own words
-    remote_country_codes: tuple[str, ...]
+class AskedSkill(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True, hide_input_in_errors=True)
 
-    @field_validator("remote_country_codes")
-    @classmethod
-    def check_countries(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        if tuple(sorted(set(value))) != value or any(not re.fullmatch(r"[A-Z]{2}", c) for c in value):
-            raise ValueError("invalid_countries")
-        return value
+    name: str
+    shown_by: str = ""  # the candidate's own words that show it
 
 
-class JobFingerprint(DomainModel):
-    company: str
-    title: str
-    location: JobLocation
+class JobModel(BaseModel):
+    """One posting as the model read it for this candidate: what it asks for, and whether to apply."""
 
+    model_config = ConfigDict(extra="ignore", frozen=True, hide_input_in_errors=True)
 
-class JobDescription(DomainModel):
-    text: str = Field(min_length=1)
-
-
-class ProviderPosting(DomainModel):
-    alias: JobAlias
-    facts: JobPostingFacts
-    apply_url: str | None = None
-    requisition_id: str | None = None
-
-    @model_validator(mode="after")
-    def validate_apply_url(self) -> Self:
-        if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
-            raise ValueError("invalid_greenhouse_apply_url")
-        return self
-
-
-class ProfessionalTerm(DomainModel):
-    name: str = Field(min_length=1)
-    minimum_years: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
-
-
-class ProfessionalGroup(DomainModel):
-    importance: Literal["required", "preferred"]
-    terms: tuple[ProfessionalTerm, ...] = Field(min_length=1)  # any one of them is enough
-
-
-class ExperienceRequirement(DomainModel):
-    subject: str | None = None
-
-
-class JobRequirements(DomainModel):
-    professional: tuple[ProfessionalGroup, ...]
-    experience: tuple[ExperienceRequirement, ...] = ()
-
-
-class JobRequirementsSnapshot(DomainModel):
-    requirements: JobRequirements
-
-
-NonSkillKind = Literal[
-    "degree",
-    "experience",
-    "portfolio",
-    "tool_familiarity",
-    "work_mode",
-    "location",
-    "domain",
-    "other",
-]
-
-
-class NonSkillRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
-
-    kind: NonSkillKind
-    line: str
-    any_of: tuple[str, ...] = ()
-
-
-class PostingAsks(DomainModel):
-    """In-memory posting asks for the writer brief; never persisted (stage 29 D1)."""
-
-    requirement_lines: tuple[str, ...] = ()
+    requirements: tuple[str, ...] = ()
     duties: tuple[str, ...] = ()
-    non_skill: tuple[NonSkillRequirement, ...] = ()
-    degree: str | None = None
+    required_skills: tuple[AskedSkill, ...] = ()
+    preferred_skills: tuple[str, ...] = ()
     min_years: float | None = Field(default=None, ge=0)
-
-
-def employer_apply_url(key: str | None) -> str | None:
-    """The employer apply URL an apply key keeps (a query and no fragment), else ``None``; one rule for all callers."""
-    return f"https://{key}" if key and "?" in key and "#" not in key else None
+    countries: tuple[str, ...] = ()
+    sponsorship: Literal["offered", "not_offered", ""] = ""
+    clearance: Literal["clearance", "citizenship", ""] = ""
+    role_years: float | None = Field(default=None, ge=0)  # what the candidate has of the years it asks for
+    lacks_degree: bool = False
+    other_profession: bool = False
+    score: int = Field(default=0, ge=0, le=100)
 
 
 class Job(DomainModel):
     job_id: str = Field(min_length=1)
-    canonical_source: JobSourceKey
-    aliases: tuple[JobAlias, ...] = Field(min_length=1)
-    fingerprint: JobFingerprint | None = None
-    posting: JobPostingFacts
-    description: JobDescription | None = None
-    requirements: JobRequirementsSnapshot | None = None
-    asks: PostingAsks = Field(default_factory=PostingAsks, exclude=True)
-
-    @property
-    def apply_page(self) -> str:
-        """The employer apply URL kept in the apply key, else the board page."""
-        if self.canonical_source.provider == "greenhouse":
-            return next(alias.url for alias in self.aliases if alias.source == self.canonical_source)
-        key = self.fingerprint.company if self.fingerprint and self.fingerprint.title == "apply-key" else ""
-        return employer_apply_url(key) or self.aliases[0].url
-
-
-DegreeLevel = Literal["diploma", "bachelor", "master", "doctorate"]
-
-SkipReason = Literal[
-    "jd_blocked",
-    "jd_not_found",
-    "jd_unavailable",
-    "extraction_invalid",
-    "hard_country",
-    "hard_visa",
-    "hard_clearance",
-    "hard_years",
-    "hard_degree",
-    "skills_below_60",
-    "no_required_skills",
-]
-
-
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-
-
-class SkillReq(DomainModel):
-    name: Name
-    min_years: float | None = Field(default=None, ge=0)
-
-
-VerifiedSponsorship = Literal["offered", "not_offered", "", "unknown"]
-
-
-class JobModel(DomainModel):
-    model_config = ConfigDict(extra="forbid", strict=False, frozen=True, hide_input_in_errors=True)
-
-    title: str = ""
-    company: str = ""
-    countries: tuple[str, ...] = ()
-    sponsorship: VerifiedSponsorship = ""
-    clearance_required: bool = False
-    min_years: float | None = Field(default=None, ge=0)
-    required_skills: tuple[SkillReq, ...] = ()
-    preferred_skills: tuple[Name, ...] = ()
-    requirements: tuple[str, ...] = ()
-    stated_lines: tuple[str, ...] = ()  # requirement lines outside any preferred block; set by code
-    duties: tuple[str, ...] = ()
-    non_skill_requirements: tuple[NonSkillRequirement, ...] = ()
-    degree: str | None = None
-
-
-YearsStatus = Literal["met", "met_by_alternative", "missing", "unknown", "not_required"]
-DegreeStatus = Literal["met", "met_expected", "met_by_alternative", "missing", "unknown", "not_required"]
-
-
-class GroupMark(DomainModel):
-    label: str
-    importance: Literal["required", "preferred"]
-
-
-class YearsCheck(DomainModel):
-    required: float | None = None
-    candidate: float | None = None
-    status: YearsStatus = "not_required"
-
-
-class DegreeCheck(DomainModel):
-    required: str | None = None
-    status: DegreeStatus = "not_required"
-
-
-class MatchResult(DomainModel):
-    route: Literal["proceed", "skip"]
-    reason: SkipReason | None = None
-    coverage: float
-    matched: tuple[GroupMark, ...] = ()
-    missing: tuple[GroupMark, ...] = ()
-    years: YearsCheck = Field(default_factory=YearsCheck)
-    degree: DegreeCheck = Field(default_factory=DegreeCheck)
-    detail: str = ""
-
-
-class JobChunks(DomainModel):
-    about_company: str = ""
-    responsibilities: str = ""
-    requirements: str = ""
-    skills: str = ""
-    keywords: str = ""
-    unlabeled: str = ""
+    posting: ProviderPosting
+    text: str = Field(min_length=1)
+    asks: JobModel = JobModel()

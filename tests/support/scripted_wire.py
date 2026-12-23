@@ -24,7 +24,7 @@ def schema_of(body: dict[str, Any]) -> str:
     if "titles" in props:
         return "SearchIdea"
     if "required_skills" in props:
-        return "JobModelExtraction"
+        return "JobModel"
     return "_DraftDTO" if "resume" in props else "_LetterDTO" if props == {"letter"} else "form"
 
 

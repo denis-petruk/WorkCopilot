@@ -8,13 +8,10 @@ from pydantic import Field
 
 from job_automation.jobs.domain.models import (
     DomainModel,
-    JobChunks,
     JobModel,
     ProviderPosting,
 )
-
-__all__ = ["JobChunks"]  # value type owned by the domain, re-exported
-
+from job_automation.jobs.domain.search_plan import SearchPlan
 
 CATALOG_BOARDS: Final = "*"
 """Board value meaning "every active board of the shipped catalog"; a comma list stays a 1-5 slug debug list."""
@@ -24,11 +21,8 @@ GreenhouseBoards = Annotated[
 ]
 
 
-PROFILE_TITLE = "@profile"  # ``SearchQuery.title``: match the profile's search plan instead of one phrase
-
-
 class SearchQuery(DomainModel):
-    title: str
+    plan: SearchPlan
     country_code: str
     region: str | None = None
     city: str | None = None
@@ -70,7 +64,3 @@ class BoardSearchResult(DomainModel):
 class JobModelCache(Protocol):
     def get(self, jd_sha256: str, prompt_version: str) -> JobModel | None: ...
     def put(self, jd_sha256: str, prompt_version: str, model: JobModel) -> None: ...
-
-
-class JobModelExtractor(Protocol):
-    async def extract(self, chunks: JobChunks) -> JobModel: ...

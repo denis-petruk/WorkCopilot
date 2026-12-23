@@ -7,22 +7,22 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Final, NamedTuple
 
+from job_automation.candidate.application.service import utc_now
+from job_automation.candidate.domain.facts import facts_for_matching
 from job_automation.entrypoints.bootstrap import (
     app_database,
     build_outcome_store,
     build_search_planner,
+    held_titles,
     open_run,
     ready_candidate,
-    resume_search_plan,
-    search_facts,
 )
 from job_automation.entrypoints.config import AppSettings
-from job_automation.entrypoints.run_diary import RunDiary, build_run_diary
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.search.greenhouse import Listings
 from job_automation.jobs.domain.search_plan import SearchPlan, plan_from_titles
 from job_automation.orchestration.run_graph import run_round
-from job_automation.orchestration.run_ports import Person, RunEvent, RunPorts, RunReport
+from job_automation.orchestration.run_ports import Person, RunEvent, RunReport
 from job_automation.shared.llm import LLMError
 
 BUSY_WAIT_S: Final = 300.0  # one pause when NVIDIA or the job boards are still busy after the retries
@@ -46,70 +46,53 @@ class _Ideas:
 
     def __init__(self, settings: AppSettings, say: Callable[[RunEvent], None]) -> None:
         self._planner, self._say = build_search_planner(settings), say
-        self._facts, self._held = search_facts(ready_candidate(app_database(settings)))
+        profile = ready_candidate(app_database(settings))
+        self._facts, self._held = facts_for_matching(profile, utc_now().date()), held_titles(profile)
         self._tried: list[str] = []
         self._left = 1 + _WIDER
 
     async def next(self) -> SearchPlan | None:
-        """A plan with something new in it. None: the model has no more ideas, or gave no usable answer."""
+        """A plan with something new in it. None: the model has no more ideas. Without a first answer the titles are
+        the ones held so far."""
         if self._left == 0:
             return None
         self._left -= 1
         try:
             idea = await self._planner.plan(self._facts, self._tried)
+            plan = plan_from_titles(idea.titles, idea.level)
         except LLMError:
-            return None
-        plan = plan_from_titles(idea.titles, idea.level, self._held)
-        fresh = [title for title in plan.own_titles if title not in self._tried]
+            plan = plan_from_titles([] if self._tried else self._held)
+        fresh = [title for title in plan.titles if title not in self._tried]
         if not fresh:
             return None
         self._tried += fresh
-        self._say(RunEvent("note", f"Looking for: {', '.join(fresh)}. Up to {idea.level} level, "
-                                   f"with about {idea.years_experience:g} years of experience."))
+        self._say(RunEvent("note", f"Looking for: {', '.join(fresh)}."))
         return plan
-
-
-def _resume_plan(settings: AppSettings) -> SearchPlan | None:
-    try:
-        return resume_search_plan(ready_candidate(app_database(settings)))
-    except ValueError:  # no title and no known skill on the résumé
-        return None
-
-
-async def _round(ports: RunPorts, diary: RunDiary) -> RunReport:
-    try:
-        return await run_round(ports)
-    except Exception as exc:
-        diary.record_crash(ports.run_id, exc)
-        raise
 
 
 async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent], None],
                   title: str, location: str) -> Ending:
-    store, diary = build_outcome_store(app_database(settings)), build_run_diary(settings)
+    store = build_outcome_store(app_database(settings))
     waited, listings = False, Listings()
     ideas = None if title else _Ideas(settings, say)
-    plan = await ideas.next() if ideas else None  # without one, code reads the titles off the résumé
+    plan = await ideas.next() if ideas else plan_from_titles([title])
+    if plan is None or not plan.titles:
+        return Ending("Couldn’t tell which jobs to look for. Type a job title and try again.", ok=False)
 
     def room() -> int:
         midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
         return settings.daily_application_cap - store.applied_since(midnight)
 
     while room() > 0:
-        ports = open_run(settings, person, title=title, location=location, say=say, room=room, diary=diary,
-                         plan=plan, listings=listings)  # fmt: skip
-        report = await _round(ports, diary)
+        report = await run_round(open_run(
+            settings, person, plan=plan, location=location, say=say, room=room, listings=listings
+        ))  # fmt: skip
         missed = report.search.boards_failed
         note = f" {missed} job boards didn’t load, so try again later." if missed else ""
         if report.stopped == "nothing_left":
             if ideas is not None and (wider := await ideas.next()) is not None:
                 plan = wider
                 continue
-            if ideas is not None and plan is not None:  # the model's titles are narrow: look once by the résumé's own
-                ideas, plan = None, _resume_plan(settings)
-                if plan is not None:
-                    say(RunEvent("note", f"Looking once more, by what your résumé says: {plan.describe()}."))
-                    continue
             return Ending(f"That’s all of them. No matching jobs left.{note}")
         if report.stopped == "model_unavailable" or report.error.startswith(_BUSY):
             if waited:

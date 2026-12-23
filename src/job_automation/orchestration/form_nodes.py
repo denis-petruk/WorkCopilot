@@ -42,7 +42,7 @@ class FormNodes:
         run.say("form", "Filling in the form.", item)
         # written again from memory: what is uploaded is what the owner read, whatever happened to the folder
         paths = {name: str(ports.save(key, name, data)) for name, data in documents.files.items()}
-        run.page = page = await run.form.enter_async_context(ports.open_form(job.apply_page))
+        run.page = page = await run.form.enter_async_context(ports.open_form(job.posting.url))
         recheck = await ports.fill_form(page, job, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
         await page.arm_confirmation()  # before the owner can click
         # from here on it may have been sent: a crash or a stop never offers the posting again
@@ -63,7 +63,7 @@ class FormNodes:
         assert state["outcome"] is not None
         item, (status, reason) = run.scored[key], state["outcome"]
         run.persist(item, status, reason)
-        run.report(key, status, reason, match=item.match)
+        run.report(key, status, reason)
         if status == "applied":
             run.say("submitted", "You sent it.", item)
         else:

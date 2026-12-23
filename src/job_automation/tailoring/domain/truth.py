@@ -6,7 +6,7 @@ still pass."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Final
@@ -157,8 +157,6 @@ class Grounding:
     entries: tuple[Entry, ...]
     terms: frozenset[str] = frozenset()
     """Skills the posting names: compared as whole names, like the known tools."""
-    kin: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    """Other names of the profile's skills, and the broader skills they show. Never a narrower or sibling one."""
     credentials: tuple[CredentialStatus, ...] = ()
 
     def unfinished_in(self, text: str) -> bool:
@@ -189,9 +187,8 @@ class Checked:
 
 
 def grounding(
-    evidence: TailoringFacts, terms: Iterable[str], kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]],
-    credentials: Sequence[CredentialStatus],
-) -> Grounding:  # fmt: skip
+    evidence: TailoringFacts, terms: Iterable[str], credentials: Sequence[CredentialStatus]
+) -> Grounding:
     entries = [
         Entry(p.company, f"{p.title} at {p.company} ({p.dates})", _usable(p.highlights), p.title, "Present" in p.dates)
         for p in evidence.positions
@@ -203,9 +200,7 @@ def grounding(
     about = (*_usable(sentences(evidence.summary)), *evidence.certifications)
     other = (*about, *evidence.education, *evidence.coursework, ", ".join(evidence.skills))
     entries.append(Entry("", "", other, "\n".join(about)))
-    said = "\n".join(line for e in entries for line in (e.header, *e.lines))
-    names = (*evidence.skills, *terms, *_tools(said, frozenset(terms)))
-    return Grounding(tuple(entries), frozenset(terms), kin(names), tuple(credentials))
+    return Grounding(tuple(entries), frozenset(terms), tuple(credentials))
 
 
 def _usable(lines: Iterable[str]) -> tuple[str, ...]:
@@ -260,12 +255,11 @@ def _made(text: str) -> set[str]:
 
 def excess(text: str, source: str, known: Grounding) -> frozenset[str]:
     """What ``text`` says and ``source`` does not: words, tools, numbers, a bigger count or a bigger part in it."""
-    kin = {word for name, words in known.kin.items() if has_word(name, source) for word in (name, *words)}
-    said, backed = _content(text), _content(" ".join((source, *kin)))
+    said, backed = _content(text), _content(source)
     roots = set(backed.values())
     out = {word for word, root in said.items() if root not in roots}
     out |= {w for w in said if w.endswith("s") and w not in backed and w[:-1] in backed}  # "teams" from one team
-    out |= _tools(text, known.terms) - _tools(source, known.terms) - {word.casefold() for word in kin}
+    out |= _tools(text, known.terms) - _tools(source, known.terms)
     out |= _numbers(text) - _numbers(source)
     if known.unfinished_in(text):
         out -= _STUDY_WORDS

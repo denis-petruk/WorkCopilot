@@ -54,9 +54,7 @@ def test_an_estimate_is_one_yearly_amount_or_nothing(said: str, typed: str) -> N
 
 
 def _posted(rig: _Rig, text: str) -> None:
-    assert rig.job.description is not None
-    described = rig.job.description.model_copy(update={"text": text})
-    rig.job = rig.job.model_copy(update={"description": described})
+    rig.job = rig.job.model_copy(update={"text": text})
 
 
 @_sync

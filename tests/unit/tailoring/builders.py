@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from job_automation.tailoring.domain.documents import EvidencePosition, EvidenceProject, TailoringFacts
@@ -37,9 +36,9 @@ def facts(**changes: Any) -> TailoringFacts:
     return TailoringFacts(**(base | changes))
 
 
-def known(evidence: TailoringFacts | None = None, kin: Mapping[str, frozenset[str]] | None = None) -> Grounding:
-    """What the tests' facts allow; ``kin`` names family words of a skill."""
+def known(evidence: TailoringFacts | None = None) -> Grounding:
+    """What the tests' facts allow."""
     return grounding(
-        evidence or facts(), ("Kafka",), lambda names: kin or {},
+        evidence or facts(), ("Kafka",),
         (CredentialStatus(("BSc", "Computing", "Harbor College"), end="2027-04", expected=True),),
     )  # fmt: skip

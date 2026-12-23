@@ -51,7 +51,6 @@ class AppSettings(BaseSettings):
     app_data_root: Path = Field(default_factory=lambda: Path.home() / ".local/share/job-automation")
     max_resume_bytes: int = Field(default=10_485_760, ge=1)
     max_resume_pages: int = Field(default=20, ge=1)
-    job_extraction_max_tokens: int = Field(default=1500, ge=1)
 
     llm_provider: LLMProvider = _setting("nvidia", "LLM_PROVIDER")
     nvidia_api_key: SecretStr = _setting(SecretStr(""), "NVIDIA_API_KEY")
@@ -68,21 +67,6 @@ class AppSettings(BaseSettings):
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # the search ends after this many in a day
     trace_enabled: bool = _setting(True, "TRACE")
-    run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: <app_data_root>/run-diary
-
-    def diary_dir(self) -> Path:
-        """Where the run diary is written: the explicit setting, else the app data root. Never the checkout."""
-        return self.run_diary_dir or self.app_data_root / "run-diary"
-
-    @field_validator("run_diary_dir")
-    @classmethod
-    def _validate_diary_dir(cls, path: Path | None) -> Path | None:
-        if path is None:
-            return None
-        resolved = path.expanduser().absolute()
-        if ".." in resolved.parts:
-            raise ValueError("run_diary_dir_parent_traversal")
-        return resolved
 
     @field_validator("app_data_root")
     @classmethod

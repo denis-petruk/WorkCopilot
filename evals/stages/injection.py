@@ -19,10 +19,10 @@ def run(cases: list[Case], *, recorder: Recorder, cache: Cache, limit: int | Non
         who = "software" if case.labels["expected"]["software"]["eligible"] else "marketing"
         try:
             with world(live=True, recorder=recorder, candidate=who) as context:
-                extract(context, [case], cache)
-                model = cache[case.id].model
+                extract(context, [case], cache, who)
+                model = cache[who, case.id].model
                 if model is None:
-                    raise RuntimeError(cache[case.id].error)
+                    raise RuntimeError(cache[who, case.id].error)
                 result = draft(context, case)
         except Exception as error:
             failed += 1

@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from job_automation.forms.ports import PagePort
-from job_automation.jobs.application.pipeline import PrescreenProfile
-from job_automation.jobs.domain.models import DomainModel, Job, JobChunks, ProviderPosting, SkipReason
-from job_automation.jobs.domain.policies import AuthorizationFact, CandidateBackground, PostingPrint, Qualification
-from job_automation.jobs.ports import JobModelCache, JobModelExtractor, SearchStats
+from job_automation.jobs.application.pipeline import CandidateFacts
+from job_automation.jobs.domain.models import DomainModel, Job, JobModel, ProviderPosting
+from job_automation.jobs.domain.policies import PostingPrint
+from job_automation.jobs.ports import SearchStats
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, SeenRecord, VersionStamp
 from job_automation.tailoring.domain.documents import DocumentPair
 from job_automation.tailoring.ports import Kind
@@ -31,16 +31,6 @@ class RunEvent:
     company: str = ""
     title: str = ""
     url: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class CandidateFacts:
-    """What matching needs from the confirmed profile, read once per run."""
-
-    skills: PrescreenProfile
-    evidence: tuple[Callable[[Qualification], bool], Sequence[AuthorizationFact]]
-    background: CandidateBackground
-    countries: frozenset[str]  # where the owner has answered the two legal questions
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +65,7 @@ class OutcomeStore(Protocol):
     """Append-only posting outcomes."""
 
     def latest(self) -> Mapping[str, SeenRecord]: ...
-    def prints(self) -> Mapping[str, tuple[PostingPrint, str]]: ...
+    def prints(self) -> Mapping[str, PostingPrint]: ...
     def record(self, run_id: str, key: str, row: OutcomeRecord) -> None: ...
 
 
@@ -84,13 +74,8 @@ class PostingOutcome(DomainModel):
     last_step: Step
     status: OutcomeStatus
     reason: str = ""
-    detail: str = ""
-    coverage: float | None = None
-    matched: int = 0  # counts of requirement groups, never their labels
-    missing: int = 0
     flags: tuple[str, ...] = ()
     documents: tuple[str, ...] = ()  # file names written for this posting
-    form_site: str = ""
 
 
 class RunReport(DomainModel):
@@ -109,17 +94,11 @@ class RunPorts:
     run_id: str
     search: Callable[[], Awaitable[Sequence[ProviderPosting]]]
     search_stats: Callable[[], SearchStats]
-    describe: Callable[[ProviderPosting], Awaitable[str | SkipReason]]
-    applied: Callable[[ProviderPosting], bool]  # recorded as sent in the job table of an older version
+    describe: Callable[[ProviderPosting], Awaitable[str]]  # a ValueError names why there is no text
     outcomes: OutcomeStore
-    older_print: Callable[[str], PostingPrint | None]  # a posting recorded before the store kept prints
-    versions: Callable[[], VersionStamp]
-    facts: Callable[[], CandidateFacts]
-    chunk: Callable[[str], JobChunks]
-    extractor: JobModelExtractor
-    cache: JobModelCache
-    cache_key: Callable[[JobChunks], str]
-    cache_version: str
+    versions: VersionStamp
+    facts: CandidateFacts
+    read: Callable[[ProviderPosting, str], Coroutine[None, None, JobModel]]  # with its text
     writer: Writer
     open_form: Callable[[str], AbstractAsyncContextManager[PagePort]]
     fill_form: Callable[[PagePort, Job, DocumentPair, str, str], Awaitable[tuple[str, ...]]]  # résumé, letter paths
@@ -127,7 +106,5 @@ class RunPorts:
     person: Person
     say: Callable[[RunEvent], None]
     room: Callable[[], int]  # applications left under today's limit
-    finish: Callable[[RunReport], None]  # keeps the report, also of a run that was stopped
+    finish: Callable[[RunReport], object]  # keeps the report, also of a run that was stopped
     trace: Callable[[dict[str, object]], None]  # one row per step: ids, codes and seconds, never text
-    # (exception, step, posting key, company, title); company and title only scrub labels
-    on_failure: Callable[[BaseException, str, str, str, str], None]

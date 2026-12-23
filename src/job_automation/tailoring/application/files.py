@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import date
 
 from job_automation.jobs.domain.models import Job
@@ -25,8 +24,3 @@ def document_files(
         "resume.txt": pair.resume.text, "resume.pdf": render_resume(pair.resume.text),
         "letter.txt": pair.letter.text, "letter.pdf": letter,
     }  # fmt: skip
-
-
-def writer_raw_files(raw: Mapping[str, object] | None) -> dict[str, str]:
-    """``writer_raw.json``: the unmodified answers of the writer; none when stored documents were reused."""
-    return {"writer_raw.json": json.dumps(raw, ensure_ascii=False, indent=2)} if raw is not None else {}

@@ -34,9 +34,9 @@ from job_automation.entrypoints.bootstrap import (
     search_country,
 )
 from job_automation.entrypoints.config import AppSettings
-from job_automation.entrypoints.run_diary import build_run_diary, code_of
 from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.orchestration.run_context import error_code
 from job_automation.shared.errors import (
     CandidateInvariantError,
     DomainError,
@@ -75,9 +75,8 @@ def plain_error(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, LLMUnavailable):
         return "NVIDIA didn’t answer. Try again in a few minutes."
-    if (code := code_of(str(exc))) in _PLAIN:
-        return _PLAIN[code or ""]
-    return f"Something went wrong ({code if code and ':' in code else type(exc).__name__})."
+    code = error_code(exc)
+    return _PLAIN.get(code) or f"Something went wrong ({code if ':' in code else type(exc).__name__})."
 
 
 def chrome_found() -> bool:
@@ -366,12 +365,7 @@ class Owner:
     ) -> None:
         settings, draft, service = AppSettings(), self.draft, _service()
         if draft is not None:
-            try:
-                await self._ingest(draft.data, draft.name, ticked)
-            except Exception as exc:
-                build_run_diary(settings).record_load(exc)
-                raise
-            build_run_diary(settings).record_load(None)
+            await self._ingest(draft.data, draft.name, ticked)
         if stopped.is_set():
             return  # the owner pressed Stop while it was read: the page still shows the check
         found = service.active_candidate()

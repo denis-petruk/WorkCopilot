@@ -11,20 +11,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.jobs.domain.models import (
-    Job,
-    JobAlias,
-    JobDescription,
-    JobLocation,
-    JobPostingFacts,
-    JobRequirements,
-    JobRequirementsSnapshot,
-    JobSourceKey,
-    NonSkillRequirement,
-    PostingAsks,
-    ProfessionalGroup,
-    ProfessionalTerm,
-)
+from job_automation.jobs.domain.models import AskedSkill, Job, JobModel, ProviderPosting
 from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 
@@ -64,31 +51,16 @@ def build_candidate(data: dict[str, Any]) -> Candidate:
 
 
 def build_job(job_id: str, spec: dict[str, Any]) -> Job:
-    """A stored-shape ``Job`` with cached requirements built from plain term lists."""
-    source = JobSourceKey(provider="indeed", provider_job_id=job_id)
-    terms = tuple(ProfessionalTerm(name=name) for name in spec["terms"])
-    group = ProfessionalGroup(importance="required", terms=terms)
-    asks = PostingAsks(
-        requirement_lines=tuple(spec.get("requirement_lines", ())),
-        duties=tuple(spec.get("duties", ())),
-        non_skill=tuple(NonSkillRequirement(**n) for n in spec.get("non_skill", ())),
-        degree=spec.get("degree"),
-        min_years=spec.get("min_years"),
-    )
-    return Job(
-        job_id=job_id,
-        canonical_source=source,
-        aliases=(JobAlias(source=source, url=f"https://www.indeed.com/viewjob?jk={job_id}"),),
-        posting=JobPostingFacts(
-            title=spec["title"],
-            company=spec["company"],
-            remote_country_codes=(),
-            location=JobLocation(country_code="CA", region="Ontario", city="Toronto"),
-        ),
-        asks=asks,
-        description=JobDescription(text=spec["description"]),
-        requirements=JobRequirementsSnapshot(requirements=JobRequirements(professional=(group,))),
-    )
+    """A job as the reader leaves it, built from plain lists."""
+    posting = ProviderPosting(
+        source_id="example:1", url="https://job-boards.greenhouse.io/example/jobs/1", title=spec["title"],
+        company=spec["company"], country="CA", place="Toronto, Ontario",
+    )  # fmt: skip
+    asks = JobModel(
+        requirements=tuple(spec.get("requirement_lines", ())), duties=tuple(spec.get("duties", ())),
+        required_skills=tuple(AskedSkill(name=name) for name in spec["terms"]), min_years=spec.get("min_years"),
+    )  # fmt: skip
+    return Job(job_id=job_id, posting=posting, text=spec["description"], asks=asks)
 
 
 def make_pair(job_id: str) -> DocumentPair:

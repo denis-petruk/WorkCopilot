@@ -68,8 +68,8 @@ class Wire:
 
     @staticmethod
     def answer(schema: str) -> Any:
-        if schema == "JobModelExtraction":
-            return {"required_skills": [{"name": "Python"}]}
+        if schema == "JobModel":
+            return {"required_skills": [{"name": "Python", "shown_by": "Python"}], "score": 80}
         if schema == "_DraftDTO":
             return sample_tailor_case()["responses"][0]
         if schema == "_LetterDTO":
@@ -144,7 +144,7 @@ def run_rig(
 ) -> RunRig:
     """``extra`` is one more field of the form; ``before`` is shown in place of the form, page by page."""
     root = tmp_path / "data"
-    env = {"APP_DATA_ROOT": str(root), "RUN_DIARY_DIR": str(tmp_path / "diary"), "NVIDIA_API_KEY": "fiction-secret",
+    env = {"APP_DATA_ROOT": str(root), "NVIDIA_API_KEY": "fiction-secret",
            "TRACE": "1", "GREENHOUSE_BOARDS": "example", **settings}
     for name, value in env.items():
         monkeypatch.setenv(f"JOB_AGENT_{name}", value)

@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import re
-import traceback
 from pathlib import Path
-from types import TracebackType
-from typing import Literal
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 _FRAME_NAME = re.compile(r"[A-Za-z0-9_<>]{1,64}")
@@ -94,21 +91,4 @@ class ScannedDocumentNeedsOCRError(DocumentDecodeError):
 
 
 class ExtractionInvalid(DomainError):
-    """The job model output was unusable: ``schema``, ``context_overflow``, ``llm`` or ``empty``."""
-
-    def __init__(self, code: Literal["schema", "context_overflow", "llm", "empty"], raw: str | None = None) -> None:
-        super().__init__(f"extraction_invalid:{code}")
-        self.code, self.raw = code, raw
-
-
-def source_frames(tb: TracebackType | None, limit: int) -> tuple[tuple[str, int, str], ...]:
-    """Package-relative ``(src path, line, function)`` frames, innermost last; no locals, messages or other paths."""
-    frames: list[tuple[str, int, str]] = []
-    for frame in traceback.extract_tb(tb):
-        try:
-            relative = Path(frame.filename).resolve().relative_to(_PACKAGE)
-        except (ValueError, OSError):
-            continue
-        name = frame.name if _FRAME_NAME.fullmatch(frame.name) else "?"
-        frames.append((f"src/job_automation/{relative.as_posix()}", frame.lineno or 0, name))
-    return tuple(frames[-limit:])
+    """The model's reading of a posting was unusable twice."""

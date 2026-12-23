@@ -54,8 +54,7 @@ class DocumentNodes:
             return await in_thread(lambda: asyncio.run(run.ports.writer.rewrite(job, documents.pair, kind)))
         except LLMUnavailable:
             raise
-        except (DomainError, ValueError) as exc:
-            run.failed(exc, key)
+        except (DomainError, ValueError):
             return documents
 
     async def approve(self, state: RunState) -> dict[str, Any]:

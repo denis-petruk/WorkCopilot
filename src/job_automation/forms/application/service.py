@@ -26,7 +26,7 @@ from job_automation.forms.domain.profile_answers import (
     shown_to_owner,
 )
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
-from job_automation.jobs.domain.models import Job, JobPostingFacts
+from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError
 from job_automation.shared.threads import in_thread
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
@@ -52,13 +52,6 @@ class FormUnusable(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-def posting_country(facts: JobPostingFacts) -> str | None:
-    """The one country the posting is for, or None when it names none or several."""
-    if facts.location and facts.location.country_code:
-        return facts.location.country_code
-    return facts.remote_country_codes[0] if len(facts.remote_country_codes) == 1 else None
 
 
 @dataclass
@@ -95,8 +88,7 @@ def _questions(fields: list[FormField]) -> list[FormField]:
 def _pay_hint(run: _Filling) -> str:
     if run.posting.pay:
         return f"ask for {run.posting.pay}, the top of the posted range"
-    home, there = run.candidate.personal_info.location, run.job.posting.location
-    place = there if there and there.city else home
+    place = run.candidate.personal_info.location
     where = ", ".join(filter(None, (place.city, place.region, run.posting.country))) if place else run.posting.country
     return f"no range is posted; estimate the median yearly base pay for this role in {where or 'its country'}"
 
@@ -122,9 +114,9 @@ class FormService:
         if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
             text = ""
         posting = PostingContext(
-            job.posting.company, country := posting_country(job.posting), job.canonical_source.provider.capitalize(),
-            job.posting.place or "",
-            top_of_range(job.description.text if job.description else "", country),
+            job.posting.company, job.posting.country, "Greenhouse",
+            job.posting.place,
+            top_of_range(job.text, job.posting.country),
         )
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
         previous, repeats = None, 0
@@ -213,7 +205,6 @@ class FormService:
             if exc.code in UNFILLABLE:
                 run.left.add(item.id)
                 return
-            exc.label, exc.kind = item.label, item.kind  # for the run diary, never the value
             raise
 
     async def _ask(

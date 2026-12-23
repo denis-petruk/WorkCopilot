@@ -82,9 +82,9 @@ def test_too_many_facts_lose_the_least_fitting_ones_but_no_job_loses_all() -> No
 
 def test_the_posting_is_told_without_pay_benefits_or_equal_opportunity_text() -> None:
     lines = ["Dental benefits and a $90,000 salary", "We are an equal opportunity employer", "Write Python services"]
-    job = _job(duties=lines, requirement_lines=[f"Requirement {n} " + "word " * 40 for n in range(30)])
-    text = posting_text(job, job.requirements.requirements)
-    assert text.startswith("Dev - Zed, Toronto, Ontario\nMust have: Python") and "Write Python services" in text
+    job = _job(duties=lines, requirement_lines=[f"Requirement {n} " + "word " * 60 for n in range(30)])
+    text = posting_text(job)
+    assert text.startswith("Dev - Zed\nMust have: Python") and "Write Python services" in text
     assert not any(word in text for word in ("Dental", "$", "equal opportunity")) and len(text) <= 2_200
 
 
