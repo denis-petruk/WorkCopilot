@@ -256,6 +256,17 @@ class Owner:
             raw_bytes=data, filename="resume.pdf", owner_name=name or None, private_lines=private
         )
 
+    def recheck(self, typed: str, private: list[str]) -> None:
+        """Stop unless what the owner checked was hidden with this name: another name hides other words."""
+        if self.draft is None:
+            return
+        if typed.casefold().split() != self.draft.name.casefold().split():
+            self.name(typed)
+            raise NotAllowed("You changed your name, so it’s now taken out of the lines below. Look at them again, "
+                             "tick what should stay here, and press the button once more.")
+        if not set(private) <= set(self.draft.sent):
+            raise NotAllowed("The lines below have changed. Look at them again and tick what should stay here.")
+
     def details(self) -> dict[str, Any]:
         """What the check screen and "my details" show."""
         candidate, draft = self.candidate, self.draft

@@ -239,9 +239,12 @@ function followCountry() {
   box.replaceWith(workRow({ country, authorized: "", sponsorship: "" }));
 }
 
+const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
+
 function tickList(id, lines) {
+  const before = ticked(id);
   $(id).replaceChildren(...lines.map((line) => {
-    const box = el("input", { type: "checkbox", value: line });
+    const box = el("input", { type: "checkbox", value: line, checked: before.includes(line) });
     return el("label", {}, box, el("span", {}, line));
   }));
 }
@@ -249,16 +252,21 @@ function tickList(id, lines) {
 const list = (lines) => lines.map((line) => el("li", {}, line));
 const counted = (lines, one, many) => `${lines.length} ${lines.length === 1 ? one : many}`;
 
-function showDetails(data) {
-  $("contacts").replaceChildren(...data.contacts.map((field) =>
-    el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
-  $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
-  $("work").replaceChildren(...data.work.map(workRow));
+function showLines(data) {
   $("sent-box").hidden = !data.sent.length;
   tickList("sent-lines", data.sent);
   $("kept-lines").replaceChildren(...list(data.kept));
   $("sent-count").textContent = `${counted(data.sent, "line", "lines")} about your work`;
   $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
+}
+
+function showDetails(data) {
+  $("contacts").replaceChildren(...data.contacts.map((field) =>
+    el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
+  $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
+  $("work").replaceChildren(...data.work.map(workRow));
+  $("sent-lines").replaceChildren();  // nothing is ticked for a new résumé
+  showLines(data);
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
   $("check-close").hidden = !editing;
   $("check-hint").hidden = !!editing;
@@ -305,13 +313,17 @@ onSubmit("name-form", async () => render(await call("/api/name", { name: $("owne
 onSubmit("check-form", async () => {
   const contacts = values($("contacts"));
   const work = [...$("work").children].map((row) => ({ country: row.dataset.country, ...values(row) }));
-  const kept = [...$("sent-lines").querySelectorAll("input:checked")].map((box) => box.value);
   if (editing) {
     const saved = await call("/api/details", { contacts, work });
     editing = "";
     render(saved);
   } else {
-    render(await begin({ contacts, work, private: kept, title: "", location: "" }));
+    try {
+      render(await begin({ contacts, work, private: ticked("sent-lines"), title: "", location: "" }));
+    } catch (error) {  // another name hides other words, so the lines may be new; what was typed stays
+      showLines(await call("/api/details"));
+      throw error;
+    }
   }
 });
 

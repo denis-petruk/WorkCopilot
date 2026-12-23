@@ -35,6 +35,20 @@ _HEADER_LINES = 8
 _PDF_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
 
 
+# Another drawing of the same character: full-width, bold "mathematical", no-break. Not "™" or "²".
+_SAME_CHARACTER = ("<wide>", "<narrow>", "<font>", "<noBreak>", "<small>")
+
+
+def _one_spelling(text: str) -> str:
+    """Each character in its plain form and nothing invisible, so a rule or a mask cannot miss what a person reads."""
+    plain = "".join(
+        unicodedata.normalize("NFKC", char)
+        if unicodedata.decomposition(char).startswith(_SAME_CHARACTER) or "\ufb00" <= char <= "\ufb06" else char
+        for char in re.sub(r"\r\n?|[\v\f\x85\u2028\u2029]", "\n", text) if unicodedata.category(char) != "Cf"
+    )
+    return unicodedata.normalize("NFC", re.sub(r"[^\S\n\t]", " ", plain)).replace("\u2010", "-")
+
+
 def _strip_pdf_control_glyphs(text: str) -> str:
     """Strip DEL, C0 controls (except \\n and \\t), and PUA glyphs; collapse run-on spaces per line."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -234,6 +248,7 @@ class LocalDocumentDecoder:
             raise
         except Exception:
             raise DocumentDecodeError("resume:invalid_document") from None
+        text = _one_spelling(text)
         if not text.strip():
             raise EmptyDocumentError("resume:empty")
         return DecodedDocument(text, ext, detected_type, sha256(raw_bytes).hexdigest(), name)

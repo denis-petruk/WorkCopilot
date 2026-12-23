@@ -197,3 +197,24 @@ def test_a_name_that_is_not_certain_is_asked_for(monkeypatch: pytest.MonkeyPatch
         tab.get_by_role("button", name="That’s me").click()
         tab.get_by_text("Did it get you right?").wait_for()
         assert tab.locator("#contacts").get_by_label("Name", exact=True).input_value() == "Alex Example"
+
+
+def test_a_corrected_name_shows_the_lines_again_and_keeps_what_was_typed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = _FORMATTED + "\n- Zephyrine Quillfeather presented the tools to 40 people at the town meeting.\n"
+    monkeypatch.setattr("tests.entrypoints.test_web_flow_browser._FORMATTED", other)
+    with _opened(monkeypatch, ScriptedRun(_TITLE)) as tab:
+        _key_and_resume(tab, tmp_path)
+        tab.get_by_text("Did it get you right?").wait_for()
+        tab.locator("#sent-count").click()
+        assert "Quillfeather" in tab.locator("#sent-lines").inner_text()
+        tab.locator("#sent-lines input").last.check()
+        tab.locator("#contacts").get_by_label("Name", exact=True).fill("Zephyrine Quillfeather")
+        tab.get_by_label("Are you allowed to work in Canada?").select_option("yes")
+        tab.get_by_label("Will you need sponsorship there?").select_option("no")
+        tab.locator("#check-form").get_by_role("button", name="Find me jobs").click()
+        tab.get_by_text("You changed your name").wait_for()
+        assert "Quillfeather" not in tab.locator("#sent-lines").inner_text()
+        assert tab.get_by_label("Are you allowed to work in Canada?").input_value() == "yes"
+        assert tab.locator("#contacts").get_by_label("Name", exact=True).input_value() == "Zephyrine Quillfeather"

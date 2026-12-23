@@ -49,7 +49,9 @@ _PHONE_SHAPE = re.compile(
 GOVERNMENT_ID = re.compile(
     r"(?<![\w-])(?:\d{8}[- ]?[A-HJ-NP-TV-Z]|[XYZ][- ]?\d{7}[- ]?[A-Z]|"  # DNI, NIE
     r"(?-i:[A-Z]{2}) ?\d{2} ?\d{2} ?\d{2} ?(?-i:[A-D])|\d{7}(?-i:[A-W]{1,2})|"  # NI number, PPS
-    r"(?-i:[A-Z]{5}\d{4}[A-Z]))(?![\w-])|"  # PAN
+    r"(?-i:[A-Z]{5}\d{4}[A-Z])|"  # PAN
+    r"(?-i:[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){3,7}(?: [A-Z0-9]{1,3})?))|"  # IBAN
+    r"\d{4}([ -]?)\d{4}\1\d{4}\1\d{4})(?![\w-])|"  # a payment card
     r"(?:(?<=DBS )|(?<=DBS: )|(?<=DBS certificate: )|(?<=DBS certificate )|(?<=DBS no\. )|(?<=DBS number ))\d{8,14}|"
     r"(?:(?<=licence )|(?<=license )|(?<=licence: )|(?<=license: )|(?<=licence no\. )|(?<=licence number ))"
     r"(?=[A-Z0-9-]*\d{5})[A-Z0-9][A-Z0-9-]{5,}",

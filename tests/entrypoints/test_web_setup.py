@@ -10,10 +10,12 @@ from typing import Any
 
 import pytest
 
+from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.shared.egress import mask
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMUnavailable
 from tests.support.web_rig import (
     KEY,
@@ -113,6 +115,31 @@ def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPat
         page.post("/api/begin", page.form() | {"private": private})
         page.decision("review")
     assert model.sent and not any("Built internal tools" in text for text in model.sent)
+
+
+def test_a_name_corrected_on_the_check_screen_hides_the_lines_again_before_anything_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The name code read is wrong but certain: "Alex Example" is confirmed by the email, and the owner is another."""
+    wrong = RESUME.replace("Built internal tools", "Quillfeather rota: built internal tools")
+    wrong += "\n- Zephyrine Quillfeather presented the tools to 40 people at the town meeting.\n"
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        assert page.post("/api/resume", resume_pdf(wrong))["step"] == "check"
+        assert "quillfeather" in " ".join(page.details()["sent"]).casefold()  # what the owner sees and corrects
+        form = page.form(name="Zephyrine Quillfeather")
+        assert "taken out" in _refused(page, form)
+        assert model.sent == [] and page.state()["run"]["status"] == "idle"
+        assert "quillfeather" not in " ".join(page.details()["sent"]).casefold()
+        assert "lines below have changed" in _refused(page, form | {"private": ["a line that is not shown"]})
+        page.post("/api/begin", form)
+        page.decision("review")
+    assert model.sent and not any("quillfeather" in text.casefold() for text in model.sent)
+    saved = _saved()
+    assert saved.personal_info.last_name == "Quillfeather"
+    later, _ = mask("Letter by Zephyrine Quillfeather, called Zephyrine", candidate_identifiers(saved))
+    assert "quillfeather" not in later.casefold() and "zephyrine" not in later.casefold()
 
 
 def _stop(page: Page) -> None:
