@@ -437,7 +437,7 @@ def test_another_posting_board_or_host_is_refused(landed: str) -> None:
 _EMAIL = "jordan.quillfeather@example.test"
 
 
-def test_a_full_email_address_is_visible_in_the_profile_form() -> None:
+def test_a_full_email_address_is_visible_on_the_check_screen() -> None:
     page_html = (_ASSETS / "index.html").read_text(encoding="utf-8").split("<script")[0]
     style = f"<style>{(_ASSETS / 'app.css').read_text(encoding='utf-8')}</style>"
 
@@ -445,14 +445,14 @@ def test_a_full_email_address_is_visible_in_the_profile_form() -> None:
         await tab.set_viewport_size({"width": 1280, "height": 900})
         return int(await tab.evaluate(
             """(email) => {
-              document.getElementById('profile-form').hidden = false;
+              document.getElementById('check-form').closest('section').hidden = false;
               const fields = ['First name', 'Last name', 'Email', 'Phone number'].map((name) => {
                 const label = document.createElement('label'), input = document.createElement('input');
                 input.value = name === 'Email' ? email : 'x';
                 label.append(name, input);
                 return label;
               });
-              document.getElementById('fields').replaceChildren(...fields);
+              document.getElementById('contacts').replaceChildren(...fields);
               const box = fields[2].querySelector('input');
               return box.scrollWidth - box.clientWidth;
             }""",

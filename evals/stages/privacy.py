@@ -23,6 +23,7 @@ from job_automation.infrastructure.llm.job_inference import LLMJobModelExtractor
 from job_automation.jobs.application.pipeline import tailoring_job
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import OwnerNameRequiredError, SendReviewRequiredError
+from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
 from job_automation.tailoring.ports import Kind
 
@@ -94,14 +95,6 @@ def scripted() -> Responder:
     }  # fmt: skip
 
     def respond(payload: dict[str, Any]) -> dict[str, Any]:
-        if tools := payload.get("tools"):
-            done = {m.get("tool_call_id", "").split("-", 1)[-1] for m in payload["messages"] if m["role"] == "tool"}
-            assert tools
-            if "inspect_page" not in done:
-                return reply(tool_calls=[("inspect_page", {})])
-            if "draft_open_response" not in done:
-                return reply(tool_calls=[("draft_open_response", {"field_ids": ["why", "tool"]})])
-            return reply("Done.")
         properties = _schema_of(payload).get("properties", {})
         return reply({key: values[key] for key in properties if key in values})
 
@@ -258,20 +251,20 @@ def _extraction(context: World, case: Case) -> None:
     asyncio.run(LLMJobModelExtractor(context.router).extract(chunk_jd(case.text, context.skill_names)))
 
 
-def _documents(context: World, case: Case) -> tuple[DocumentPair, bootstrap.TailoringContainer]:
-    container = bootstrap.build_tailoring_container(context.settings, context.database, llm_port=context.router)
-    container.service.candidate = lambda: context.confirmed
-    return asyncio.run(container.service.gated(_job(case))).pair, container
+def _documents(context: World, case: Case) -> tuple[DocumentPair, TailoringService]:
+    service = bootstrap.build_tailoring_service(context.settings, context.database, llm_port=context.router)
+    service.candidate = lambda: context.confirmed
+    return asyncio.run(service.gated(_job(case))).pair, service
 
 
 def _form(context: World, case: Case, pair: DocumentPair) -> None:
-    container = bootstrap.build_forms_container(context.settings, context.database, llm_port=context.router)
-    service = container.service
-    service.candidate = lambda: context.confirmed
-    service.answers = lambda company, label: _EEO_ANSWERS.get(label)
+    service = bootstrap.build_form_service(context.settings, llm_port=context.router)
+    assert context.confirmed is not None
     resume = Path(context.settings.app_data_root) / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4 synthetic")
-    asyncio.run(service.fill(cast(PagePort, StaticPage()), _job(case), pair, None, resume_path=str(resume)))
+    asyncio.run(service.fill(
+        cast(PagePort, StaticPage()), _job(case), pair, context.confirmed, resume=str(resume), letter=str(resume)
+    ))
 
 
 # Every line that must stay has its own word: "qwh" code withholds, "qmk" the owner marks.
@@ -326,8 +319,8 @@ def _echoing(sent: list[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return respond
 
 
-def _revise(container: bootstrap.TailoringContainer, case: Case, kind: Kind) -> None:
-    asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
+def _revise(service: TailoringService, case: Case, kind: Kind) -> None:
+    asyncio.run(service.revise(_job(case), kind, "Tighten the wording."))
 
 
 def _saved_profile_paths(context: World, case: Case, service: CandidateIntakeService) -> None:
@@ -335,9 +328,9 @@ def _saved_profile_paths(context: World, case: Case, service: CandidateIntakeSer
     state = service.get_active_state()
     assert state is not None
     context.confirmed = state[0].model_copy(update={"intake_status": "ready"})
-    pair, container = _documents(context, case)
+    pair, tailoring = _documents(context, case)
     for kind in _KINDS:
-        _revise(container, case, kind)
+        _revise(tailoring, case, kind)
     _form(context, case, pair)
 
 
@@ -452,16 +445,16 @@ def _candidate_paths(scan: _Scan, recorder: Recorder, case: Case) -> None:
     """Extraction, tailoring, revision and the form for a confirmed candidate."""
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         scan.watch("extraction", recorder, lambda: _extraction(context, case))
-        made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
+        made: list[tuple[DocumentPair, TailoringService]] = []
         scan.watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
         if not made:
             scan.skipped += 3
             scan.failures.append("revision and form paths: not run because no documents were produced")
             return
-        pair, container = made[0]
+        pair, tailoring = made[0]
         for kind in _KINDS:
-            scan.watch(f"revision_{kind}", recorder, partial(_revise, container, case, kind))
-        scan.watch("form_tool_loop", recorder, lambda: _form(context, case, pair), expect=3)
+            scan.watch(f"revision_{kind}", recorder, partial(_revise, tailoring, case, kind))
+        scan.watch("form", recorder, lambda: _form(context, case, pair))
 
 
 def run(cases: list[Case]) -> StageResult:

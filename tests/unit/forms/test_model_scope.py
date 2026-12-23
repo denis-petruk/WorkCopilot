@@ -184,7 +184,9 @@ async def test_only_a_required_open_question_is_drafted_and_nothing_private_is_s
         *_KNOWN, _field("f_dob", "Date of birth"), _field("f_ssn", "SSN"), _WHY,
         _field("fun", "Why this team?", req=False), final=True,
     )])  # fmt: skip
-    left = await rig.fill(page, "# Mina Example\nmina@example.test\n## Summary\nBackend engineer.\nDate of birth: 1990-01-01")
+    left = await rig.fill(page, (
+        "# Mina Example\nmina@example.test\n## Summary\nBackend engineer.\nDate of birth: 1990-01-01"
+    ))
 
     assert left == ("SSN",) and page.values["why"] == "I enjoy backend work." and "fun" not in page.values
     [request] = rig.writer.requests

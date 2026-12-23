@@ -61,13 +61,6 @@ async def test_radios_without_a_confirmed_answer_are_listed_once_each(tmp_path: 
     assert await rig.fill(page) == (_QUESTION,) and page.values == {} and rig.writer.requests == []
 
 
-@_sync
-async def test_a_saved_general_answer_ticks_its_own_button(tmp_path: Path) -> None:
-    rig, page = _Rig(tmp_path), _page(move=_RELOCATE)
-    rig.repo.save_answer("Example Corp", _RELOCATE, "no")
-    assert await rig.fill(page) == () and page.values == {"move_n": "true"}
-
-
 def test_a_legal_button_the_site_ticked_itself_is_still_the_owners() -> None:
     yes, no = (
         FormField(id=o, label=f"Are you authorized to work in Canada? — {o}", kind="checkbox", required=True,

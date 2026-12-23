@@ -97,7 +97,7 @@ class Server(ThreadingHTTPServer):
         owner = self.owner
         if owner.step not in ("check", "ready"):
             raise NotAllowed("It needs your key and your résumé first.")
-        details = owner.check(data) if owner.step == "check" else None
+        details = owner.confirmed(data) if owner.step == "check" else None
         private = [str(line) for line in data.get("private", ())]
         title, location = search_terms(str(data["title"]), str(data["location"]), owner.candidate)
 

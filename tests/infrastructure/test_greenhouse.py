@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from job_automation.entrypoints import bootstrap
-from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
@@ -110,17 +109,6 @@ def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
     assert len(requests) == tries
 
 
-@pytest.mark.parametrize(("named", "board"), [("example", "example"), (None, "*")])
-def test_a_run_without_a_named_board_searches_the_catalog(tmp_path: Path, named: str | None, board: str) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "board")
-    ports = bootstrap.build_pipeline_ports(settings, title="Software Engineer", location="CA", greenhouse_board=named)
-    try:
-        assert ports.query == _query(greenhouse_board=board)  # no board named: the catalog, never another site
-        assert ports.no_submit
-    finally:
-        ports.close()
-
-
 def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() -> None:
     requests: list[str] = []
 
@@ -147,9 +135,8 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() 
         (200, [{"id": 1, "title": "Software Engineer"}], "coverage_unknown"),
     ],
 )
-def test_pipeline_distinguishes_empty_search_from_incomplete_board_coverage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-    second_status: int, rows: list[object], issue: str | None,
+def test_an_empty_search_is_not_the_same_as_boards_that_failed(
+    monkeypatch: pytest.MonkeyPatch, second_status: int, rows: list[object], issue: str | None,
 ) -> None:
     async def response(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
         first = "/example/" in request.url.path
@@ -157,23 +144,13 @@ def test_pipeline_distinguishes_empty_search_from_incomplete_board_coverage(
         return httpx.Response(200 if first else second_status, headers={"Retry-After": "0"}, json=body)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", response)
-    ports = bootstrap.build_pipeline_ports(
-        AppSettings(app_data_root=tmp_path / "board"),
-        title="Software Engineer", location="CA", greenhouse_board="example,other",
-    )
-
-    async def search() -> tuple[ProviderPosting, ...]:
-        return tuple(await ports.search(ports.query))
-
-    try:
-        if issue:
-            with pytest.raises(ValueError, match=f"run:greenhouse_search_incomplete:{issue}"):
-                asyncio.run(search())
-        else:
-            assert asyncio.run(search()) == ()
-        assert (issue or "") in capsys.readouterr().err
-    finally:
-        ports.close()
+    query = bootstrap.search_query("Software Engineer", "CA", "example,other")
+    adapter = GreenhouseAdapter(sleep=no_sleep)
+    if issue:
+        with pytest.raises(ValueError, match=f"run:greenhouse_search_incomplete:{issue}"):
+            asyncio.run(bootstrap.search_boards(adapter, query))
+    else:
+        assert asyncio.run(bootstrap.search_boards(adapter, query)) == ()
 
 
 def _listed(number: int, board: str, title: str = "Senior Software Engineer") -> dict[str, object]:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -19,12 +18,10 @@ from job_automation.candidate.domain.models import (
     WorkAuthorization,
 )
 from job_automation.candidate.domain.review import replace_resume
-from job_automation.entrypoints import _web_owner, app
-from job_automation.entrypoints.bootstrap import build_intake_container, build_pipeline_ports
+from job_automation.entrypoints.bootstrap import build_intake_container
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import SendReviewRequiredError
-from tests.support.web_rig import SyntheticExtract, resume_pdf
+from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
 
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
@@ -89,58 +86,25 @@ def _save(service: CandidateIntakeService, candidate: Candidate, personal: dict[
     ))
 
 
-def test_the_owner_is_told_what_is_replaced_and_the_same_file_changes_nothing(tmp_path: Path) -> None:
+def test_the_owner_is_told_what_is_replaced_and_what_they_typed_stays(tmp_path: Path) -> None:
     settings = AppSettings(app_data_root=tmp_path / "data")
-    resume = tmp_path / "resume.pdf"
-    resume.write_bytes(resume_pdf())
-    loaded = app.load_resume(settings, resume, llm_port=SyntheticExtract(), owner_name="Ada Example", private_lines=())
-    service = build_intake_container(settings).service
-    stored = service.get_active_state()
-    assert stored is not None
-    form = _web_owner._personal_values(loaded.personal_info, {
-        "first_name": "Ada", "last_name": "Example", "email": "mine@example.test", "country": "Canada",
+    loaded = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
+    _save(build_intake_container(settings).service, loaded, {
+        "first_name": "Alex", "last_name": "Example", "email": "mine@example.test",
+        "location": Location(country="Canada"),
     })  # fmt: skip
-    _save(service, stored[0], form)
 
-    other = tmp_path / "newer.pdf"
-    other.write_bytes(resume_pdf() + b"\n%newer")
+    newer = resume_pdf() + b"\n%newer"
     with pytest.raises(SendReviewRequiredError) as preview:
-        app.load_resume(settings, other, llm_port=SyntheticExtract(), owner_name="Ada Example")
+        read_resume(settings, newer, name="Alex Example")
     assert any(line.startswith("Work:") for line in preview.value.replaced)
-    again = app.load_resume(settings, other, llm_port=SyntheticExtract(), owner_name="Ada Example", private_lines=())
+    again = read_resume(settings, newer, name="Alex Example", private=[])
     assert again.personal_info.email == "mine@example.test" and again.intake_status == "in_review"
 
 
 def test_an_unchanged_file_is_not_read_again(tmp_path: Path) -> None:
-    settings = AppSettings(app_data_root=tmp_path / "data")
-    resume = tmp_path / "resume.pdf"
-    resume.write_bytes(resume_pdf())
-    load = partial(app.load_resume, settings, resume, llm_port=SyntheticExtract(), private_lines=())
-    first = load()
-    service = build_intake_container(settings).service
-    _save(service, first, {"location": Location(country="Canada"), "first_name": "Ada", "last_name": "Example"})
-    stored = service.get_active_state()
-    assert stored is not None
-    with_name = partial(load, owner_name="Ada Example")  # as the page does: it always sends the name
-
-    assert with_name() == stored[0] and load() == stored[0]
-    assert service.get_active_state() == stored
-
-
-def test_the_page_says_an_older_profile_needs_the_resume_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
-    settings = AppSettings()
-    resume = tmp_path / "resume.pdf"
-    resume.write_bytes(resume_pdf())
-    app.load_resume(settings, resume, llm_port=SyntheticExtract(), private_lines=())
-    with SQLiteDatabase(settings.app_data_root / "application.db").transaction() as connection:
-        connection.execute("UPDATE candidates SET schema_version = 2")
-
-    assert _web_owner.status() == {"loaded": False, "ready": False, "outdated": True}
-    ports = build_pipeline_ports(settings, title="Developer", location="CA")
-    try:
-        assert ports.ready() == "candidate:resume_upload_required"
-    finally:
-        ports.close()
-    app.load_resume(settings, resume, llm_port=SyntheticExtract(), private_lines=())
-    assert _web_owner.status() == {"loaded": True, "ready": False, "outdated": False}
+    settings, port = AppSettings(app_data_root=tmp_path / "data"), SyntheticExtract()
+    first = read_resume(settings, resume_pdf(), port=port, name="Alex Example", private=[])
+    calls = len(port.sent)
+    assert calls and read_resume(settings, resume_pdf(), port=port, name="Alex Example", private=[]) == first
+    assert len(port.sent) == calls

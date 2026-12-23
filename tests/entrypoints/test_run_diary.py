@@ -16,13 +16,14 @@ from typing import Any
 
 import httpx
 import pytest
+from job_automation.entrypoints._prompts import HandoffResult
+from job_automation.forms.application.toolbox import FormToolbox
 from pydantic import BaseModel
+from tests.integration.test_auto_run import _Owner as _Person
 
 from job_automation.entrypoints import _auto, _job_search, app, bootstrap
-from job_automation.entrypoints._prompts import HandoffResult
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary
-from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -30,7 +31,6 @@ from job_automation.jobs.application.pipeline import RunReport
 from job_automation.jobs.domain.models import Job
 from job_automation.jobs.ports import CATALOG_BOARDS, SearchStats
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMSchemaError, SchemaFailure, UsageSnapshot
-from tests.integration.test_auto_run import _Owner as _Person
 from tests.support.forms_rig import _KNOWN, _form, _sync
 from tests.support.html_page import HtmlPage
 from tests.support.offline import board_row, seeded_database

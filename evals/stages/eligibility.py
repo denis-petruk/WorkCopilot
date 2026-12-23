@@ -23,18 +23,17 @@ Decide = Callable[[Case, JobModel | None], tuple[bool, str | None]]
 
 def decider(context: World) -> Decide:
     """The same order as the run graph: pre-screen on the chunks, then match the job model."""
-    candidates = SQLiteCandidateRepository(context.database)
-    skills = SkillCatalogService(SQLiteSkillRepository(context.database))
-    profile = bootstrap._prescreen_profile(candidates, skills, context.skill_names, now)()
-    evidence = bootstrap._candidate_evidence(candidates, skills, now)()
-    background = bootstrap._candidate_background(candidates, now)()
+    found = SQLiteCandidateRepository(context.database).get_active_candidate()
+    assert found is not None
+    catalog = SkillCatalogService(SQLiteSkillRepository(context.database)).catalog()
+    facts = bootstrap.candidate_facts(found[0], catalog, context.skill_names, now().date())
 
     def decide(case: Case, model: JobModel | None) -> tuple[bool, str | None]:
-        if reason := prescreen(chunk_jd(case.text, context.skill_names), profile):
+        if reason := prescreen(chunk_jd(case.text, context.skill_names), facts.skills):
             return False, reason
         if model is None:
             return False, "extraction_failed"
-        match = match_job(model, evidence, background)
+        match = match_job(model, facts.evidence, facts.background)
         return match.route == "proceed", match.reason
 
     return decide

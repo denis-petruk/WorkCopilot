@@ -16,7 +16,6 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
-    LLMChatMessage,
     LLMContextOverflow,
     LLMError,
     LLMMessage,
@@ -24,12 +23,9 @@ from job_automation.shared.llm import (
     LLMRequest,
     LLMSchemaError,
     LLMTimeout,
-    LLMToolRequest,
     LLMUnavailable,
     LLMUnsupportedCapability,
     ModelRole,
-    ToolCallItem,
-    ToolSpec,
 )
 
 
@@ -113,70 +109,6 @@ def test_the_adapter_parses_structured_output_and_usage(tmp_path: Path) -> None:
     assert result.usage.completion_tokens == 24
     # A reasoning model otherwise spends the whole output budget on reasoning.
     assert captured["body"]["chat_template_kwargs"] == {"enable_thinking": False}
-
-
-def test_cloud_adapter_invoke_tools(tmp_path: Path) -> None:
-    def handler(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        assert body["tools"][0]["function"]["name"] == "fill_field"
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": "Filling email.",
-                            "tool_calls": [
-                                {
-                                    "id": "call_1",
-                                    "type": "function",
-                                    "function": {
-                                        "name": "fill_field",
-                                        "arguments": '{"selector": "#email", "value": "a@example.com"}',
-                                    },
-                                }
-                            ],
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 50, "completion_tokens": 18},
-            },
-        )
-
-    adapter = NvidiaLLMAdapter(
-        _settings(tmp_path, llm_provider="nvidia"),
-        "MODEL_FORM",
-        sync_transport=httpx.MockTransport(handler),
-    )
-    response = adapter.invoke_tools(
-        LLMToolRequest(
-            prompt_id="form",
-            prompt_version="v1",
-            messages=(
-                LLMChatMessage(role="user", content="Fill email"),
-                LLMChatMessage(
-                    role="assistant",
-                    content="",
-                    tool_calls=(ToolCallItem(id="prev_1", name="fill_field", arguments={"selector": "#name"}),),
-                ),
-                LLMChatMessage(role="tool", content="ok", tool_call_id="prev_1"),
-            ),
-            tools=(
-                ToolSpec(
-                    name="fill_field",
-                    description="Fill a field",
-                    parameters_schema={"type": "object", "properties": {"selector": {"type": "string"}}},
-                ),
-            ),
-        )
-    )
-    assert response.content == "Filling email."
-    assert len(response.tool_calls) == 1
-    assert response.tool_calls[0].name == "fill_field"
-    assert response.tool_calls[0].arguments == {"selector": "#email", "value": "a@example.com"}
-    assert response.input_tokens == 50
-    assert response.output_tokens == 18
 
 
 def _timeout(_: httpx.Request) -> httpx.Response:

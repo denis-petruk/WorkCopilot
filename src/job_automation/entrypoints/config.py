@@ -51,12 +51,7 @@ class AppSettings(BaseSettings):
     app_data_root: Path = Field(default_factory=lambda: Path.home() / ".local/share/job-automation")
     max_resume_bytes: int = Field(default=10_485_760, ge=1)
     max_resume_pages: int = Field(default=20, ge=1)
-    max_extract_chars: int = Field(default=20_000, ge=1)
-    max_extract_retries: int = Field(default=1, ge=0)
-    artifact_pending_grace_seconds: int = Field(default=3600, ge=0)
-    max_job_description_bytes: int = Field(default=131_072, ge=1)
     job_extraction_max_tokens: int = Field(default=1500, ge=1)
-    job_lookup_timeout_s: float = Field(default=120.0, gt=0)
 
     llm_provider: LLMProvider = _setting("nvidia", "LLM_PROVIDER")
     nvidia_api_key: SecretStr = _setting(SecretStr(""), "NVIDIA_API_KEY")
@@ -71,7 +66,6 @@ class AppSettings(BaseSettings):
     llm_temperature: float = _setting(0.0, "LLM_TEMPERATURE", ge=0, le=2)
     writer_temperature: float = _setting(0.3, "WRITER_TEMPERATURE", ge=0, le=2)
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
-    greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
     daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # the search ends after this many in a day
     trace_enabled: bool = _setting(True, "TRACE")
     run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: <app_data_root>/run-diary

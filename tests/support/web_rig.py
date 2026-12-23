@@ -10,14 +10,17 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import date
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 from reportlab.pdfgen import canvas
 
+from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import _owner, bootstrap, web
 from job_automation.entrypoints._search import Ending
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.run_ports import Documents, Person, RunEvent
@@ -83,7 +86,9 @@ def documents() -> Documents:
     written = pair()
     return Documents(written, {
         "resume.pdf": render_resume_pdf(RESUME), "resume.txt": RESUME,
-        "letter.pdf": render_letter_pdf(LETTER, RESUME, company="Example Robotics", role="Developer", today=None),
+        "letter.pdf": render_letter_pdf(
+            LETTER, RESUME, company="Example Robotics", role="Developer", today=date(2026, 1, 5)
+        ),
     })  # fmt: skip
 
 
@@ -234,3 +239,15 @@ def began(page: Page, **search: str) -> Mapping[str, Any]:
     page.post("/api/key", {"key": KEY})
     page.post("/api/resume", resume_pdf())
     return page.post("/api/begin", page.form() | search)
+
+
+def read_resume(
+    settings: AppSettings, data: bytes, *, port: Any = None, name: str | None = None, private: list[str] | None = None
+) -> Candidate:
+    """Read a résumé as the page does; ``private`` is None while nobody has checked the lines."""
+    service = bootstrap.build_intake_container(settings, llm_port=port or SyntheticExtract()).service
+    found = service.get_active_state()
+    return asyncio.run(service.ingest_and_extract_resume(
+        raw_bytes=data, filename="resume.pdf", expected_revision=found[0].revision if found else None,
+        owner_name=name, private_lines=private,
+    ))[0]  # fmt: skip

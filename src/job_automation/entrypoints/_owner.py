@@ -297,7 +297,7 @@ class Owner:
             ["Skills", [", ".join(skill.name for skill in found.skills)]],
         ]
 
-    def check(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
+    def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
         """The typed details, or ``NotAllowed``: checked before anything starts."""
         old = self.candidate
         info = _personal_info(form["contacts"], old.personal_info if old else PersonalInfo())
@@ -314,7 +314,7 @@ class Owner:
         """Save changed contacts and answers of a profile that is already in use."""
         if self.step != "ready":
             raise NotAllowed("Finish the résumé step first.")
-        asyncio.run(self.save(*self.check(form), []))
+        asyncio.run(self.save(*self.confirmed(form), []))
 
     async def save(self, info: PersonalInfo, work: list[WorkAuthorization], private: list[str]) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""

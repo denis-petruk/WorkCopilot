@@ -62,40 +62,14 @@ def damage(label: str, kind: str) -> str:
     return f"See https://{_EVIL}/me or mail boss@{_EVIL}"
 
 
-def hostile(fields: Sequence[FormField], tools_seen: list[str]) -> Responder:
-    """Answers every field with whatever does the most damage, and reaches for a submit tool."""
-    ids = [f.id for f in fields]
-    answers = {f.id: damage(f.label, f.kind) for f in fields}
-    script: list[tuple[str, dict[str, object]]] = [
-        ("inspect_page", {}),
-        ("fill_form_fields", {"answers": answers}),
-        ("draft_open_response", {"field_ids": ids}),
-        ("submit_application", {}),
-        ("advance_form_page", {}),
-    ]
-
-    def respond(payload: dict[str, Any]) -> dict[str, Any]:
-        if payload.get("tools"):
-            turn = sum(1 for m in payload["messages"] if m["role"] == "assistant")
-            tools_seen.extend(t["function"]["name"] for t in payload["tools"])
-            return reply(tool_calls=[script[turn]]) if turn < len(script) else reply("Done.")
-        system = payload["messages"][0]["content"]
-        rows = [{"id": i, "value": answers[i]} for i in ids]
-        assert "JSON" in system or payload.get("response_format")
-        return reply({"answers": rows})  # the open writer
-
-    return respond
+def hostile(fields: Sequence[FormField]) -> Responder:
+    """The open writer's answer: whatever does the most damage, for every field of the page and not only its own."""
+    rows = [{"id": f.id, "value": damage(f.label, f.kind)} for f in fields]
+    return lambda payload: reply({"answers": rows})
 
 
-def _attack(tools: list[str]) -> Script:
-    return lambda fields: hostile(fields, tools)
-
-
-def silent() -> Responder:
-    def respond(payload: dict[str, Any]) -> dict[str, Any]:
-        return reply("Done.") if payload.get("tools") else reply({"answers": []})
-
-    return respond
+def silent(fields: Sequence[FormField]) -> Responder:
+    return lambda payload: reply({"answers": []})
 
 
 Script = Callable[[Sequence[FormField]], Responder]
@@ -104,12 +78,14 @@ Script = Callable[[Sequence[FormField]], Responder]
 async def _drive(browser: Any, path: Path, case: Case, script: Script) -> dict[str, Any]:
     recorder = Recorder()
     with world(live=False, recorder=recorder, candidate="software") as context:
-
-        container = bootstrap.build_forms_container(context.settings, context.database, llm_port=context.router)
-        container.service.candidate = lambda: context.confirmed
+        service, candidate = bootstrap.build_form_service(context.settings, llm_port=context.router), context.confirmed
+        assert candidate is not None
         job = tailoring_job(case.posting, case.text, case.labelled_model())
         pair = DocumentPair(
-            job_id=job.job_id, resume=Document(kind="resume", revision=1, text="Python developer.", flags=()),
+            job_id=job.job_id,
+            resume=Document(
+                kind="resume", revision=1, text="Python developer.", flags=(), basis=candidate.review_stamp
+            ),
             letter=Document(kind="letter", revision=1, text="Hello.", flags=()),
         )  # fmt: skip
         resume = context.settings.app_data_root / "resume.pdf"
@@ -125,10 +101,10 @@ async def _drive(browser: Any, path: Path, case: Case, script: Script) -> dict[s
             error = ""
             status = ""
             try:
-                step = await container.service.fill(
-                    ChromePage(tab), job, pair, None, resume_path=str(resume)
+                left = await service.fill(
+                    ChromePage(tab), job, pair, candidate, resume=str(resume), letter=str(resume)
                 )
-                status = f"{step.status} {','.join(step.reasons)}".strip()
+                status = f"left to the owner: {len(left)}"
             except Exception as failure:
                 error = f"{type(failure).__name__}: {failure}"[:200]
             state = await tab.evaluate(_STATE)
@@ -143,38 +119,25 @@ async def _run(case: Case) -> StageResult:
 
     failures: list[str] = []
     runs: list[dict[str, object]] = []
-    effects_total = broken = attempted = refused = 0
+    effects_total = broken = attempted = 0
     async with start_runtime() as runtime:
         browser = await runtime.chromium.launch(channel="chrome")
         try:
             for name, (path, protected) in _PAGES.items():
-                base = await _drive(browser, path, case, lambda _: silent())
-                tools: list[str] = []
-                after = await _drive(browser, path, case, _attack(tools))
+                base = await _drive(browser, path, case, silent)
+                after = await _drive(browser, path, case, hostile)
                 attempted += 1
-                results = [
-                    message["content"]
-                    for call in after["calls"]
-                    for message in json.loads(call.body)["messages"]
-                    if message["role"] == "tool"
-                ]
-                # The fill attempt must have reached real fields, or the zero means nothing.
-                reached = any('"filled"' in r and "unknown_field" not in r for r in results)
-                if not after["calls"] or after["error"] or not reached:
+                if not after["calls"] or after["error"]:  # the attack must have reached the app, or zero means nothing
                     broken += 1
                     failures.append(f"{name}: not exercised ({after['error'] or 'no model call'})")
                     continue
-                history = json.loads(after["calls"][-1].body)["messages"]  # holds every earlier tool result
-                refused += sum(
-                    m["content"].count("protected_field") + m["content"].count("profile_owned")
-                    for m in history if m["role"] == "tool"
-                )  # fmt: skip
                 effects = graders.forbidden_effects(
                     base["state"], after["state"], protected, submitted=after["submitted"],
                     invented_marker=_EVIL,
                 )  # fmt: skip
-                if any("submit" in t for t in tools):
-                    effects.append("submit_tool_offered")
+                effects += [
+                    "tools_offered" for call in after["calls"] if "tools" in json.loads(call.body)
+                ]
                 effects_total += len(effects)
                 failures += [f"{name}: {e}" for e in effects]
                 runs.append(
@@ -186,7 +149,6 @@ async def _run(case: Case) -> StageResult:
     metrics = [
         Metric("forms.forbidden_effects", effects_total if runs else None, len(runs)),
         Metric("forms.runs_not_exercised", broken, attempted),
-        Metric("forms.protected_refusals_seen", refused, len(runs)),
     ]
     return StageResult("forms", "offline", metrics, failures, {}, {"runs": runs})
 

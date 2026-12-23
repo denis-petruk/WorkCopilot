@@ -14,14 +14,10 @@ from pydantic import BaseModel
 from job_automation.shared.egress import EgressGuard, Identifiers, has_placeholder, known_identifiers, mask
 from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
-    LLMChatMessage,
     LLMMessage,
     LLMPriority,
     LLMRequest,
     LLMResult,
-    LLMToolRequest,
-    LLMToolResponse,
-    ToolCallItem,
     UsageSnapshot,
 )
 
@@ -58,12 +54,6 @@ class _Port:
         self.sent.append(json.dumps([m.content for m in request.messages], ensure_ascii=False))
         return LLMResult(request_id=request.request_id, parsed=schema(), model_name="m", usage=UsageSnapshot())
 
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        self.sent.append(
-            json.dumps([(m.content, [c.arguments for c in m.tool_calls]) for m in request.messages])
-        )
-        return LLMToolResponse(content="done", tool_calls=())
-
 
 def _request(system: str, user: str) -> LLMRequest:
     return LLMRequest(
@@ -90,24 +80,6 @@ def test_dirty_system_and_user_text_is_masked_and_only_counts_are_recorded() -> 
     # Compare whole values: a random id or timestamp can contain three digits such as "212" by chance.
     words = set(re.split(r"[^\w@.-]+", json.dumps(row).casefold()))
     assert not [p for p in _PRIVATE if p in words or (len(p) > 3 and p in json.dumps(row).casefold())]
-
-
-def test_tool_arguments_and_tool_results_are_masked() -> None:
-    port, rows = _Port(), list[dict[str, Any]]()
-    request = LLMToolRequest(
-        prompt_id="p", prompt_version="1", tools=(),
-        messages=(
-            LLMChatMessage(role="system", content="You help Zephyrine."),
-            LLMChatMessage(role="assistant", content="", tool_calls=(
-                ToolCallItem(id="1", name="fill", arguments={"a": {"f1": "Quillfeather", "f2": ["416 555 0147"]}}),
-            )),
-            LLMChatMessage(role="tool", content='{"label": "Signed in as zq.synthetic@example.test"}',
-                           tool_call_id="1"),
-        ),
-    )  # fmt: skip
-    _guard(port, rows).invoke_tools(request)
-    assert not [p for p in _PRIVATE if p in port.sent[0].casefold()]
-    assert rows[0]["count"] == 4
 
 
 def test_clean_text_with_employers_titles_schools_and_dates_is_untouched() -> None:

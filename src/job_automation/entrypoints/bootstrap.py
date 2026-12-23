@@ -9,7 +9,7 @@ import tempfile
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -166,24 +166,18 @@ def resume_decoder(settings: AppSettings) -> LocalDocumentDecoder:
     return LocalDocumentDecoder(max_bytes=settings.max_resume_bytes, max_pages=settings.max_resume_pages)
 
 
-def build_intake_container(
-    settings: AppSettings, *, llm_port: LLMPort | None = None, clock: Callable[[], datetime] = utc_now,
-) -> IntakeContainer:
+def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = None) -> IntakeContainer:
     database = app_database(settings)
-    grace = settings.artifact_pending_grace_seconds
     skills = SkillCatalogService(SQLiteSkillRepository(database))
-    repo = SQLiteCandidateRepository(database, grace_seconds=grace)
+    repo = SQLiteCandidateRepository(database)
     service = CandidateIntakeService(
         repository=repo,
-        artifact_store=LocalFileArtifactStore(settings.app_data_root, grace_seconds=grace),
+        artifact_store=LocalFileArtifactStore(settings.app_data_root),
         decoder=resume_decoder(settings),
         extractor=LLMResumeParser(
             model_port(settings, "MODEL_EXTRACT", given=llm_port),
-            max_chars=settings.max_extract_chars, max_tokens=settings.llm_max_tokens,
-            max_retries=settings.max_extract_retries, **_extraction_options(settings),
+            max_tokens=settings.llm_max_tokens, **_extraction_options(settings),
         ),
-        max_extract_chars=settings.max_extract_chars,
-        clock=clock,
         skill_names=lambda: CatalogSkillNames(skills.catalog()),
     )  # fmt: skip
     skills.ensure_seeded()
@@ -461,10 +455,6 @@ def _cache_version(settings: AppSettings) -> str:
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{hashlib.sha256(json.dumps(options).encode()).hexdigest()}"
 
 
-def _untraced(row: dict[str, object]) -> None:
-    pass
-
-
 @contextmanager
 def open_run(
     settings: AppSettings, person: Person, *, title: str, location: str, say: Callable[[RunEvent], None],
@@ -487,15 +477,13 @@ def open_run(
     adapter = GreenhouseAdapter(
         plan=_search_plan(active) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(found, outcomes.latest(), applied, versions),
-        timeout_s=settings.job_lookup_timeout_s, max_description_bytes=settings.max_job_description_bytes,
         page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database),
-        concurrency=settings.greenhouse_concurrency,
     )  # fmt: skip
     forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     output = settings.app_data_root / "output"
     save = _run_folder(output / run_id)
-    trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else _untraced
+    trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else lambda row: None
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
         return await forms.fill(page, job, pair, active, resume=resume, letter=letter)
