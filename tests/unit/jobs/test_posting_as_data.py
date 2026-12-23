@@ -177,3 +177,14 @@ def test_a_skills_list_is_required_unless_optional_or_only_the_stack(heading: st
     chunks = chunk_jd(f"Writer\n{heading}\n- SEO\n- Copywriting\n", ("SEO", "Copywriting"))
     model = _processed(chunks, JobModelExtraction(preferred_skills=("SEO", "Copywriting")))
     assert model is not None and {s.name for s in model.required_skills} == ({"SEO", "Copywriting"} if firm else set())
+
+
+def test_praise_and_sentences_are_not_skills() -> None:
+    asked = ("Python", "Data Quality", "Production mindset", "A track record of shipping", "Full-stack depth",
+             "backend software development", "Frontend: proficiency with modern frameworks such as React")
+    model = _processed(
+        chunk_jd("Requirements\n- Python and data quality\n- Frontend: modern frameworks such as React\n",
+                 ("Python", "React")),
+        JobModelExtraction(required_skills=tuple(SkillReq(name=name) for name in asked)),
+    )  # fmt: skip
+    assert model is not None and [s.name for s in model.required_skills] == ["Python", "Data Quality", "React"]

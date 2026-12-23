@@ -362,7 +362,8 @@ _NEVER_THE_MODEL = re.compile(  # what `is_sensitive` names in other words, and 
     r"any employer|able to work here|covenants?|obligations?|conflicts? of interest|shares in|"
     r"outside (?:business|employment|activities)|government (?:official|employee)|for the government|"
     # the law and dismissal
-    r"felony|arrest\w*|guilty|offen[cs]es?|police|charged with|crimes?|bankrupt\w*|fired|dismissed|terminated|secret level|pre-employment|"
+    r"felony|arrest\w*|guilty|offen[cs]es?|police|charged with|crimes?|bankrupt\w*|fired|dismissed|terminated|"
+    r"secret level|pre-employment|"
     # health and family
     r"accommodations?|medical (?:conditions?|restrictions?|needs?)|disab\w*|lift|essential functions|pregnan\w*|"
     r"children|relatives?|smoke\w*|"

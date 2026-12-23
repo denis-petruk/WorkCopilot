@@ -41,7 +41,7 @@ from job_automation.shared.llm import (
 from job_automation.shared.llm_trace import TracePublisher
 from job_automation.skills.domain.mentions import mention_pattern
 
-JOB_MODEL_VERSION: Final = "job-model-extract-v14"
+JOB_MODEL_VERSION: Final = "job-model-extract-v15"
 
 
 class NonSkillExtraction(BaseModel):
@@ -337,14 +337,22 @@ def catalog_recall(names: Sequence[str], lines: Sequence[str], existing: Sequenc
 _GENERIC_WORDS: Final = frozenset(
     "development developer software application applications programming language languages industry service "
     "services solution solutions system systems technology technologies tool tools skill skills computer it "
-    "knowledge experience and of in".split()
+    "knowledge experience and of in engineering practices code backend back end full stack fullstack".split()
 )
+# Praise for a person, not a skill ("production mindset"); a longer name than this is a sentence.
+_ATTITUDE: Final = re.compile(
+    r"\b(?:mindset|track record|high[- ]quality|depth|ownership|autonomy|responsibility|collaborat\w*|curiosity)\b"
+)
+_NAME_MAX_WORDS: Final = 7
 _DOMAIN_WORDS: Final = frozenset({"industry", "sector", "domain"})
 
 
 def is_skill_name(name: str) -> bool:
     words = [word for word in re.split(r"[\s/&,\-]+", name.casefold()) if word]
-    return not (_DOMAIN_WORDS & set(words) or all(word in _GENERIC_WORDS for word in words))
+    return not (
+        _DOMAIN_WORDS & set(words) or all(word in _GENERIC_WORDS for word in words)
+        or len(words) > _NAME_MAX_WORDS or _ATTITUDE.search(name.casefold())
+    )  # fmt: skip
 
 
 def preferred_block_lines(lines: Sequence[str]) -> frozenset[str]:
@@ -390,7 +398,7 @@ def _only_on(skill: str, lines: Sequence[str], soft: set[str]) -> bool:
 def _skills(chunks: JobChunks, base: JobModel, stated: Sequence[str], soft: set[str]) -> dict[str, object]:
     """A skill on a required line is required whatever the answer says; one only on duty or preferred lines is not."""
     firm = [line for line in (*stated, *_listed_skill_lines(chunks)) if not _SOFT_WORDING.search(line)]
-    have = [skill.name for skill in base.required_skills]
+    have = [skill.name for skill in base.required_skills if is_skill_name(skill.name)]
     missed = catalog_recall([name for name in chunks.keywords.split(", ") if name], firm, have)
     everywhere = _chunk_lines(chunks, "requirements", "skills", "unlabeled", "responsibilities")
     required: list[SkillReq] = []

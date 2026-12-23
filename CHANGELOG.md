@@ -9,6 +9,7 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **School, degree, current job and work country come from the profile.** A school or degree the list lacks becomes "Other". *Why:* a model picked a university the candidate never attended from the first hundred names of a long list.
 - **"Education & certifications" opens the education section.** *Why:* the joined heading was not recognised, so the school was lost from the profile and from every résumé written from it.
 - **Sensitive questions in unusual words stay with me.** *Why:* I tried 116 invented questions, and 63 that only I should answer (a police record, limits on a permit, age, pay) could reach the model.
+- **"Production mindset" is not a missing skill.** *Why:* praise and whole sentences from chatty postings counted against me, so jobs were skipped.
 - **One list to check before Submit.** It names what the model answered, optional consents included, and anything the profile cannot answer. *Why:* an "empty fields" list was homework; this is a review.
 - **Each profile link is written once in the header.** *Why:* the text and the PDF's own links both carried it.
 - **Every line of a job is kept.** Code copies the bullets the model left out. *Why:* a real résumé lost five of the six lines about the current job, and the documents written from it were thin.
