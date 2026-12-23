@@ -221,9 +221,11 @@ class Owner:
             found = read_contacts(resume_decoder(AppSettings()).decode(data, filename="resume.pdf").text)
         except (DomainError, ValueError) as exc:
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
-        self.draft = Draft(data, "", self._with_saved(found.info))
+        draft = Draft(data, "", self._with_saved(found.info))
         if found.name_certain:
-            self.name(" ".join(p for p in (found.info.first_name, found.info.middle_name, found.info.last_name) if p))
+            parts = (found.info.first_name, found.info.middle_name, found.info.last_name)
+            draft = self._named(draft, " ".join(part for part in parts if part))
+        self.draft = draft  # only now: the page polls meanwhile and must not see a question that is about to go
 
     def _with_saved(self, info: PersonalInfo) -> PersonalInfo:
         """The contacts the new résumé leaves out stay as the owner last saved them."""
@@ -239,16 +241,20 @@ class Owner:
         """The name to take out of the résumé: read from it with certainty, or typed by the owner."""
         if self.draft is None:
             raise NotAllowed("Upload your résumé first.")
+        self.draft = self._named(self.draft, typed)
+
+    def _named(self, draft: Draft, typed: str) -> Draft:
         name = " ".join(typed.split())[:120]
         private_directory(AppSettings().app_data_root)
         try:
-            asyncio.run(self._ingest(self.draft.data, name, None))
+            asyncio.run(self._ingest(draft.data, name, None))
         except SendReviewRequiredError as review:  # always, because nobody has checked the lines yet
-            info = self.draft.info.model_copy(update=dict(name_fields(tuple(name.split()))))
-            self.draft = Draft(self.draft.data, name, info, review.sent, review.withheld)
+            info = draft.info.model_copy(update=dict(name_fields(tuple(name.split()))))
+            return Draft(draft.data, name, info, review.sent, review.withheld)
         except OwnerNameRequiredError:
             if name:
                 raise NotAllowed("That name isn’t in your résumé. Write it the way it’s spelled there.") from None
+        return draft
 
     @staticmethod
     async def _ingest(data: bytes, name: str, private: list[str] | None) -> Candidate:
