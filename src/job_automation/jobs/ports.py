@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Final, Literal, Protocol, Self
+from typing import Annotated, Final, Literal, Protocol
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from job_automation.jobs.domain.models import (
     DomainModel,
@@ -36,16 +36,9 @@ class SearchQuery(DomainModel):
     region: str | None = None
     city: str | None = None
     work_mode: Literal["onsite", "hybrid", "remote"]
-    providers: tuple[Literal["indeed", "linkedin", "greenhouse"], ...]
+    providers: tuple[str, ...]
     offset: int = Field(0, ge=0)
     greenhouse_board: GreenhouseBoards | None = None
-
-    @model_validator(mode="after")
-    def validate_board(self) -> Self:
-        if self.greenhouse_board is not None or "greenhouse" in self.providers:
-            if self.providers != ("greenhouse",) or not self.greenhouse_board:
-                raise ValueError("invalid_greenhouse_board")
-        return self
 
 
 CoverageStatus = Literal[
@@ -61,7 +54,7 @@ CoverageStatus = Literal[
 
 class LookupCoverage(DomainModel):
     query_ordinal: int = Field(ge=0)
-    provider: Literal["indeed", "linkedin", "greenhouse"]
+    provider: str
     status: CoverageStatus
 
 
@@ -92,10 +85,6 @@ class BoardSearchResult(DomainModel):
     postings: tuple[ProviderPosting, ...]
     coverage: tuple[LookupCoverage, ...]
     matched: int = 0  # postings that passed location and title, before handled ones were removed
-
-
-class JobSearchPort(Protocol):
-    async def search(self, query: SearchQuery) -> BoardSearchResult: ...
 
 
 class JobModelCache(Protocol):

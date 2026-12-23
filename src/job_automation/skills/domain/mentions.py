@@ -37,25 +37,18 @@ _RULES: dict[str, str] = {
     "spring": r"(?<![\w-])Spring(?![\w-])(?!\s*(?:\d|semester|term|cohort|intern))(?<!this Spring)(?<!the Spring)",
     "react": r"(?<![\w-])React(?![\w-])(?!\s+(?:to|quickly|fast)\b)",
     "node": r"(?<![\w-])Node(?=\s*(?:[,;/)]|$|and\b|or\b))|\bNode\.?js\b",
-    "rag": r"(?<![\w.-])RAG(?![\w])",
-    "helm": r"(?<![\w-])Helm(?![\w-])",
     "ray": r"(?<![\w-])Ray(?=\s*(?:[,;/)]|$|Serve\b|Train\b))",
-    "rails": r"(?<![\w-])Rails(?![\w-])",
-    "rust": r"(?<![\w-])Rust(?![\w-])",
     "julia": r"(?:(?<=, )|(?<=/))Julia(?![\w-])|(?<![\w-])Julia(?=\s*(?:[,/]|programming\b))",
-    "dart": r"(?<![\w-])Dart(?![\w-])",
-    "hive": r"(?<![\w-])Hive(?![\w-])",
-    "cursor": r"(?<![\w-])Cursor(?![\w-])",
     "sketch": r"(?:(?<=, )|(?<=/))Sketch(?![\w-])|(?<![\w-])Sketch(?=\s*(?:,|/|and Figma\b|or Figma\b))",
-    "jest": r"(?<![\w-])Jest(?![\w-])",
-    "safe": r"(?<![\w-])SAFe(?![\w-])",
-    "sem": r"(?<![\w-])SEM(?![\w-])",
-    "sap": r"(?<![\w-])SAP(?![\w-])",
-    "cro": r"(?<![\w-])CRO(?![\w-])",
-    "s3": r"(?<![\w-])S3(?![\w-])",
-    "ios": r"(?<![\w-])iOS(?![\w-])",
     "net": r"(?<![\w-])\.(?i:net)\b|\b(?i:dotnet)\b",
 }
+
+
+# Names that are ordinary words in lower case: only this exact spelling counts.
+_RULES.update(
+    (name.casefold(), rf"(?<![\w.-]){name}(?![\w-])")
+    for name in "RAG Helm Rails Rust Dart Hive Cursor Jest SAFe SEM SAP CRO S3 iOS".split()
+)
 
 
 @cache

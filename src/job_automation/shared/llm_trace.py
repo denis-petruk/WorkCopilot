@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from pydantic import BaseModel
@@ -73,12 +73,8 @@ class TracingLLMPort(LLMPort):
         with self._row(fields) as row:
             result = await self._inner.invoke(request, schema)
             row.update(prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens)
-            meta: dict[str, object] = dict(request.trace_meta)
-            with suppress(Exception):  # a count that cannot be made never fails the call
-                if request.result_meta:
-                    meta.update(request.result_meta(result))
-            if meta:
-                row["trace_meta"] = {k: v for k, v in meta.items() if type(v) is int}
+            if request.trace_meta:
+                row["trace_meta"] = dict(request.trace_meta)
         return result
 
 

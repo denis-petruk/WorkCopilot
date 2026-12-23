@@ -82,6 +82,7 @@ from job_automation.skills.domain.resolver import (
     skill_kin,
     total_experience_months,
 )
+from job_automation.skills.domain.seed import offer_catalog
 from job_automation.tailoring.application.files import document_files, writer_raw_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import DocumentPair
@@ -257,6 +258,7 @@ class DocumentWriter:
 
 def candidate_facts(candidate: Candidate, catalog: SkillCatalog, names: Iterable[str], today: date) -> CandidateFacts:
     """Confirmed facts only: the owned skills, experience, education and where the owner may work."""
+    catalog = offer_catalog(catalog)
     held = {
         normalize_label(value)
         for value in (

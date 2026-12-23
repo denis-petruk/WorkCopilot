@@ -104,4 +104,4 @@ class PostingNodes:
             except ExtractionInvalid as exc:
                 raise _Ruled("extraction_invalid", exc.code) from None
             ports.cache.put(digest, ports.cache_version, model)  # before this posting's own facts are added
-        return with_posting_facts(model, facts)
+        return with_posting_facts(model, facts, jd)

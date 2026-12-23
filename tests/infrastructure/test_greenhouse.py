@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
-from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +92,7 @@ def test_board_filters_before_paging_and_never_follows_external_urls() -> None:
 
 @pytest.mark.parametrize(
     ("status", "expected", "tries"),
-    [(429, "rate_limited", 3), (503, "unavailable", 3), (401, "needs_human", 1), (302, "bad_response", 1),
+    [(429, "rate_limited", 2), (503, "unavailable", 2), (401, "needs_human", 1), (302, "bad_response", 1),
      (200, "bad_response", 1)],
 )  # fmt: skip
 def test_bad_board_response_is_not_reported_as_a_successful_empty_search(
@@ -135,7 +133,7 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() 
 
     adapter = _adapter(board, page_size=2)
     result = _search(adapter, greenhouse_board="example,offline,other,other")
-    assert sorted(requests) == ["example", "offline", "offline", "offline", "other"]
+    assert sorted(requests) == ["example", "offline", "offline", "other"]
     assert [p.alias.source.provider_job_id for p in result.postings] == ["example:1", "other:1"]
     assert result.coverage[1].status == "unavailable"
     assert adapter.stats().model_dump() == {"boards_listed": 2, "boards_failed": 1, "descriptions_fetched": 0}
@@ -238,30 +236,16 @@ def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_a
     assert len(boards.listings) == 300  # a second search reuses the listings
 
 
-@pytest.mark.parametrize(
-    ("header", "expected"),
-    [
-        (None, [1.0, 2.0]),  # absent: bounded backoff
-        ("99999", [10.0, 10.0]),  # capped
-        ("soon", [1.0, 2.0]),  # unparsable: backoff
-        ("date", None),  # HTTP date: delta, bounded
-    ],
-)
-def test_retry_after_variants_are_bounded(header: str | None, expected: list[float] | None) -> None:
+@pytest.mark.parametrize(("header", "waited"), [(None, 2.0), ("99999", 10.0), ("3", 3.0), ("soon", 2.0)])
+def test_a_busy_server_is_asked_once_more_after_a_bounded_wait(header: str | None, waited: float) -> None:
     sleeps: list[float] = []
-    if header == "date":
-        header = format_datetime(datetime.now(UTC) + timedelta(seconds=5), usegmt=True)
     headers = {} if header is None else {"Retry-After": header}
 
     async def sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
     result = _search(_adapter(lambda request: httpx.Response(429, headers=headers), sleep=sleep))
-    assert result.coverage[0].status == "rate_limited"
-    if expected is None:
-        assert len(sleeps) == 2 and all(0 < wait <= 5 for wait in sleeps)
-    else:
-        assert sleeps == expected
+    assert result.coverage[0].status == "rate_limited" and sleeps == [waited]
 
 
 def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

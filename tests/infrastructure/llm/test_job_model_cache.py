@@ -133,7 +133,7 @@ def test_distinct_evidence_cannot_share_a_digest() -> None:
     assert len({job_model_input_digest(chunks) for chunks in payloads}) == len(payloads)
 
 
-def test_the_extraction_trace_row_counts_what_was_read_and_holds_no_posting_text() -> None:
+def test_the_extraction_trace_row_holds_no_posting_text() -> None:
     rows: list[dict[str, object]] = []
     model = Recorded([{"required_skills": [{"name": "Python"}]}])
     extractor = LLMJobModelExtractor(model, trace_publisher=TracePublisher(rows.append), model_name="m")
@@ -141,6 +141,4 @@ def test_the_extraction_trace_row_counts_what_was_read_and_holds_no_posting_text
     asyncio.run(extractor.extract(chunk_jd("Requirements\n- Python for zephyr pipelines\n", ())))
 
     (row,) = rows
-    counts = row["trace_meta"]
-    assert isinstance(counts, dict) and counts["requirements_n"] == 1
     assert row["workflow"] == "job_search" and "zephyr" not in json.dumps(row)

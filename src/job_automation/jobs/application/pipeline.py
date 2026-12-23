@@ -1,11 +1,10 @@
-"""Contracts and pure steps of the bounded one-posting-at-a-time run pipeline."""
+"""The pure steps of handling one posting: seen before, its text, what it asks for, how well it fits."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal, TypeGuard, get_args
@@ -23,31 +22,26 @@ from job_automation.jobs.domain.models import (
     MatchResult,
     PostingAsks,
     ProviderPosting,
+    SkillReq,
     SkipReason,
 )
 from job_automation.jobs.domain.policies import (
     EVIDENCE_CHUNKS,
-    RANK_SCHEME,
     REQUIREMENT_HEADING,
     CandidateBackground,
-    RankScheme,
     country_code,
     former_fingerprints,
-    has_alternatives,
     identity_fingerprint,
-    inherit_country,
-    naming,
     overall_years_short,
+    posting_countries,
     rank_key,
     requirement_groups,
     shortest,
+    skill_identity,
     stating_or_range,
     supports_name,
 )
-from job_automation.jobs.ports import (
-    JobChunks,
-    SearchQuery,
-)
+from job_automation.jobs.ports import JobChunks
 from job_automation.orchestration.run_edges import (
     PrecheckResult,
     SeenRecord,
@@ -56,9 +50,7 @@ from job_automation.orchestration.run_edges import (
     stamp_differs,
 )
 from job_automation.shared.ids import stable_id
-from job_automation.skills.domain.models import normalize_skill_name
 
-PAGE_SIZE = 10
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
 
 
@@ -95,39 +87,6 @@ def unhandled(
         elif route == "retry":
             retries.append(posting)
     return (*fresh, *retries)
-
-
-class Batches:
-    """Postings from at most ``max_requests`` pages; the next page only after the last one is used up."""
-
-    def __init__(
-        self,
-        search: Callable[[SearchQuery], Awaitable[Sequence[ProviderPosting]]],
-        query: SearchQuery,
-        *,
-        max_requests: int,
-        backoff: float,
-        sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
-    ) -> None:
-        self._search, self._query, self._max, self._backoff, self._sleep = search, query, max_requests, backoff, sleep
-        self.requests = 0
-        self.capped = False
-
-    async def pages(self) -> AsyncIterator[tuple[ProviderPosting, ...]]:
-        offset = self._query.offset
-        while True:
-            if self.requests >= self._max:
-                self.capped = True
-                return
-            if self.requests:
-                await self._sleep(self._backoff)
-            batch = await self._search(self._query.model_copy(update={"offset": offset}))
-            self.requests += 1
-            yield tuple(batch)
-            if self._query.greenhouse_board or len(batch) < PAGE_SIZE:
-                # A public board run scores one bounded cross-board pool; other sources paginate.
-                return
-            offset += PAGE_SIZE
 
 
 def precheck_route(
@@ -215,20 +174,22 @@ def _required_section(lines: Sequence[str]) -> Sequence[str]:
 
 
 def _owns_too_few(required: Sequence[str], section: Sequence[str], skills: frozenset[str]) -> bool:
-    have = {normalize_skill_name(s) for s in skills}
-    units: dict[str, bool] = {}
-    for name in required:
-        line = shortest(section, naming(name)) or ""
-        unit = line if has_alternatives(line) else name
-        units[unit] = units.get(unit, False) or normalize_skill_name(name) in have
-    return bool(units) and sum(units.values()) / len(units) < 0.6
+    """A clear mismatch: under a third of three or more required skills, counted as ``match_job`` counts them.
+
+    The keyword list is noisier than the model's reading, so this leaves the 60% rule to ``match_job``.
+    """
+    have = {skill_identity(s) for s in skills}
+    model = JobModel(required_skills=tuple(SkillReq(name=n) for n in required), requirements=tuple(section))
+    groups = requirement_groups(model)
+    held = sum(any(skill_identity(t.name) in have for t in group.terms) for group in groups)
+    return len(groups) >= 3 and held * 3 < len(groups)
 
 
 def prescreen(
     chunks: JobChunks, profile: PrescreenProfile, background: CandidateBackground | None = None
 ) -> SkipReason | None:
-    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or an owned
-    share of the required skills below 60% (skills offered as alternatives count once)."""
+    """Skip before any model call: a clearance cue with no confirmed fact, too few total years, or a clear
+    skill mismatch."""
     if _lacks_clearance(chunks, profile):
         return "hard_clearance"
     names = [n.strip() for n in chunks.keywords.split(",") if n.strip()]
@@ -240,13 +201,13 @@ def prescreen(
     return "skills_below_60" if _owns_too_few(required, section, profile.skills) else None
 
 
-def with_posting_facts(model: JobModel, facts: JobPostingFacts) -> JobModel:
+def with_posting_facts(model: JobModel, facts: JobPostingFacts, jd_text: str) -> JobModel:
     posting_country = facts.location.country_code if facts.location and facts.location.country_code else ""
     return model.model_copy(
         update={
             "title": facts.title,
             "company": facts.company,
-            "countries": inherit_country(model.countries, posting_country),
+            "countries": posting_countries(model.countries, posting_country, jd_text),
         }
     )
 
@@ -345,6 +306,6 @@ class Scored:
     match: MatchResult
 
 
-def rank(scored: Sequence[Scored], scheme: RankScheme = RANK_SCHEME) -> list[Scored]:
+def rank(scored: Sequence[Scored]) -> list[Scored]:
     """Best rank key first (D10); equal keys keep batch order."""
-    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match, scheme)), item.index)))
+    return sorted(scored, key=lambda item: ((*(-v for v in rank_key(item.match)), item.index)))

@@ -1,5 +1,6 @@
 # One skill per line:  [id] Name | alias; alias | >implied skill, ~related skill
 # ">" means holding this skill proves the other one. "~" is a neighbour and never counts as owned.
+# "^" means holding this skill is enough to be offered a job asking for the other one, never to claim it.
 # id is optional (default: sk-<slug of name>). Keep names unique across all names and aliases.
 
 ## AI and machine learning
@@ -7,21 +8,22 @@
 Artificial Intelligence |
 Deep Learning |  | >Machine Learning
 Generative AI | GenAI; Gen AI | >Artificial Intelligence, ~Large Language Models
-Large Language Models | LLM; LLMs; Large Language Model | >Artificial Intelligence, ~Generative AI
+Large Language Models | LLM; LLMs; Large Language Model | >Artificial Intelligence, ~Generative AI, ^Generative AI
 Natural Language Processing | NLP | ~Large Language Models
 Computer Vision |  | ~Deep Learning
 Recommender Systems | recommendation systems; recommendation engines | ~Machine Learning
 Reinforcement Learning |  | >Machine Learning
+LSTM | long short-term memory | ^Deep Learning
 Time Series Forecasting | time-series forecasting; time series analysis | ~Machine Learning
 Feature Engineering |  | ~Machine Learning
-Model Training |  | ~Machine Learning
+Model Training |  | ~Machine Learning, ^Machine Learning
 Model Evaluation |  | ~LLM Evaluation
 Statistics | statistical analysis; statistical modeling | ~Data Science
 Data Science |  | ~Machine Learning
 
 ## LLM engineering and agents
-Prompt Engineering | prompt design; prompting techniques | ~Large Language Models
-Retrieval-Augmented Generation | RAG; retrieval augmented generation | ~Large Language Models, ~Vector Databases
+Prompt Engineering | prompt design; prompting techniques | ~Large Language Models, ^Large Language Models
+Retrieval-Augmented Generation | RAG; retrieval augmented generation | ~Large Language Models, ~Vector Databases, ^Large Language Models
 Embeddings | text embeddings; vector embeddings | ~Vector Databases
 Vector Databases | vector database; vector store; vector stores; vector DB | ~Embeddings
 Semantic Search | vector search; similarity search | ~Embeddings
@@ -32,7 +34,7 @@ Milvus |  | >Vector Databases
 ChromaDB | Chroma | >Vector Databases
 pgvector |  | >Vector Databases, ~PostgreSQL
 FAISS |  | ~Vector Databases
-LLM Evaluation | evals; LLM evals; LLM-as-a-judge; eval frameworks | ~Model Evaluation
+LLM Evaluation | evals; LLM evals; LLM-as-a-judge; eval frameworks | ~Model Evaluation, ^Large Language Models
 Fine-Tuning | fine tuning; finetuning; model fine-tuning | ~Large Language Models
 LoRA | QLoRA; PEFT | >Fine-Tuning
 RLHF | reinforcement learning from human feedback; DPO | ~Fine-Tuning
@@ -40,14 +42,14 @@ AI Agents | agentic AI; agentic systems; agentic workflows; LLM agents; AI agent
 Multi-Agent Systems | multi-agent; multiagent systems | >AI Agents
 Tool Calling | function calling; tool use | ~AI Agents
 Model Context Protocol | MCP; MCP servers | ~Tool Calling
-LangChain |  | ~LlamaIndex, ~LangGraph
-LangGraph |  | ~LangChain, ~AI Agents
-LlamaIndex | llama-index; Llama Index | ~LangChain
+LangChain |  | ~LlamaIndex, ~LangGraph, ^Large Language Models
+LangGraph |  | ~LangChain, ~AI Agents, ^Large Language Models, ^AI Agents
+LlamaIndex | llama-index; Llama Index | ~LangChain, ^Large Language Models
 DSPy |  | ~Prompt Engineering
 Semantic Kernel |  | ~LangChain
 Pydantic |  | ~FastAPI
-OpenAI API | OpenAI APIs; Azure OpenAI; Azure OpenAI Service | ~Large Language Models
-Anthropic API | Claude API | ~Large Language Models
+OpenAI API | OpenAI APIs; Azure OpenAI; Azure OpenAI Service | ~Large Language Models, ^Large Language Models
+Anthropic API | Claude API | ~Large Language Models, ^Large Language Models
 Amazon Bedrock | AWS Bedrock; Bedrock | ~AWS
 Vertex AI |  | ~Google Cloud
 Azure AI | Azure AI Foundry; Azure AI Studio; Azure ML; Azure Machine Learning | ~Azure
@@ -85,11 +87,11 @@ Langfuse |  | ~LLM Observability
 LLM Observability | AI observability; LLM tracing | ~Observability
 
 ## ML libraries
-PyTorch |  | ~Python, ~Deep Learning
-TensorFlow |  | ~Python, ~Deep Learning
+PyTorch |  | ~Python, ~Deep Learning, ^Machine Learning, ^Deep Learning
+TensorFlow |  | ~Python, ~Deep Learning, ^Machine Learning, ^Deep Learning
 ONNX | ONNX Runtime | ~Inference Optimization
-scikit-learn | sklearn; scikit learn | ~Machine Learning
-XGBoost | LightGBM; gradient boosting | ~Machine Learning
+scikit-learn | sklearn; scikit learn | ~Machine Learning, ^Machine Learning
+XGBoost | LightGBM; gradient boosting | ~Machine Learning, ^Machine Learning
 pandas |  | ~NumPy
 NumPy |  | ~pandas
 Matplotlib |  | ~Data Visualization
@@ -100,20 +102,20 @@ Streamlit |  | ~Python
 Gradio |  | ~Python
 
 ## Programming languages
-[sk-py] Python
-Java
-JavaScript |  | ~TypeScript
-TypeScript |  | >JavaScript
-C++ |  | ~C
-C | C language | ~C++
-C# |  | ~.NET
-Go | Golang
-Rust
-Ruby
-PHP
-Swift
-Kotlin |  | ~Java
-Scala |  | ~Java
+[sk-py] Python |  | ^General Programming
+Java |  | ^General Programming
+JavaScript |  | ~TypeScript, ^General Programming
+TypeScript |  | >JavaScript, ^General Programming
+C++ |  | ~C, ^General Programming
+C | C language | ~C++, ^General Programming
+C# |  | ~.NET, ^General Programming
+Go | Golang | ^General Programming
+Rust |  | ^General Programming
+Ruby |  | ^General Programming
+PHP |  | ^General Programming
+Swift |  | ^General Programming
+Kotlin |  | ~Java, ^General Programming
+Scala |  | ~Java, ^General Programming
 R | R programming; RStudio
 MATLAB
 Bash | Shell scripting; shell scripts | ~Linux
@@ -122,11 +124,13 @@ PowerShell
 [sk-html] HTML | HTML5
 CSS | CSS3 | ~HTML
 
+General Programming | any programming language
+
 ## Backend and architecture
 [sk-web-api] Backend Web APIs
-[sk-fastapi] FastAPI |  | >Python
-Django |  | >Python
-Flask |  | >Python
+[sk-fastapi] FastAPI |  | >Python, ^Backend Web APIs, ^REST
+Django |  | >Python, ^Backend Web APIs
+Flask |  | >Python, ^Backend Web APIs
 asyncio | async Python | >Python
 Celery |  | >Python
 SQLAlchemy |  | >Python, ~SQL
@@ -226,9 +230,9 @@ A/B Testing | A/B tests; experimentation frameworks; split testing | ~Statistics
 Product Analytics |  | ~Data Analysis
 
 ## Cloud and DevOps
-AWS | Amazon Web Services
-Azure | Microsoft Azure
-Google Cloud | GCP; Google Cloud Platform
+AWS | Amazon Web Services | ^Cloud Infrastructure
+Azure | Microsoft Azure | ^Cloud Infrastructure
+Google Cloud | GCP; Google Cloud Platform | ^Cloud Infrastructure
 AWS Lambda |  | >AWS, ~Serverless
 Amazon S3 | S3 | >AWS
 Amazon EC2 | EC2 | >AWS
@@ -250,12 +254,12 @@ DevOps |  | ~CI/CD
 Site Reliability Engineering | SRE | ~DevOps
 Platform Engineering |  | ~DevOps
 [sk-cicd] CI/CD | CI/CD pipelines; continuous integration; continuous delivery; continuous deployment
-[sk-github-actions] GitHub Actions |  | >CI/CD
+[sk-github-actions] GitHub Actions |  | >CI/CD, ^GitHub
 GitLab CI |  | >CI/CD
 Jenkins |  | ~CI/CD
 Argo CD | ArgoCD; GitOps | ~Kubernetes
-Git |  | ~GitHub
-GitHub | | ~Git
+Git |  | ~GitHub, ^Version Control
+GitHub |  | ~Git, ^Version Control
 Version Control | source control
 Code Review | code reviews
 Observability |  | ~Monitoring
@@ -269,7 +273,7 @@ Incident Response | incident management; on-call | ~Site Reliability Engineering
 
 ## Testing and quality
 Software Testing | automated testing; test automation; automated tests | ~unit testing
-[sk-unit-testing] unit testing | unit tests; unit test
+[sk-unit-testing] unit testing | unit tests; unit test | ^Software Testing
 Integration Testing | integration tests; end-to-end testing; E2E testing | ~unit testing
 Performance Testing | load testing | ~Performance Optimization
 [sk-tdd] TDD | test-driven development | ~unit testing

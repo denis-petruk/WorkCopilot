@@ -14,10 +14,9 @@ from job_automation.candidate.domain.models import (
     Position,
     Project,
 )
-from job_automation.shared.errors import SkillCatalogInvariantError
 from job_automation.skills.domain.models import CandidateSkill, SkillCatalog, SkillRelation
 from job_automation.skills.domain.resolver import (
-    SkillQualificationResult,
+    SkillQualification,
     resolve_skill_qualification,
     total_experience_months,
 )
@@ -68,56 +67,41 @@ def _candidate() -> Candidate:
 
 def _resolve(
     requested: str, candidate: Candidate | None = None, catalog: SkillCatalog | None = None
-) -> SkillQualificationResult:
+) -> SkillQualification:
     return resolve_skill_qualification(
         candidate or _candidate(), catalog or _catalog(), requested, reference_date=REFERENCE
     )
 
 
-def _months(result: SkillQualificationResult) -> tuple[int | None, int | None]:
+def _months(result: SkillQualification) -> tuple[int | None, int | None]:
     return result.experience.min_months, result.experience.max_months
 
 
 @pytest.mark.parametrize(
-    ("requested", "status", "canonical", "months"),
+    ("requested", "status", "months"),
     [
-        ("SQL", "confirmed_direct", "SQL", (22, 22)),  # §4.8 parity target
-        ("ML", "confirmed_direct", "Machine Learning", (0, 0)),  # an alias, evidenced by education
-        ("Backend Web APIs", "confirmed_inherited", "Backend Web APIs", (None, None)),  # from FastAPI
-        ("PostgreSQL", "transferable_only", "PostgreSQL", (0, 0)),
-        ("Zorblang", "missing", None, (0, 0)),
+        ("SQL", "confirmed_direct", (22, 22)),
+        ("ML", "confirmed_direct", (0, 0)),  # an alias, evidenced by education
+        ("Backend Web APIs", "confirmed_inherited", (None, None)),  # from FastAPI
+        ("PostgreSQL", "missing", (0, 0)),  # holding SQLite, a related skill, is not holding it
+        ("Zorblang", "missing", (0, 0)),
+        ("  ", "missing", (0, 0)),
     ],
 )
-def test_qualification_status_and_duration(
-    requested: str, status: str, canonical: str | None, months: tuple[int | None, int | None]
-) -> None:
+def test_qualification_status_and_duration(requested: str, status: str, months: tuple[int | None, int | None]) -> None:
     result = _resolve(requested)
-    assert (result.status, result.canonical_skill_name, _months(result)) == (status, canonical, months)
-
-
-def test_qualification_evidence_is_named() -> None:
-    sql, ml, web, postgres = [_resolve(name) for name in ("SQL", "ML", "Backend Web APIs", "PostgreSQL")]
-    assert (sql.supporting_position_ids, sql.direct_skill_ids, sql.unknown_years) == (
-        ("pos-api",), ("csk-sql",), False,
-    )  # fmt: skip
-    assert ml.supporting_education_ids == ("edu-harbor",) and not ml.unknown_years
-    assert (web.inherited_from, web.direct_skill_ids, web.unknown_years) == (("FastAPI",), (), True)
-    assert (postgres.transferable_skills, postgres.direct_skill_ids) == (("SQLite",), ())
-    assert _resolve("Zorblang").transferable_skills == ()
-    with pytest.raises(SkillCatalogInvariantError, match="blank_requested_skill"):
-        _resolve("  ")
+    assert (result.status, _months(result)) == (status, months)
 
 
 def test_unmapped_candidate_skill_matches_only_by_normalized_name() -> None:
     candidate = _candidate().model_copy(update={"skills": [_skill("csk-rust", "Zorblang")]})
-    result = _resolve("  ZORBLANG ", candidate)
-    assert (result.status, result.canonical_skill_name, result.unknown_years) == ("confirmed_direct", None, True)
+    assert _resolve("  ZORBLANG ", candidate).status == "confirmed_direct"
 
 
 def test_project_and_education_evidence_alone_gives_zero_months() -> None:
     skill = _skill("csk-pg", "PostgreSQL", project_ids=["proj-verifier"], education_ids=["edu-harbor"])
     result = _resolve("PostgreSQL", _candidate().model_copy(update={"skills": [skill]}))
-    assert (result.status, _months(result), result.unknown_years) == ("confirmed_direct", (0, 0), False)
+    assert (result.status, _months(result)) == ("confirmed_direct", (0, 0))
 
 
 def test_overlapping_and_ongoing_positions_are_unioned_with_the_projects() -> None:
@@ -128,27 +112,7 @@ def test_overlapping_and_ongoing_positions_are_unioned_with_the_projects() -> No
         projects=[Project(project_id="proj-overlap", name="Query Bench")],
         skills=[_skill("csk-sql", "SQL", position_ids=["pos-a", "pos-b", "pos-now"], project_ids=["proj-overlap"])],
     )
-    result = _resolve("SQL", candidate)
-    assert _months(result) == (34, 34) and not result.unknown_years
-    assert result.supporting_position_ids == ("pos-a", "pos-b", "pos-now")
-    assert result.supporting_project_ids == ("proj-overlap",)
-
-
-def test_equivalent_to_partner_resolves_as_confirmed_direct_with_duration_union() -> None:
-    candidate = _working(
-        _position("pos-1", "2023-01", "2023-07"),
-        projects=[Project(project_id="proj-1", name="Cluster Sync")],
-        skills=[
-            _skill("csk-k8s", "Kubernetes", position_ids=["pos-1"]),
-            _skill("csk-docker", "Docker", project_ids=["proj-1"]),
-        ],
-    )
-    same = SkillRelation(
-        source_skill_id="sk-kubernetes", target_skill_id="sk-docker", relation_type="equivalent_to", source="human"
-    )
-    result = _resolve("Docker", candidate, _catalog(same))
-    assert (result.status, result.canonical_skill_name, _months(result)) == ("confirmed_direct", "Docker", (6, 6))
-    assert set(result.direct_skill_ids) == {"csk-docker", "csk-k8s"}
+    assert _months(_resolve("SQL", candidate)) == (34, 34)
 
 
 @pytest.mark.parametrize(

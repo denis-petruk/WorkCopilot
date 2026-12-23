@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -17,11 +16,6 @@ from pydantic import (
     StringConstraints,
     field_validator,
     model_validator,
-)
-
-_URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\s\\]")
-_ASCII_DNS_HOST = re.compile(
-    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
 )
 
 
@@ -39,15 +33,8 @@ Label = Annotated[str, AfterValidator(_not_blank)]
 
 
 class JobSourceKey(DomainModel):
-    provider: Literal["indeed", "linkedin", "greenhouse"]
-    provider_job_id: str = Field(min_length=1)
-
-    @field_validator("provider_job_id")
-    @classmethod
-    def id_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_provider_id")
-        return value
+    provider: Label  # "greenhouse"; rows stored by earlier releases may name a source that is gone
+    provider_job_id: Label
 
 
 class JobAlias(DomainModel):
@@ -56,41 +43,17 @@ class JobAlias(DomainModel):
 
     @model_validator(mode="after")
     def validate_url(self) -> Self:
-        if _URL_FORBIDDEN.search(self.url) or "#" in self.url:
-            raise ValueError("invalid_board_url")
-        if self.source.provider == "greenhouse":
-            valid = _is_greenhouse_posting(self.url, self.source.provider_job_id)
-        else:
-            valid = _is_provider_page(self.url, f"{self.source.provider}.com")
-        if not valid:
+        """Only Greenhouse's own pages for the selected board, never an employer URL or a redirect."""
+        if self.source.provider != "greenhouse":
+            return self
+        match = re.fullmatch(
+            r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
+        ) or re.fullmatch(
+            r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", self.url
+        )
+        if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
             raise ValueError("invalid_board_url")
         return self
-
-
-def _is_greenhouse_posting(url: str, provider_job_id: str) -> bool:
-    """Only Greenhouse's own pages for the selected board, not arbitrary employer URLs or redirects."""
-    match = re.fullmatch(
-        r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", url
-    ) or re.fullmatch(r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", url)
-    return match is not None and provider_job_id == f"{match[1]}:{match[2]}"
-
-
-def _is_provider_page(url: str, domain: str) -> bool:
-    """A plain https page on the provider's own domain: no credentials, port or look-alike host."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return False
-    host = parts.hostname
-    return (
-        parts.scheme == "https"
-        and host is not None
-        and parts.netloc.isascii()
-        and parts.netloc.lower() == host  # so no user, password or port
-        and len(host) <= 253
-        and _ASCII_DNS_HOST.fullmatch(host) is not None
-        and (host == domain or host.endswith("." + domain))
-    )
 
 
 class JobLocation(DomainModel):
@@ -105,22 +68,6 @@ class JobLocation(DomainModel):
         return self
 
 
-class JobCompensation(DomainModel):
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
-    period: Literal["hour", "day", "week", "month", "year"]
-    minimum: Decimal | None = None
-    maximum: Decimal | None = None
-
-    @model_validator(mode="after")
-    def validate_bounds(self) -> Self:
-        amounts = [amount for amount in (self.minimum, self.maximum) if amount is not None]
-        if not amounts or any(not amount.is_finite() or amount <= 0 for amount in amounts):
-            raise ValueError("invalid_compensation")
-        if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
-            raise ValueError("invalid_compensation_range")
-        return self
-
-
 class JobPostingFacts(DomainModel):
     title: Label = Field(min_length=1)
     company: Label = Field(min_length=1)
@@ -128,7 +75,7 @@ class JobPostingFacts(DomainModel):
     work_mode: Literal["onsite", "hybrid", "remote"] | None = None
     remote_country_codes: tuple[str, ...]
     posted_on: date | None = None
-    compensation: JobCompensation | None = None
+    compensation: dict[str, object] | None = None  # read from earlier releases only
 
     @field_validator("remote_country_codes")
     @classmethod
@@ -170,8 +117,6 @@ class ProviderPosting(DomainModel):
     def validate_description(self) -> Self:
         if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
             raise ValueError("invalid_greenhouse_apply_url")
-        if self.description_issue == "deferred" and self.alias.source.provider != "greenhouse":
-            raise ValueError("invalid_description_state")  # only a board listing can defer its detail fetch
         if (self.description is None) == (self.description_issue is None):
             raise ValueError("invalid_description_state")
         if self.description is not None and (
@@ -214,12 +159,6 @@ class ExperienceRequirement(DomainModel):
     importance: Literal["required", "preferred"]
     evidence: JobEvidence
 
-    @model_validator(mode="after")
-    def check_subject(self) -> Self:
-        if self.kind != "general" and not self.subject:
-            raise ValueError("experience_requires_subject")
-        return self
-
 
 class JobRequirements(DomainModel):
     schema_version: Literal[1]
@@ -227,13 +166,6 @@ class JobRequirements(DomainModel):
     administrative: tuple[AdministrativeRequirement, ...]
     professional: tuple[ProfessionalGroup, ...]
     experience: tuple[ExperienceRequirement, ...]
-
-    @model_validator(mode="after")
-    def check_coverage(self) -> Self:
-        has_items = bool(self.administrative or self.professional or self.experience)
-        if has_items != (self.coverage == "requirements_found"):
-            raise ValueError("inconsistent_coverage")
-        return self
 
 
 class JobRequirementsSnapshot(DomainModel):
@@ -250,13 +182,6 @@ class TerminalJobRecord(DomainModel):
     source: JobSourceKey
     fingerprint: JobFingerprint | None = None
     recorded_at: datetime
-
-    @field_validator("recorded_at")
-    @classmethod
-    def utc_timestamp(cls, value: datetime) -> datetime:
-        if value.utcoffset() != UTC.utcoffset(value):
-            raise ValueError("timestamp_must_be_utc")
-        return value
 
 
 NonSkillKind = Literal[
@@ -406,9 +331,6 @@ class DegreeCheck(DomainModel):
     status: DegreeStatus = "not_required"
 
 
-YearsReason = Literal["required", "preferred_ignored", "range_lower", "no_quote"]
-
-
 class MatchResult(DomainModel):
     route: Literal["proceed", "skip"]
     reason: SkipReason | None = None
@@ -417,8 +339,6 @@ class MatchResult(DomainModel):
     missing: tuple[GroupMark, ...] = ()
     years: YearsCheck = Field(default_factory=YearsCheck)
     degree: DegreeCheck = Field(default_factory=DegreeCheck)
-    duty_evidence: tuple[int, int] = (0, 0)
-    years_reason: YearsReason = "no_quote"
     detail: str = ""
 
 
