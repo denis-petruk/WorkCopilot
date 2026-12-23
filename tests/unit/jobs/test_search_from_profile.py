@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.search.location import match_location
+from job_automation.infrastructure.search.location import match_location, within_reach
 from job_automation.jobs.application.pipeline import (
     PrescreenProfile,
     posting_key,
@@ -44,6 +44,18 @@ def test_location_text_decides_what_is_open_to_canada() -> None:
             assert found is not None and found.mode == mode, raw
             assert found.country == (None if raw in _UNDECIDED else "CA"), raw
     assert [raw for raw in _CLOSED_TO_CANADA if match_location(raw, "CA") is not None] == []
+
+
+@pytest.mark.parametrize(("raw", "near"), [
+    ("Toronto", True), ("Toronto, ON, Canada", True), ("Waterloo, Ontario, Canada", True), ("Ontario", True),
+    ("Canada", True), ("Remote - Canada", True), ("Toronto, Vancouver, Canada-Remote", True),
+    ("SEA, SF, NY, Toronto", True), ("New York, NY or Toronto, ON", True), ("US or Canada", True),
+    ("Vancouver, British Columbia, Canada", False), ("Vancouver, BC", False), ("Montreal", False),
+    ("Vancouver, BC; Austin, TX", False), ("British Columbia", False),
+])  # fmt: skip
+def test_an_office_in_another_province_is_not_within_reach(raw: str, near: bool) -> None:
+    assert within_reach(raw, "CA", "Toronto", "ON") is near
+    assert within_reach(raw, "CA", None, None)  # no home city known: nothing is left out
 
 
 @pytest.mark.parametrize(

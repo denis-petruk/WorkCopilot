@@ -39,6 +39,7 @@ from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.search_planner import SearchPlanner
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings
+from job_automation.infrastructure.search.location import within_reach
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
@@ -358,6 +359,17 @@ def _search_plan(candidate: Candidate) -> SearchPlan:
     return plan
 
 
+def near_home(
+    found: Sequence[ProviderPosting], candidate: Candidate, asked: str = ""
+) -> tuple[ProviderPosting, ...]:
+    """Without a place typed by the owner: remote jobs, and offices in the home city or region."""
+    home = candidate.personal_info.location
+    if asked or home is None:
+        return tuple(found)
+    country = search_country(candidate)
+    return tuple(p for p in found if within_reach(p.facts.place or "", country, home.city, home.region))
+
+
 async def search_boards(adapter: GreenhouseAdapter, query: SearchQuery) -> tuple[ProviderPosting, ...]:
     """One bounded reading of the boards; a search that found nothing because boards failed is an error."""
     result = await adapter.search(query)
@@ -514,7 +526,7 @@ def open_run(
     outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
     adapter = GreenhouseAdapter(
         plan=(plan or _search_plan(active)) if query.title == PROFILE_TITLE else None,
-        unhandled=lambda found: unhandled(found, outcomes.latest(), applied, versions),
+        unhandled=lambda found: unhandled(near_home(found, active, location), outcomes.latest(), applied, versions),
         page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database), listings=listings,
     )  # fmt: skip
     forms = build_form_service(settings)

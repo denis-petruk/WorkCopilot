@@ -43,7 +43,10 @@ _NEGATIVE = re.compile(
 )
 _AFFIRMATIVE = re.compile(r"^yes\b|^(i|we) (will|do|have|am|would|did|require)\b|\brequire\b")
 _LEGAL_SUFFIX = {"inc", "llc", "ltd", "corp", "gmbh"}
-_JOB_BOARD = re.compile(r"\bjob ?(?:board|site)|\bonline (?:job|search)")  # "Company website" would not be true
+# "Company website" or an alumni board would not be true
+_JOB_BOARD = re.compile(
+    r"^(?!.*\b(?:school|alumni|campus|linkedin)\b).*(?:\bjob ?(?:board|site)|\bonline (?:job|search))"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,7 +350,10 @@ _WORKED_HERE = re.compile(
     r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|current or former (\S+ )?employee\b|"
     r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before|ever worked (for|at)\b"
 )
-_HEARD = re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")
+_HEARD = re.compile(  # about the job or the company, not "tell us what you learned about graphics"
+    r"\b(?:how|where) (?:did|have) you (?:\w+ ){0,2}(?:hear|heard|learn|learned|find|found)\b (?:out )?(?:about |of )?"
+    r"(?:<us>|us|this|our|the (?:job|role|position|opening|opportunity|company))(?!\w)"
+)
 _REGION = re.compile(  # "please state your ..." is the verb, not the address field
     r"\b(province|region)\b|(?<!please )\bstate\b(?! (your|why|the|any|whether|if|how|what|when)\b)"
 )
@@ -355,6 +361,11 @@ _REGION = re.compile(  # "please state your ..." is the verb, not the address fi
 
 def _detail(text: str, info: PersonalInfo) -> str | None:
     """The personal detail these words ask for."""
+    home = info.location or Location()
+    if re.search(r"\b(?:postal|zip)\b.{0,10}\bcode\b", text):
+        return home.postal_code
+    if re.fullmatch(r"street address|address line [12]", text):
+        return home.unit if text.endswith("2") else home.street
     if re.search(r"birth|dob", text):
         return info.date_of_birth.isoformat() if info.date_of_birth else None
     if _PREFERRED_NAME.search(text) or re.search(r"first name|given name", text):
@@ -424,7 +435,8 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
         return _previous_employment(field, candidate, posting) or (_ties(field) if also_ties else None)
     if _TIES.search(text):
         return _ties(field)
-    if _HEARD.search(text):  # a person's name is the owner's to give
+    if _HEARD.search(normalize_label(without_employer(field.label, posting.employer))):
+        # a person's name is the owner's to give
         return None if re.search(r"\bwho\b", text) else _learn_source(field, posting)
     if value := _studied(field, candidate) or _fit(field, _job_now(text, candidate)):
         return value

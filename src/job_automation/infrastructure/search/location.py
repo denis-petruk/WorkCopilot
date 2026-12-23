@@ -279,3 +279,18 @@ def match_location(raw: str, country: str, city: str | None = None, region: str 
     if any(_covers(segment, found.mode, home) for segment in found.segments):
         return Match("remote", None)
     return None
+
+
+def within_reach(raw: str, country: str, city: str | None, region: str | None) -> bool:
+    """Whether someone in this home region can take the job without moving: remote, there, or no place named."""
+    home, found = country.upper(), parse_location(raw)
+    if found.mode == "remote" or not (city or region):
+        return True
+    for segment in (s for s in found.segments if home in s.countries):
+        named = [p for p in segment.parts if p.province or p.state or p.ca_city or p.other_city]
+        if not named or any(
+            region_matches(home, region, part.text) or (city and _named(part.text, (re.escape(city.casefold()),))[1])
+            for part in named
+        ):
+            return True
+    return False

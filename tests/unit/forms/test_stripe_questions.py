@@ -226,3 +226,26 @@ def test_where_the_owner_lives_is_never_guessed(
 ])  # fmt: skip
 def test_an_address_and_a_us_work_check_never_reach_the_model(label: str) -> None:
     assert not may_ask(FormField(id="q", label=label, kind="text", required=True))
+
+
+@pytest.mark.parametrize(("label", "expected"), [
+    ("How did you hear about this job?", "Greenhouse"),
+    ("Before applying, how did you first hear about Acme?", "Greenhouse"),
+    ("Tell us about your experience with graphics and what you are excited to learn about rendering.", None),
+    ("Tell us how you learn about new technologies.", None),
+    ("Postal/Zip Code", "M5V 1A1"), ("What is the zip code of your primary residence?", "M5V 1A1"),
+    ("Address Line 1", "1 Example Street"), ("Address Line 2", "12"),
+])  # fmt: skip
+def test_the_job_site_and_the_address_go_only_where_they_are_asked_for(label: str, expected: str | None) -> None:
+    candidate = _candidate()
+    home = Location(street="1 Example Street", unit="12", city="Toronto", region="ON", postal_code="M5V 1A1",
+                    country="CA")  # fmt: skip
+    info = candidate.personal_info.model_copy(update={"location": home})
+    field = FormField(id="q", label=label, kind="textarea" if "Tell" in label else "text", required=True)
+    assert confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
+                            PostingContext("Acme", "CA", "Greenhouse")) == expected  # fmt: skip
+
+
+def test_an_alumni_board_is_not_where_the_job_was_found() -> None:
+    options = ("School Alumni Job Board or LinkedIn Group", "Company website", "Other")
+    assert _ask("How did you hear about this opportunity?", options) == "Other"
