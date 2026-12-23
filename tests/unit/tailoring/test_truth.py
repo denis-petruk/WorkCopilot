@@ -7,6 +7,7 @@ import pytest
 from job_automation.tailoring.domain.documents import FactBullet, PositionBullets, ResumeParts
 from job_automation.tailoring.domain.evidence import Fact
 from job_automation.tailoring.domain.truth import (
+    Grounding,
     check_bullets,
     check_prose,
     excess,
@@ -181,6 +182,11 @@ def test_the_check_counts_the_sentences_that_retell_work() -> None:
     assert not check_prose(TRUE, known()).named
 
 
+def _first_job(*lines: str) -> Grounding:
+    first, second = facts().positions
+    return known(facts(positions=(first.model_copy(update={"highlights": lines}), second)))
+
+
 def test_code_names_the_employer_when_only_one_can_be_meant() -> None:
     moved, kept = "I moved services to Docker on AWS.", "I maintained REST endpoints for 3 regional offices."
     assert _letter(f"{moved} {TRUE}\n\nEarlier, {kept}") == (
@@ -190,6 +196,10 @@ def test_code_names_the_employer_when_only_one_can_be_meant() -> None:
     assert _letter("My pytest suites are for a billing API.").startswith("At Northwind Ledger, my pytest suites")
     assert _letter("I built a stock app with automated tests.").startswith("In my project Shelfwise, I built")
     assert check_prose(TRUE, known(), voice=first_person).named
+    started = _first_job("Co-founded a firm that makes tide clocks")
+    assert check_prose("I co-founded a firm that makes tide clocks.", started, voice=first_person).lines == (
+        ("I co-founded Northwind Ledger, a firm that makes tide clocks.",),
+    )
 
 
 def test_code_names_no_employer_when_two_could_be_meant_or_none_is() -> None:
@@ -201,9 +211,8 @@ def test_code_names_no_employer_when_two_could_be_meant_or_none_is() -> None:
 
 
 def test_this_work_did_only_what_its_own_fact_says() -> None:
-    first, second = facts().positions
-    lines = ("Built an evaluation suite in Python", "Cut costs by 39%", "Built a stock tool that 30 stores use")
-    work = known(facts(positions=(first.model_copy(update={"highlights": lines}), second)))
+    tools = ("Built an evaluation suite in Python", "Built a stock tool that 30 stores use")
+    work = _first_job(*tools, "Cut costs by 39%")
     said = "At Northwind Ledger, I built an evaluation suite in Python."
     assert check_prose(f"{said} This work cut costs by 39%.", work).lines == ((said,),)
     tool = ("At Northwind Ledger, I built a stock tool.", "It is used by 30 stores.")

@@ -243,12 +243,11 @@ def _skill_lines(candidate: Candidate, wanted: frozenset[str], asked: Iterable[s
             order[name] = (rank, name.islower() and name not in known)  # tools before notions
     groups = {skill.name: _skill_group(skill) for skill in skills}
     lines: dict[str, str] = {}
-    count = 0
-    for name in sorted(order, key=lambda name: order[name]):
+    for name in sorted(order, key=lambda name: order[name])[:_MAX_SKILLS]:
         group = groups[name]
         longer = {**lines, group: f"{lines[group]}, {name}" if group in lines else f"{group}: {name}"}
-        if count < _MAX_SKILLS and sum(map(printed_lines, longer.values())) <= _MAX_SKILL_LINES:
-            count, lines = count + 1, longer
+        if sum(map(printed_lines, longer.values())) <= _MAX_SKILL_LINES:
+            lines = longer
     return tuple(lines[group] for group in _SKILL_GROUPS if group in lines)
 
 

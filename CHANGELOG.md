@@ -26,6 +26,15 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **Résumé lines on the page show no list or bold marks.** *Why:* that is markup, not your words.
 - **After a run the page says "Done" or "Stopped early".** *Why:* one ended with "stopping" on screen.
 
+## 2026-12-23: any résumé fits its page
+
+- **A long profile no longer skips the job.** The page is filled up to a line budget: the newest job gets the most lines, older ones fewer, and coursework and project lines go first. *Why:* a real five-page résumé with about 200 skills lost all four of its matching jobs.
+- **The skills section is chosen for the posting,** at most 30 skills in five lines, without repeats or phrases. *Why:* it printed every stored skill.
+- **Text is never smaller than 9.5 points,** and the page you read shows exactly the lines the PDF has. *Why:* the PDF used to drop lines that the preview still showed.
+- **The letter names the employer when only one can be meant.** *Why:* most recorded letters were sent back only because no employer was named.
+- **"This work cut costs by 39%" goes when the fact is about other work.** *Why:* it stood in two letters of a live run and was not true.
+- **"Too long" and "a character the PDF can’t show" are two different reasons.**
+
 ## 2026-12-23: true documents or none
 
 - **A job whose résumé or letter fails its check twice is skipped,** and the run says why. The full résumé and "no letter" are no longer offered instead. *Why:* a stand-in hid that the writing had failed.

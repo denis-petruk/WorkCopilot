@@ -476,6 +476,8 @@ def _owner(sentence: str, known: Grounding) -> Entry | None:
 
 
 def _placed(sentence: str, owner: Entry) -> str:
+    if founded := re.match(r"I (?:co-)?founded (?=an? )", sentence):  # not "At Acme, I founded a startup"
+        return f"{founded[0]}{owner.owner}, {sentence[founded.end() :]}"
     where = f"at {owner.owner}" if owner.title else f"in my project {owner.owner.split(' — ')[0]}"
     when, who = _OPENING.findall(sentence)[0]
     start = when + where if when and not owner.present else where[0].upper() + where[1:]

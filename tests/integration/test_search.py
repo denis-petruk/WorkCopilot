@@ -123,17 +123,20 @@ def test_a_document_that_cannot_be_used_costs_one_job_and_the_run_goes_on(
     assert sorted(status for status, _ in rig.latest()) == ["applied", "skipped"]
 
 
-def test_a_letter_too_long_for_its_page_is_skipped_with_that_reason(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("code", "reason"), [("too_long", "wouldn’t fit on one page"), ("charset", "a character the PDF can’t show")]
+)
+def test_a_letter_that_cannot_be_printed_is_skipped_with_its_own_reason(
+    code: str, reason: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path)
 
-    def too_long(*_: object, **__: object) -> bytes:
-        raise ValueError("run:pdf_failed:too_long")
+    def refused(*_: object, **__: object) -> bytes:
+        raise ValueError(f"run:pdf_failed:{code}")
 
-    monkeypatch.setattr("job_automation.entrypoints.bootstrap.render_letter_pdf", too_long)
+    monkeypatch.setattr("job_automation.entrypoints.bootstrap.render_letter_pdf", refused)
     assert rig.run().ok
-    assert rig.owner.approvals == [] and "wouldn’t fit its page" in rig.said()
+    assert rig.owner.approvals == [] and reason in rig.said()
 
 
 @pytest.mark.parametrize("back", [True, False])

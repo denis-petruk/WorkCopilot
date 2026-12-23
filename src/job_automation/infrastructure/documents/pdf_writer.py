@@ -119,7 +119,8 @@ def _heading(title: str, styles: _Styles) -> list[object]:
 def _header(name: str, contact: str, styles: _Styles) -> list[object]:
     out: list[object] = [Paragraph(_esc(name), styles["name"])]
     if contact:
-        out.append(Paragraph(_esc(" · ".join(p.strip() for p in contact.split("|") if p.strip())), styles["contact"]))
+        parts = (part.strip().removeprefix("https://") for part in contact.split("|"))
+        out.append(Paragraph(_esc(" · ".join(filter(None, parts))), styles["contact"]))
     return out
 
 

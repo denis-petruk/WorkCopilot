@@ -34,16 +34,16 @@ _FOLDED: Final = str.maketrans(
         **dict.fromkeys("\u200b\u2060\ufeff", ""),
     }
 )  # fmt: skip
-_LINE_CHARS: Final = 108  # what a printed line holds at body size
-_PAGE_LINES: Final = 55  # what a page holds below the name and contact line
+_LINE_CHARS, _PAGE_LINES = 108, 55  # about what a printed line holds, and a page below the contact line
 # The most a résumé shows, richest first, and the first that fits its page is used: lines per job from the newest on,
 # projects, lines per project, certificates, whether the coursework is there.
 _Amounts = tuple[tuple[int, int, int, int], int, int, int, bool]
 _AMOUNTS: Final[tuple[_Amounts, ...]] = (
     ((4, 4, 4, 4), 2, 3, 3, True),
     ((4, 4, 3, 2), 2, 2, 3, True),
-    ((4, 3, 2, 2), 2, 2, 3, False),
-    ((4, 3, 2, 1), 2, 1, 2, False),
+    ((4, 4, 3, 2), 2, 1, 3, False),
+    ((4, 3, 2, 2), 2, 1, 3, False),
+    ((4, 3, 2, 1), 1, 1, 2, False),
     ((3, 2, 1, 1), 1, 1, 1, False),
     ((2, 1, 1, 1), 1, 1, 1, False),
     ((1, 1, 1, 1), 0, 0, 1, False),
