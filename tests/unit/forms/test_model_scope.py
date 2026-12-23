@@ -285,8 +285,7 @@ async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str 
 
 
 @pytest.mark.parametrize("question", [
-    "Do you have any family members employed at Example Corp?",
-    "Have you or a relative ever been employed by Example Corp?", "Have you worked with Kubernetes before?",
+    "Have you worked with Kubernetes before?",
     "Do you have unrestricted work rights in the location of this role?",
     "What is your home country?", "Country of origin", "Who referred you, and how did you hear of us?",
     "Do you confirm that all statements in this application are true?",

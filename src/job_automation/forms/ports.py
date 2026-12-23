@@ -59,6 +59,7 @@ class OpenResponseRequest(BaseModel):
     company: str
     resume_context_redacted: str
     questions: tuple[FormField, ...]
+    home: str = ""  # city, region and country, only when a question is about an office
     hard: bool = True  # something has to be written: the stronger model
 
 

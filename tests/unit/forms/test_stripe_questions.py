@@ -6,14 +6,14 @@ from typing import Any
 
 import pytest
 
-from job_automation.candidate.domain.models import Education
+from job_automation.candidate.domain.models import Education, Location
 from job_automation.candidate.domain.privacy import resume_heading
 from job_automation.forms.domain.fill import is_consent_choice, may_ask, still_empty
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer, page_answers
 from tests.support.forms_rig import _KNOWN, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
-from tests.support.sample_data import build_candidate, sample_forms_candidate
+from tests.support.sample_data import build_candidate, make_pair, sample_forms_candidate
 
 _DEGREES = ("Associate's Degree", "Bachelor's Degree", "High School", "Master's Degree", "Other")
 _IN_CANADA = PostingContext("Stripe", "CA", "Greenhouse")
@@ -30,6 +30,61 @@ def _candidate(*, program: str = "Computer Programming", credential: str | None 
 def _ask(label: str, options: tuple[str, ...] = (), candidate: Any = None) -> str | None:
     field = FormField(id="q", label=label, kind="select" if options else "text", options=options, required=True)
     return confirmed_answer(field, candidate or _candidate(), _IN_CANADA)
+
+
+_OFFICES = ("Menlo Park, CA", "New York, NY", "Toronto, Canada")
+_NEVER = "I have never worked at Stripe"
+_WORKED = ("I currently work at Stripe as a full-time employee or intern",
+           "I currently work at Stripe in a contractor role",
+           "I have previously worked at Stripe in a contractor role", _NEVER)  # fmt: skip
+_TIES = "Do you have: a) any Personal/Familial Relationships (current employees); b) any Outside Business Activities?"
+_OFFICIAL = "A government official performs a public function. a) Have you held such a position in the last 5 years?"
+
+
+@pytest.mark.parametrize(("label", "options", "expected"), [
+    ("Have you ever worked for Stripe as an employee, intern or contractor? Note that false answers disqualify.",
+     _WORKED, _NEVER),
+    (_TIES, ("Yes", "No"), "No"), (_OFFICIAL, ("Yes", "No"), "No"),
+    ("Have you or a relative ever been employed by Stripe?", ("Yes", "No"), "No"),
+    ("Do you confirm that you have no conflict of interest?", ("Yes", "No"), None),
+    (_TIES, (), None),  # nothing is written in the owner's name
+    ("Have you ever been convicted of a crime?", ("Yes", "No"), None),
+])  # fmt: skip
+def test_a_tie_the_resume_does_not_name_is_no(label: str, options: tuple[str, ...], expected: str | None) -> None:
+    assert _ask(label, options) == expected
+
+
+def test_a_tie_to_a_company_on_the_resume_is_left_to_the_owner() -> None:
+    candidate = _candidate()
+    held = candidate.employment[0].model_copy(update={"company": "Stripe"})
+    candidate = candidate.model_copy(update={"employment": [held]})
+    assert _ask(_TIES, ("Yes", "No"), candidate) is None
+
+
+@pytest.mark.parametrize(("label", "home"), [
+    ("What is your preferred office location?", "Toronto, ON, CA"), ("Which team would you like to join?", ""),
+])  # fmt: skip
+@_sync
+async def test_the_model_learns_the_home_city_only_to_pick_an_office(tmp_path: Any, label: str, home: str) -> None:
+    rig = _Rig(tmp_path, answers={"o": "Toronto, Canada"})
+    info = rig.candidate.personal_info.model_copy(update={
+        "location": Location(city="Toronto", region="ON", country="CA"),
+    })  # fmt: skip
+    rig.candidate = rig.candidate.model_copy(update={"personal_info": info})
+    page = HtmlPage([_form(*_KNOWN, _select("o", label, _OFFICES, blank=""), final=True)])
+    assert await rig.fill(page) == () and page.values["o"] == "Toronto, Canada"
+    (request,) = rig.writer.requests
+    assert request.home == home and not request.hard  # a choice from a list is the fast model's
+
+
+@_sync
+async def test_an_answer_the_resume_does_not_state_is_shown_to_the_owner(tmp_path: Any) -> None:
+    rig, told = _Rig(tmp_path), list[tuple[str, str]]()
+    pair = make_pair(rig.job.job_id)
+    page = HtmlPage([_form(*_KNOWN, _select("t", _TIES, ("Yes", "No"), blank=""), final=True)])
+    await rig.service.fill(page, rig.job, pair, rig.candidate, resume="resume.pdf", letter="letter.pdf",
+                           tell=lambda asked, given: told.append((asked, given)))  # fmt: skip
+    assert page.values["t"] == "No" and told == [(_TIES, "No")]
 
 
 @pytest.mark.parametrize(("credential", "expected"), [

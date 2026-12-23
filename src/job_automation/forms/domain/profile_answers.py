@@ -1,7 +1,8 @@
 """Answers code gives from the confirmed profile. Pure: no I/O, no model calls.
 
 Legal questions fail closed: no known question form, no single asked country, no confirmed entry for it or no one
-option that says it means no answer. Neither yes nor no is ever a default.
+option that says it means no answer. Neither yes nor no is ever a default there. "No" is the default only for ties
+the résumé would name (``answers_no_by_default``), and the owner sees each one before Submit.
 """
 
 from __future__ import annotations
@@ -263,8 +264,31 @@ def _previous_employment(field: FormField, candidate: Candidate, posting: Postin
     here = "|".join(["here", "us", "our company", "this company", *(re.escape(word) for word in words[:1])])
     if not _ABOUT_APPLICANT.search(text) or _OTHER_PEOPLE.search(text) or not re.search(rf"\b(?:{here})\b", text):
         return None
-    worked = " ".join(words) in {_employer_key(e.company) for e in candidate.employment}
-    return _pick(field.options, "affirmative" if worked else "negative")
+    return _pick(field.options, "affirmative" if _worked_here(candidate, posting) else "negative")
+
+
+def _worked_here(candidate: Candidate, posting: PostingContext) -> bool:
+    return _employer_key(posting.employer) in {_employer_key(e.company) for e in candidate.employment}
+
+
+_TIES = re.compile(
+    r"\b(?:familial|family (?:members?|relationships?)|relatives?|outside business activit\w*|conflicts? of interest|"
+    r"government officials?|politically exposed)\b"
+)
+_NO_MEANS_SOMETHING_ELSE = re.compile(r"\b(?:no|not|none|without|free (?:of|from)|confirm|willing|disclosed?)\b")
+
+
+def _ties(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    """Relatives at the company, outside business, public office: "No" unless the résumé says the owner worked here."""
+    if _NO_MEANS_SOMETHING_ELSE.search(normalize_label(field.label)) or _worked_here(candidate, posting):
+        return None
+    return _pick(field.options, "negative")
+
+
+def answers_no_by_default(label: str) -> bool:
+    """Code answers from what the résumé does not say, so the owner is shown the answer."""
+    text = normalize_label(label)
+    return bool(_TIES.search(text) or _WORKED_HERE.search(text))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -276,7 +300,7 @@ _NOT_WHERE_YOU_LIVE = re.compile(
 _PREFERRED_NAME = re.compile(r"preferred (first )?name|nickname|name you (go|like)")
 _WORKED_HERE = re.compile(
     r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|"
-    r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before"
+    r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before|ever worked (for|at)\b"
 )
 _HEARD = re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")
 _REGION = re.compile(  # "please state your ..." is the verb, not the address field
@@ -322,7 +346,11 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     if is_eeo(field.label):
         return next((o for o in field.options if option_polarity(o) == "decline"), None)
     if _WORKED_HERE.search(text):
-        return _previous_employment(field, candidate, posting)
+        return _previous_employment(field, candidate, posting) or (
+            _ties(field, candidate, posting) if _TIES.search(text) else None
+        )
+    if _TIES.search(text):
+        return _ties(field, candidate, posting)
     if _HEARD.search(text):  # a person's name is the owner's to give
         return None if re.search(r"\bwho\b", text) else _learn_source(field, posting)
     if value := _studied(field, candidate) or _fit(field, _job_now(text, candidate)):

@@ -17,7 +17,13 @@ from job_automation.forms.domain.fill import (
     text_refused,
 )
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
-from job_automation.forms.domain.profile_answers import PostingContext, is_school, match_option, page_answers
+from job_automation.forms.domain.profile_answers import (
+    PostingContext,
+    answers_no_by_default,
+    is_school,
+    match_option,
+    page_answers,
+)
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job, JobPostingFacts
 from job_automation.shared.llm import LLMError
@@ -28,6 +34,7 @@ FORM_VERSION = "form-v2"
 MAX_PAGES = 15
 _STUCK_AFTER = 2  # the same page came back this often after Next
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
+_OFFICE = re.compile(r"\b(?:offices?|hubs?|work ?sites?)\b", re.IGNORECASE)
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
 LATER_PAGES = "Later pages were not checked and may hold legal questions: check every one before you click Submit"
@@ -59,7 +66,7 @@ class _Filling:
     posting: PostingContext
     resume_text: str
     files: dict[str, str]  # "resume" / "letter" -> path, removed once uploaded
-    tell: Callable[[str, str], None]  # question, answer: what the model decided, for the owner to check
+    tell: Callable[[str, str], None]  # question, answer: what the résumé does not state, for the owner to check
     wanted: dict[str, str | None] = field(default_factory=dict)  # this page: what was put in each field
     left: set[str] = field(default_factory=set)  # this page: fields that refused their value
 
@@ -142,6 +149,8 @@ class FormService:
             for item in new:
                 run.wanted[item.id] = answers[item.id]
                 await self._type(run, item, answers[item.id])
+                if (given := answers[item.id]) and item.id not in run.left and answers_no_by_default(item.label):
+                    run.tell(question_text(item), _option(item) if item.group else given)
             snap = await run.page.snapshot()
         ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
         questions = _questions([
@@ -189,11 +198,14 @@ class FormService:
         self, run: _Filling, writer: FormOpenWriterPort, questions: list[FormField], snap: PageSnapshot
     ) -> None:
         """One request for everything code left empty; what the model does not know stays empty for the owner."""
+        home = run.candidate.personal_info.location
+        asks_office = home is not None and any(_OFFICE.search(q.label) for q in questions)
         request = OpenResponseRequest(
             posting_title=strip_untrusted_fences(run.job.posting.title),
             company=strip_untrusted_fences(run.job.posting.company),
             resume_context_redacted=strip_untrusted_fences(redact_hard_pii(run.resume_text)[0]),
             questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
+            home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_office else "",
             hard=any(map(needs_thought, questions)),
         )
         try:
