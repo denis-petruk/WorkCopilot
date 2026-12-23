@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from job_automation.entrypoints import _job_search, app, bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import RunDiary, build_run_diary, did_from_run_args
-from job_automation.forms.application.toolbox import FormToolbox, SecretVault
+from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
 from job_automation.infrastructure.llm.skill_relation_proposer import SKILL_RELATION_VERSION
@@ -384,20 +384,18 @@ def test_option_not_found_names_the_field(
 
 
 @_sync
-async def test_toolbox_rebuild_keeps_context_redacts_and_carries_no_value() -> None:
-    vault = SecretVault()
-    vault.store_credential("Shelbyville")
+async def test_toolbox_rebuild_keeps_context_and_carries_no_value() -> None:
     label = "Why do you want to work in this office?"  # a model writes only open questions
     page = HtmlPage([_form(_combo("pref", label, "Springfield|Shelbyville", static=True))])
     candidate = build_candidate(sample_forms_candidate())
-    toolbox = FormToolbox(site="greenhouse", page=page, candidate=candidate, vault=vault)
+    toolbox = FormToolbox(page=page, candidate=candidate)
     with pytest.raises(PageError) as caught:
         await toolbox.fill_form_fields({"pref": "Atlantis"})
     err = caught.value
     assert PageError.__bases__ == (Exception,)
     assert str(err) == "option_not_found:fill" and err.args == ("option_not_found", "fill", "pref")
     assert (err.label, err.kind, err.option_count, err.typeahead) == (label, "text", 2, False)
-    assert err.options[0] == "Springfield" and "Shelbyville" not in err.options  # through the vault
+    assert err.options[0] == "Springfield"
     assert err.frames and all(path.startswith("src/job_automation/") for path, _, _ in err.frames)
     assert "Atlantis" not in repr((err.args, vars(err)))
 

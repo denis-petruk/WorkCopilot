@@ -26,7 +26,7 @@ from job_automation.orchestration.run_edges import (
 def _undecided(state: RunState) -> FormOutcome:
     """The posting's outcome when an interrupt ended it without a form result (cancel, EOF, caps, deadline)."""
     decision, cursor = state["last_decision"], state["cursor"]
-    if decision in ("revise", "changes"):
+    if decision == "revise":
         return FormOutcome("parked", ("REVIEW_LIMIT",))
     if cursor is not None and cursor["phase"] == "captcha" and decision in ("done", "timeout"):
         return FormOutcome("parked", ("CAPTCHA_TIMEOUT",))

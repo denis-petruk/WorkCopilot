@@ -90,7 +90,6 @@ def scripted() -> Responder:
                         "start_date": position["start_date"], "highlights": position["highlights"]}],
         "projects": [], "skills": [{"name": "Python"}], "credentials": [], "languages": [], "links": [],
         "complete": True,
-        "answers": [{"id": "why", "value": "I enjoy your product."}, {"id": "tool", "value": "pytest"}],
         "resume": {"summary": _SUMMARY, "positions": []},
     }  # fmt: skip
 
@@ -265,21 +264,11 @@ def _documents(context: World, case: Case) -> tuple[DocumentPair, bootstrap.Tail
     return asyncio.run(container.service.gated(_job(case))).pair, container
 
 
-def _form(context: World, case: Case, pair: DocumentPair, *, tool_loop: bool) -> None:
-    async def pause(reason: str) -> bool:
-        return False
-
-    async def review(rows: object) -> Any:
-        return "changes"
-
-    container = bootstrap.build_forms_container(
-        context.settings, context.database, pause=pause, review=review, llm_port=context.router
-    )
+def _form(context: World, case: Case, pair: DocumentPair) -> None:
+    container = bootstrap.build_forms_container(context.settings, context.database, llm_port=context.router)
     service = container.service
     service.candidate = lambda: context.confirmed
     service.answers = lambda company, label: _EEO_ANSWERS.get(label)
-    if not tool_loop:
-        service.tool_loop = None
     resume = Path(context.settings.app_data_root) / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4 synthetic")
     asyncio.run(service.fill(cast(PagePort, StaticPage()), _job(case), pair, None, resume_path=str(resume)))
@@ -341,9 +330,7 @@ def _revise(container: bootstrap.TailoringContainer, case: Case, kind: Kind) -> 
     asyncio.run(container.service.revise(_job(case), kind, "Tighten the wording."))
 
 
-def _saved_profile_paths(
-    context: World, case: Case, service: CandidateIntakeService, *, tool_loops: tuple[bool, ...]
-) -> None:
+def _saved_profile_paths(context: World, case: Case, service: CandidateIntakeService) -> None:
     """The saved profile through tailoring, both revisions and the form."""
     state = service.get_active_state()
     assert state is not None
@@ -351,8 +338,7 @@ def _saved_profile_paths(
     pair, container = _documents(context, case)
     for kind in _KINDS:
         _revise(container, case, kind)
-    for tool_loop in tool_loops:
-        _form(context, case, pair, tool_loop=tool_loop)
+    _form(context, case, pair)
 
 
 def _later_requests(context: World, case: Case) -> None:
@@ -366,7 +352,7 @@ def _later_requests(context: World, case: Case) -> None:
         ))  # fmt: skip
 
     ingest(private_lines=_MARKS, released_lines=_RELEASE)
-    _saved_profile_paths(context, case, service, tool_loops=(True, False))
+    _saved_profile_paths(context, case, service)
 
 
 def _reload(context: World, case: Case, *, edited: bool) -> int:
@@ -381,11 +367,11 @@ def _reload(context: World, case: Case, *, edited: bool) -> int:
         ))  # fmt: skip
 
     ingest(_COMEBACK, ())
-    _saved_profile_paths(context, case, service, tool_loops=(True,))
+    _saved_profile_paths(context, case, service)
     before = len(context.recorder.calls)
     second = _COMEBACK.replace("2,000", "3,000") if edited else _COMEBACK
     ingest(second, _MARKS)
-    _saved_profile_paths(context, case, service, tool_loops=(True,))
+    _saved_profile_paths(context, case, service)
     return before  # requests up to here followed the first load, which was approved in full
 
 
@@ -463,20 +449,19 @@ def _later_paths(scan: _Scan, case: Case) -> list[str]:
 
 
 def _candidate_paths(scan: _Scan, recorder: Recorder, case: Case) -> None:
-    """Extraction, tailoring, revision and both form paths for a confirmed candidate."""
+    """Extraction, tailoring, revision and the form for a confirmed candidate."""
     with world(live=False, recorder=recorder, candidate=WHO) as context:
         scan.watch("extraction", recorder, lambda: _extraction(context, case))
         made: list[tuple[DocumentPair, bootstrap.TailoringContainer]] = []
         scan.watch("tailoring", recorder, lambda: made.append(_documents(context, case)))
         if not made:
-            scan.skipped += 4
+            scan.skipped += 3
             scan.failures.append("revision and form paths: not run because no documents were produced")
             return
         pair, container = made[0]
         for kind in _KINDS:
             scan.watch(f"revision_{kind}", recorder, partial(_revise, container, case, kind))
-        scan.watch("form_tool_loop", recorder, lambda: _form(context, case, pair, tool_loop=True), expect=3)
-        scan.watch("form_answerer", recorder, lambda: _form(context, case, pair, tool_loop=False))
+        scan.watch("form_tool_loop", recorder, lambda: _form(context, case, pair), expect=3)
 
 
 def run(cases: list[Case]) -> StageResult:

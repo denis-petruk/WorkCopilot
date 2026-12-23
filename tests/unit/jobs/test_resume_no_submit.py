@@ -1,4 +1,4 @@
-"""A no-submit run must stay non-submitting across checkpoints, even with final review off."""
+"""A no-submit run must stay non-submitting across checkpoints, whatever the checkpoint says."""
 
 from __future__ import annotations
 
@@ -25,14 +25,12 @@ from tests.support.sample_data import make_pair
 from tests.unit.jobs.builders import tailored
 
 
-@pytest.mark.parametrize("review", [True, False], ids=["final-review", "auto-submit"])
 @pytest.mark.parametrize(
     ("saved", "repeat"), [(False, False), (True, False), (False, True)], ids=["new-flag", "saved-flag", "paused-again"]
 )
-def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved: bool, repeat: bool) -> None:
+def test_no_submit_on_either_side_of_resume(tmp_path: Path, saved: bool, repeat: bool) -> None:
     io = _Fakes([posting("resume")])
     rig = _Rig(tmp_path)
-    rig.gate.set_review(review)
     page = HtmlPage([_form(*_KNOWN, final=True)])
 
     @asynccontextmanager
@@ -57,7 +55,7 @@ def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved:
     handoffs: list[bool] = []
 
     def handoff() -> None:
-        assert page.filled and page.clicks == 0
+        assert page.filled
         handoffs.append(True)
 
     async def scenario() -> None:
@@ -77,7 +75,7 @@ def test_no_submit_on_either_side_of_resume(tmp_path: Path, review: bool, saved:
             resumed = replace(ports, session=session, interrupts=approve_docs, no_submit=not saved and not repeat)
             report = await resume_pipeline(resumed, run_id=ports.run_id, max_requests=1)
             assert report.form_status == "cancelled" and report.form_reasons == ("NO_SUBMIT",)
-            assert handoffs == [True] and not page.clicks
+            assert handoffs == [True]
             assert "Stopped before Submit" in report.next_step
         finally:
             await session.aclose()

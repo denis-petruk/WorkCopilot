@@ -219,7 +219,7 @@ class _FormSteps:
 
     async def fill(
         self, page: PagePort, job: Job, pair: DocumentPair, cursor: FormCursor | None, *, resume_path: str,
-        letter_path: str | None = None, recheck: bool = False, resume_context: str | None = None,
+        letter_path: str | None = None, resume_context: str | None = None,
     ) -> FillStep:  # fmt: skip
         self.owner.job = job
         if not await self.owner.may_fill():
@@ -229,7 +229,7 @@ class _FormSteps:
         self.owner.say("form", "Filling in the form.", once=True)
         outages = llm_retry.give_ups()
         step = await self.inner.fill(
-            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
+            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path,
             resume_context=resume_context,
         )  # fmt: skip
         if step.manual:
@@ -529,8 +529,7 @@ def run_auto(
 class TerminalPrompts:
     """The terminal's side of `OwnerPrompts`."""
 
-    def __init__(self, mail_user: str = "") -> None:
-        self.mail_user = mail_user
+    def __init__(self) -> None:
         self._rewrite: tuple[str, str, str] | None = None  # job, kind and the text the rewrite was asked for
 
     async def review(self, pair: DocumentPair) -> Decision:
@@ -556,7 +555,7 @@ class TerminalPrompts:
                 raise ReviewCancelled
 
     async def pause(self, reason: str) -> bool:
-        return await _job_search._terminal_pause(reason, user=self.mail_user)
+        return await _job_search._terminal_pause(reason)
 
     async def select(self, parked: list[Any]) -> dict[str, list[str]]:
         return await _job_search._terminal_resolve_select(parked)

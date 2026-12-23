@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from evals.thresholds import THRESHOLDS
-from job_automation.infrastructure.llm.form_answers import FORM_VERSION
 from job_automation.infrastructure.llm.form_open_writer import FORM_OPEN_WRITER_VERSION
 from job_automation.infrastructure.llm.job_inference import JOB_MODEL_VERSION
 from job_automation.jobs.domain.policies import MATCHER_VERSION
+from job_automation.orchestration.form_graph import FORM_VERSION
 from job_automation.tailoring.domain.documents import RESUME_RENDERER_VERSION, TAILORING_VERSION
 
 RESULTS = Path(__file__).parent / "results"

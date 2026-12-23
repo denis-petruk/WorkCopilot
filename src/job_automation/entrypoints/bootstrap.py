@@ -10,14 +10,13 @@ import os
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Literal
 
 import pycountry
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -28,14 +27,10 @@ from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, Re
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
 from job_automation.forms.application.service import form_trace as _form_trace
-from job_automation.forms.application.submit import SubmissionGate
-from job_automation.forms.ports import FormToolLoopPort, MailPort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
 from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_inference import (
@@ -53,10 +48,7 @@ from job_automation.infrastructure.locking.local_lock import (
     SerializedLLMPort,
     job_locks,
 )
-from job_automation.infrastructure.mail.imap import ImapMail
-from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
 from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
@@ -441,26 +433,7 @@ INDEED_REMOVED = "run:indeed_removed"
 @dataclass(frozen=True, slots=True)
 class FormsContainer:
     service: FormService
-    gate: SubmissionGate
     repo: FileFormRepository
-
-
-def _build_mail_port(settings: AppSettings, keys: KeyringStore) -> MailPort:
-    """Build MCP primary mail adapter (when enabled) with domain-scoped IMAP fallback."""
-    if not settings.mcp_mail_enabled:
-        return FallbackMailPort(None, ImapMail(settings.mail_host, settings.mail_user, keys))
-    mcp = McpMailAdapter(
-        transport=settings.mcp_mail_transport,
-        command=settings.mcp_mail_command,
-        args=settings.mcp_mail_args,
-        url=settings.mcp_mail_url,
-        tool_name=settings.mcp_mail_tool_name,
-        timeout_s=settings.mcp_mail_timeout_s,
-        poll_attempts=settings.mcp_mail_poll_attempts,
-        poll_interval_s=settings.mcp_mail_poll_interval_s,
-    )
-    imap = ImapMail(settings.mail_host, settings.mail_user, keys) if settings.mail_host.strip() else None
-    return FallbackMailPort(mcp, imap)
 
 
 def build_answer_store(settings: AppSettings) -> FileFormRepository:
@@ -472,26 +445,18 @@ def build_forms_container(
     settings: AppSettings,
     database: SQLiteDatabase,
     *,
-    pause: Callable[[str], Awaitable[bool]],
-    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     llm_port: LLMPort | None = None,
     counters: RunCounters | None = None,
     pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
     hand_over: bool = False,
 ) -> FormsContainer:
-    """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
+    """The form model, with tools, and the open writer behind the shared inference slot."""
     llm = _traced_role_port(settings, "MODEL_FORM", "forms", llm_port=llm_port, counters=counters)
+    assert isinstance(llm, LLMToolPort)  # every wrapper of the adapter keeps its tool calls
     writer_llm = _traced_role_port(settings, "MODEL_WRITER", "forms", llm_port=llm_port, counters=counters)
     repo = FileFormRepository(settings.app_data_root)
-    gate = SubmissionGate(repo)
     candidates = SQLiteCandidateRepository(database, expected_active=settings.expected_candidate)
 
-    account = None
-    if not settings.public_start:  # A public form that requires a login stops with ACCOUNT_REQUIRED.
-        keys = KeyringStore()
-        mail = _build_mail_port(settings, keys)
-        account = AccountService(accounts=repo, keys=keys, mail=mail, pause=pause)
-    answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     open_writer = FormOpenWriter(
         writer_llm,
         writer_temperature=settings.writer_temperature,
@@ -499,23 +464,17 @@ def build_forms_container(
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
     )
-    tool_loop: FormToolLoopPort | None = (
-        LangGraphFormToolLoop(llm)
-        if (llm_port is None or isinstance(llm_port, LLMToolPort)) and isinstance(llm, LLMToolPort)
-        else None
-    )
     record = _trace_record(settings)
     service = FormService(
-        port=answerer, candidate=_active_candidate(candidates), repository=repo, gate=gate, pause=pause, review=review,
-        account=account, answers=repo.answer, term_expander=_term_expander(database),
+        candidate=_active_candidate(candidates), repository=repo, answers=repo.answer,
         trace=None if record is None else _form_trace(record),
         pronoun_prompt=None if pronouns is None else _CallablePronounPrompt(pronouns),
         profile_writer=CandidateProfileWriter(candidates),
-        tool_loop=tool_loop,
+        tool_loop=LangGraphFormToolLoop(llm),
         open_writer=open_writer,
         hand_over=hand_over,
     )  # fmt: skip
-    return FormsContainer(service, gate, repo)
+    return FormsContainer(service, repo)
 
 
 class _CallablePronounPrompt:
@@ -633,8 +592,6 @@ def document_run_query(title: str, location: str, board: str | None, limit: int)
 def build_run_form_stage(
     settings: AppSettings,
     *,
-    pause: Callable[[str], Awaitable[bool]],
-    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     pronouns: Callable[[tuple[str, ...]], str | None] | None = None,
     hand_over: bool = False,
 ) -> tuple[FormsContainer, TailoringContainer]:
@@ -644,9 +601,7 @@ def build_run_form_stage(
     """
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     return (
-        build_forms_container(
-            settings, database, pause=pause, review=review, pronouns=pronouns, hand_over=hand_over
-        ),
+        build_forms_container(settings, database, pronouns=pronouns, hand_over=hand_over),
         build_tailoring_container(settings, database),
     )
 

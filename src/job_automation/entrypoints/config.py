@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 import re
-import shlex
 import stat
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
 from job_automation.infrastructure.llm.resume_parser import DEFAULT_LLM_NUM_CTX, DEFAULT_OLLAMA_NUM_PREDICT
-from job_automation.infrastructure.mail.mcp_mail import McpMailError, validate_mcp_command, validate_mcp_url
 from job_automation.jobs.ports import GreenhouseBoards
 from job_automation.shared.llm import ModelRole
 
 LLMProvider = Literal["ollama", "nvidia", "groq"]
-_SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
 def _setting(default: object, name: str, unprefixed: str | None = None, **limits: Any) -> Any:
@@ -162,17 +159,6 @@ class AppSettings(BaseSettings):
     writer_temperature: float = _setting(0.3, "WRITER_TEMPERATURE", ge=0, le=2)
     model_extract: str = _setting("qwen3.5:9b", "MODEL_EXTRACT")
     model_writer: str = _setting("", "MODEL_WRITER")
-    mail_host: str = _setting("", "MAIL_HOST")
-    mail_user: str = _setting("", "MAIL_USER")
-    mcp_mail_enabled: bool = _setting(False, "MCP_MAIL_ENABLED")
-    mcp_mail_transport: Literal["stdio", "http"] = _setting("stdio", "MCP_MAIL_TRANSPORT")
-    mcp_mail_command: str = _setting("", "MCP_MAIL_COMMAND")
-    mcp_mail_args: tuple[str, ...] = _setting((), "MCP_MAIL_ARGS")
-    mcp_mail_url: str = _setting("", "MCP_MAIL_URL")
-    mcp_mail_tool_name: str = _setting("search_messages", "MCP_MAIL_TOOL_NAME", min_length=1)
-    mcp_mail_timeout_s: float = _setting(15.0, "MCP_MAIL_TIMEOUT_S", gt=0)
-    mcp_mail_poll_attempts: int = _setting(3, "MCP_MAIL_POLL_ATTEMPTS", ge=1)
-    mcp_mail_poll_interval_s: float = _setting(2.0, "MCP_MAIL_POLL_INTERVAL_S", ge=0)
     model_form: str = _setting("", "MODEL_FORM")
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
@@ -222,80 +208,6 @@ class AppSettings(BaseSettings):
         except (OSError, RuntimeError):
             raise ValueError("invalid_app_data_root") from None
         return root
-
-    @field_validator("mcp_mail_command")
-    @classmethod
-    def _validate_mcp_command(cls, value: str) -> str:
-        cmd = value.strip()
-        if not cmd:
-            return ""
-        try:
-            validate_mcp_command(cmd, ())
-        except McpMailError:
-            raise ValueError("mcp_mail_command_unsafe") from None
-        return cmd
-
-    @field_validator("mcp_mail_args", mode="before")
-    @classmethod
-    def _parse_mcp_args(cls, value: Any) -> tuple[str, ...]:
-        items: list[Any] | tuple[Any, ...]
-        if value is None:
-            return ()
-        if isinstance(value, str):
-            raw = value.strip()
-            if not raw:
-                return ()
-            if raw.startswith("["):
-                import json
-
-                loaded = json.loads(raw)
-                if not isinstance(loaded, list):
-                    raise ValueError("mcp_mail_args_invalid")
-                items = loaded
-            elif "," in raw:
-                items = [part.strip() for part in raw.split(",") if part.strip()]
-            else:
-                items = shlex.split(raw)
-        elif isinstance(value, list | tuple):
-            items = list(value)
-        else:
-            raise ValueError("mcp_mail_args_invalid")
-        out: list[str] = []
-        for item in items:
-            if not isinstance(item, str) or any(ch in "\x00\n\r" for ch in item):
-                raise ValueError("mcp_mail_args_invalid")
-            out.append(item)
-        return tuple(out)
-
-    @field_validator("mcp_mail_url")
-    @classmethod
-    def _validate_mcp_url(cls, value: str) -> str:
-        url = value.strip()
-        if not url:
-            return ""
-        try:
-            validate_mcp_url(url)
-        except McpMailError as exc:
-            creds = str(exc) == "mail:mcp_url_credentials"
-            raise ValueError("mcp_mail_url_credentials_forbidden" if creds else "mcp_mail_url_invalid") from None
-        return url
-
-    @field_validator("mcp_mail_tool_name")
-    @classmethod
-    def _validate_mcp_tool_name(cls, value: str) -> str:
-        name = value.strip()
-        if not _SAFE_TOOL_NAME.fullmatch(name):
-            raise ValueError("mcp_mail_tool_name_invalid")
-        return name
-
-    @model_validator(mode="after")
-    def _validate_mcp_mail_config(self) -> AppSettings:
-        if self.mcp_mail_enabled:
-            if self.mcp_mail_transport == "stdio" and not self.mcp_mail_command:
-                raise ValueError("mcp_mail_command_required")
-            if self.mcp_mail_transport == "http" and not self.mcp_mail_url:
-                raise ValueError("mcp_mail_url_required")
-        return self
 
     def __init__(self, **values: Any) -> None:
         try:

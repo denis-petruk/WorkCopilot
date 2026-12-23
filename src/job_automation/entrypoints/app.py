@@ -253,7 +253,7 @@ def _run_auto(settings: AppSettings, **options: Any) -> int:
     """`run_auto` with the terminal's prompts; Ctrl-C stops it."""
     try:
         return _auto.run_auto(
-            settings, _auto.TerminalPrompts(settings.mail_user), _auto.print_event, threading.Event(), **options
+            settings, _auto.TerminalPrompts(), _auto.print_event, threading.Event(), **options
         )
     except KeyboardInterrupt:
         print("\nStopped.")

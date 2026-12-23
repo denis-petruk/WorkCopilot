@@ -132,7 +132,6 @@ def test_final_submit_and_continue_controls_remain_unclicked(tmp_path: Path) -> 
     resume.write_bytes(b"%PDF-1.0 Synthetic resume")
     letter.write_bytes(b"%PDF-1.0 Synthetic cover letter")
     rig = _Rig(tmp_path)
-    rig.gate.set_review(True)
 
     async def scenario(tab: Any, page: ChromePage) -> None:
         step = await rig.service.fill(
@@ -147,6 +146,28 @@ def test_final_submit_and_continue_controls_remain_unclicked(tmp_path: Path) -> 
         with pytest.raises(PageError):
             await page.advance()
         assert await tab.evaluate("() => [window.nextEvents, window.submitEvents]", isolated_context=False) == [0, 0]
+
+    _run(scenario, html)
+
+
+_APPLICATION = '<label for="fn">First name</label><input id="fn">'
+
+
+@pytest.mark.parametrize(
+    ("html", "sign_in"),
+    [
+        (_APPLICATION + "<button>Submit application</button>", False),
+        (_APPLICATION + '<input type="password" style="display:none"><button>Submit application</button>', False),
+        ('<input type="email"><input type="password"><button>Go</button>', True),
+        ('<input type="email"><button>Sign in</button>', True),
+        ('<p>Enter the code</p><input autocomplete="one-time-code">', True),
+        ('<h1>Log in</h1><input type="email"><button>Continue</button>', True),
+        ("<p>Approve the sign-in push notification on your phone.</p>", True),
+    ],
+)
+def test_a_sign_in_page_is_recognised(html: str, sign_in: bool) -> None:
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        assert (await page.snapshot()).auth is sign_in
 
     _run(scenario, html)
 

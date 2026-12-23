@@ -158,13 +158,10 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
     resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python")
     initial = app.load_resume(settings, resume, llm_port=ExtractPort(), private_lines=())
     settings.pin_candidate(initial.candidate_id, initial.revision)
-    monkeypatch.setattr(bootstrap, "KeyringStore", _block)
     pipeline = bootstrap.build_pipeline_ports(settings, title="Engineer", location="CA", greenhouse_board="example")
     try:
-        forms, writer = bootstrap.build_run_form_stage(
-            settings, pause=_pause, review=_job_search._terminal_final_review
-        )
-        assert forms.service.account is None and pipeline.resolver is None and pipeline.checkpointer is None
+        forms, writer = bootstrap.build_run_form_stage(settings)
+        assert pipeline.resolver is None and pipeline.checkpointer is None
         assert pipeline.ready() is None and forms.service.candidate() == initial
         resume.write_text("Alex Rivera\nalex@example.test\nSkills: Python, SQL")
         updated = app.load_resume(settings, resume, llm_port=ExtractPort(), private_lines=())
@@ -174,10 +171,6 @@ def test_public_start_pins_profile_and_disables_accounts(tmp_path: Path, monkeyp
                 read()
     finally:
         pipeline.close()
-
-
-async def _pause(reason: str) -> bool:
-    raise AssertionError(reason)
 
 
 def test_public_start_model_transport(tmp_path: Path) -> None:

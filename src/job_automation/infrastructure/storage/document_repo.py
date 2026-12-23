@@ -24,7 +24,6 @@ class FileDocumentRepository:
     def __init__(self, app_data_root: Path) -> None:
         self._root = app_data_root.absolute()
         private_directory(self._root)
-        self._settings = self._root / "settings.json"
 
     def _write(self, path: Path, payload: object) -> None:
         temp: str | None = None
@@ -104,14 +103,3 @@ class FileDocumentRepository:
             row = {"revision": doc.revision, "text": doc.text, "flags": list(doc.flags), "sha256": doc.sha256,
                    "evidence_sha256": evidence_sha256, "basis": doc.basis}  # fmt: skip
             self._write(folder / f"{doc.kind}-{doc.revision}.json", row)
-
-    def _setting(self, key: str, default: bool) -> bool:
-        try:
-            return bool(json.loads(self._settings.read_text(encoding="utf-8")).get(key, default))
-        except FileNotFoundError:
-            return default
-        except (OSError, ValueError, AttributeError):
-            raise PersistenceError("settings:unreadable") from None
-
-    def _set_setting(self, key: str, value: bool) -> None:
-        self._update(self._settings, lambda row: row.__setitem__(key, value))

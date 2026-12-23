@@ -70,15 +70,12 @@ def test_builders_guard_injected_and_configured_ports_on_every_retry(
     async def no_wait(_: float) -> None:
         return None
 
-    async def refuse(_: Any) -> Any:
-        return False
-
     monkeypatch.setattr(llm_retry, "_async_sleep", no_wait)
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
     given: Any = {} if builder.endswith("-configured") else {"llm_port": port}
     if builder.startswith("forms"):
-        forms = bootstrap.build_forms_container(settings, database, pause=refuse, review=refuse, **given)
-        guard = forms.service.port.llm  # type: ignore[attr-defined]
+        forms = bootstrap.build_forms_container(settings, database, **given)
+        guard = forms.service.tool_loop._llm_tools  # type: ignore[attr-defined]
     elif builder.startswith("tailoring"):
         guard = bootstrap.build_tailoring_container(settings, database, **given).service.port.llm  # type: ignore[attr-defined]
     elif builder == "extraction":

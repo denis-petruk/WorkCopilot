@@ -495,11 +495,6 @@ def is_country_question(label: str) -> bool:
     return bool(_AUTH.search(text) or _SPONSOR.search(text))
 
 
-def askable(field: FormField) -> bool:
-    """Required, empty, recognised open questions may go to the model; everything else never does."""
-    return field.required and not field.value.strip() and is_open_question(field)
-
-
 def valid_answer(field: FormField, value: str | None) -> str | None:
     """A model answer is used only if it is a permitted choice or bounded text."""
     if value is None or not value.strip():

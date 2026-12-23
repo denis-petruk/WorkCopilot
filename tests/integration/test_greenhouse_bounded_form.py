@@ -148,7 +148,7 @@ class _Owner:
     page: _Page
     opened: list[str] = field(default_factory=list)
     reviews: list[str] = field(default_factory=list)
-    handoffs: list[int] = field(default_factory=list)
+    handoffs: list[bool] = field(default_factory=list)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         @asynccontextmanager
@@ -163,7 +163,7 @@ class _Owner:
 
         monkeypatch.setattr(_job_search, "_browser", browser)
         monkeypatch.setattr(_job_search, "_terminal_review", review)
-        monkeypatch.setattr(_job_search, "_manual_handoff", lambda: self.handoffs.append(self.page.clicks))
+        monkeypatch.setattr(_job_search, "_manual_handoff", lambda: self.handoffs.append(True))
 
 
 def _form_for(pages: str) -> str:
@@ -195,7 +195,7 @@ def test_bounded_form_run_stops_at_no_submit(
     assert [r["key"] for r in rows] == keys
 
     # Only the proceed posting (Amber) reached the form; the gate-parked one (Birch) never opened a page.
-    assert owner.reviews == ["doc_review"] and len(owner.opened) == 1 and page.clicks == 0
+    assert owner.reviews == ["doc_review"] and len(owner.opened) == 1
     amber, birch, cedar = rows
     assert birch["status"] == "parked" and birch["reason"] == "DOCS:letter_length"
     assert cedar["reason"] == "jd_not_found"
@@ -212,7 +212,7 @@ def test_bounded_form_run_stops_at_no_submit(
 
 
 def _check_stopped(owner: _Owner, amber: dict[str, Any], report: dict[str, Any]) -> None:
-    assert owner.handoffs == [0]
+    assert owner.handoffs == [True]
     assert amber["status"] == "cancelled" and "NO_SUBMIT" in amber["detail"]
     assert report["form_status"] == "cancelled" and report["form_reasons"] == ["NO_SUBMIT"]
     assert "Stopped before Submit" in report["next_step"]

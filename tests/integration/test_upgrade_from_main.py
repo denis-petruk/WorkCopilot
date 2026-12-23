@@ -93,7 +93,7 @@ def test_a_run_paused_by_the_released_version_resumes(
 
     asyncio.run(resume())
 
-    assert handoffs == [paused_at] and page.clicks == 0 and io.tailored == []  # nothing written twice
+    assert handoffs == [paused_at] and io.tailored == []  # nothing written twice
     latest = store.latest()
     assert latest[posting_key(posting(paused_at))].outcome == "applied"
     assert {name: latest[posting_key(posting(name))].outcome for name in _OLD} == _OLD

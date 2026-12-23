@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 import docx
 from pydantic import ValidationError
@@ -45,7 +45,6 @@ from job_automation.forms.application.service import FormError
 from job_automation.forms.domain.fill import GENERAL, question_text
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.jobs.application.pipeline import (
     PipelinePorts,
     RunReport,
@@ -188,16 +187,8 @@ async def _terminal_review(pair: DocumentPair) -> Decision:
             return Decision("revise", "resume" if choice == "r" else "letter")
 
 
-async def _terminal_pause(reason: str, *, user: str) -> bool:
-    """Freeze the whole run for the human. Mailbox authorization stores an app password in the Keychain."""
-    if reason == "MAIL_AUTHORIZATION":
-        if not user:
-            print("mail:user_missing", file=sys.stderr)
-            return False
-        secret = getpass.getpass(f"First-time mailbox access: app password for {user} (blank to cancel): ")
-        if secret:
-            KeyringStore().set(f"job-automation:mail:{user}", secret)
-        return bool(secret)
+async def _terminal_pause(reason: str) -> bool:
+    """Freeze the whole run for the human."""
     prompt = "Complete the verification in the open window, then press Enter (q to give up): "
     try:
         answer = await asyncio.wait_for(asyncio.to_thread(input, prompt), timeout=900)
@@ -235,11 +226,6 @@ def _manual_handoff() -> None:
         input("When finished, press Enter to release the browser session: ")
     except EOFError:
         pass
-
-
-async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
-    # A legacy form callback must never turn terminal input into submission authorization.
-    raise ReviewCancelled
 
 
 def _terminal_pronouns(options: tuple[str, ...]) -> str | None:
@@ -295,10 +281,9 @@ def attach_form_stage(
     prompts: OwnerPrompts | None = None,
 ) -> tuple[PipelinePorts, BrowserRunSession]:
     """Wire the browser form stage and interrupt handler onto a pipeline; ``prompts`` replaces the terminal's."""
-    pause = prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user)
     with _run_counters(pipeline):  # the form stage's model ports count toward this run only
         forms, documents = build_run_form_stage(
-            settings, pause=pause, review=_terminal_final_review, pronouns=pronouns,
+            settings, pronouns=pronouns,
             hand_over=prompts is not None,  # `auto` and the web page: the owner takes over the open form
         )
     return _with_interrupts(settings, pipeline, forms=forms, documents=documents, prompts=prompts)
@@ -370,7 +355,7 @@ def _with_interrupts(
     box = PairBox()
     session = _run_browser(settings, ports, forms, box)
     handler = TerminalInterruptHandler(
-        pause=prompts.pause if prompts else partial(_terminal_pause, user=settings.mail_user),
+        pause=prompts.pause if prompts else _terminal_pause,
         review=_reviewer(documents, prompts.review if prompts else _terminal_review),
         box=box,
         session=session,

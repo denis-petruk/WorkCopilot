@@ -116,6 +116,20 @@ def test_what_the_owner_did_is_recorded(tmp_path: Path, answer: str, outcome: st
     assert seen_before_the_click == ([] if answer == "skip" else ["SUBMIT_UNCONFIRMED"])
 
 
+def test_a_captcha_nobody_passes_parks_the_posting(tmp_path: Path) -> None:
+    ports, _ = _ports(tmp_path, ["a"])
+
+    class Challenged:
+        async def fill(self, page: Any, job: Job, pair: Any, cursor: Any, **kwargs: Any) -> FillStep:
+            return FillStep("captcha", FormCursor(job.job_id, 0, (), "captcha", None))
+
+    def nobody(payload: Any) -> Literal["approve", "timeout"]:
+        return "approve" if payload["kind"] == "doc_review" else "timeout"
+
+    report = _run(replace(ports, form_steps=Challenged(), interrupts=nobody))
+    assert (report.form_status, report.form_reasons) == ("parked", ("CAPTCHA_TIMEOUT",))
+
+
 @pytest.mark.parametrize(("elsewhere", "fills"), [("applied", 0), ("failed", 1)])
 def test_a_posting_applied_by_something_else_meanwhile_is_skipped(tmp_path: Path, elsewhere: str, fills: int) -> None:
     ports, forms = _ports(tmp_path, ["a"])
