@@ -10,6 +10,7 @@ from job_automation.candidate.domain.models import Education, Location
 from job_automation.candidate.domain.privacy import resume_heading
 from job_automation.forms.domain.fill import is_consent_choice, may_ask, still_empty
 from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.pay import top_of_range
 from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer, page_answers
 from tests.support.forms_rig import _KNOWN, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
@@ -328,3 +329,32 @@ def test_a_long_essay_question_goes_to_the_model_but_long_terms_do_not() -> None
 def test_restrictions_from_an_earlier_employer_are_not_guessed_by_the_model() -> None:
     label = "Are you subject to any employment agreements and/or post-employment restrictions?"
     assert not may_ask(FormField(id="q", label=label, kind="select", options=_YN, required=True))
+
+
+def test_a_policy_box_is_ticked_and_a_statement_box_is_nobodys_but_the_owners() -> None:
+    def box(label: str) -> FormField:
+        return FormField(id="b", label=label, kind="checkbox", group="q[]", value="false", required=True)
+
+    posting = PostingContext("Acme", "CA", "Greenhouse")
+    policy = box("Applicant Privacy Policy (Global) * — Acknowledge/Confirm")
+    assert page_answers((policy,), _candidate(), posting) == {"b": "true"}
+    for label in ("Arbitration Agreement — Acknowledge/Confirm", "Applicant statement — I certify that this is true"):
+        assert page_answers((box(label),), _candidate(), posting) == {"b": None} and not may_ask(box(label))
+
+
+def test_a_former_employee_of_another_company_and_a_long_pay_question() -> None:
+    assert _ask("Are you a current or former employee of Parent Bank?", _YN) == "No"
+    assert _ask("Are you a current or former employee of Harbor Tools?", _YN) is None
+    label = "Many factors go into a range, including but not limited to location. What is your salary expectation?"
+    offered = top_of_range(
+        "The range for this position, including commission and/or bonuses is $170,000 - $190,000 CAD.", "CA"
+    )
+    posting = PostingContext("Acme", "CA", "Greenhouse", pay=offered)
+    field = FormField(id="q", label=label, kind="text", required=True)
+    assert "190,000" in (confirmed_answer(field, _candidate(), posting) or "")
+    assert top_of_range("Bonus: $170,000 - $190,000 CAD.", "CA") == ""
+
+
+def test_rating_myself_in_listed_areas_is_a_question_for_the_model() -> None:
+    label = "Please rate your proficiency (Beginner / Expert): * " + "Python and PyTorch : Big data : Statistics : " * 6
+    assert may_ask(FormField(id="q", label=label, kind="textarea", required=True))

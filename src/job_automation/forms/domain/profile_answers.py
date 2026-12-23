@@ -302,7 +302,7 @@ def _previous_employment(field: FormField, candidate: Candidate, posting: Postin
     return _pick(field.options, "affirmative" if _worked_here(candidate, posting) else "negative")
 
 
-_AT_A_COMPANY = re.compile(r"\b(?:worked|employed) (?:at|by) [A-Z]")
+_AT_A_COMPANY = re.compile(r"\b(?:(?:worked|employed) (?:at|by)|(?:current|former) employee of) [A-Z]")
 
 
 def _worked_at_another(field: FormField, candidate: Candidate) -> str | None:
@@ -362,7 +362,7 @@ _POLICY = re.compile(r"\b(?:willingness to be contacted|privacy|personal (?:data
     r"polic(?:y|ies)|guidelines)\b")
 _READ_OR_AGREED = re.compile(
     r"\b(?:i (?:have |hereby )?(?:read|acknowledge|agree|understand|consent|accept)|review and acknowledge|"
-    r"by submitting)\b"
+    r"by submitting)\b|\backnowledge ?/ ?confirm\b"
 )
 # These bind the owner or vouch for facts, so they stay the owner's.
 _BINDING = re.compile(

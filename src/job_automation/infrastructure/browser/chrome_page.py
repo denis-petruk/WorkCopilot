@@ -83,14 +83,19 @@ _SNAPSHOT = """() => {
     window.__jaSeq = seq;
     const box = ['checkbox', 'radio'].includes(el.type);
     // A radio's own label is one answer ("Yes"); the question is its group's legend.
-    // Boxes that share a name are one question too; boxes with names of their own are each a promise.
-    const many = el.type === 'checkbox' && el.name
-      && document.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1;
+    // Boxes that share a name, or have a list's name ("q[]"), are one question too; any other box is a promise.
+    const many = el.type === 'checkbox' && el.name && (el.name.endsWith('[]')
+      || document.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1);
     const group = (el.type === 'radio' || many) && el.closest('fieldset,[role=radiogroup],[role=group]');
     const legend = group && group.querySelector(':scope > legend');
     const question = group
       ? named(group) || clean((legend && legend.innerText) || group.getAttribute('aria-label') || '') : '';
-    const own = fieldLabel(el);
+    let own = fieldLabel(el);
+    if (el.tagName === 'TEXTAREA' && /:\\s*\\*?$/.test(own)) {  // "Rate these areas:" and the areas stand below it
+      const below = (el.getAttribute('aria-describedby') || '').split(' ').filter(i => i.endsWith('-description'))
+        .map(i => document.getElementById(i)).filter(e => e).map(e => e.innerText).join(' ');
+      own = clean(own + ' ' + below);
+    }
     const label = question && question !== own ? clean(question.slice(0, 450) + ' — ' + own) : own;
     const meta = (label + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
     if (vis && el.type !== 'file' && el.type !== 'email' && !/e-?mail|username|code|otp|token|passcode/.test(meta)) {

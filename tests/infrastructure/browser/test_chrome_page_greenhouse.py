@@ -442,6 +442,25 @@ def test_boxes_that_share_a_name_are_one_question_and_other_boxes_are_not() -> N
     ]
 
 
+def test_a_list_with_one_box_and_a_question_that_goes_on_below_are_read_whole() -> None:
+    html = (
+        "<form><fieldset><legend>Applicant Privacy Policy *</legend>"
+        "<input type='checkbox' id='p' name='q1[]' required><label for='p'>Acknowledge/Confirm</label></fieldset>"
+        "<label for='r'>Please rate your proficiency: *</label>"
+        "<textarea id='r' required aria-describedby='r-description r-error'></textarea>"
+        "<div id='r-description'><p>Python:</p><p>SQL:</p></div><div id='r-error'>Required</div></form>"
+    )
+
+    async def scenario(tab: Any, page: ChromePage) -> tuple[FormField, ...]:
+        first = (await page.snapshot()).fields
+        await page.fill(first[0].id, "true")
+        return (await page.snapshot()).fields
+
+    box, rating = _run(scenario, html)
+    assert (box.label, box.group, box.value) == ("Applicant Privacy Policy * — Acknowledge/Confirm", "q1[]", "true")
+    assert rating.label == "Please rate your proficiency: * Python: SQL:"
+
+
 def _open_embed(landed: str) -> None:
     """Snapshot the fixture served at ``landed`` by a page that expects the embed form; nothing leaves the machine."""
 

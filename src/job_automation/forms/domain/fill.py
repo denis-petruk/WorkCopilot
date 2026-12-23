@@ -437,12 +437,17 @@ _CUT_LIST = 100  # a search box loads its list in parts of this size: the right 
 def _is_long_essay(field: FormField) -> bool:
     """"Tell us about ...", however long; terms to accept do not start like that."""
     text = normalize_label(field.label)
-    return field.kind == "textarea" and len(text) < 4 * QUESTION_CUT and bool(_OPENER.match(_POLITE.sub("", text)))
+    opener = _POLITE.sub("", text)
+    return field.kind == "textarea" and len(text) < 4 * QUESTION_CUT and bool(
+        _OPENER.match(opener) or opener.startswith("rate your ")
+    )
 
 
 def may_ask(field: FormField) -> bool:
     """A required empty field the model may decide. The law, pay, consent, identity and private history never."""
     question = field.model_copy(update={"label": question_text(field)})
+    if field.kind == "checkbox" and _ATTESTATION.search(normalize_label(field.label)):  # "Statement — I certify ..."
+        return False
     if is_consent_choice(field) or (is_pay_expectation(question.label) and (field.kind != "checkbox" or field.group)):
         return field.required and field.visible and field.value.strip() in ("", "false")
     return (
