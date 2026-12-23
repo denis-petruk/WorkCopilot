@@ -2,6 +2,10 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: less than half the code
+
+- **The app went from 34,248 lines of Python to 15,539, and the tests from 14,953 to 10,908.** *Why:* most of it served cases v1 does not need. What went, what it costs and how I checked it: [the cleanup](docs/cleanup.md).
+
 ## 2026-12-23: a full live run, and what it found
 
 - **I ran the finished app live, with an invented person and with my own résumé,** and replaced the old video and pictures. *Why:* the old ones showed an app that no longer exists. [The proof](docs/proof.md).
