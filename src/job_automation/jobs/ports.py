@@ -188,6 +188,5 @@ class FormStepPort(Protocol):
         *,
         resume_path: str,
         letter_path: str | None = None,
-        recheck: bool = False,
         resume_context: str | None = None,
     ) -> FillStep: ...

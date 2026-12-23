@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from patchright.async_api import Error, Page, TimeoutError
+from patchright.async_api import Error, Page
 
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser import chrome_page
@@ -74,17 +74,6 @@ def test_fill_error_hides_value(caplog: pytest.LogCaptureFixture) -> None:
     _assert_clean(info.value, caplog)
 
 
-def test_login_password_error_hides_secret(caplog: pytest.LogCaptureFixture) -> None:
-    """FIX-R2-01"""
-    fake = _Page()
-    page = ChromePage(fake)  # type: ignore[arg-type]
-    fake.fail = TimeoutError(f"fill({_SECRET}) timed out")
-    with pytest.raises(PageError) as info:
-        asyncio.run(page.auth("login", "", _SECRET))
-    assert (info.value.code, info.value.step) == ("browser_timeout", "login")
-    _assert_clean(info.value, caplog)
-
-
 def test_fill_ok_unchanged(caplog: pytest.LogCaptureFixture) -> None:
     """FIX-R2-01"""
     caplog.set_level(logging.DEBUG)
@@ -98,7 +87,7 @@ class _Boom(_Page):
 
     def __init__(self, name: str) -> None:
         super().__init__()
-        self.name = name
+        self.name, self.url = name, "https://x.test"
 
     async def wait_for_load_state(self, *_: Any, **__: Any) -> None:
         if self.name == "settle":
@@ -136,16 +125,19 @@ class _BoomLoc(_Loc):
         return [self]
 
 
-@pytest.mark.parametrize("name", ["settle", "inner_text", "count"])
 @pytest.mark.parametrize(
-    ("call", "step"),
-    [(lambda page: page.auth("login", "", ""), "login"), (lambda page: page.enter_code("123"), "code_entry")],
-    ids=["auth", "enter_code"],
+    ("call", "name", "step"),
+    [
+        (lambda page: page.wait_settle(), "settle", "navigate"),
+        (lambda page: page.arm_confirmation(), "inner_text", "snapshot"),
+        (lambda page: chrome_page._visible_all(page.page.locator("button"), "click"), "count", "click"),
+    ],
+    ids=["settle", "inner_text", "count"],
 )
-def test_every_auth_call_is_mapped(
-    call: Callable[[ChromePage], Coroutine[Any, Any, Any]], step: str, name: str
+def test_every_browser_wait_and_read_is_mapped(
+    call: Callable[[ChromePage], Coroutine[Any, Any, Any]], name: str, step: str
 ) -> None:
-    """CR1-3: _settle, inner_text and count raise PageError, not a raw vendor Error."""
+    """CR1-3: a raw vendor Error never leaves the page adapter."""
     with pytest.raises(PageError) as info:
         asyncio.run(call(ChromePage(_Boom(name))))  # type: ignore[arg-type]
     assert info.value.step == step and info.value.__context__ is None
@@ -201,13 +193,9 @@ _URL = "https://jobs.example.test/jobs/1"
 class _Tab:
     def __init__(self, url: str, text: str) -> None:
         self.url, self.text, self.after = _URL, _FORM, (url, text)
-        self.first = self
 
     async def inner_text(self, _: str) -> str:
         return self.text
-
-    def get_by_role(self, *_: Any, **__: Any) -> _Tab:
-        return self
 
     async def click(self) -> None:
         self.url, self.text = self.after
@@ -231,8 +219,10 @@ def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("_short_wait")
 def test_submitted_needs_a_confirmation_that_is_new(url: str, text: str, confirmed: bool) -> None:
     async def go() -> bool:
-        page = chrome_page.ChromePage(_Tab(url, text))  # type: ignore[arg-type]
-        await page.submit()
+        tab = _Tab(url, text)
+        page = chrome_page.ChromePage(tab)  # type: ignore[arg-type]
+        await page.arm_confirmation()
+        await tab.click()  # the owner's click
         return await page.submitted()
 
     assert asyncio.run(go()) is confirmed

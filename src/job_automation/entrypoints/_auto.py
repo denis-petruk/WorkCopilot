@@ -24,7 +24,7 @@ from job_automation.entrypoints.bootstrap import (
     build_pipeline_ports,
     build_tailoring_container,
 )
-from job_automation.entrypoints.config import AppSettings, PreflightError, require_form_model
+from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, build_run_diary
 from job_automation.forms.application.service import FillStep, FormCursor
 from job_automation.forms.domain.fill import question_text
@@ -219,7 +219,7 @@ class _FormSteps:
 
     async def fill(
         self, page: PagePort, job: Job, pair: DocumentPair, cursor: FormCursor | None, *, resume_path: str,
-        letter_path: str | None = None, recheck: bool = False, resume_context: str | None = None,
+        letter_path: str | None = None, resume_context: str | None = None,
     ) -> FillStep:  # fmt: skip
         self.owner.job = job
         if not await self.owner.may_fill():
@@ -229,7 +229,7 @@ class _FormSteps:
         self.owner.say("form", "Filling in the form.", once=True)
         outages = llm_retry.give_ups()
         step = await self.inner.fill(
-            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path, recheck=recheck,
+            page, job, pair, cursor, resume_path=resume_path, letter_path=letter_path,
             resume_context=resume_context,
         )  # fmt: skip
         if step.manual:
@@ -439,8 +439,11 @@ class _Rounds:
 
 
 def _profile_problem(settings: AppSettings) -> str | None:
-    found = build_intake_container(settings).service.get_active_state()
+    container = build_intake_container(settings)
+    found = container.service.get_active_state()
     if found is None:
+        if container.repo.has_outdated_profile():
+            return "Your saved profile is from an older version: upload your résumé again on the page."
         return "No résumé is loaded yet: add it on the page, or run `load /path/to/resume.pdf` first."
     if found[0].intake_status != "ready":
         return "Your profile is not confirmed yet: check it on the page (`python -m job_automation`)."
@@ -496,9 +499,8 @@ def run_auto(
         return code
 
     try:
-        require_form_model(settings, forms_enabled=True)
         form_sites = parse_form_sites(settings.run_form_sites)
-    except (PreflightError, FormSiteConfigError) as exc:
+    except FormSiteConfigError as exc:
         return finished(f"Something in your settings needs fixing: {exc.code}", 2)
     lease = AdvisoryLock(settings.app_data_root / "run.lock").try_acquire()
     if lease is None:
@@ -529,8 +531,7 @@ def run_auto(
 class TerminalPrompts:
     """The terminal's side of `OwnerPrompts`."""
 
-    def __init__(self, mail_user: str = "") -> None:
-        self.mail_user = mail_user
+    def __init__(self) -> None:
         self._rewrite: tuple[str, str, str] | None = None  # job, kind and the text the rewrite was asked for
 
     async def review(self, pair: DocumentPair) -> Decision:
@@ -556,7 +557,7 @@ class TerminalPrompts:
                 raise ReviewCancelled
 
     async def pause(self, reason: str) -> bool:
-        return await _job_search._terminal_pause(reason, user=self.mail_user)
+        return await _job_search._terminal_pause(reason)
 
     async def ask(self, question: Any) -> str:
         hint = "yes/no, " if list(question.get("choices") or ()) == ["yes", "no"] else ""

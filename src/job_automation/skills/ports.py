@@ -5,11 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from job_automation.skills.domain.models import (
-    CanonicalSkill,
-    SkillCatalog,
-    SkillRelation,
-)
+from job_automation.skills.domain.models import CanonicalSkill, SkillCatalog, SkillRelation
 
 
 class SkillRepository(Protocol):

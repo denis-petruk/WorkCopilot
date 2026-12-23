@@ -1,4 +1,4 @@
-"""chat-completions HTTP LLM adapters for NVIDIA Build and Groq."""
+"""chat-completions HTTP adapter for NVIDIA Build."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, SecretStr
@@ -40,35 +40,17 @@ from job_automation.shared.llm import (
     ToolCallItem,
     UsageSnapshot,
 )
-from job_automation.shared.llm_trace import AttemptBoundaryError, PostingAttempts
-
-
-class _MeteredDispatch(httpx.AsyncBaseTransport):
-    """Charge immediately before the transport attempt, after request preparation and auth."""
-
-    def __init__(self, inner: httpx.AsyncBaseTransport, attempts: PostingAttempts) -> None:
-        self.inner, self.attempts = inner, attempts
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.attempts.charge()
-        return await self.inner.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self.inner.aclose()
-
-
-CloudProvider = Literal["nvidia", "groq"]
 
 
 class CloudLLMSettings(Protocol):
-    """Settings required by NVIDIA and Groq chat-completions adapters."""
+    """Settings the chat-completions adapter reads."""
 
     @property
     def llm_timeout_s(self) -> float: ...
     @property
-    def ollama_num_predict(self) -> int: ...
+    def llm_max_tokens(self) -> int: ...
     @property
-    def ollama_temperature(self) -> float: ...
+    def llm_temperature(self) -> float: ...
     @property
     def writer_temperature(self) -> float: ...
     @property
@@ -81,12 +63,6 @@ class CloudLLMSettings(Protocol):
     def nvidia_writer_model(self) -> str: ...
     @property
     def nvidia_extract_model(self) -> str: ...
-    @property
-    def groq_api_key(self) -> SecretStr: ...
-    @property
-    def groq_base_url(self) -> str: ...
-    @property
-    def groq_model(self) -> str: ...
 
 
 def _strict_schema(node: object) -> Any:
@@ -148,22 +124,20 @@ def _safe_error_detail(response: httpx.Response) -> str:
     return clean_detail(raw)
 
 
-def _classify_http_error(
-    provider: CloudProvider, response: httpx.Response, role: ModelRole, *, include_detail: bool = True
-) -> LLMError:
+def _classify_http_error(response: httpx.Response, role: ModelRole) -> LLMError:
     status = response.status_code
     detail = _safe_error_detail(response)
     lowered = detail.casefold()
     if status in (401, 403):
-        return LLMError(f"{provider} authentication failed (status {status})")
+        return LLMError(f"nvidia authentication failed (status {status})")
     if status == 404 or "model_not_found" in lowered or "not found" in lowered:
-        return LLMUnsupportedCapability(f"{role} model is unavailable in {provider}")
+        return LLMUnsupportedCapability(f"{role} model is unavailable in nvidia")
     if any(token in lowered for token in ("context length", "maximum context", "too many tokens", "context_length")):
-        return LLMContextOverflow(f"{provider} request exceeded context window")
+        return LLMContextOverflow("nvidia request exceeded context window")
     if status == 429:
-        return LLMUnavailable(f"{provider} rate limit exceeded (status 429)", retry_after=_retry_after(response))
-    message = f"{provider} returned error status {status}"
-    if detail and include_detail:
+        return LLMUnavailable("nvidia rate limit exceeded (status 429)", retry_after=_retry_after(response))
+    message = f"nvidia returned error status {status}"
+    if detail:
         message = f"{message}: {detail}"
     if status >= 500:
         return LLMUnavailable(message, retry_after=_retry_after(response))
@@ -206,20 +180,18 @@ def _to_chat_message(msg: LLMChatMessage) -> dict[str, Any]:
 _TRANSPORT_ERRORS = (TimeoutError, httpx.HTTPError, ConnectionError, OSError)
 
 
-def _transport_error(provider: CloudProvider, exc: Exception) -> LLMError:
+def _transport_error(exc: Exception) -> LLMError:
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
-        return timed_out(provider)
-    return LLMUnavailable(f"{provider} endpoint could not be reached")
+        return timed_out("nvidia")
+    return LLMUnavailable("nvidia endpoint could not be reached")
 
 
 def _elapsed_ms(started: float) -> float:
     return max(0.0, (time.perf_counter() - started) * 1000.0)
 
 
-class HttpChatLLMAdapter(LLMPort, LLMToolPort):
-    """chat-completions `/chat/completions` adapter over httpx; each subclass names its provider."""
-
-    _provider: CloudProvider
+class NvidiaLLMAdapter(LLMPort, LLMToolPort):
+    """NVIDIA Build `/chat/completions` over httpx."""
 
     def __init__(
         self,
@@ -233,35 +205,31 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         self._role = role
         self._async_transport = async_transport
         self._sync_transport = sync_transport
-        self._attempts: PostingAttempts | None = None
-
-    def _setting(self, name: str) -> Any:
-        return getattr(self._settings, f"{self._provider}_{name}")
 
     def _endpoint(self) -> str:
-        return str(self._setting("base_url")).strip().rstrip("/") + "/chat/completions"
+        return self._settings.nvidia_base_url.strip().rstrip("/") + "/chat/completions"
 
     def _base_model(self) -> str:
-        return str(self._setting("model")).strip()
+        return self._settings.nvidia_model.strip()
 
     def model_name(self) -> str:
         chosen = ""
-        if self._provider == "nvidia" and self._role == "MODEL_WRITER":
+        if self._role == "MODEL_WRITER":
             chosen = self._settings.nvidia_writer_model.strip()
-        elif self._provider == "nvidia" and self._role == "MODEL_EXTRACT":
+        elif self._role == "MODEL_EXTRACT":
             chosen = self._settings.nvidia_extract_model.strip()
         name = chosen or self._base_model()
         if not name:
-            raise LLMUnsupportedCapability(f"{self._provider} model is not configured")
+            raise LLMUnsupportedCapability("nvidia model is not configured")
         return name
 
     def temperature(self) -> float:
         return role_temperature(self._settings, self._role)
 
     def _headers(self) -> dict[str, str]:
-        key = self._setting("api_key").get_secret_value().strip()
+        key = self._settings.nvidia_api_key.get_secret_value().strip()
         if not key:
-            raise LLMUnsupportedCapability(f"{self._provider} API key is not configured")
+            raise LLMUnsupportedCapability("nvidia API key is not configured")
         return {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
@@ -271,7 +239,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
     def _schema_hint(self, messages: list[dict[str, str]], schema: type[BaseModel]) -> None:
         """Without a strict response_format the wanted shape is written into the system message."""
         shape = schema.model_json_schema()
-        writer_json = self._provider == "nvidia" and self._role == "MODEL_WRITER"
+        writer_json = self._role == "MODEL_WRITER"
         if writer_json:
             shape = _strict_schema(shape)
         hint = "Respond with a single valid JSON object matching this schema: " + json.dumps(shape, ensure_ascii=False)
@@ -295,14 +263,13 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             "model": name,
             "messages": messages,
             "temperature": self.temperature() if request.temperature is None else request.temperature,
-            "max_tokens": min(request.max_tokens, self._settings.ollama_num_predict),
+            "max_tokens": min(request.max_tokens, self._settings.llm_max_tokens),
             "stream": False,
         }
         if request.seed is not None:
             payload["seed"] = request.seed
-        if self._provider == "nvidia":
-            # NVIDIA reasoning models otherwise spend max_tokens on reasoning and return empty content.
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        # NVIDIA reasoning models otherwise spend max_tokens on reasoning and return empty content.
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
         if use_strict_schema:
             payload["response_format"] = {
                 "type": "json_schema",
@@ -317,10 +284,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         return payload
 
     async def _post_async(self, payload: dict[str, Any], timeout_s: float) -> httpx.Response:
-        transport = self._async_transport
-        if self._attempts is not None:
-            transport = _MeteredDispatch(transport or httpx.AsyncHTTPTransport(), self._attempts)
-        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=self._async_transport) as client:
             return await client.post(self._endpoint(), headers=self._headers(), json=payload)
 
     async def _send(
@@ -341,7 +305,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         require_role(self._role, request.model_role)
-        nvidia_writer = self._provider == "nvidia" and self._role == "MODEL_WRITER"
+        nvidia_writer = self._role == "MODEL_WRITER"
         payload = self._build_structured_payload(
             self.model_name(), request, schema, use_strict_schema=not nvidia_writer
         )
@@ -350,11 +314,11 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         try:
             payload, response = await self._send(request, schema, payload, strict=not nvidia_writer)
         except _TRANSPORT_ERRORS as exc:
-            mapped = _transport_error(self._provider, exc)
+            mapped = _transport_error(exc)
         if mapped is not None:  # raised outside the handler so no vendor exception is chained
             raise mapped
         if response.status_code >= 400:
-            raise _classify_http_error(self._provider, response, self._role, include_detail=self._attempts is None)
+            raise _classify_http_error(response, self._role)
         elapsed_ms = _elapsed_ms(started)
         try:
             body = response.json()
@@ -403,7 +367,7 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         raise error from None
 
     def _tool_payload(self, request: LLMToolRequest) -> dict[str, Any]:
-        max_tokens = self._settings.ollama_num_predict
+        max_tokens = self._settings.llm_max_tokens
         if request.max_tokens is not None:
             max_tokens = min(request.max_tokens, max_tokens)
         return {
@@ -416,8 +380,6 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
         }
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        if self._attempts is not None:
-            raise AttemptBoundaryError("run:tools_not_permitted")
         require_role(self._role, request.model_role)
         payload = self._tool_payload(request)
         started = time.perf_counter()
@@ -426,18 +388,18 @@ class HttpChatLLMAdapter(LLMPort, LLMToolPort):
             with httpx.Client(timeout=self._settings.llm_timeout_s, transport=self._sync_transport) as client:
                 response = client.post(self._endpoint(), headers=self._headers(), json=payload)
         except _TRANSPORT_ERRORS as exc:
-            mapped = _transport_error(self._provider, exc)
+            mapped = _transport_error(exc)
         if mapped is not None:
             raise mapped
         if response.status_code >= 400:
-            raise _classify_http_error(self._provider, response, self._role)
+            raise _classify_http_error(response, self._role)
         elapsed_ms = _elapsed_ms(started)
         try:
             body = response.json()
         except ValueError:
-            raise LLMSchemaError(f"{self._provider} returned non-JSON tool response") from None
+            raise LLMSchemaError("nvidia returned non-JSON tool response") from None
         if not isinstance(body, Mapping):
-            raise LLMSchemaError(f"{self._provider} returned invalid tool response envelope")
+            raise LLMSchemaError("nvidia returned invalid tool response envelope")
         return _parse_tool_response(body, elapsed_ms)
 
 
@@ -501,27 +463,3 @@ def _parse_tool_response(body: Mapping[str, Any], elapsed_ms: float) -> LLMToolR
         output_tokens=usage.completion_tokens,
         reasoning_tokens=count(details.get("reasoning_tokens") if isinstance(details, Mapping) else None),
     )
-
-
-class NvidiaLLMAdapter(HttpChatLLMAdapter):
-    """NVIDIA Build chat-completions adapter; ``attempts`` meters a bounded document run."""
-
-    _provider: CloudProvider = "nvidia"
-
-    def __init__(
-        self,
-        settings: CloudLLMSettings,
-        role: ModelRole,
-        *,
-        async_transport: httpx.AsyncBaseTransport | None = None,
-        sync_transport: httpx.BaseTransport | None = None,
-        attempts: PostingAttempts | None = None,
-    ) -> None:
-        super().__init__(settings, role, async_transport=async_transport, sync_transport=sync_transport)
-        self._attempts = attempts
-
-
-class GroqLLMAdapter(HttpChatLLMAdapter):
-    """Groq chat-completions adapter."""
-
-    _provider: CloudProvider = "groq"

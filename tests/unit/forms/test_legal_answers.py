@@ -11,6 +11,7 @@ from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.forms.domain.fill import expected, is_sensitive, legal_question
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, classify_question, profile_facts, resolve_field
+from job_automation.jobs.domain.models import JobLocation
 from tests.support.forms_rig import _authorization, _form, _Rig, _select, _sync, _values
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, sample_forms_candidate
@@ -274,8 +275,9 @@ async def test_a_page_of_legal_questions_is_filled_from_confirmed_facts_only(
     tmp_path: Path, country: str, confirmed: list[tuple[Any, ...]] | None,
     questions: tuple[tuple[str, str, tuple[str, ...]], ...], values: dict[str, str], reasons: tuple[str, ...],
 ) -> None:
-    posting = PostingContext(employer="Acme", title="Engineer", country=country, source=None, summary="")
-    rig = _Rig(tmp_path, posting=posting)
+    rig = _Rig(tmp_path)
+    facts = rig.job.posting.model_copy(update={"location": JobLocation(country_code=country)})
+    rig.job = rig.job.model_copy(update={"posting": facts})
     if confirmed == []:
         rig.candidate = rig.candidate.model_copy(update={"application_profile": ApplicationProfile()})
     elif confirmed is not None:
@@ -283,8 +285,8 @@ async def test_a_page_of_legal_questions_is_filled_from_confirmed_facts_only(
             _authorization(code, allowed, sponsor, **({"source": source[0]} if source else {}))
             for code, allowed, sponsor, *source in confirmed
         ))  # fmt: skip
-    page = HtmlPage([_form(*(_select(*question) for question in questions))])
-    route = await rig.service.fill_page(rig.job, page, rig.posting)
+    page = HtmlPage([_form(*(_select(*question) for question in questions), final=True)])
+    step = await rig.fill(page)
     assert {k: v for k, v in (await _values(page)).items() if v} == values
-    assert route.reasons == reasons and route.route == ("park" if reasons else "continue")
+    assert step.reasons == reasons and step.status == ("parked" if reasons else "review")
     assert rig.llm.dispatched_calls == 0

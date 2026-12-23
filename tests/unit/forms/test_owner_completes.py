@@ -54,7 +54,7 @@ async def test_a_city_that_cannot_be_chosen_is_left_to_the_owner_on_the_open_for
     step = await _fill(rig, page)
 
     assert (step.status, step.manual) == ("review", ("Location (City)",))
-    assert set(page.values) == {"fn", "em"} and page.clicks == 0 and rig.repo.parked("job-0") is None
+    assert set(page.values) == {"fn", "em"} and rig.repo.parked("job-0") is None
 
 
 @_sync
@@ -100,7 +100,7 @@ async def test_another_page_failure_still_stops(tmp_path: Path) -> None:
 async def test_a_control_the_model_picks_and_cannot_be_filled_is_left_to_the_owner(tmp_path: Path) -> None:
     page = _page('<label for="why">Why us?</label><input id="why" type="text" required>')
     page.raises = {"why": "field_missing"}
-    toolbox = FormToolbox(site="s", page=page, candidate=_Rig(tmp_path).candidate, hand_over=True)
+    toolbox = FormToolbox(page=page, candidate=_Rig(tmp_path).candidate, hand_over=True)
 
     result = await toolbox.fill_form_fields({"why": "Because of the work."})
 

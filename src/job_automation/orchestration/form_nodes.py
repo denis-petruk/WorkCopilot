@@ -157,12 +157,3 @@ class FormNodes:
     def final_review(self, state: RunState) -> dict[str, Any]:
         """The filled form goes to the owner. No answer to a prompt can authorize a click."""
         return self.handoff()
-
-    def submit(self, state: RunState) -> dict[str, Any]:
-        """Reached when the form service asks for no review. There is no click here either."""
-        run, key = self.run, state["current"] or self.run.key
-        if run.already_applied():
-            return {"last_decision": "applied"}
-        if run.cursor is None or run.session.page(key) is None:
-            raise ValueError("submit needs an open form page")
-        return self.handoff()

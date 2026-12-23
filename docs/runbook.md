@@ -21,8 +21,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 
 ## Before You Start (Preflight Checklist)
 
-1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`). Résumés and letters use `nvidia/nemotron-3.5-super-vl-120b-a12b` (`NVIDIA_WRITER_MODEL`); reading postings can be moved with `NVIDIA_EXTRACT_MODEL`. An empty value, or a model that answers 403, 404 or 5xx, means `NVIDIA_MODEL` is used.
-   - **Paused providers (not checked in v1):** Ollama and Groq still run with `LLM_PROVIDER=ollama|groq`, but known limits make them unfit for v1: on the Groq free tier (8,000 tokens per minute) a multi-page `load` gets HTTP 429, reported as `resume:transport`; local `qwen3.5:9b` returns no education or credentials on `load`. They come back after v1.
+1. **NVIDIA Build (the only provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`). Résumés and letters use `nvidia/nemotron-3.5-super-vl-120b-a12b` (`NVIDIA_WRITER_MODEL`); reading postings can be moved with `NVIDIA_EXTRACT_MODEL`. An empty value, or a model that answers 403, 404 or 5xx, means `NVIDIA_MODEL` is used. The optional call settings are `LLM_NUM_CTX`, `LLM_TIMEOUT_S`, `LLM_MAX_TOKENS` and `LLM_TEMPERATURE`; the older `OLLAMA_*` names are ignored.
 2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
 3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
 
@@ -64,6 +63,8 @@ The page does this for you. Without the page, run `load`:
 
 `load` lists the lines it keeps back and the lines it will send; type the numbers of any that are personal, `+` and a number to release a kept line (the lists are then shown again), press Enter to send, or `q` to stop. If it stops with `candidate:owner_name_required`, nothing was sent: give the name as the résumé writes it (`--name "Full Name"`). Read the profile summary it prints. Then open the page to correct and confirm your details; its `Missing:` line lists what a form may ask for. If `auto` stops with `candidate:resume_review_required`, the profile was made before lines were checked: load the résumé again.
 
+Loading a changed résumé replaces what was read from the old one (work history, projects, skills, education, credentials, languages, links and summary), including any change made to those entries. Your answers stay, and so does every contact detail you typed or confirmed; the new résumé only fills the empty ones, so check them on the profile page. Confirm the profile again before a run. Loading the same file and sending the same lines changes nothing. A profile saved in an older format is not read (`candidate:resume_upload_required`): load the résumé again.
+
 `.venv/bin/python -m job_automation reset` archives `application.db` and starts an empty one.
 
 ### Choosing where to search
@@ -74,9 +75,9 @@ The page does this for you. Without the page, run `load`:
 - Leave `--title` out to search from the profile, or pass a phrase present in the listing. A posting whose link points to the employer's own site opens Greenhouse's embedded form for the same job. Applied, parked and skipped postings are removed before the batch of 20 is cut, so each run sees new ones.
 - If a board has no matches, check the title, location and link format. A failed board request is not the same as a successful search with no eligible jobs. Stop on access denial or a rate limit.
 
-A form may store field values, upload files or start authentication **before** the final Submit click. Only use a board where you have permission to apply.
+A form may store field values or upload files **before** the final Submit click. Only use a board where you have permission to apply.
 
-For payment, identity checks or required video interviews, stop and review the requirement yourself.
+The app has no accounts: a page that asks for a sign-in is left untouched and the posting is skipped (`ACCOUNT_REQUIRED`). For payment, identity checks or required video interviews, stop and review the requirement yourself.
 
 ---
 

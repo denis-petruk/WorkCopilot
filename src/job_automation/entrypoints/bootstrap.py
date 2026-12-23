@@ -9,14 +9,13 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Literal
 
 import pycountry
 
@@ -26,24 +25,18 @@ from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE, Re
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.application.account import AccountService
 from job_automation.forms.application.service import FormService
 from job_automation.forms.application.service import form_trace as _form_trace
-from job_automation.forms.application.submit import SubmissionGate
-from job_automation.forms.ports import FormToolLoopPort, MailPort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.infrastructure.llm.form_answers import LLMFormAnswerer
 from job_automation.infrastructure.llm.form_open_writer import FormOpenWriter
-from job_automation.infrastructure.llm.http_chat import GroqLLMAdapter, NvidiaLLMAdapter
+from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_inference import (
     JOB_MODEL_VERSION,
     LLMJobModelExtractor,
     chunk_jd,
     job_model_input_digest,
 )
-from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
-from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.locking.local_lock import (
@@ -51,13 +44,10 @@ from job_automation.infrastructure.locking.local_lock import (
     SerializedLLMPort,
     job_locks,
 )
-from job_automation.infrastructure.mail.imap import ImapMail
-from job_automation.infrastructure.mail.mcp_mail import FallbackMailPort, McpMailAdapter
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.artifact_store import LocalFileArtifactStore
 from job_automation.infrastructure.storage.board_catalog import SQLiteBoardCatalog
-from job_automation.infrastructure.storage.candidate_repo import CandidateProfileWriter, SQLiteCandidateRepository
+from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
 from job_automation.infrastructure.storage.form_repo import FileFormRepository
 from job_automation.infrastructure.storage.job_repo import SQLiteJobRepository
@@ -168,11 +158,7 @@ def _counted(port: LLMPort, counters: RunCounters | None) -> LLMPort:
 
 
 def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
-    if settings.llm_provider == "nvidia":
-        return NvidiaLLMAdapter(settings, role)
-    if settings.llm_provider == "groq":
-        return GroqLLMAdapter(settings, role)
-    return OllamaLLMAdapter(settings, role)
+    return NvidiaLLMAdapter(settings, role)
 
 
 def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
@@ -181,8 +167,11 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
         path = settings.app_data_root / "application.db"
         if not path.exists():
             return Identifiers()
-        found = SQLiteCandidateRepository(SQLiteDatabase(path)).get_active_candidate()
+        repository = SQLiteCandidateRepository(SQLiteDatabase(path))
+        found = repository.get_active_candidate()
         if found is None:
+            if repository.has_outdated_profile() and not loading():  # nothing says what to mask
+                raise CandidateNotReadyError("candidate:resume_upload_required")
             return Identifiers()
         if found[0].needs_resume_review and not loading():
             raise CandidateNotReadyError("candidate:resume_review_required")  # the guard then sends nothing
@@ -261,7 +250,7 @@ def build_extraction_pipeline(
     return LLMResumeParser(
         _guarded(settings, llm_port if llm_port is not None else _llm_adapter(settings, "MODEL_EXTRACT")),
         max_chars=settings.max_extract_chars,
-        max_tokens=settings.ollama_num_predict,
+        max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.max_extract_retries,
@@ -401,7 +390,7 @@ def _ready(
     def ready() -> str | None:
         found = candidates.get_active_candidate()
         if found is None:
-            return "run:no_candidate"
+            return "candidate:resume_upload_required" if candidates.has_outdated_profile() else "run:no_candidate"
         candidate, review = found
         if candidate.needs_resume_review:  # say so once, before any posting is tried
             return "candidate:resume_review_required"
@@ -415,26 +404,7 @@ def _ready(
 @dataclass(frozen=True, slots=True)
 class FormsContainer:
     service: FormService
-    gate: SubmissionGate
     repo: FileFormRepository
-
-
-def _build_mail_port(settings: AppSettings, keys: KeyringStore) -> MailPort:
-    """Build MCP primary mail adapter (when enabled) with domain-scoped IMAP fallback."""
-    if not settings.mcp_mail_enabled:
-        return FallbackMailPort(None, ImapMail(settings.mail_host, settings.mail_user, keys))
-    mcp = McpMailAdapter(
-        transport=settings.mcp_mail_transport,
-        command=settings.mcp_mail_command,
-        args=settings.mcp_mail_args,
-        url=settings.mcp_mail_url,
-        tool_name=settings.mcp_mail_tool_name,
-        timeout_s=settings.mcp_mail_timeout_s,
-        poll_attempts=settings.mcp_mail_poll_attempts,
-        poll_interval_s=settings.mcp_mail_poll_interval_s,
-    )
-    imap = ImapMail(settings.mail_host, settings.mail_user, keys) if settings.mail_host.strip() else None
-    return FallbackMailPort(mcp, imap)
 
 
 def build_answer_store(settings: AppSettings) -> FileFormRepository:
@@ -446,45 +416,32 @@ def build_forms_container(
     settings: AppSettings,
     database: SQLiteDatabase,
     *,
-    pause: Callable[[str], Awaitable[bool]],
-    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
     llm_port: LLMPort | None = None,
     counters: RunCounters | None = None,
-    hand_over: bool = False,
 ) -> FormsContainer:
-    """Form model behind the shared inference slot; passwords only in the Keychain, mail only for the current site."""
+    """The form model, with tools, and the open writer behind the shared inference slot."""
     llm = _traced_role_port(settings, "MODEL_FORM", "forms", llm_port=llm_port, counters=counters)
+    assert isinstance(llm, LLMToolPort)  # every wrapper of the adapter keeps its tool calls
     writer_llm = _traced_role_port(settings, "MODEL_WRITER", "forms", llm_port=llm_port, counters=counters)
     repo = FileFormRepository(settings.app_data_root)
-    gate = SubmissionGate(repo)
     candidates = SQLiteCandidateRepository(database)
 
-    keys = KeyringStore()
-    account = AccountService(accounts=repo, keys=keys, mail=_build_mail_port(settings, keys), pause=pause)
-    answerer = LLMFormAnswerer(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
     open_writer = FormOpenWriter(
         writer_llm,
         writer_temperature=settings.writer_temperature,
-        max_tokens=settings.ollama_num_predict,
+        max_tokens=settings.llm_max_tokens,
         context_limit=settings.llm_num_ctx,
         timeout_s=settings.llm_timeout_s,
     )
-    tool_loop: FormToolLoopPort | None = (
-        LangGraphFormToolLoop(llm)
-        if (llm_port is None or isinstance(llm_port, LLMToolPort)) and isinstance(llm, LLMToolPort)
-        else None
-    )
     record = _trace_record(settings)
     service = FormService(
-        port=answerer, candidate=_active_candidate(candidates), repository=repo, gate=gate, pause=pause, review=review,
-        account=account, answers=repo.answer, term_expander=_term_expander(database),
+        candidate=_active_candidate(candidates), repository=repo, answers=repo.answer,
         trace=None if record is None else _form_trace(record),
-        profile_writer=CandidateProfileWriter(candidates),
-        tool_loop=tool_loop,
+        tool_loop=LangGraphFormToolLoop(llm),
         open_writer=open_writer,
-        hand_over=hand_over,
+        hand_over=True,  # the owner waits at the browser: what cannot be filled is left to them
     )  # fmt: skip
-    return FormsContainer(service, gate, repo)
+    return FormsContainer(service, repo)
 
 
 def _term_expander(database: SQLiteDatabase) -> Callable[[Candidate, Sequence[str]], tuple[str, ...]]:
@@ -579,9 +536,6 @@ def search_country(candidate: Candidate | None) -> str:
 
 def build_run_form_stage(
     settings: AppSettings,
-    *,
-    pause: Callable[[str], Awaitable[bool]],
-    review: Callable[[tuple[tuple[str, str], ...]], Awaitable[Literal["submit", "changes"]]],
 ) -> tuple[FormsContainer, TailoringContainer]:
     """The form and tailoring services a run hands its tailored posting to, on the same app database.
 
@@ -589,9 +543,7 @@ def build_run_form_stage(
     """
     database = SQLiteDatabase(settings.app_data_root / "application.db")
     return (
-        build_forms_container(  # the owner waits at the browser: what cannot be filled is left to them
-            settings, database, pause=pause, review=review, hand_over=True
-        ),
+        build_forms_container(settings, database),
         build_tailoring_container(settings, database),
     )
 
@@ -746,25 +698,12 @@ def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None
 
 
 def build_resolve_service(
-    settings: AppSettings,
-    database: SQLiteDatabase,
-    outcomes: SQLiteOutcomeStore,
-    *,
-    counters: RunCounters | None = None,
+    settings: AppSettings, database: SQLiteDatabase, outcomes: SQLiteOutcomeStore
 ) -> ResolveService:
-    """The resolver behind the graph's resolve node (D21), on the real outcome store; no network until used."""
-    async def no_pause(_: str) -> bool:
-        return False
-
-    async def no_submit(_: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
-        return "changes"  # the graph's form steps own the review; this legacy path never submits
-
-    forms = build_forms_container(settings, database, pause=no_pause, review=no_submit, counters=counters)
-    writer = _traced_role_port(settings, "MODEL_WRITER", "resolve", counters=counters)
+    """The resolver behind the graph's resolve node (D21), on the real outcome store; no model and no network."""
     return ResolveService(
-        forms=forms.service, repository=forms.repo,
+        repository=FileFormRepository(settings.app_data_root),
         candidate=_active_candidate(SQLiteCandidateRepository(database)), save_profile=_profile_saver(settings),
-        port=LLMRecommender(writer, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
         outcomes=outcomes,
     )  # fmt: skip
 
@@ -772,13 +711,9 @@ def build_resolve_service(
 def _job_model_cache_namespace(settings: AppSettings) -> str:
     """Isolate old raw-JD rows and models extracted under different runtime settings."""
     options = (
-        settings.llm_provider, settings.effective_model_name("MODEL_EXTRACT"),
-        settings.ollama_host if settings.llm_provider == "ollama" else (
-            settings.nvidia_base_url if settings.llm_provider == "nvidia" else settings.groq_base_url
-        ),
-        settings.llm_num_ctx, settings.job_extraction_max_tokens,
-        settings.ollama_num_predict, settings.ollama_temperature, settings.ollama_reasoning,
-        settings.llm_timeout_s, settings.ollama_keep_alive,
+        settings.effective_model_name("MODEL_EXTRACT"), settings.nvidia_base_url,
+        settings.llm_num_ctx, settings.job_extraction_max_tokens, settings.llm_max_tokens,
+        settings.llm_temperature, settings.llm_timeout_s,
     )
     signature = hashlib.sha256(json.dumps(options).encode()).hexdigest()
     return f"canonical-jd-v1:{JOB_MODEL_VERSION}:{signature}"
@@ -1005,7 +940,7 @@ class _Run:
             ports,
             stored_pair=stored_pair,
             earlier=_earlier_reader(self.database, self.output),
-            resolver=build_resolve_service(self.settings, self.database, outcomes, counters=self.counters),
+            resolver=build_resolve_service(self.settings, self.database, outcomes),
         )
 
 

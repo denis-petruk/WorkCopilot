@@ -56,7 +56,6 @@ MODEL_UNAVAILABLE = "run:model_unavailable"  # rate limit or outage that outlast
 CAPTCHA_SECONDS = 900  # how long a CAPTCHA may stay unsolved before the posting parks (security.md)
 MAX_ROUNDS = 3  # question rounds per resolved posting
 MAX_RETRIES = 3  # failed attempts of one posting before it parks RETRY_LIMIT
-ParkNode = Literal["score_posting", "tailor", "form_fill"]
 class NoRunLoop(DomainError):
     """A port was called before the facade attached its event loop (fail-closed)."""
 

@@ -77,3 +77,15 @@ def test_cli_cannot_enable_automatic_submission(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as refused:
         app.main(argv)
     assert refused.value.code == 2
+
+
+@pytest.mark.parametrize("argv", [["load", "cv.txt"], ["web"], [], ["auto"], ["reset"]])
+def test_a_provider_left_in_env_from_an_earlier_version_gives_one_line(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("JOB_AGENT_MAIL_HOST", "mail.example.test")  # a removed setting is ignored
+    assert app.main(argv) == 2
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("config:nvidia_only:") and not (tmp_path / "data").exists()

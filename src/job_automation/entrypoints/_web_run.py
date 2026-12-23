@@ -27,6 +27,7 @@ _REASONS = {
     "config:nvidia_api_key_required": "There’s no NVIDIA key yet. Add it first.",
     "run:no_candidate": "There’s no résumé yet. Add yours first.",
     "candidate:resume_review_required": "Upload your résumé once more, so you can check what gets sent.",
+    "candidate:resume_upload_required": "Your saved profile is from an older version. Upload your résumé again.",
     "candidate:role_review_required": "Some jobs on your résumé need a quick look from you.",
 }
 

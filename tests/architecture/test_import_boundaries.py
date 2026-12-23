@@ -15,7 +15,7 @@ from tests.support.import_scan import SOURCE, absolute_modules, import_names, is
 
 _CONTEXTS = ("candidate", "jobs", "skills", "tailoring", "forms", "resolve")
 _STORAGE_AND_FRAMEWORKS = (
-    "job_automation.infrastructure", "sqlite3", "langchain", "langchain_ollama", "langgraph", "patchright"
+    "job_automation.infrastructure", "sqlite3", "langchain", "langgraph", "patchright"
 )
 _DOMAIN_BLOCKED = (
     "job_automation.infrastructure", "job_automation.entrypoints", "sqlite3", "patchright",
@@ -24,8 +24,8 @@ _DOMAIN_BLOCKED = (
 # what a file may not import, by the leading parts of its path under src/job_automation
 _BLOCKED: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("candidate",), (*_STORAGE_AND_FRAMEWORKS, "langchain_core", "pypdf", "docx")),
-    (("skills",), (*_STORAGE_AND_FRAMEWORKS, "ollama")),
-    (("jobs",), ("sqlite3", "pandas", "jobspy", "requests", "httpx", "ollama", "langchain_ollama",
+    (("skills",), _STORAGE_AND_FRAMEWORKS),
+    (("jobs",), ("sqlite3", "pandas", "jobspy", "requests", "httpx",
                  "job_automation.infrastructure", "job_automation.candidate")),
     (("skills", "domain", "models.py"), ("job_automation.candidate",)),
     (("skills", "domain", "seed.py"), ("job_automation.candidate",)),
@@ -40,8 +40,7 @@ _DEFERRED_OR_RETIRED = {
     "Evidence", "SourceFragment", "Outcome", "NestedAchievement", "SocialLink", "ProjectType", "Interests",
     "LegacyMigrationNotice",
 }
-_OLLAMA_ADAPTER = Path("infrastructure/llm/ollama.py")
-_OLLAMA_BYPASSES = ("ollama.Client", "ollama.AsyncClient", "ollama.chat", "ollama.generate", "ollama run")
+
 # the assembly, the node files that pause for a person, the form tool loop and the composition root
 _INTERRUPT_NODES = {Path("orchestration") / f"{name}_nodes.py" for name in ("document", "form", "resolve")}
 _LANGGRAPH_ALLOWED = _INTERRUPT_NODES | {
@@ -93,8 +92,6 @@ def _layer_violations(relative: Path, imports: set[str]) -> list[str]:
     found += [f"layer {name}" for name in imports if is_under(name, *blocked)]
     if parts[0] in _CONTEXTS and parts[1] == "domain":
         found += [f"domain {name}" for name in imports if name.split(".")[0].startswith("langchain")]
-    if relative != _OLLAMA_ADAPTER:
-        found += [f"ollama {name}" for name in imports if name.split(".")[0] in {"ollama", "langchain_ollama"}]
     if parts[0] not in {"entrypoints", "__main__.py"}:
         found += [f"entrypoints {name}" for name in imports if is_under(name, "job_automation.entrypoints")]
     if parts[0] == "infrastructure":
@@ -117,8 +114,6 @@ def _file_violations(root: Path) -> list[str]:
         if relative.parts[0] in _CONTEXTS and path.name != "ports.py" and relative.parts[1] != "domain":
             found += [f"protocol {node.name}" for node in classes
                       if any(ast.unparse(base).endswith("Protocol") for base in node.bases)]
-        if relative == _OLLAMA_ADAPTER:
-            found += [f"bypass {word}" for word in _OLLAMA_BYPASSES if word in text]
         violations += [f"{relative.as_posix()}: {violation}" for violation in found]
     return violations
 
@@ -130,21 +125,19 @@ def test_the_source_keeps_every_per_file_rule() -> None:
 _PLANTED = {
     "forms/application/a.py": "import playwright\nclass Port(Protocol): ...\nclass Outcome: ...\n",
     "jobs/domain/b.py": "import langchain_core\nfrom job_automation.jobs.application import service\nimport httpx\n",
-    "infrastructure/c.py": "from job_automation.forms.application.service import FormRequest\nimport ollama\n",
+    "infrastructure/c.py": "from job_automation.forms.application.service import FormRequest\n",
     "shared/d.py": "from job_automation.entrypoints import app\nimport langgraph.graph\n",
     "orchestration/run_edges.py": "import langchain_core\nfrom job_automation.infrastructure.llm import port\n",
     "orchestration/form_nodes.py": "from langgraph.types import Command\n",
-    "skills/e.py": "from job_automation.infrastructure.llm.recommend import _tag, public\n",
-    "infrastructure/llm/ollama.py": "ollama.chat\n",
+    "skills/e.py": "from job_automation.infrastructure.llm.tailoring import _tag, public\n",
 }
 _EXPECTED = (
     "a.py: playwright playwright", "a.py: protocol Port", "a.py: retired Outcome", "b.py: domain langchain_core",
     "b.py: layer job_automation.jobs.application", "b.py: layer httpx",
-    "c.py: use case job_automation.forms.application.service", "c.py: ollama ollama",
+    "c.py: use case job_automation.forms.application.service",
     "d.py: entrypoints job_automation.entrypoints.app", "d.py: langgraph langgraph.graph",
     "run_edges.py: edges langchain_core", "run_edges.py: edges job_automation.infrastructure.llm",
-    "form_nodes.py: more than interrupt", "e.py: private job_automation.infrastructure.llm.recommend._tag",
-    "ollama.py: bypass ollama.chat",
+    "form_nodes.py: more than interrupt", "e.py: private job_automation.infrastructure.llm.tailoring._tag",
 )  # fmt: skip
 
 
@@ -154,7 +147,7 @@ def test_each_rule_reports_a_planted_violation(tmp_path: Path) -> None:
         (tmp_path / name).write_text(text, encoding="utf-8")
     found = "\n".join(_file_violations(tmp_path))
     assert not [expected for expected in _EXPECTED if expected not in found], found
-    assert "private job_automation.infrastructure.llm.recommend.public" not in found
+    assert "private job_automation.infrastructure.llm.tailoring.public" not in found
 
 
 def test_every_context_has_its_layers_and_the_root_stays_empty() -> None:

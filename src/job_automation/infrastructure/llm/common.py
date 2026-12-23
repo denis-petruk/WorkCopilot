@@ -25,13 +25,13 @@ _T = TypeVar("_T", bound=BaseModel)
 
 class TemperatureSettings(Protocol):
     @property
-    def ollama_temperature(self) -> float: ...
+    def llm_temperature(self) -> float: ...
     @property
     def writer_temperature(self) -> float: ...
 
 
 def role_temperature(settings: TemperatureSettings, role: ModelRole) -> float:
-    return settings.writer_temperature if role == "MODEL_WRITER" else settings.ollama_temperature
+    return settings.writer_temperature if role == "MODEL_WRITER" else settings.llm_temperature
 
 
 async def invoke_as(llm: LLMPort, request: LLMRequest, schema: type[_T], invalid: str) -> _T:

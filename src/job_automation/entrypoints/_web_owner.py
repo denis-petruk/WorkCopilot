@@ -22,9 +22,7 @@ from job_automation.candidate.domain.intake import (
     UpfrontPersonalFactsCommand,
 )
 from job_automation.candidate.domain.models import (
-    AmbiguityResolution,
     Candidate,
-    ConflictResolution,
     Location,
     PersonalInfo,
     WorkAuthorization,
@@ -100,7 +98,13 @@ def _state() -> tuple[Candidate, IntakeReviewState | None] | None:
 
 def status() -> dict[str, bool]:
     found = _state()
-    return {"loaded": found is not None, "ready": found is not None and found[0].intake_status == "ready"}
+    settings = AppSettings()
+    outdated = found is None and (settings.app_data_root / "application.db").is_file()
+    return {
+        "loaded": found is not None,
+        "ready": found is not None and found[0].intake_status == "ready",
+        "outdated": outdated and build_intake_container(settings).repo.has_outdated_profile(),
+    }
 
 
 def saved_answers() -> dict[str, Any]:
@@ -158,30 +162,13 @@ def upload(
 def _pending(review: IntakeReviewState | None) -> list[dict[str, Any]]:
     if review is None:
         return []
-    items: list[dict[str, Any]] = [
+    return [
         {
             "id": gap.gap_id, "type": "gap", "text": f"Please check: {gap.field_key} ({gap.reason}).",
             "options": [["acknowledge", "I have checked this"]],
         }
         for gap in review.gaps if gap.blocking
     ]
-    items += [
-        {
-            "id": c.conflict_id, "type": "conflict",
-            "text": f"{c.field_key}: you confirmed “{c.existing_value}”, the new résumé says “{c.incoming_value}”.",
-            "options": [["keep_confirmed", "Keep mine"], ["accept_incoming", "Use the new one"]],
-        }
-        for c in review.conflicts if c.resolution_status == "pending"
-    ]
-    items += [
-        {
-            "id": a.ambiguity_id, "type": "ambiguity",
-            "text": f"A {a.entity_kind} on the new résumé may repeat one you already have.",
-            "options": [["merge_into_existing", "Same one"], ["create_new", "Different"], ["discard", "Ignore it"]],
-        }
-        for a in review.ambiguities if a.resolution_status == "pending"
-    ]
-    return items
 
 
 def _authorization_row(entry: WorkAuthorization) -> dict[str, Any]:
@@ -326,19 +313,6 @@ def _resolve(service: Any, candidate: Candidate, choices: dict[str, str]) -> Can
         candidate_id=candidate.candidate_id,
         expected_revision=candidate.revision,
         acknowledge_gap_ids=tuple(g.gap_id for g in review.gaps if choices.get(g.gap_id) == "acknowledge"),
-        conflict_resolutions=tuple(
-            ConflictResolution.model_validate({"conflict_id": c.conflict_id, "action": choices[c.conflict_id]})
-            for c in review.conflicts if choices.get(c.conflict_id)
-        ),
-        ambiguity_resolutions=tuple(
-            AmbiguityResolution.model_validate({
-                "ambiguity_id": a.ambiguity_id,
-                "action": choices[a.ambiguity_id],
-                "target_entity_id": a.candidate_entity_ids[0]
-                if choices[a.ambiguity_id] == "merge_into_existing" else None,
-            })
-            for a in review.ambiguities if choices.get(a.ambiguity_id)
-        ),
     )
     updated: Candidate = service.apply_review_edits(command)[0]
     return updated

@@ -22,7 +22,7 @@ from job_automation.entrypoints import _auto, _job_search, app, bootstrap
 from job_automation.entrypoints._prompts import HandoffResult
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, RunDiary, build_run_diary
-from job_automation.forms.application.toolbox import FormToolbox, SecretVault
+from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -349,7 +349,7 @@ def _combo(field_id: str, label: str, options: str, *, static: bool) -> str:
 def _field_line(tmp_path: Path, combo: str) -> tuple[str, str]:
     """The diary's account of a fill that found no such option, with the typed value and the employer known."""
     candidate = build_candidate(sample_forms_candidate())
-    toolbox = FormToolbox(site="greenhouse", page=HtmlPage([_form(combo)]), candidate=candidate)
+    toolbox = FormToolbox(page=HtmlPage([_form(combo)]), candidate=candidate)
     field_id = combo.split('for="')[1].split('"')[0]
     with pytest.raises(PageError) as caught:
         asyncio.run(toolbox.fill_form_fields({field_id: "Atlantis"}))
@@ -393,20 +393,18 @@ def test_option_not_found_names_the_field(
 
 
 @_sync
-async def test_toolbox_rebuild_keeps_context_redacts_and_carries_no_value() -> None:
-    vault = SecretVault()
-    vault.store_credential("Shelbyville")
+async def test_toolbox_rebuild_keeps_context_and_carries_no_value() -> None:
     label = "Why do you want to work in this office?"  # a model writes only open questions
     page = HtmlPage([_form(_combo("pref", label, "Springfield|Shelbyville", static=True))])
     candidate = build_candidate(sample_forms_candidate())
-    toolbox = FormToolbox(site="greenhouse", page=page, candidate=candidate, vault=vault)
+    toolbox = FormToolbox(page=page, candidate=candidate)
     with pytest.raises(PageError) as caught:
         await toolbox.fill_form_fields({"pref": "Atlantis"})
     err = caught.value
     assert PageError.__bases__ == (Exception,)
     assert str(err) == "option_not_found:fill" and err.args == ("option_not_found", "fill", "pref")
     assert (err.label, err.kind, err.option_count, err.typeahead) == (label, "text", 2, False)
-    assert err.options[0] == "Springfield" and "Shelbyville" not in err.options  # through the vault
+    assert err.options[0] == "Springfield"
     assert err.frames and all(path.startswith("src/job_automation/") for path, _, _ in err.frames)
     assert "Atlantis" not in repr((err.args, vars(err)))
 
@@ -469,7 +467,7 @@ def _load(
     monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(diary))
     monkeypatch.setenv("JOB_AGENT_TRACE", "1" if trace else "0")
     monkeypatch.setenv("JOB_AGENT_MAX_EXTRACT_RETRIES", "0")
-    monkeypatch.setenv("JOB_AGENT_LLM_PROVIDER", "ollama")  # the local-model load path (the default is nvidia)
+    monkeypatch.setenv("JOB_AGENT_NVIDIA_API_KEY", "synthetic-key")
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda settings, role: port)
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / f"{_FILE}-resume.txt"

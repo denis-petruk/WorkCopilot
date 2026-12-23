@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import getpass
-import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 from job_automation.entrypoints import _set_aside
 from job_automation.entrypoints._prompts import RunPrompts
@@ -34,7 +32,6 @@ from job_automation.forms.application.service import FormError
 from job_automation.forms.domain.fill import GENERAL
 from job_automation.forms.ports import PagePort
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.jobs.application.pipeline import (
     PipelinePorts,
     RunReport,
@@ -103,27 +100,14 @@ def review_warnings(pair: DocumentPair) -> tuple[str, ...]:
     )
 
 
-async def _terminal_pause(reason: str, *, user: str) -> bool:
-    """Freeze the whole run for the human. Mailbox authorization stores an app password in the Keychain."""
-    if reason == "MAIL_AUTHORIZATION":
-        if not user:
-            print("mail:user_missing", file=sys.stderr)
-            return False
-        secret = getpass.getpass(f"First-time mailbox access: app password for {user} (blank to cancel): ")
-        if secret:
-            KeyringStore().set(f"job-automation:mail:{user}", secret)
-        return bool(secret)
+async def _terminal_pause(reason: str) -> bool:
+    """Freeze the whole run for the human."""
     prompt = "Complete the verification in the open window, then press Enter (q to give up): "
     try:
         answer = await asyncio.wait_for(asyncio.to_thread(input, prompt), timeout=900)
     except TimeoutError:
         return False
     return answer.strip().lower() != "q"
-
-
-async def _terminal_final_review(rows: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
-    # A legacy form callback must never turn terminal input into submission authorization.
-    raise ReviewCancelled
 
 
 @asynccontextmanager
@@ -153,7 +137,7 @@ def attach_form_stage(
 ) -> tuple[PipelinePorts, BrowserRunSession]:
     """Wire the browser form stage and the owner's ``prompts`` onto a pipeline."""
     with _run_counters(pipeline):  # the form stage's model ports count toward this run only
-        forms, documents = build_run_form_stage(settings, pause=prompts.pause, review=_terminal_final_review)
+        forms, documents = build_run_form_stage(settings)
     return _with_interrupts(settings, pipeline, forms=forms, documents=documents, prompts=prompts)
 
 

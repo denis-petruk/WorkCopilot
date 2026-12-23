@@ -1,4 +1,4 @@
-"""Forms ports: the page, model, mailbox, credential and persistence contracts and their DTOs."""
+"""Forms ports: the page, model and persistence contracts and their DTOs."""
 
 from __future__ import annotations
 
@@ -7,15 +7,13 @@ from typing import Final, Literal, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot
-from job_automation.forms.domain.profile_answers import PostingContext
-from job_automation.jobs.domain.models import DomainModel
 
 PageErrorCode = Literal[
     "browser_error", "browser_timeout", "target_closed",
     "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
-    "hidden_input", "unexpected_destination", "navigation_rejected",
+    "unexpected_destination", "navigation_rejected",
 ]  # fmt: skip
-PageStep = Literal["snapshot", "fill", "click", "upload", "login", "code_entry", "navigate"]
+PageStep = Literal["snapshot", "fill", "click", "upload", "navigate"]
 
 
 class PageError(Exception):
@@ -62,95 +60,17 @@ class PagePort(Protocol):
         ...
     async def upload(self, field_id: str, path: str) -> None: ...
     async def advance(self) -> None: ...
-    async def submit(self) -> None: ...
     async def submitted(self) -> bool: ...
     async def arm_confirmation(self) -> None:
-        """Remember the page before Submit is clicked, so ``submitted`` accepts only what appears afterwards."""
+        """Remember the page before the owner clicks Submit: ``submitted`` accepts only what appears later."""
         ...
     async def captcha_status(self) -> Literal["success", "unclear"]: ...
-    async def auth(
-        self, step: Literal["login", "register", "reset_request", "reset"], email: str, secret: str = "", code: str = ""
-    ) -> Literal["ok", "transient", "rejected", "verify", "mfa"]: ...
-    async def enter_code(self, code: str) -> bool: ...
-    async def click_auth(self, control_id: str) -> None: ...
-    async def fill_auth_control(self, control_id: str, value: str) -> None: ...
     async def wait_settle(self, timeout_ms: int = 4000) -> None: ...
-
-
-class AskField(DomainModel):
-    id: str
-    label: str
-    kind: FieldKind
-    options: tuple[str, ...] = ()
-    required: bool = False
-    resolved: bool = False  # Python-owned: context only, no answer expected
-
-
-class FormRequest(DomainModel):
-    """Leftover eligible fields of one page. Contact, identifiers and legal questions are never included."""
-
-    job_id: str
-    title: str
-    company: str
-    fields: tuple[AskField, ...]
-    evidence: str
-    page_fields: tuple[AskField, ...] = ()
-    resume_text: str = ""
-    posting: PostingContext | None = None
-
-
-class FormAnswerPort(Protocol):
-    async def answer(self, request: FormRequest) -> dict[str, str]: ...
-
-
-class ProfileWriteError(Exception):
-    """The only error ``ProfileWriter.save_pronouns`` may raise."""
-
-
-class PronounPrompt(Protocol):
-    def ask_pronouns(self, options: tuple[str, ...]) -> str | None: ...
-
-
-class ProfileWriter(Protocol):
-    def save_pronouns(self, pronouns: str) -> None:
-        """Idempotent: writes only when unset. Raises: ProfileWriteError"""
-        ...
 
 
 class ParkStore(Protocol):
     def begin_posting(self, job_id: str) -> None: ...
     def park(self, job_id: str, record: dict[str, object]) -> None: ...
-
-
-Purpose = Literal["verification", "login_code", "recovery"]
-
-
-class MailNotAuthorized(Exception):
-    """The mailbox has not been authorized on this machine yet."""
-
-
-class AccountStore(Protocol):
-    def account(self, site: str) -> tuple[str, str] | None: ...
-    def save_account(self, site: str, email: str, keychain_ref: str) -> None: ...
-
-
-class CredentialStore(Protocol):
-    def get(self, ref: str) -> str | None: ...
-    def set(self, ref: str, secret: str) -> None: ...
-
-
-class MailPort(Protocol):
-    """Returns the code or link from the newest message the current site sent for this purpose, or None."""
-
-    async def message(self, site: str, purpose: Purpose) -> str | None: ...
-
-
-class AttemptStore(Protocol):
-    def final_review(self) -> bool: ...
-    def set_final_review(self, enabled: bool) -> None: ...
-    def begin_attempt(self, job_id: str) -> bool: ...
-    def confirm_attempt(self, job_id: str) -> None: ...
-    def attempt(self, job_id: str) -> str | None: ...
 
 
 class FormToolLoopRequest(BaseModel):
@@ -167,15 +87,7 @@ class FormToolLoopRequest(BaseModel):
 class FormToolLoopOutcome(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    status: Literal[
-        "completed",
-        "captcha",
-        "secondary_mfa",
-        "sso_only",
-        "budget_exhausted",
-        "auth_failed",
-        "unresolvable_field",
-    ]
+    status: Literal["completed", "captcha", "budget_exhausted", "unresolvable_field"]
     reason_code: str = ""
     llm_calls_used: int = 0
     protected_refusals: int = 0
@@ -185,18 +97,6 @@ class FormToolLoopOutcome(BaseModel):
 
 class FormToolToolboxPort(Protocol):
     async def inspect_page(self) -> dict[str, object]: ...
-    async def check_site_credential(self) -> dict[str, object]: ...
-    async def create_account_credential(self) -> dict[str, object]: ...
-    async def fill_auth_credentials(
-        self, handle: str, submit_control_id: str | None = None
-    ) -> dict[str, object]: ...
-    async def click_auth_control(self, control_id: str) -> dict[str, object]: ...
-    async def fetch_email_verification_code(
-        self, purpose: Literal["verification", "login_code"]
-    ) -> dict[str, object]: ...
-    async def apply_email_verification_code(
-        self, otp_handle: str, submit_control_id: str | None = None
-    ) -> dict[str, object]: ...
     async def fill_form_fields(self, answers: dict[str, str]) -> dict[str, object]: ...
     async def draft_open_response(self, field_ids: list[str]) -> dict[str, object]: ...
     async def advance_form_page(self) -> dict[str, object]: ...

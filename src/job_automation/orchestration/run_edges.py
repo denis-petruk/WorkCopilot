@@ -18,7 +18,7 @@ from job_automation.jobs.domain.policies import PostingPrint
 
 GRAPH_VERSION: Final[int] = 5  # S35 D14: form_sites and no_submit in RunState (P3: resolve phase, D12, D21)
 LABEL_MAX: Final[int] = 200
-MAX_REVISIONS: Final[int] = 3  # doc revise cap and final-review changes cap (D26); then parked REVIEW_LIMIT
+MAX_REVISIONS: Final[int] = 3  # doc revise cap (D26); then parked REVIEW_LIMIT
 
 Route = Literal["proceed", "duplicate", "applied", "parked", "retry", "reevaluate"] | SkipReason
 
@@ -277,17 +277,15 @@ def route_after_doc_review(state: RunState) -> Literal["doc_review", "form_fill"
 
 def route_after_form_fill(
     state: RunState,
-) -> Literal["captcha", "final_review", "submit", "record", "resolve"]:
+) -> Literal["captcha", "final_review", "record", "resolve"]:
     decision = state["last_decision"]
     if decision == "captcha":
         return "captcha"
     if decision == "review":
         return "final_review"
-    if decision == "auto_submit":
-        return "submit"
     if decision == "missing_fact" and state["resolve_mode"] == "ask_current":
         return "resolve"
-    # parked, skipped, blocked, missing or unknown fill statuses are recorded, never submitted
+    # parked, skipped, blocked, missing or unknown fill statuses are recorded
     return "record"
 
 
@@ -337,14 +335,6 @@ class DocReviewPayload(TypedDict):
     revisions_used: int
 
 
-class FinalReviewPayload(TypedDict):
-    kind: Literal["final_review"]
-    job_key: str
-    pages: int
-    unresolved_labels: list[str]
-    round: int
-
-
 class ParkedItem(TypedDict):
     job_key: str
     employer: str
@@ -378,9 +368,9 @@ class AnsweredIds(TypedDict):
     answered: list[str]  # the answers themselves are saved by the driver, never in resume values
 
 
-InterruptPayload = CaptchaPayload | DocReviewPayload | FinalReviewPayload | ResolveSelectPayload | ResolveAskPayload
+InterruptPayload = CaptchaPayload | DocReviewPayload | ResolveSelectPayload | ResolveAskPayload
 ResumeValue = (
-    Literal["done", "timeout", "approve", "revise", "skip", "cancel", "changes", "submit", "eof"]
+    Literal["done", "timeout", "approve", "revise", "skip", "cancel", "eof"]
     | SelectDecision
     | AnsweredIds
 )

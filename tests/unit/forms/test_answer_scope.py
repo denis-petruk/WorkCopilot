@@ -113,12 +113,12 @@ async def test_a_yes_to_an_attestation_reaches_its_own_posting_only(tmp_path: Pa
     rig = _Rig(tmp_path)
     rig.service.answers = rig.repo.answer  # wired this way by `bootstrap`
     other = rig.job.model_copy(update={"job_id": "job-1"})  # the same employer
-    await rig.apply(_page())
+    await rig.fill(_page())
     rig.repo.save_answer(rig.job.posting.company, _ASKED, "yes")
 
     first, second = _page(), _page()
-    await rig.apply(first)
-    result = await rig.service.apply(other, make_pair("job-1"), second, "/tmp/resume.pdf")
+    await rig.fill(first)
+    result = await rig.fill(second, other)
 
     assert first.values["c"] == "true" and "c" not in second.values
     assert f"MISSING:{_ASKED}" in result.reasons
@@ -174,14 +174,14 @@ async def test_an_ambiguous_sponsorship_dropdown_is_asked_and_not_skipped(tmp_pa
     rig = _Rig(tmp_path)
     _us(rig)
     rig.service.answers = rig.repo.answer
-    first = await rig.apply(_dropdown())
+    first = await rig.fill(_dropdown())
 
     assert first.status == "parked" and first.reasons == (f"MISSING:{_VISA_ASKED}",)
     assert choices_of(_VISA_ASKED) == list(_VISAS) and rig.llm.recorded_requests == []
 
     rig.repo.save_answer(f"{rig.job.posting.company} (CA)", _VISA_ASKED, _VISAS[1])
     page = _dropdown()
-    await rig.apply(page)
+    await rig.fill(page)
     assert page.values["s"] == _VISAS[1]
 
 

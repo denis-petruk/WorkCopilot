@@ -4,9 +4,9 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 1. A local app with one model provider
 
-**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers. The Ollama and Groq adapters are frozen.
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers.
 **Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
-**Rejected:** Ollama as the default, because the local model dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
+**Rejected:** A local Ollama model, because it dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
 **Costs:** Work history leaves the machine, and one service can stop a run.
 
 ## 2. Ports and adapters, without a framework
@@ -61,7 +61,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 9. Three kinds of form field
 
-**What:** Legal and identity fields: profile or person only. Open writing: a model with a redacted résumé. Ordinary choices: a model, limited to the options on the page. Passwords and codes stay behind handles a model cannot open.
+**What:** Legal and identity fields: profile or person only. Open writing: a model with a redacted résumé. Ordinary choices: a model, limited to the options on the page.
 **Why:** A guess in a legal field is a false statement in someone's name.
 **Rejected:** One prompt that asks the model to be careful.
 **Costs:** More questions for the person.

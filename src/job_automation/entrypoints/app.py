@@ -24,7 +24,7 @@ from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW_CODE
 from job_automation.candidate.domain.models import Candidate, Location, WorkAuthorization
 from job_automation.entrypoints import _auto, _intake
 from job_automation.entrypoints.bootstrap import RunCounters, build_intake_container
-from job_automation.entrypoints.config import AppSettings
+from job_automation.entrypoints.config import AppSettings, ConfigurationError
 from job_automation.entrypoints.run_diary import build_run_diary, did_for_load
 from job_automation.shared.errors import (
     CandidateNotReadyError,
@@ -218,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _web_command(args: argparse.Namespace) -> int:
     from job_automation.entrypoints import web  # noqa: PLC0415 - web imports this module
 
+    AppSettings()  # before the page opens: `main` names a setting that no longer works
     return web.serve(args.port, open_browser=not args.no_browser)
 
 
@@ -229,7 +230,7 @@ def _auto_command(args: argparse.Namespace) -> int:
     settings = AppSettings()
     try:
         return _auto.run_auto(
-            settings, _auto.TerminalPrompts(settings.mail_user), _auto.print_event, threading.Event(),
+            settings, _auto.TerminalPrompts(), _auto.print_event, threading.Event(),
             title=args.title, location=args.location, greenhouse_board=args.greenhouse_board,
             watch_minutes=args.watch,
         )  # fmt: skip
@@ -294,5 +295,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     with contextlib.suppress(ImportError):  # readline reads without that lock; Windows has no readline
         import readline  # noqa: F401, PLC0415
     raw = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(raw or ["web"])
-    return _COMMANDS[args.action](args)
+    try:
+        args = build_parser().parse_args(raw or ["web"])
+        return _COMMANDS[args.action](args)
+    except ConfigurationError as exc:  # a setting left in .env that no longer works: one line, no traceback
+        print(exc, file=sys.stderr)
+        return 2

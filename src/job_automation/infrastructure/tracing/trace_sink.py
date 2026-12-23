@@ -142,7 +142,7 @@ def _safe_meta(value: object) -> bool:
 
 
 class TracingLLMPort(LLMPort, LLMToolPort):
-    """Wrap any ``LLMPort`` / ``LLMToolPort`` so writer, form, and recommendation calls are recorded to JSONL traces."""
+    """Wrap any ``LLMPort`` / ``LLMToolPort`` so writer and form calls are recorded to JSONL traces."""
 
     def __init__(
         self,

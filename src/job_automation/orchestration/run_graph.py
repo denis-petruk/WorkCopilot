@@ -4,7 +4,7 @@ The nodes live beside this file, grouped by what they do:
 
 - ``posting_nodes``: fetch_page, score_posting, rank
 - ``document_nodes``: tailor, doc_review
-- ``form_nodes``: form, form_fill, captcha, final_review, submit
+- ``form_nodes``: form, form_fill, captcha, final_review
 - ``record_nodes``: record, report
 - ``resolve_nodes``: resolve
 
@@ -88,7 +88,6 @@ def _compile(
     builder.add_node("form_fill", form.form_fill)
     builder.add_node("captcha", form.captcha)
     builder.add_node("final_review", form.final_review)
-    builder.add_node("submit", form.submit)
     builder.add_node("record", outcome.record)
     builder.add_node("resolve", resolve.resolve)
     builder.add_node("report", outcome.report)
@@ -101,12 +100,11 @@ def _compile(
     builder.add_conditional_edges("tailor", route_after_tailor, ["form", "doc_review", "record", "report"])
     builder.add_conditional_edges("doc_review", route_after_doc_review, ["doc_review", "form_fill", "record"])
     builder.add_conditional_edges(
-        "form_fill", route_after_form_fill, ["captcha", "final_review", "submit", "record", "resolve"]
+        "form_fill", route_after_form_fill, ["captcha", "final_review", "record", "resolve"]
     )
     builder.add_conditional_edges("resolve", route_after_resolve, ["doc_review", "form_fill", "report"])
     builder.add_conditional_edges("captcha", route_after_captcha, ["form_fill", "record"])
     builder.add_edge("final_review", "record")
-    builder.add_edge("submit", "record")
     builder.add_conditional_edges("form", route_after_form, ["report", "record"])
     builder.add_conditional_edges("record", route_after_record, ["tailor", "fetch_page", "resolve", "report"])
     builder.add_edge("report", END)

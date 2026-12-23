@@ -1,4 +1,4 @@
-"""Shared LLM contracts consumed by extraction and implemented by Ollama."""
+"""Shared LLM contracts consumed by extraction and implemented by the model adapter."""
 
 from __future__ import annotations
 
