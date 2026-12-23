@@ -11,7 +11,7 @@ from typing import Final, Literal, NamedTuple, TypedDict
 from job_automation.jobs.domain.models import SkipReason
 from job_automation.jobs.domain.policies import PostingPrint
 
-GRAPH_VERSION: Final[int] = 6
+GRAPH_VERSION: Final[int] = 7
 MAX_REWRITES: Final[int] = 3  # rewrites the owner can ask for per job
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, and nobody knows whether it went
 
@@ -96,9 +96,7 @@ def after_search(state: RunState) -> Literal["match", "__end__"]:
     return "match" if state["queue"] else "__end__"
 
 
-def after_match(state: RunState) -> Literal["match", "write", "__end__"]:
-    if state["queue"]:
-        return "match"
+def after_match(state: RunState) -> Literal["write", "__end__"]:
     return "write" if state["ranked"] else "__end__"
 
 
