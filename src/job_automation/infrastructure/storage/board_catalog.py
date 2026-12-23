@@ -48,9 +48,7 @@ class SQLiteBoardCatalog:
 
     def active(self) -> tuple[str, ...]:
         with self._database.transaction(write=False) as connection:
-            rows = connection.execute(
-                "SELECT slug FROM board_catalog WHERE status = 'active' ORDER BY slug"
-            ).fetchall()
+            rows = connection.execute("SELECT slug FROM board_catalog WHERE status = 'active' ORDER BY slug").fetchall()
         return tuple(row["slug"] for row in rows)
 
     def record(self, listings: Sequence[BoardListing], at: datetime) -> None:

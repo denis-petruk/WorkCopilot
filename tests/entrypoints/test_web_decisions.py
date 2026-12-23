@@ -1,0 +1,122 @@
+"""The two stops of an application on the page, what the status line says afterwards, and Stop at any time."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from job_automation.entrypoints._search import Ending
+from job_automation.entrypoints._web_run import RunController
+from job_automation.orchestration.form_nodes import plain_reason
+from job_automation.tailoring.domain.documents import HARD_FLAGS
+from tests.support.web_rig import HOSTILE, Page, ScriptedRun, began, documents, serving
+
+
+@pytest.fixture
+def run() -> ScriptedRun:
+    return ScriptedRun()
+
+
+@pytest.fixture
+def page(monkeypatch: pytest.MonkeyPatch, run: ScriptedRun) -> Iterator[Page]:
+    with serving(monkeypatch, run) as running:
+        began(running)
+        yield running
+
+
+def _answer(page: Page, decision: dict[str, Any], answer: str) -> int:
+    return page.request("POST", "/api/answer", {"id": decision["id"], "answer": answer})[0]
+
+
+def test_both_stops_round_trip(page: Page, run: ScriptedRun) -> None:
+    review = page.decision("review")
+    assert (review["company"], review["title"], review["rewrites_left"]) == ("Example Robotics", HOSTILE, 3)
+    assert review["notes"] == ["Something about your work was left out because it couldn’t be checked."]
+    status, headers, pdf = page.request("GET", f"/files/{review['id']}/resume.pdf")
+    assert status == 200 and pdf == documents().files["resume.pdf"] and headers["Content-Type"] == "application/pdf"
+    assert page.request("GET", f"/files/{review['id']}/resume.pdf", token="")[0] == 401
+    assert page.request("GET", f"/files/{review['id']}/resume.txt")[0] == 404
+    assert _answer(page, review, "submitted") == 409  # not an answer to this question: it stays open
+    assert _answer(page, review, "rewrite_letter") == 200
+
+    while (second := page.decision("review"))["id"] == review["id"]:
+        time.sleep(0.05)
+    assert second["rewrites_left"] == 2
+    assert _answer(page, review, "approve") == 409  # a stale answer changes nothing
+    assert _answer(page, second, "approve") == 200
+    handoff = page.decision("handoff")
+    assert handoff["still_empty"] == ["What salary do you expect?"]
+    assert _answer(page, handoff, "approve") == 409
+    assert _answer(page, handoff, "not_submitted") == 200
+    page.server.run.join(10)
+
+    assert run.answers == ["rewrite_letter", "approve", False]
+    state = page.state()["run"]
+    assert state["status"] == "finished" and state["message"] == "That’s all of them. No matching jobs left."
+    assert HOSTILE in {event["title"] for event in state["events"]} and state["current"] is None  # sent as data
+
+
+def test_the_handover_ends_by_itself_when_the_owner_has_submitted(page: Page, run: ScriptedRun) -> None:
+    _answer(page, page.decision("review"), "approve")
+    page.decision("handoff")
+    run.clicked.set()
+    page.server.run.join(10)
+    assert run.answers == ["approve", True]
+    assert page.state()["run"]["counts"] == {"postings": 2, "submitted": 1, "skipped": 1}
+
+
+@pytest.mark.parametrize("stop_at", ["review", "handoff"])
+def test_stop_works_at_both_stops_and_the_page_says_so(page: Page, run: ScriptedRun, stop_at: str) -> None:
+    if stop_at == "handoff":
+        _answer(page, page.decision("review"), "approve")
+    page.decision(stop_at)
+    page.post("/api/stop", {})
+    page.server.run.join(10)
+    state = page.state()
+    assert run.stopped and state["decision"] is None
+    assert state["run"]["status"] == "finished" and state["run"]["message"].startswith("Stopped.")
+
+
+def _finished(work: Any, *, stop: bool = False) -> dict[str, Any]:
+    controller = RunController()
+    controller.start(work)
+    if stop:
+        controller.stop()
+        controller.stop()  # pressing it twice changes nothing
+    controller.join(5)
+    assert not controller.active
+    return controller.state()
+
+
+def test_a_crash_is_reported_without_its_message() -> None:
+    async def crash(*_: object) -> Ending:
+        raise RuntimeError("secret detail about alex@example.test")
+
+    state = _finished(crash)
+    assert state["status"] == "failed" and "RuntimeError" in state["message"] and "alex" not in state["message"]
+
+
+def test_stop_before_the_work_began_still_ends_it() -> None:
+    done: list[str] = []
+
+    async def work(*_: object) -> Ending:
+        await asyncio.sleep(30)
+        done.append("ran")
+        return Ending("")
+
+    state = _finished(work, stop=True)
+    assert state["status"] == "finished" and state["message"].startswith("Stopped.") and not done
+
+
+@pytest.mark.parametrize("reason", [
+    *(f"docs:{flag}" for flag in sorted(HARD_FLAGS)), "docs:run:pdf_failed:too_long", "docs:run:pdf_failed:charset",
+    "docs:PersistenceError", "form:ACCOUNT_REQUIRED", "form:CAPTCHA_BLOCKED", "form:FORM_STUCK", "form:PAGE_LIMIT",
+    "form:browser_error", "OWNER_SKIPPED", "NOT_SUBMITTED", "REPEAT_APPLICATION",
+])  # fmt: skip
+def test_the_owner_reads_a_sentence_and_never_a_code(reason: str) -> None:
+    said = plain_reason(reason)
+    assert said.endswith(".") and "_" not in said and ":" not in said

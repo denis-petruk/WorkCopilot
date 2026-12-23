@@ -6,16 +6,15 @@ import asyncio
 import html
 import json
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from itertools import zip_longest
 from typing import Literal
 
 import httpx
-import pycountry
 
 from job_automation.infrastructure.search.description import sanitize_description
+from job_automation.infrastructure.search.location import match_location
 from job_automation.infrastructure.storage.board_catalog import BOARD_SLUG, shipped_boards
 from job_automation.jobs.domain.models import (
     JobAlias,
@@ -25,9 +24,11 @@ from job_automation.jobs.domain.models import (
     ProviderPosting,
     SkipReason,
 )
-from job_automation.jobs.domain.policies import normalize_label, region_code, region_matches
+from job_automation.jobs.domain.policies import normalize_label
+from job_automation.jobs.domain.search_plan import SearchPlan
 from job_automation.jobs.ports import (
     CATALOG_BOARDS,
+    PROFILE_TITLE,
     BoardCatalogPort,
     BoardListing,
     BoardSearchResult,
@@ -41,11 +42,9 @@ _API = "https://boards-api.greenhouse.io/v1/boards"
 _MAX_BOARD_BYTES = 32 * 1024 * 1024
 _MAX_DETAIL_BYTES = 2 * 1024 * 1024
 _MAX_REQUEST_S = 30.0
-_TRIES = 3  # 429/5xx only; a timeout already spent its full wait and is never retried
-_BACKOFF = (1.0, 2.0)  # wait before try 2 and 3 when Retry-After is absent, negative or unparsable
+_BACKOFF_S = 2.0  # wait before the one retry when Retry-After is not a number of seconds
 _MAX_WAIT_S = 10.0
 _LISTED: frozenset[CoverageStatus] = frozenset({"exhausted_supported_search", "coverage_unknown"})
-_REMOTE = re.compile(r"\bremote\b", re.I)
 _Issue = Literal["missing", "oversize", "incomplete", "needs_human", "deferred"]
 
 
@@ -53,33 +52,25 @@ class _TooLarge(ValueError):
     pass
 
 
-def _location(raw: str, query: SearchQuery) -> JobLocation | None:
-    """Accept explicit remote countries or a matching city and region, never infer Canada from a US state."""
-    code = query.country_code
-    country = pycountry.countries.get(alpha_2=code)
-    if country is None:
-        return None
-    names = {normalize_label(s) for s in (code, country.name, country.alpha_3)}
-    if _REMOTE.search(raw):
-        place = _REMOTE.sub("", raw).strip(" ,-–—()|:/")
-        if query.work_mode == "remote" and normalize_label(place) in names:
-            return JobLocation(country_code=code)
-        return None
-    if not query.city or not query.region or query.work_mode == "remote":
-        return None
-    parts = [part.strip() for part in raw.split(",")]
-    if len(parts) not in (2, 3) or normalize_label(parts[0]) != normalize_label(query.city):
-        return None
-    if len(parts) == 3 and normalize_label(parts[2]) not in names:
-        return None
-    if len(parts) == 2 and not region_code(code, parts[1]):
-        return None
-    if not region_matches(code, query.region, parts[1]):
-        return None
-    return JobLocation(country_code=code, city=parts[0], region=parts[1])
+_HOSTED = re.compile(r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/[A-Za-z0-9_-]+/jobs/")
+# The hosted job page of a board with its own careers site redirects there; the embed form stays on Greenhouse.
+_EMBED = "https://job-boards.greenhouse.io/embed/job_app?for={board}&token={number}"
 
 
-def _posting(row: Mapping[str, object], query: SearchQuery, board: str, max_bytes: int) -> ProviderPosting | None:
+def _title_wanted(title: str, query: SearchQuery, plan: SearchPlan | None) -> bool:
+    if query.title == PROFILE_TITLE:
+        if plan is None:
+            raise ValueError("jobs:search_plan_required")
+        return plan.accepts(title)
+    term = normalize_label(query.title)
+    aliases = {"software engineer", "software developer"}
+    pattern = r"software (?:engineer|developer)" if term in aliases else re.escape(term)
+    return term == "*" or re.search(r"(?<!\w)" + pattern + r"(?!\w)", normalize_label(title)) is not None
+
+
+def _posting(
+    row: Mapping[str, object], query: SearchQuery, board: str, max_bytes: int, plan: SearchPlan | None
+) -> ProviderPosting | None:
     number, url, location = row.get("id"), row.get("absolute_url"), row.get("location")
     if type(number) is not int or number <= 0:
         raise ValueError("invalid_posting_id")
@@ -90,19 +81,18 @@ def _posting(row: Mapping[str, object], query: SearchQuery, board: str, max_byte
     title, _ = sanitize_description(row.get("title"), max_bytes=256)
     if not title:
         raise ValueError("invalid_posting_title")
-    if not (where := _location(place, query)):
+    if not (where := match_location(place, query.country_code, query.city, query.region)):
         return None
-    term = normalize_label(query.title)
-    aliases = {"software engineer", "software developer"}
-    pattern = r"software (?:engineer|developer)" if term in aliases else re.escape(term)
-    if term != "*" and not re.search(r"(?<!\w)" + pattern + r"(?!\w)", normalize_label(title)):
+    if not _title_wanted(title, query, plan):
         return None
     company, _ = sanitize_description(row.get("company_name") or board, max_bytes=256)
     if not company:
         raise ValueError("invalid_board_company")
+    # an employer-domain link is never followed: use Greenhouse's own form for that posting
+    url = re.split(r"[?#]", url, maxsplit=1)[0] if _HOSTED.match(url) else _EMBED.format(board=board, number=number)
     alias = JobAlias(
         source=JobSourceKey(provider="greenhouse", provider_job_id=f"{board}:{number}"),
-        url=re.split(r"[?#]", url, maxsplit=1)[0],
+        url=url,
     )
     description: str | None = None
     issue: _Issue | None = "deferred"  # a listing without content: describe() fetches it for survivors only
@@ -114,25 +104,14 @@ def _posting(row: Mapping[str, object], query: SearchQuery, board: str, max_byte
     return ProviderPosting(
         alias=alias,
         facts=JobPostingFacts(
-            title=title, company=company, location=where, work_mode=query.work_mode,
-            remote_country_codes=(query.country_code,) if query.work_mode == "remote" else (),
+            title=title, company=company, work_mode=where.mode,
+            # no country for a region-wide posting: the job description decides, never the query
+            location=JobLocation(country_code=where.country, city=where.city, region=where.region)
+            if where.country else None,
+            remote_country_codes=(query.country_code,) if where.mode == "remote" else (),
         ),
         description=description, description_issue=issue, apply_url=alias.url,
     )
-
-
-def _retry_wait(header: str | None, attempt: int) -> float:
-    """Seconds before the next try: ``Retry-After`` seconds or HTTP date, capped; else the bounded backoff."""
-    raw = (header or "").strip()
-    if raw.isascii() and raw.isdigit():
-        return min(float(raw), _MAX_WAIT_S)
-    try:
-        when = parsedate_to_datetime(raw)
-    except (TypeError, ValueError, IndexError):
-        return _BACKOFF[attempt - 1]
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return min(max((when - datetime.now(UTC)).total_seconds(), 0.0), _MAX_WAIT_S)
 
 
 def _status(exc: BaseException) -> tuple[CoverageStatus, int | None]:
@@ -158,13 +137,16 @@ class GreenhouseAdapter:
         page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
         concurrency: int = 8, catalog: BoardCatalogPort | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        plan: SearchPlan | None = None,
+        unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
     ) -> None:
         if page_size <= 0 or timeout_s <= 0 or max_description_bytes <= 0 or concurrency <= 0:
             raise ValueError("jobs:invalid_adapter_bounds")
         self.timeout_s, self.max_bytes = min(timeout_s, _MAX_REQUEST_S), min(max_description_bytes, 131_072)
         self.page_size, self.transport, self.concurrency = page_size, transport, concurrency
         self.catalog, self.sleep = catalog, sleep
-        self.last_error = ""
+        self.plan, self.unhandled = plan, unhandled
+        self._matched = 0
         self._listings: dict[str, tuple[BoardListing, tuple[object, ...]]] = {}
         self._fetched = 0
         self._snapshot: tuple[SearchQuery, tuple[ProviderPosting, ...], tuple[LookupCoverage, ...]] | None = None
@@ -182,12 +164,11 @@ class GreenhouseAdapter:
         return httpx.AsyncClient(timeout=self.timeout_s, follow_redirects=False, transport=self.transport)
 
     async def _get(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
-        """One GET with at most three tries on 429/5xx; the body is read only from a 2xx and capped at ``limit``."""
-        attempt = 1
-        while True:
+        """One GET, retried once on 429/5xx; the body is read only from a 2xx and capped at ``limit``."""
+        for attempt in (1, 2):
             async with asyncio.timeout(self.timeout_s), client.stream("GET", url) as response:
                 code = response.status_code
-                if not (code == 429 or code >= 500) or attempt == _TRIES:
+                if not (code == 429 or code >= 500) or attempt == 2:
                     response.raise_for_status()
                     data = bytearray()
                     async for block in response.aiter_bytes():
@@ -195,9 +176,10 @@ class GreenhouseAdapter:
                             raise _TooLarge("too_large")
                         data.extend(block)
                     return bytes(data)
-                wait = _retry_wait(response.headers.get("Retry-After"), attempt)
+                header = response.headers.get("Retry-After", "").strip()
+            wait = min(float(header), _MAX_WAIT_S) if header.isascii() and header.isdigit() else _BACKOFF_S
             await self.sleep(wait)
-            attempt += 1
+        raise AssertionError("unreachable")
 
     async def _list(self, client: httpx.AsyncClient, gate: asyncio.Semaphore, board: str) -> BoardListing:
         async with gate:  # held across retries and their waits, so open requests never exceed the cap
@@ -235,7 +217,7 @@ class GreenhouseAdapter:
                 status = "coverage_unknown"
                 continue
             try:
-                posting = _posting(row, query, board, self.max_bytes)
+                posting = _posting(row, query, board, self.max_bytes, self.plan)
             except (ValueError, RecursionError):  # field validation, unsupported apply URL, or malformed text
                 status = "coverage_unknown"
                 continue
@@ -260,10 +242,14 @@ class GreenhouseAdapter:
             coverage = tuple(result[0] for result in results)
             rows = zip_longest(*(result[1] for result in results))
             postings = tuple(post for group in rows for post in group if post is not None)
+            self._matched = len(postings)
+            if self.unhandled is not None:  # handled postings leave before the page is cut
+                postings = tuple(self.unhandled(postings))
             self._snapshot = key, postings, coverage
         return BoardSearchResult(
             postings=self._snapshot[1][query.offset : query.offset + self.page_size],
             coverage=self._snapshot[2],
+            matched=self._matched,
         )
 
     async def describe(self, posting: ProviderPosting) -> str | SkipReason:

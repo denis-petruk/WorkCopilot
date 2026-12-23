@@ -1,4 +1,4 @@
-"""Private files for generated document pairs and the persisted document-review setting (no schema change)."""
+"""Private files for generated document pairs."""
 
 from __future__ import annotations
 
@@ -6,10 +6,8 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
-from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.shared.errors import PathTraversalError, PersistenceError
 from job_automation.tailoring.domain.documents import Document, DocumentPair
@@ -19,12 +17,11 @@ _REVISION = re.compile(r"(resume|letter)-(\d+)\.json")
 
 
 class FileDocumentRepository:
-    """``<root>/documents/<job_id>/<kind>-<revision>.json`` plus ``<root>/settings.json``; user-only (0600), atomic."""
+    """``<root>/documents/<job_id>/<kind>-<revision>.json``; user-only (0600), atomic."""
 
     def __init__(self, app_data_root: Path) -> None:
         self._root = app_data_root.absolute()
         private_directory(self._root)
-        self._settings = self._root / "settings.json"
 
     def _write(self, path: Path, payload: object) -> None:
         temp: str | None = None
@@ -41,31 +38,6 @@ class FileDocumentRepository:
         finally:
             if temp is not None:
                 Path(temp).unlink(missing_ok=True)
-
-    def _update(
-        self,
-        path: Path,
-        change: Callable[[dict[str, object]], None],
-        *,
-        unreadable: str = "settings:unreadable",
-        lock_timeout_s: float = 5.0,
-    ) -> None:
-        """Read, change and rewrite one JSON object while holding its lock, so two writers never lose a key."""
-        lease = AdvisoryLock(path.with_name(path.name + ".lock")).acquire(lock_timeout_s)
-        if lease is None:
-            raise PersistenceError("storage:lock_busy")
-        try:
-            try:
-                current = json.loads(path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                current = {}
-            except (OSError, ValueError):
-                raise PersistenceError(unreadable) from None
-            row = current if isinstance(current, dict) else {}
-            change(row)
-            self._write(path, row)
-        finally:
-            lease.release()
 
     def _folder(self, job_id: str) -> Path:
         if not _SAFE.fullmatch(job_id):
@@ -88,7 +60,8 @@ class FileDocumentRepository:
         try:
             rows = {kind: json.loads(path.read_text(encoding="utf-8")) for kind, (_, path) in newest.items()}
             docs = {
-                kind: Document(kind=kind, revision=row["revision"], text=row["text"], flags=tuple(row["flags"]))
+                kind: Document(kind=kind, revision=row["revision"], text=row["text"], flags=tuple(row["flags"]),
+                               basis=row.get("basis"))
                 for kind, row in rows.items()
             }
         except (OSError, ValueError, KeyError):
@@ -101,22 +74,5 @@ class FileDocumentRepository:
         folder = self._folder(job_id)
         for doc in docs:
             row = {"revision": doc.revision, "text": doc.text, "flags": list(doc.flags), "sha256": doc.sha256,
-                   "evidence_sha256": evidence_sha256}  # fmt: skip
+                   "evidence_sha256": evidence_sha256, "basis": doc.basis}  # fmt: skip
             self._write(folder / f"{doc.kind}-{doc.revision}.json", row)
-
-    def _setting(self, key: str, default: bool) -> bool:
-        try:
-            return bool(json.loads(self._settings.read_text(encoding="utf-8")).get(key, default))
-        except FileNotFoundError:
-            return default
-        except (OSError, ValueError, AttributeError):
-            raise PersistenceError("settings:unreadable") from None
-
-    def _set_setting(self, key: str, value: bool) -> None:
-        self._update(self._settings, lambda row: row.__setitem__(key, value))
-
-    def document_review(self) -> bool:
-        return self._setting("document_review", True)
-
-    def set_document_review(self, enabled: bool) -> None:
-        self._set_setting("document_review", enabled)

@@ -1,0 +1,26 @@
+Backend Developer (Python)
+Quillwright Health | Remote - Canada
+
+About us
+Quillwright makes scheduling software for community clinics. Founded 2018, 70 people.
+
+What you'll do
+- Design REST endpoints used by clinic staff
+- Own database migrations and on-call for your services
+
+What you bring
+- 3+ years of backend development experience
+- Python and PostgreSQL in production
+- Comfortable packaging services with Docker
+
+Bonus points
+- Exposure to Kafka
+- Experience with Terraform
+
+The salary range for this position is $95,000 to $115,000 CAD.
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Quillwright Health is an equal opportunity employer. Accommodations are available on request.

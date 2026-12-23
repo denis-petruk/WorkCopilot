@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
-
-_URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\s\\]")
-_ASCII_DNS_HOST = re.compile(
-    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
 )
 
 
@@ -21,97 +23,18 @@ class DomainModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
 
-class SearchTarget(DomainModel):
-    title: str = Field(min_length=1)
-    seniority: Literal["entry_junior", "intermediate", "senior", "staff_lead", "principal"] | None = None
-
-    @field_validator("title")
-    @classmethod
-    def title_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_title")
-        return value
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("blank_label")
+    return value
 
 
-class SearchScope(DomainModel):
-    country_code: str = Field(pattern=r"^[A-Z]{2}$")
-    work_mode: Literal["onsite", "hybrid", "remote"]
-    region: str | None = None
-    city: str | None = None
-
-    @field_validator("region", "city")
-    @classmethod
-    def reject_blank_label(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("blank_label")
-        return value
-
-    @model_validator(mode="after")
-    def check_scope(self) -> Self:
-        if self.work_mode != "remote" and (not self.region or not self.city):
-            raise ValueError("scope_requires_city_and_region")
-        return self
-
-
-class WorkAuthorizationAssumption(DomainModel):
-    country_code: str = Field(pattern=r"^[A-Z]{2}$")
-    assumes_authorized: bool
-
-
-class JobPreferencesPayload(DomainModel):
-    schema_version: Literal[1]
-    targets: tuple[SearchTarget, ...] = Field(min_length=1)
-    scopes: tuple[SearchScope, ...] = Field(min_length=1)
-    expand_titles: bool = False
-    excluded_companies: tuple[str, ...] = ()
-    excluded_keywords: tuple[str, ...] = ()
-    maximum_posting_age_days: int | None = Field(default=None, gt=0)
-    goals: str | None = None
-    work_authorization_assumptions: tuple[WorkAuthorizationAssumption, ...] = ()
-
-    @model_validator(mode="after")
-    def check_duplicates(self) -> Self:
-        targets = [
-            (" ".join(item.title.split()).casefold(), item.seniority) for item in self.targets
-        ]
-        scopes = [
-            (
-                item.country_code,
-                item.work_mode,
-                " ".join((item.region or "").split()).casefold(),
-                " ".join((item.city or "").split()).casefold(),
-            )
-            for item in self.scopes
-        ]
-        if len(targets) != len(set(targets)) or len(scopes) != len(set(scopes)):
-            raise ValueError("duplicate_profile_entry")
-        for labels in (self.excluded_companies, self.excluded_keywords):
-            keys = [item.strip().casefold() for item in labels]
-            if not all(keys) or len(keys) != len(set(keys)):
-                raise ValueError("invalid_exclusions")
-        countries = [item.country_code for item in self.work_authorization_assumptions]
-        if len(countries) != len(set(countries)):
-            raise ValueError("duplicate_authorization_country")
-        return self
-
-
-class JobPreferences(DomainModel):
-    preferences_id: str = Field(min_length=1)
-    candidate_id: str = Field(min_length=1)
-    revision: int = Field(gt=0)
-    payload: JobPreferencesPayload
+Label = Annotated[str, AfterValidator(_not_blank)]
 
 
 class JobSourceKey(DomainModel):
-    provider: Literal["indeed", "linkedin", "greenhouse"]
-    provider_job_id: str = Field(min_length=1)
-
-    @field_validator("provider_job_id")
-    @classmethod
-    def id_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_provider_id")
-        return value
+    provider: Label  # "greenhouse"; rows stored by earlier releases may name a source that is gone
+    provider_job_id: Label
 
 
 class JobAlias(DomainModel):
@@ -120,53 +43,23 @@ class JobAlias(DomainModel):
 
     @model_validator(mode="after")
     def validate_url(self) -> Self:
-        if _URL_FORBIDDEN.search(self.url) or "#" in self.url:
-            raise ValueError("invalid_board_url")
-        try:
-            url = urlsplit(self.url)
-            port = url.port
-        except ValueError:
-            raise ValueError("invalid_board_url") from None
-        host = url.hostname
-        if self.source.provider == "greenhouse":
-            # Only hosted postings for the selected board, not arbitrary employer URLs or redirects.
-            match = re.fullmatch(
-                r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
-            )
-            if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
-                raise ValueError("invalid_board_url")
+        """Only Greenhouse's own pages for the selected board, never an employer URL or a redirect."""
+        if self.source.provider != "greenhouse":
             return self
-        domain = f"{self.source.provider}.com"
-        if (
-            url.scheme != "https"
-            or not host
-            or not url.netloc.isascii()
-            or url.netloc.lower() != host
-            or len(host) > 253
-            or _ASCII_DNS_HOST.fullmatch(host) is None
-            or not (host == domain or host.endswith("." + domain))
-            or url.username is not None
-            or url.password is not None
-            or "@" in url.netloc
-            or port is not None
-            or ":" in url.netloc
-            or url.fragment
-        ):
+        match = re.fullmatch(
+            r"https://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)", self.url
+        ) or re.fullmatch(
+            r"https://job-boards\.greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=([0-9]+)", self.url
+        )
+        if match is None or self.source.provider_job_id != f"{match[1]}:{match[2]}":
             raise ValueError("invalid_board_url")
         return self
 
 
 class JobLocation(DomainModel):
     country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    region: str | None = None
-    city: str | None = None
-
-    @field_validator("region", "city")
-    @classmethod
-    def reject_blank_label(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("blank_label")
-        return value
+    region: Label | None = None
+    city: Label | None = None
 
     @model_validator(mode="after")
     def location_not_empty(self) -> Self:
@@ -175,37 +68,14 @@ class JobLocation(DomainModel):
         return self
 
 
-class JobCompensation(DomainModel):
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
-    period: Literal["hour", "day", "week", "month", "year"]
-    minimum: Decimal | None = None
-    maximum: Decimal | None = None
-
-    @model_validator(mode="after")
-    def validate_bounds(self) -> Self:
-        amounts = [amount for amount in (self.minimum, self.maximum) if amount is not None]
-        if not amounts or any(not amount.is_finite() or amount <= 0 for amount in amounts):
-            raise ValueError("invalid_compensation")
-        if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
-            raise ValueError("invalid_compensation_range")
-        return self
-
-
 class JobPostingFacts(DomainModel):
-    title: str = Field(min_length=1)
-    company: str = Field(min_length=1)
+    title: Label = Field(min_length=1)
+    company: Label = Field(min_length=1)
     location: JobLocation | None = None
     work_mode: Literal["onsite", "hybrid", "remote"] | None = None
     remote_country_codes: tuple[str, ...]
     posted_on: date | None = None
-    compensation: JobCompensation | None = None
-
-    @field_validator("title", "company")
-    @classmethod
-    def reject_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("blank_label")
-        return value
+    compensation: dict[str, object] | None = None  # read from earlier releases only
 
     @field_validator("remote_country_codes")
     @classmethod
@@ -247,8 +117,6 @@ class ProviderPosting(DomainModel):
     def validate_description(self) -> Self:
         if self.alias.source.provider == "greenhouse" and self.apply_url != self.alias.url:
             raise ValueError("invalid_greenhouse_apply_url")
-        if self.description_issue == "deferred" and self.alias.source.provider != "greenhouse":
-            raise ValueError("invalid_description_state")  # only a board listing can defer its detail fetch
         if (self.description is None) == (self.description_issue is None):
             raise ValueError("invalid_description_state")
         if self.description is not None and (
@@ -291,12 +159,6 @@ class ExperienceRequirement(DomainModel):
     importance: Literal["required", "preferred"]
     evidence: JobEvidence
 
-    @model_validator(mode="after")
-    def check_subject(self) -> Self:
-        if self.kind != "general" and not self.subject:
-            raise ValueError("experience_requires_subject")
-        return self
-
 
 class JobRequirements(DomainModel):
     schema_version: Literal[1]
@@ -304,13 +166,6 @@ class JobRequirements(DomainModel):
     administrative: tuple[AdministrativeRequirement, ...]
     professional: tuple[ProfessionalGroup, ...]
     experience: tuple[ExperienceRequirement, ...]
-
-    @model_validator(mode="after")
-    def check_coverage(self) -> Self:
-        has_items = bool(self.administrative or self.professional or self.experience)
-        if has_items != (self.coverage == "requirements_found"):
-            raise ValueError("inconsistent_coverage")
-        return self
 
 
 class JobRequirementsSnapshot(DomainModel):
@@ -327,13 +182,6 @@ class TerminalJobRecord(DomainModel):
     source: JobSourceKey
     fingerprint: JobFingerprint | None = None
     recorded_at: datetime
-
-    @field_validator("recorded_at")
-    @classmethod
-    def utc_timestamp(cls, value: datetime) -> datetime:
-        if value.utcoffset() != UTC.utcoffset(value):
-            raise ValueError("timestamp_must_be_utc")
-        return value
 
 
 NonSkillKind = Literal[
@@ -428,6 +276,7 @@ SkipReason = Literal[
     "hard_years",
     "hard_degree",
     "skills_below_60",
+    "no_required_skills",
     "outranked",
     "site_filtered",
 ]
@@ -456,6 +305,7 @@ class JobModel(DomainModel):
     required_skills: tuple[SkillReq, ...] = ()
     preferred_skills: tuple[Name, ...] = ()
     requirements: tuple[str, ...] = ()
+    stated_lines: tuple[str, ...] = ()  # requirement lines outside any preferred block; set by code
     duties: tuple[str, ...] = ()
     non_skill_requirements: tuple[NonSkillRequirement, ...] = ()
     degree: str | None = None
@@ -481,9 +331,6 @@ class DegreeCheck(DomainModel):
     status: DegreeStatus = "not_required"
 
 
-YearsReason = Literal["required", "preferred_ignored", "range_lower", "no_quote"]
-
-
 class MatchResult(DomainModel):
     route: Literal["proceed", "skip"]
     reason: SkipReason | None = None
@@ -492,21 +339,10 @@ class MatchResult(DomainModel):
     missing: tuple[GroupMark, ...] = ()
     years: YearsCheck = Field(default_factory=YearsCheck)
     degree: DegreeCheck = Field(default_factory=DegreeCheck)
-    duty_evidence: tuple[int, int] = (0, 0)
-    years_reason: YearsReason = "no_quote"
     detail: str = ""
 
 
 Route = Literal["drop", "close", "advance", "park"]
-Eligibility = Literal["met", "failed", "unknown"]
-
-
-class Score(DomainModel):
-    value: float
-    gaps: tuple[str, ...]
-    possible: int
-
-
 class JobChunks(DomainModel):
     about_company: str = ""
     responsibilities: str = ""

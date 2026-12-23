@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -19,6 +19,7 @@ from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.intake import DecodedDocument
+from job_automation.candidate.domain.privacy import resume_heading
 from job_automation.shared.errors import (
     ArtifactSizeLimitError,
     DocumentDecodeError,
@@ -30,7 +31,22 @@ from job_automation.shared.errors import (
 
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
+_HEADER_LINES = 8
 _PDF_CONTROL_OR_PUA = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ue000-\uf8ff\U000f0000-\U0010ffff]")
+
+
+# Another drawing of the same character: full-width, bold "mathematical", no-break. Not "™" or "²".
+_SAME_CHARACTER = ("<wide>", "<narrow>", "<font>", "<noBreak>", "<small>")
+
+
+def _one_spelling(text: str) -> str:
+    """Each character in its plain form and nothing invisible, so a rule or a mask cannot miss what a person reads."""
+    plain = "".join(
+        unicodedata.normalize("NFKC", char)
+        if unicodedata.decomposition(char).startswith(_SAME_CHARACTER) or "\ufb00" <= char <= "\ufb06" else char
+        for char in re.sub(r"\r\n?|[\v\f\x85\u2028\u2029]", "\n", text) if unicodedata.category(char) != "Cf"
+    )
+    return unicodedata.normalize("NFC", re.sub(r"[^\S\n\t]", " ", plain)).replace("\u2010", "-")
 
 
 def _strip_pdf_control_glyphs(text: str) -> str:
@@ -73,7 +89,40 @@ def _restore_winansi_bullets(raw: str, layout: str) -> str:
     return "\n".join(line for i, line in enumerate(plain) if i not in merged)
 
 
-def _extract_pdf_text(page: PageObject) -> str:
+def _split_cells(line: str, cells: list[str]) -> list[str]:
+    """``line`` as the layout cells it is made of, or unchanged when it is not exactly several of them."""
+    pieces: list[str] = []
+    start = 0
+    while line[start:].strip():
+        for cell in cells:
+            if found := re.compile(r"\s*" + r"\s*".join(map(re.escape, cell))).match(line, start):
+                pieces.append(found[0].strip())
+                start = found.end()
+                break
+        else:
+            return [line]
+    return pieces if len(pieces) > 1 else [line]
+
+
+def _unglue_header(raw: str, layout: str) -> str:
+    """pypdf joins separate header blocks ("NameToronto, ON", or two columns on one line); the layout view keeps
+    them apart, so the first lines are split where they are exactly several layout cells."""
+    found = {"".join(cell.split()) for line in layout.split("\n") for cell in re.split(r"\s{8,}", line)}
+    cells = sorted(found - {""}, key=len, reverse=True)
+    lines = raw.split("\n")
+    end = next((i for i, line in enumerate(lines[:_HEADER_LINES]) if resume_heading(line)), _HEADER_LINES)
+    head = [piece for line in lines[:end] for piece in _split_cells(line, cells)]
+    return "\n".join(head + lines[end:])
+
+
+def _with_layout(page: PageObject, raw: str, repair: Callable[[str, str], str]) -> str:
+    try:
+        return repair(raw, page.extract_text(extraction_mode="layout") or "")
+    except (PdfReadError, KeyError, TypeError, ValueError):
+        return raw  # Optional geometry must not make otherwise readable plain text fail.
+
+
+def _extract_pdf_text(page: PageObject, *, header: bool = False) -> str:
     verified_del_count = 0
 
     def count_winansi(text: str, _cm: list[float], _tm: list[float], font: Any, _size: float) -> None:
@@ -89,10 +138,9 @@ def _extract_pdf_text(page: PageObject) -> str:
 
     raw = page.extract_text(visitor_text=count_winansi) or ""
     if verified_del_count and verified_del_count == raw.count("\x7f"):
-        try:
-            raw = _restore_winansi_bullets(raw, page.extract_text(extraction_mode="layout") or "")
-        except (PdfReadError, KeyError, TypeError, ValueError):
-            pass  # Optional geometry must not make otherwise readable plain text fail.
+        raw = _with_layout(page, raw, _restore_winansi_bullets)
+    if header:
+        raw = _with_layout(page, raw, _unglue_header)
     return _strip_pdf_control_glyphs(raw)
 
 
@@ -114,55 +162,34 @@ def _docx_text(container: DocumentObject | _Cell) -> str:
     return "\n".join(parts)
 
 
+def _media_type(name: str, ext: str, declared: str | None) -> str:
+    """The type the extension says, refused when the name or the declared type disagree with it."""
+    if any(ord(char) < 32 for char in name):
+        raise UnsupportedMediaTypeError("resume:invalid_filename")
+    detected = _MEDIA_TYPES.get(ext)
+    accepted = {detected, "application/octet-stream", "text/plain" if ext == "md" else detected}
+    if detected is None or (declared is not None and declared.split(";")[0].strip().lower() not in accepted):
+        raise UnsupportedMediaTypeError("resume:unsupported_format")
+    return detected
+
+
 def _deref(obj: Any) -> Any:
     return obj.get_object() if hasattr(obj, "get_object") else obj
 
 
-def _extract_page_uris(page: Any, *, collected: list[str], seen: set[str]) -> bool:
-    """Best-effort extraction of http(s) URI annotations from one PDF page."""
-    found_on_page = False
+def _page_links(page: PageObject) -> list[str]:
+    """The web links a page's annotations carry. A broken annotation never fails a readable page."""
+    found: list[str] = []
     try:
-        raw_annots = page.get("/Annots")
-        if raw_annots is None:
-            return False
-        annots = _deref(raw_annots)
-        if not isinstance(annots, (list, tuple)):
-            return False
-        for item in annots:
-            try:
-                annot = _deref(item)
-                if not isinstance(annot, Mapping):
-                    continue
-                action = _deref(annot.get("/A"))
-                if not isinstance(action, Mapping):
-                    continue
-                if str(action.get("/S")) != "/URI":
-                    continue
-                raw_uri = _deref(action.get("/URI"))
-                if not isinstance(raw_uri, str):
-                    continue
-                uri = raw_uri.strip()
-                if (
-                    not uri
-                    or len(uri) > _MAX_PDF_URI_LENGTH
-                    or any(
-                        ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"}
-                        for ch in uri
-                    )
-                    or not uri.lower().startswith(("http://", "https://"))
-                ):
-                    continue
-                found_on_page = True
-                if uri not in seen and len(collected) < _MAX_PDF_URI_LINKS:
-                    seen.add(uri)
-                    collected.append(uri)
-                    if len(collected) >= _MAX_PDF_URI_LINKS:
-                        break
-            except (PdfReadError, KeyError, TypeError, ValueError):
-                continue
-    except (PdfReadError, KeyError, TypeError, ValueError):
-        return found_on_page
-    return found_on_page
+        for item in _deref(page.get("/Annots")) or ():
+            action = _deref(_deref(item).get("/A")) or {}
+            link = str(_deref(action.get("/URI", ""))).strip() if action.get("/S") == "/URI" else ""
+            plain = not any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in link)
+            if plain and len(link) <= _MAX_PDF_URI_LENGTH and link.lower().startswith(("http://", "https://")):
+                found.append(link)
+    except (PdfReadError, AttributeError, KeyError, TypeError, ValueError):
+        pass
+    return found
 
 
 class LocalDocumentDecoder:
@@ -172,61 +199,56 @@ class LocalDocumentDecoder:
         self.max_bytes = max_bytes
         self.max_pages = max_pages
 
+    def _pdf(self, raw_bytes: bytes) -> str:
+        """Every page's text, then the links its annotations carry. An image-only page needs OCR."""
+        reader = PdfReader(BytesIO(raw_bytes), strict=True)
+        if reader.is_encrypted:
+            raise EncryptedDocumentError("resume:encrypted_pdf")
+        if len(reader.pages) > self.max_pages:
+            raise ArtifactSizeLimitError("resume:page_limit")
+        pages: list[str] = []
+        uris: list[str] = []
+        for number, page in enumerate(reader.pages):
+            page_text = _extract_pdf_text(page, header=number == 0)
+            links = _page_links(page)
+            if not page_text.strip() and not links and len(page.images):
+                raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
+            pages.append(page_text)
+            uris += links
+        text = "\n".join(pages)
+        if uris:
+            link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_PDF_URI_LINKS])
+            text = f"{text}\n\n{link_block}" if text.strip() else link_block
+        if not text.strip():
+            raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
+        return text
+
+    def _docx(self, raw_bytes: bytes) -> str:
+        with ZipFile(BytesIO(raw_bytes)) as archive:
+            if sum(info.file_size for info in archive.infolist()) > self.max_bytes * 8:
+                raise ArtifactSizeLimitError("resume:expanded_docx_limit")
+        return _docx_text(Document(BytesIO(raw_bytes)))
+
     def decode(self, raw_bytes: bytes, *, filename: str, media_type: str | None = None) -> DecodedDocument:
         if not raw_bytes:
             raise EmptyDocumentError("resume:empty")
         if len(raw_bytes) > self.max_bytes:
             raise ArtifactSizeLimitError("resume:byte_limit")
         name = PurePosixPath(filename.replace("\\", "/")).name
-        if any(ord(char) < 32 for char in name):
-            raise UnsupportedMediaTypeError("resume:invalid_filename")
         ext = PurePosixPath(name).suffix.lower().removeprefix(".")
-        detected_type = _MEDIA_TYPES.get(ext)
-        if detected_type is None or (
-            media_type is not None
-            and media_type.split(";")[0].strip().lower()
-            not in {
-                detected_type,
-                "application/octet-stream",
-                "text/plain" if ext == "md" else detected_type,
-            }
-        ):
-            raise UnsupportedMediaTypeError("resume:unsupported_format")
+        detected_type = _media_type(name, ext, media_type)
         try:
             if ext == "pdf":
-                reader = PdfReader(BytesIO(raw_bytes), strict=True)
-                if reader.is_encrypted:
-                    raise EncryptedDocumentError("resume:encrypted_pdf")
-                if len(reader.pages) > self.max_pages:
-                    raise ArtifactSizeLimitError("resume:page_limit")
-                pages: list[str] = []
-                uris: list[str] = []
-                seen_uris: set[str] = set()
-                for page in reader.pages:
-                    page_text = _extract_pdf_text(page)
-                    page_has_uri = _extract_page_uris(page, collected=uris, seen=seen_uris)
-                    if not page_text.strip() and not page_has_uri and len(page.images):
-                        raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
-                    pages.append(page_text)
-                body = "\n".join(pages)
-                if uris:
-                    link_block = "Links:\n" + "\n".join(uris)
-                    text = f"{body}\n\n{link_block}" if body.strip() else link_block
-                else:
-                    text = body
-                if not text.strip():
-                    raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
+                text = self._pdf(raw_bytes)
             elif ext == "docx":
-                with ZipFile(BytesIO(raw_bytes)) as archive:
-                    if sum(info.file_size for info in archive.infolist()) > self.max_bytes * 8:
-                        raise ArtifactSizeLimitError("resume:expanded_docx_limit")
-                text = _docx_text(Document(BytesIO(raw_bytes)))
+                text = self._docx(raw_bytes)
             else:
                 text = raw_bytes.decode("utf-8-sig")
         except DocumentDecodeError:
             raise
         except Exception:
             raise DocumentDecodeError("resume:invalid_document") from None
+        text = _one_spelling(text)
         if not text.strip():
             raise EmptyDocumentError("resume:empty")
         return DecodedDocument(text, ext, detected_type, sha256(raw_bytes).hexdigest(), name)

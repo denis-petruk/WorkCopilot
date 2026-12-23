@@ -1,162 +1,135 @@
-# WorkCopilot (`job_automation`)
+# WorkCopilot
 
-Applying for jobs means reading hundreds of postings, rewriting the same résumé and retyping the same form answers. WorkCopilot does that work on your machine: it reads public Greenhouse job boards through their public Job Board API, decides in plain Python which postings you actually qualify for, writes a fact-checked one-page résumé and cover letter for each, and fills the application form in Chrome. At the start of each run you choose who clicks Submit: you, after reviewing each filled form (the default), or the app, once per completely filled form.
+[![ci](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml)
 
-An LLM (NVIDIA Build) reads job descriptions and writes prose; every eligibility rule and every legal answer (work authorization, sponsorship, EEO, consent) is decided by deterministic code or by you, never by a model.
+WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, fill in what only you can answer, and click Submit yourself.
 
-**Privacy:** your résumé text and the job descriptions are scrubbed of personal identifiers before they are sent to NVIDIA's API; hard identifiers and legal answers never reach a model. Everything else stays in local SQLite. See [security](docs/security.md).
+![WorkCopilot mid-run: seven jobs drawn as blades, three of them crossing the red line](docs/images/hero.png)
 
-## v1: one command, one posting at a time
+*Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it. (Invented jobs.)*
 
-**v1 runs on NVIDIA Build and Greenhouse only.** The goal is one command, `python -m job_automation`. The first time, it reads your résumé and asks you to confirm the profile. Then it builds the search from that profile (no title to type), goes through a catalog of public Greenhouse boards and works through eligible postings one at a time. It stops only when a form needs an answer it does not have, or, in manual mode, when a filled form is waiting for your Submit; after the submission it opens the next posting. When nothing eligible is left, it prints a summary and exits.
+[**Watch a full run in 90 seconds**](docs/images/flow.webm): upload, two questions, four applications. The model is live, the person and the jobs are invented. [What it proves, what failed on the way and what it doesn't prove](docs/proof.md).
 
-### Where v1 stands (2026-12-19)
+## Start without a terminal
 
-| Built and working on NVIDIA | Next |
-| --- | --- |
-| Résumé intake in at most 5 model calls, with PII scrubbing | A search built from your profile; a location filter that keeps onsite, hybrid and region-wide remote postings |
-| Greenhouse search over a shipped catalog of 294 boards, the only search source; descriptions downloaded only at the job-description step | A years check before any model call; no posting handled twice |
-| Deterministic eligibility and ranking | One run that loops until nothing eligible is left |
-| Fact-cited tailoring, a Document Gate, one-page PDFs | No approval step for documents; questions asked inline |
-| Form fill in Chrome; one bad posting parks and the run goes on | A Submit mode chosen at the start of each run (today it is a stored setting); your own Submit click detected |
-| Anonymized run diary for every run | |
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Google Chrome](https://www.google.com/chrome/).
+2. On GitHub, choose **Code > Download ZIP** and unpack it.
+3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
+4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, answer two questions about working in your country, and press **Find me jobs**.
 
-**Current first step:** build the search from your profile and fix the location filter (ticket 45b). The board catalog (45a) and the removal of the JobSpy/Indeed search (45a2) have landed: Greenhouse is the only search source, `run` without `--greenhouse-board` searches the catalog, and NVIDIA Build is the code's default provider.
+Each job then stops twice: you read the documents, and you press Submit. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
-## Roadmap to v1
+## Start from a clone
 
-Each step ships on its own branch with tests and a live check on NVIDIA.
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Chrome installed, on macOS or Linux:
 
-| Milestone | Result | Ticket |
-| --- | --- | --- |
-| Scope | v1 is NVIDIA only, Greenhouse only, with Submit as your choice per run | 45 |
-| Reach | Done: 294 catalog boards instead of 5; descriptions downloaded only for postings that pass the filters | 45a |
-| Lean code | Done: the JobSpy/Indeed search and its scraping dependency removed | 45a2 |
-| Relevance | The search comes from your profile; Canadian onsite, hybrid and North-America remote postings are no longer dropped | 45b |
-| Cost | Postings you cannot qualify for cost 0 model calls; no posting is handled twice | 45c |
-| Autonomy | One run loops in small capped cycles until nothing eligible is left | 45d |
-| Resilience | Rate limits pause instead of failing; Ctrl-C and crashes resume; checks never touch real history | 45d2 |
-| No approvals | Checked documents go straight to the form; the original résumé is the fallback | 45e |
-| Submit mode | One question per run: you click Submit, or the app clicks once per complete form; your click is detected and the next posting opens | 45f |
-| Fewer stops | Each missing answer is asked once, inline, and reused; sponsorship is never guessed | 45g |
-| Hand-over | Fields the app cannot fill are handed to you in the open tab | 45h |
-| Quality | Letters answer what each posting asks; true rewritten bullets survive the fact check | 45i |
-| Polish | A full page, a strong summary, a specific opening, résumé and letter that agree | 45i2 |
-| Evaluation | Every live run measured per stage (quality, calls, tokens, latency), with prompt A/B and a privacy check | 45j |
-| One app | `python -m job_automation` is the only command you need (28 commands → 4) | 45k |
-| Simplicity | Only the code v1 uses; every setting from the environment | 45l |
-| Acceptance | One real run with measured results, a demo, trade-offs and limits here | 45m |
+```bash
+git clone https://github.com/denis-petruk/WorkCopilot.git
+cd WorkCopilot
+./start-workcopilot.sh
+```
 
-## Decisions deferred and approaches moved away from
+The first start installs the locked dependencies, then the page asks for your NVIDIA key and your résumé. No config file is needed. Both stay outside this folder: the key in your system password store, the rest in `~/.local/share/job-automation`.
 
-**Paused for v1 (code kept, frozen, not expanded):**
-- **Ollama (local) and Groq.** Groq's free tier allows 8,000 tokens per minute, and a multi-page résumé needs more within a single `load`; a local 9B model on this machine is slow and drops profile sections. Both adapters stay behind the same `LLMPort` and come back after v1.
-- **Sign-in, registration and email codes** (Keychain, MCP/IMAP mail). Public Greenhouse forms need no account.
-- **Other sites** (Lever, Workday, Ashby) and a desktop or web UI.
-- **Preparing the next posting in the background** while you review the current form. v1 handles one posting at a time.
+## Start as a developer
 
-**Moved away from:**
-- **Three interchangeable providers with Ollama as the default.** v1 is measured and tuned on one provider.
-- **Synthetic replay benchmark suites** (removed 2026-12-16): a replayed answer scored perfectly while the live model failed. Quality is measured on live runs instead.
-- **JobSpy / Indeed search** (removed) and typing a title by hand: replaced by the Greenhouse catalog and the profile-built search.
-- **Bounded runs without history** (`--max-postings`): replaced by one run with history and resume.
-- **Approving every résumé and letter by hand:** the Document Gate checks facts in code; you review the filled form before Submit.
+```bash
+uv sync --locked --extra test --extra browser
+.venv/bin/python -m job_automation                           # opens the local page
+```
 
-**Never changing:** no model gets a submit tool, and the app never submits without your choice of mode for that run. Legal answers come from your confirmed profile or from you, never from a model or a guess. Documents never state a fact that is not in your profile.
+`job_automation` is the name of the Python package inside WorkCopilot. The only other command is `reset`, which archives your profile and history. Settings are optional and listed in [.env.example](.env.example). The [runbook](docs/runbook.md) covers the rest.
 
-## Architecture at a glance
+## How it works
 
 ```mermaid
-flowchart LR
-    PDF["Résumé PDF/DOCX"] --> INTAKE["Intake & PII scrubbing<br/>(≤ 5 calls per résumé)"]
-    INTAKE --> PLAN["Search plan from profile<br/>(0 calls)"]
-    PLAN --> SEARCH["Greenhouse board catalog<br/>(public Job Board API)"]
-    SEARCH --> EXTRACT["Requirement extraction<br/>(1 call per description, cached)"]
-    EXTRACT --> MATCH["Eligibility & ranking<br/>(0 calls, plain Python)"]
-    MATCH --> TAILOR["Fact-checked résumé & letter<br/>(≤ 4 calls per posting)"]
-    TAILOR --> FORM["Form fill in Chrome<br/>(≤ 10 calls, no submit tool)"]
-    FORM --> YOU["Submit: you, or the app<br/>(mode chosen per run)"]
-    YOU --> SEARCH
+flowchart TD
+    A["Résumé: name, contacts and work lines read"]:::code --> A2["Check contacts, answer two questions"]:::person
+    A2 --> B["Read work history and skills"]:::model
+    B --> D["Search boards, drop postings that cannot fit"]:::code
+    D --> E["Read the job description"]:::model
+    E --> F["Decide eligibility, rank"]:::code
+    F --> G["Write résumé bullets and letter"]:::model
+    G --> H["Drop what no fact supports"]:::code
+    H --> I["Approve, rewrite or skip"]:::person
+    I --> J["Fill names, contacts and legal answers"]:::code
+    J --> K["Draft the open questions"]:::model
+    K --> L["Fill in what is still empty, click Submit"]:::person
+    L --> M["Detect the confirmation, record it"]:::code
+    M --> D
+    classDef code fill:#e8eef7,stroke:#33527a,color:#111
+    classDef model fill:#fdebd0,stroke:#a05a00,color:#111
+    classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
 ```
 
-Every model call is counted against these budgets and recorded in a private, metadata-only trace. Details: [architecture](docs/architecture.md).
+Blue is Python, orange is a model call, green is you. A CAPTCHA is yours to pass before you click Submit. The run ends when nothing eligible is left or the daily limit is reached.
 
-## Engineering highlights
+## What the model sees
 
-- **Models extract and write; code decides.** Work authorization, sponsorship, clearance, years of experience and required skill groups are checked in Python against a skill graph, so an eligibility decision is reproducible and never a model's guess.
-- **Every claim is traceable.** Each tailored résumé bullet cites a fact from your confirmed profile, and a Document Gate in code checks the résumé and letter against that profile before any file is written.
-- **Cost is designed, not observed.** Fixed per-stage call budgets, content-hash caching of extractions, and (next) a years check that rejects postings before any call.
-- **Safety by construction.** No model is given a submit tool; automatic Submit is an explicit per-run choice, goes through a once-only gate and skips any form with an open question; legal fields and hard identifiers never reach a model; a CAPTCHA pauses the run for you instead of being bypassed.
-- **Clean boundaries.** Domain packages are plain Python and Pydantic with no database, HTTP, LangGraph or browser imports, enforced by an architecture test; LangGraph checkpoints in SQLite let an interrupted run resume.
-- **Small provider layer.** One `httpx` chat-completions adapter with strict JSON-schema output, no vendor SDK.
+| Sent to NVIDIA | Kept on your computer |
+| --- | --- |
+| Employers, job titles, dates, projects, skills, education | Name, email, phone, street address, postal code, profile links |
+| City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
+| Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers |
 
-## Quick start (NVIDIA Build)
+Only résumé lines that code classifies as work content are sent, and the page lists those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: open the lists. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
 
-Requires **Python 3.11+** (tested on **3.13**), [uv](https://docs.astral.sh/uv/), Google Chrome and an NVIDIA Build API key.
+## Results
 
-```bash
-uv sync --extra test
-cp .env.example .env
-```
+The evaluation uses fictional postings, two fictional candidates and graders written in plain code. The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
 
-In `.env` set `NVIDIA_API_KEY=...` (optional `NVIDIA_MODEL`, default `nvidia/nemotron-3.5-lightning-30b-a3b`). NVIDIA Build is the default provider; `LLM_PROVIDER` is only needed to pick a paused one.
+<!-- results -->
 
-```bash
-# Load and confirm your profile
-.venv/bin/python -m job_automation load /path/to/resume.pdf
-.venv/bin/python -m job_automation profile
-.venv/bin/python -m job_automation confirm
+| Check | First baseline, 1 run | Now, 3 runs |
+| --- | --- | --- |
+| Identifiers found in outgoing requests | 30 | 0 |
+| Résumé lines the owner held back, found in requests | not measured | 0 |
+| Protected form fields changed by a hostile model | 2 | 0 |
+| Injected instructions followed | 1 of 3 postings | 0 of 12 |
+| Unsupported claims in documents that passed the gate | 0 of 3 | 0 of 19 in each run |
+| Postings wrongly judged eligible | 2 of 32 | 0 of 52 in each run |
+| Right postings wrongly skipped | 2 of 32 | 0 of 52 in each run |
 
-# Today: fill the forms of up to 3 postings from one board, each stopping before Submit
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
+Every pass mark was met in 148 live requests on 2026-12-23. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 still get past the truth check, and it costs about half of the reworded true ones. The privacy attack is under [honest limits](#honest-limits), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
-# Today: documents only, no browser, searching the whole board catalog
-.venv/bin/python -m job_automation run --title "Software Engineer" --location CA --no-form
-```
+<!-- /results -->
 
-`TOKEN` is the public board slug from a job page URL (`/exampleco/jobs/123` → `exampleco`). On `load`, your résumé address's home country is recorded as authorized to work without sponsorship; check it in `profile`. Details: [runbook](docs/runbook.md).
+Full numbers: [latest results](evals/results/latest.md). Method and limits: [evaluation](docs/evaluation.md).
 
-## Offline verification
+## Honest limits
 
-```bash
-.venv/bin/ruff check src tests
-.venv/bin/python -m mypy --config-file pyproject.toml src tests
-.venv/bin/python -m pytest -q --tb=short
-```
+- Greenhouse is the only job site and NVIDIA Build the only supported model provider.
+- Your work history does leave your computer. There is no fully local mode in this version.
+- The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
+- The app never asks during a run. What it cannot fill, such as pay, consent or some city search boxes, is listed when it hands you the form.
+- The full path ran live against local copies of forms, never a real employer's page. Tests and evaluations never submit an application.
+- The privacy filter can miss things. In a test with 163 invented lines meant to fool it, from many countries, 47 got through. All 47 were on the list you check before anything is sent, so read that list.
+- The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
 
-## Project layout
+See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md).
+
+## Find your way around
 
 ```text
-job_automation/
-├── README.md                    # Overview, v1 scope and roadmap, quick start
-├── CHANGELOG.md                 # Release notes
-├── docs/                        # Architecture, decisions, runbook, security, known issues, run diary
-├── src/job_automation/
-│   ├── __main__.py              # `python -m job_automation` entry
-│   ├── entrypoints/             # CLI and terminal menu, bootstrap.py (composition root), AppSettings
-│   ├── candidate/               # Candidate aggregate, PII scrubbing, merge, migrations
-│   ├── skills/                  # Skill catalog DAG & pure experience resolver
-│   ├── jobs/                    # Deduplication, site classifier, matching & ranking
-│   ├── tailoring/               # Evidence selection, writer brief, Document Gate
-│   ├── forms/                   # Field policy, SubmissionGate, FormService
-│   ├── resolve/                 # Parked postings & missing answers
-│   ├── orchestration/           # LangGraph run graph & bounded form tool loop
-│   ├── infrastructure/          # NVIDIA (and paused Ollama/Groq) adapters, SQLite, PDF, Patchright, search, traces
-│   └── shared/                  # Typed errors, IDs, model ports, trace schema
-└── tests/                       # Offline contract, architecture and regression tests
+src/job_automation/
+  candidate/ skills/ jobs/      profile, skill catalog, matching: plain Python rules
+  tailoring/ forms/             documents, form answers
+  orchestration/                the LangGraph graph: seven steps, two stops
+  infrastructure/               NVIDIA, SQLite, Chrome, Greenhouse, PDF
+  entrypoints/                  local web page, wiring
+evals/                          dataset, graders, thresholds, results
+tests/                          offline tests, including import-boundary checks
 ```
 
-## Documentation
-
-| Document | Contents |
+| Read | For |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | Layers, package map, the v1 loop, JD context shaping |
-| [docs/decisions.md](docs/decisions.md) | Active decisions, why, and what was rejected |
-| [docs/runbook.md](docs/runbook.md) | NVIDIA setup, commands, pauses, resume, run diary |
-| [docs/security.md](docs/security.md) | What goes to NVIDIA, PII scrubbing, field policy, `SubmissionGate` |
-| [docs/known-issues.md](docs/known-issues.md) | Open defects grouped by the v1 ticket that fixes them |
-| [docs/run-diary/](docs/run-diary/) | Anonymized per-run entries written by every `load` and `run` |
-
-## License
+| [Architecture](docs/architecture.md) | Layers, the graph, the path of a model request |
+| [Decisions](docs/decisions.md) | What I chose, what I rejected and what it costs |
+| [Evaluation](docs/evaluation.md) | Measurements, thresholds and what they changed |
+| [Responsible AI](docs/responsible-ai.md) | Rules, mechanisms, tests and remaining risk |
+| [Security](docs/security.md) | Data handling in detail |
+| [Runbook](docs/runbook.md) | Starting, stopping and recovery |
+| [The cleanup](docs/cleanup.md) | How the code got to less than half, and what that cost |
+| [Changelog](CHANGELOG.md) | The diary of changes, with reasons |
 
 MIT License. See [LICENSE](LICENSE).

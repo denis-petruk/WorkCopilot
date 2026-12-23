@@ -18,7 +18,7 @@ from job_automation.shared.errors import PathTraversalError, PersistenceError, S
 _MIGRATIONS = (
     "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
     "0004_stage11_pipeline.sql", "0005_job_model_cache.sql", "0006_posting_outcomes.sql",
-    "0007_board_catalog.sql",
+    "0007_board_catalog.sql", "0008_posting_prints.sql",
 )
 
 
@@ -57,9 +57,7 @@ class SQLiteDatabase:
     def connect(self) -> sqlite3.Connection:
         private_directory(self.path.parent)
         try:
-            descriptor = os.open(
-                self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
-            )
+            descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         except OSError:
             raise PathTraversalError("sqlite:unsafe_database_file") from None
         try:
@@ -76,11 +74,7 @@ class SQLiteDatabase:
             except OSError:
                 raise PathTraversalError("sqlite:unsafe_sidecar") from None
 
-        connection = sqlite3.connect(
-            self.path,
-            timeout=self.busy_timeout_ms / 1000,
-            isolation_level=None,
-        )
+        connection = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             # A concurrent first-open can make the WAL transition return BUSY before SQLite waits.

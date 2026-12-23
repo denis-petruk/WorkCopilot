@@ -23,6 +23,8 @@ __pycache__/
 /data/
 /resumes/
 /output/
+/*.pdf
+/*.docx
 
 # Local databases & keys
 *.db
@@ -32,3 +34,6 @@ __pycache__/
 *.key
 *.p12
 *.pfx
+
+# Run diary entries are private and stay on this computer
+/docs/run-diary/

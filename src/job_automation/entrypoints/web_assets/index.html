@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>WorkCopilot</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="bar">
+    <span id="status" role="status">Starting up</span>
+    <button id="stop" type="button" class="quiet" hidden>Stop here</button>
+  </div>
+  <main>
+    <p id="alert" role="alert" hidden></p>
+    <section id="decision" aria-labelledby="decision-title" hidden></section>
+
+    <header id="frame" class="frame">
+      <h1>WorkCopilot</h1>
+      <svg id="blades" role="img" aria-label="No jobs yet" preserveAspectRatio="none"></svg>
+      <div class="line"></div>
+      <p id="promise" class="below">It does the work above this line. Only you send anything across it.</p>
+      <p id="tally" class="below" hidden></p>
+    </header>
+
+    <section id="progress" aria-labelledby="progress-title" hidden>
+      <h2 id="progress-title">What’s happening</h2>
+      <p id="run-message"></p>
+      <p id="current"></p>
+      <ol id="events"></ol>
+    </section>
+
+    <section id="key-step" aria-labelledby="key-title" hidden>
+      <h2 id="key-title">First, your key</h2>
+      <form id="key-form" autocomplete="off">
+        <p>NVIDIA’s AI does the reading and writing, and it needs a key. It’s free. Get yours at
+          <a href="https://build.nvidia.com" target="_blank" rel="noopener noreferrer">build.nvidia.com</a>.</p>
+        <label for="key">NVIDIA key</label>
+        <div class="row">
+          <input id="key" type="text" class="secret" aria-describedby="key-hint" spellcheck="false" autocomplete="off" required>
+          <button>Save the key</button>
+        </div>
+        <p class="hint" id="key-hint">It goes into your computer’s own password store, and this page won’t show it again.
+          If Chrome offers to save it, say no.</p>
+      </form>
+    </section>
+
+    <section id="resume-step" aria-labelledby="resume-title" hidden>
+      <h2 id="resume-title">Your résumé</h2>
+      <form id="upload-form">
+        <p id="outdated" hidden>Your saved profile is from an older version, so it needs your résumé again.</p>
+        <label for="file">Your résumé, as a PDF up to 10 MB</label>
+        <div class="row">
+          <input id="file" type="file" accept="application/pdf,.pdf" required>
+          <button id="upload">Open it</button>
+        </div>
+        <p class="hint">It’s read on your computer first. Nothing gets sent yet.</p>
+      </form>
+    </section>
+
+    <section id="name-step" aria-labelledby="name-title" hidden>
+      <h2 id="name-title">What’s your name?</h2>
+      <form id="name-form">
+        <label for="owner-name">Your full name, the way your résumé has it</label>
+        <p class="hint" id="owner-name-hint">It couldn’t tell for sure, and your name has to come out before anything is
+          sent.</p>
+        <div class="row">
+          <input id="owner-name" maxlength="120" autocomplete="name" aria-describedby="owner-name-hint" required>
+          <button>That’s me</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="check-step" aria-labelledby="check-title" hidden>
+      <h2 id="check-title">Did it get you right?</h2>
+      <form id="check-form" novalidate>
+        <h3>This stays on your computer</h3>
+        <p class="hint">Fix anything that’s off. It’s only used to fill in forms.</p>
+        <div id="contacts" class="grid"></div>
+        <div id="work"></div>
+        <div id="sent-box">
+          <h3>This gets sent to NVIDIA’s AI</h3>
+          <details><summary id="sent-count">What gets sent</summary>
+            <p class="hint">See something personal? Tick it and it stays with you.</p>
+            <div id="sent-lines" class="lines"></div>
+          </details>
+          <details><summary id="kept-count">What stays here</summary><div id="kept-lines" class="lines"></div></details>
+        </div>
+        <button id="check-button">Find me jobs</button>
+        <button type="button" id="check-close" class="quiet" hidden>Never mind</button>
+        <p id="check-hint" class="hint">Some sites save what’s typed as it’s typed, so an employer may see it before you
+          submit.</p>
+      </form>
+    </section>
+
+    <section id="search-step" aria-labelledby="search-title" hidden>
+      <h2 id="search-title">Find jobs</h2>
+      <form id="search-form">
+        <p>It looks for the job titles on your résumé, in your country and remote. You read what it writes, and you press
+          Submit.</p>
+        <button id="start">Find me jobs</button>
+        <details><summary>Look for something else</summary>
+          <label for="title">What kind of job?</label>
+          <input id="title" maxlength="120" placeholder="The titles on your résumé">
+          <label for="location">Where?</label>
+          <input id="location" maxlength="120" aria-describedby="location-hint">
+          <p class="hint" id="location-hint">CA means all of Canada plus remote. For one city, write Toronto, ON, CA.</p>
+        </details>
+      </form>
+    </section>
+
+    <section id="more" aria-labelledby="more-title" hidden>
+      <h2 id="more-title">Yours</h2>
+      <div>
+        <p id="chrome-state" hidden>You’ll need Google Chrome for the forms.
+          <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer">Get it here</a>, then reload
+          this page.</p>
+        <details id="history-box"><summary>What it knows about your work</summary>
+          <div id="history"></div>
+          <div id="unplaced" hidden><h3>I couldn’t place these lines</h3><ul id="unplaced-lines"></ul></div>
+          <p class="hint">Something wrong here? Fix it in your résumé and upload it again.</p>
+        </details>
+        <p><button type="button" id="change-details" class="quiet">Change my details</button></p>
+        <p><button type="button" id="change-resume" class="quiet">Use another résumé</button></p>
+        <p><button type="button" id="change-key" class="quiet">Change the key</button></p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,53 +1,37 @@
-"""Deterministic answers to profile-derived questions. Pure: no I/O, no model calls.
+"""Answers code gives from the confirmed profile. Pure: no I/O, no model calls.
 
-Legal classes (sponsorship, work authorization) are fail-closed: no unambiguous option, no profile or no
-asked country means no value. A negative sponsorship answer is never a default.
+Legal questions fail closed: no known question form, no single asked country, no confirmed entry for it or no one
+option that says it means no answer. Neither yes nor no is ever a default.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import pycountry
 
-from job_automation.candidate.domain.models import Candidate
-from job_automation.forms.domain.fill import country_codes
+from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, WorkAuthorization
+from job_automation.candidate.domain.work_auth import confirmed_authorizations
+from job_automation.forms.domain.fill import (
+    HOME_COUNTRY,
+    country_codes,
+    is_eeo,
+    is_legal_fact,
+    is_notice_question,
+    is_user_only,
+    legal_question,
+    legal_value,
+    without_employer,
+)
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.validate import match_option
+from job_automation.jobs.domain.policies import normalize_label
 
-QuestionClass = Literal[
-    "sponsorship",
-    "work_authorization",
-    "country",
-    "region",
-    "location",
-    "previous_employment",
-    "preferred_name",
-    "learn_source",
-    "pronouns",
-]
 Polarity = Literal["affirmative", "negative", "decline"]
 PRONOUNS_DECLINED = "decline"  # stored in ApplicationProfile.pronouns when the user declined to share
 
-_CLASS_TABLE: tuple[tuple[QuestionClass, re.Pattern[str]], ...] = (
-    ("sponsorship", re.compile(r"sponsor|\bvisa\b")),
-    ("work_authorization", re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")),
-    (
-        "previous_employment",
-        re.compile(
-            r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|"
-            r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before"
-        ),
-    ),
-    ("preferred_name", re.compile(r"preferred (first )?name|nickname|name you (go|like)")),
-    ("learn_source", re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")),
-    ("pronouns", re.compile(r"\bpronouns?\b")),
-    ("country", re.compile(r"\bcountry\b")),
-    ("region", re.compile(r"\b(state|province|region)\b")),
-    ("location", re.compile(r"\b(location|city)\b")),
-)
 _DECLINE = re.compile(r"prefer not|decline|do not wish|don'?t wish|rather not|not to (say|answer|disclose)")
 _NEGATIVE = re.compile(
     r"^(no|not|never)\b|\b(i|we) (will|do|am|have|would|did) not\b|"
@@ -55,71 +39,25 @@ _NEGATIVE = re.compile(
 )
 _AFFIRMATIVE = re.compile(r"^yes\b|^(i|we) (will|do|have|am|would|did|require)\b|\brequire\b")
 _LEGAL_SUFFIX = {"inc", "llc", "ltd", "corp", "gmbh"}
-_JOB_BOARD_WORDS = ("job board", "website", "online")
-
-
-@dataclass(frozen=True, slots=True)
-class AuthFact:
-    country: str  # ISO 3166-1 alpha-2
-    requires_sponsorship: bool
-    authorized: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ProfileFacts:
-    first_name: str | None
-    country: str | None
-    region: str | None
-    city: str | None
-    authorizations: tuple[AuthFact, ...]
-    employers: tuple[str, ...]
-    pronouns: str | None
-    profile_present: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Resolution:
-    field_id: str
-    value: str | None
-    qclass: QuestionClass
-    reason: str | None = None
+_JOB_BOARD = re.compile(r"\bjob ?(?:board|site)|\bonline (?:job|search)")  # "Company website" would not be true
 
 
 @dataclass(frozen=True, slots=True)
 class PostingContext:
     employer: str
-    title: str
-    country: str | None
-    source: str | None
-    summary: str
+    country: str | None  # ISO code of the one country the posting is for
+    source: str
 
 
-def classify_question(label: str) -> QuestionClass | None:
-    text = " ".join(label.casefold().split())
-    return next((name for name, pattern in _CLASS_TABLE if pattern.search(text)), None)
-
-
-def _iso(value: str) -> str | None:
-    text = value.strip()
-    if not text:
+def match_option(value: str, options: Sequence[str]) -> str | None:
+    """Normalized exact match, else a unique normalized prefix. Never fuzzy."""
+    wanted, offered = normalize_label(value), [normalize_label(option) for option in options]
+    if not wanted:
         return None
-    country = (
-        pycountry.countries.get(alpha_2=text.upper())
-        or pycountry.countries.get(alpha_3=text.upper())
-        or pycountry.countries.get(name=text)
-        or pycountry.countries.get(common_name=text)
-    )
-    return country.alpha_2 if country is not None else None
-
-
-def asked_country(label: str, posting_country: str | None) -> str | None:
-    """The one country the label names, else the posting country, else None. Several named countries -> None."""
-    named = country_codes(label)
-    if len(named) == 1:
-        return named[0]
-    if named or re.search(r"\([A-Z]{2}\)", label):  # "(CA)" may be a state code, not a country
-        return None
-    return _iso(posting_country) if posting_country else None
+    if wanted in offered:
+        return options[offered.index(wanted)]
+    hits = [option for option, text in zip(options, offered, strict=True) if text.startswith(wanted)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def option_polarity(text: str) -> Polarity | None:
@@ -128,28 +66,96 @@ def option_polarity(text: str) -> Polarity | None:
         return "decline"
     if _NEGATIVE.search(normal):
         return "negative"
-    if _AFFIRMATIVE.search(normal):
-        return "affirmative"
-    return None
+    return "affirmative" if _AFFIRMATIVE.search(normal) else None
 
 
-def profile_facts(candidate: Candidate) -> ProfileFacts:
-    info = candidate.personal_info
-    location = info.location
-    profile = candidate.application_profile
-    auths = tuple(
-        AuthFact(e.country_code, bool(e.requires_sponsorship), e.authorized) for e in profile.work_authorizations
-    )
-    return ProfileFacts(
-        first_name=info.first_name,
-        country=location.country if location else None,
-        region=location.region if location else None,
-        city=location.city if location else None,
-        authorizations=auths,
-        employers=tuple(e.company for e in candidate.employment),
-        pronouns=profile.pronouns,
-        profile_present=True,
-    )
+def _pick(options: Sequence[str], wanted: Polarity) -> str | None:
+    """The one option that says it; two that do leave the choice open."""
+    hits = [o for o in options if option_polarity(o) == wanted]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _fit(field: FormField, value: str | None) -> str | None:
+    """A confirmed value as this field takes it: the matching option of a list, or plain text."""
+    if not value or field.kind in ("checkbox", "file"):
+        return None
+    if field.options or field.kind == "select":
+        return match_option(value, field.options)
+    return value
+
+
+def _iso(value: str | None) -> str | None:
+    try:
+        return str(pycountry.countries.lookup((value or "").strip()).alpha_2)
+    except LookupError:
+        return None
+
+
+def asked_country(label: str, posting_country: str | None) -> str | None:
+    """The one country the label names, else the posting's. Several named countries, or a code that may be a
+    state ("(CA)"), leave it open."""
+    named = country_codes(label)
+    if len(named) == 1:
+        return named[0]
+    return None if named or re.search(r"\([A-Z]{2}\)", label) else posting_country
+
+
+_MORE = re.compile(r"visa|permit|citizen|resident|restrict|temporar|expir|\bif\b|\bbut\b")
+_WORK_RIGHT = re.compile(r"authori[sz]|eligib|entitled|can (?:legally )?work|any employer")
+
+
+def _true_option(option: str, asks_sponsorship: bool, entry: WorkAuthorization) -> str | None:
+    """The option, unless its words say more than the two answers do."""
+    text = option.casefold()
+    other = re.search("sponsor", text)
+    if asks_sponsorship:  # "Yes, I need it for work authorization" says nothing more
+        other = None if entry.requires_sponsorship else _WORK_RIGHT.search(text)
+    free = entry.authorized and entry.requires_sponsorship is False  # may work here and needs nobody for it
+    return None if _MORE.search(text) or (other and not free) else option
+
+
+def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    field = field.model_copy(update={"label": without_employer(field.label, posting.employer)})
+    country = asked_country(field.label, posting.country)
+    if HOME_COUNTRY.search(field.label):
+        country = _iso((candidate.personal_info.location or Location()).country)
+    facts = confirmed_authorizations(candidate.application_profile)
+    entry = next((e for e in facts if e.country_code == country), None)
+    answer = None if entry is None else legal_value(field.label, entry.authorized, entry.requires_sponsorship)
+    if answer is None:
+        return None
+    if field.kind == "checkbox":
+        return "true" if answer else "false"
+    if not field.options:
+        return None if field.kind == "select" else ("Yes" if answer else "No")
+    if legal_question(field.label) == "without_sponsorship" and not all(
+        re.match(r"(yes|no)\b", o.casefold()) or option_polarity(o) == "decline" or not o.strip()
+        for o in field.options
+    ):  # "I will not require ..." reads as a negative here while meaning yes
+        return None
+    option = _pick(field.options, "affirmative" if answer else "negative")
+    asks_sponsorship = legal_question(field.label) == "sponsorship"
+    return _true_option(option, asks_sponsorship, entry) if option and entry else None
+
+
+def _country(field: FormField, value: str | None) -> str | None:
+    """A stored country ("CA" or "Canada") in the words of a 250-entry list."""
+    country = pycountry.countries.get(alpha_2=_iso(value) or "")
+    if country is None or not field.options:
+        return _fit(field, value)
+    names = (getattr(country, key, None) for key in ("name", "common_name", "official_name"))
+    return next((found for name in names if name and (found := match_option(name, field.options))), None)
+
+
+def _learn_source(field: FormField, posting: PostingContext) -> str | None:
+    if not field.options:
+        return _fit(field, posting.source)
+    boards = (o for o in field.options if _JOB_BOARD.search(o.casefold()))
+    return match_option(posting.source, field.options) or next(boards, None) or match_option("other", field.options)
+
+
+def _pronouns(field: FormField, value: str | None) -> str | None:
+    return _pick(field.options, "decline") if value == PRONOUNS_DECLINED else _fit(field, value)
 
 
 def _employer_key(name: str) -> str:
@@ -159,95 +165,111 @@ def _employer_key(name: str) -> str:
     return " ".join(tokens)
 
 
-def _pick(field: FormField, qclass: QuestionClass, wanted: Polarity) -> Resolution:
-    hits = [o for o in field.options if option_polarity(o) == wanted]
-    if len(hits) == 1:
-        return Resolution(field.id, hits[0], qclass)
-    return Resolution(field.id, None, qclass, f"{qclass}_option_ambiguous")
+_ABOUT_APPLICANT = re.compile(
+    r"^(?:(?:have|did) you (?:(?:ever|previously|formerly) )*(?:been )?(?:(?:previously|formerly) )?"
+    r"(?:employed|worked)|are you (?:an? )?(?:(?:current|former) (?:or (?:current|former) )?)|"
+    r"were you (?:(?:ever|previously|formerly) )?(?:employed|worked)|(?:previously|formerly) (?:employed|worked))\b"
+)
+_OTHER_PEOPLE = re.compile(r"\b(family|relative\w*|spouse|partner|friend\w*|anyone|someone|related|member|know)\b")
 
 
-def _legal(field: FormField, qclass: QuestionClass, facts: ProfileFacts, posting: PostingContext | None) -> Resolution:
-    if not facts.profile_present:
-        return Resolution(field.id, None, qclass, "profile_missing")
-    country = asked_country(field.label, posting.country if posting else None)
-    if country is None:
-        return Resolution(field.id, None, qclass, "asked_country_unknown")
-    entry = next((a for a in facts.authorizations if a.country == country), None)
-    if qclass == "sponsorship":
-        needs = entry is None or entry.requires_sponsorship
-        return _pick(field, qclass, "affirmative" if needs else "negative")
-    return _pick(field, qclass, "affirmative" if entry is not None and entry.authorized else "negative")
-
-
-def _choice(field: FormField, qclass: QuestionClass, value: str | None) -> Resolution | None:
-    if not value:
+def _previous_employment(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    """"Have you worked here?" and nothing else: not a relative's job, not experience with a tool."""
+    text, words = normalize_label(field.label), _employer_key(posting.employer).split()
+    here = "|".join(["here", "us", "our company", "this company", *(re.escape(word) for word in words[:1])])
+    if not _ABOUT_APPLICANT.search(text) or _OTHER_PEOPLE.search(text) or not re.search(rf"\b(?:{here})\b", text):
         return None
-    if not field.options:
-        return Resolution(field.id, value, qclass)
-    chosen = match_option(value, field.options)
-    return Resolution(field.id, chosen, qclass, None if chosen else "no_matching_option")
+    worked = " ".join(words) in {_employer_key(e.company) for e in candidate.employment}
+    return _pick(field.options, "affirmative" if worked else "negative")
 
 
-def _country(field: FormField, value: str | None) -> Resolution | None:
-    """A stored ISO code (CA) must reach the long option text (Canada) of a 250-entry list."""
-    code = _iso(value) if value else None
-    country = pycountry.countries.get(alpha_2=code) if code else None
-    if country is None or not field.options:
-        return _choice(field, "country", value)
-    names = (country.name, getattr(country, "common_name", None), getattr(country, "official_name", None))
-    for name in (n for n in names if n):
-        chosen = match_option(name, field.options)
-        if chosen is not None:
-            return Resolution(field.id, chosen, "country")
-    return Resolution(field.id, None, "country", "no_matching_option")
+_NOT_AN_ADDRESS = re.compile(
+    r"prefer|relocat|willing|\brights?\b|authori[sz]|eligib|^(?:are|do|does|will|would|can|is|have) "
+)
+_NOT_WHERE_YOU_LIVE = re.compile(
+    r"\b(home|origin\w*|born|birth|citizen\w*|national\w*|passport|grew|leav\w*|mov\w*|why)\b"
+)
+_PREFERRED_NAME = re.compile(r"preferred (first )?name|nickname|name you (go|like)")
+_WORKED_HERE = re.compile(
+    r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|"
+    r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before"
+)
+_HEARD = re.compile(r"(hear|heard|learn|learned|find|found) (about|of)\b|how did you (hear|find|learn)")
+_REGION = re.compile(  # "please state your ..." is the verb, not the address field
+    r"\b(province|region)\b|(?<!please )\bstate\b(?! (your|why|the|any|whether|if|how|what|when)\b)"
+)
 
 
-def _learn_source(field: FormField, posting: PostingContext | None) -> Resolution | None:
-    source = posting.source if posting else None
-    if not field.options:
-        return Resolution(field.id, source, "learn_source") if source else None
-    chosen = match_option(source, field.options) if source else None
-    if chosen is None:
-        boards = [o for o in field.options if any(w in o.casefold() for w in _JOB_BOARD_WORDS)]
-        chosen = boards[0] if boards else match_option("other", field.options)
-    return Resolution(field.id, chosen, "learn_source", None if chosen else "no_matching_option")
+def _detail(text: str, info: PersonalInfo) -> str | None:
+    """The personal detail these words ask for."""
+    if re.search(r"birth|dob", text):
+        return info.date_of_birth.isoformat() if info.date_of_birth else None
+    if _PREFERRED_NAME.search(text) or re.search(r"first name|given name", text):
+        return None if "pronunciation" in text else info.first_name
+    if re.search(r"last name|surname|family name", text):
+        return info.last_name
+    if re.fullmatch(r"(full |legal )?name", text):
+        return " ".join(part for part in (info.first_name, info.last_name) if part) or None
+    if re.search(r"e-?mail", text):
+        return info.email
+    return info.phone_number if re.search(r"phone|mobile", text) else None
 
 
-def _pronouns(field: FormField, facts: ProfileFacts) -> Resolution | None:
-    if facts.pronouns is None:
+def _place(field: FormField, text: str, home: Location) -> str | None:
+    """Where the candidate lives; a preference or a right that only mentions a place is not that."""
+    if re.search(r"\bcountry\b", text):
+        return None if _NOT_WHERE_YOU_LIVE.search(text) else _country(field, home.country)
+    if _REGION.search(text):
+        return _fit(field, home.region)
+    if _NOT_AN_ADDRESS.search(text) or not re.search(r"\b(location|city)\b", text):
         return None
-    if facts.pronouns == PRONOUNS_DECLINED:
-        declines = [o for o in field.options if option_polarity(o) == "decline"]
-        value = declines[0] if len(declines) == 1 else None
-        return Resolution(field.id, value, "pronouns", None if value else "pronouns_declined")
-    return _choice(field, "pronouns", facts.pronouns)
+    if not re.search(r"\blocation\b", text):
+        return _fit(field, home.city)
+    return _fit(field, ", ".join(part for part in (home.city, home.region, home.country) if part))
 
 
-def resolve_field(field: FormField, facts: ProfileFacts, posting: PostingContext | None) -> Resolution | None:
-    """Python-owned answer for a profile-derived question, or None when the class is not resolver-owned."""
-    qclass = classify_question(field.label)
-    if qclass is None:
+def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    """What the confirmed profile puts in this field, or None when only the owner can answer it."""
+    text, profile = normalize_label(field.label).strip(" *"), candidate.application_profile
+    if is_user_only(field.label):
         return None
-    if qclass in ("sponsorship", "work_authorization"):
-        return _legal(field, qclass, facts, posting)
-    if qclass == "country":
-        return _country(field, facts.country)
-    if qclass == "region":
-        return _choice(field, qclass, facts.region)
-    if qclass == "location":
-        if re.search(r"prefer|relocat|willing", field.label.casefold()):
-            return None  # a preference is the user's to give, not the current address
-        if re.search(r"\bcity\b", field.label.casefold()) and not re.search(r"\blocation\b", field.label.casefold()):
-            return _choice(field, qclass, facts.city)
-        parts = [p for p in (facts.city, facts.region, facts.country) if p]
-        return _choice(field, qclass, ", ".join(parts))
-    if qclass == "preferred_name":
-        return _choice(field, qclass, facts.first_name)
-    if qclass == "learn_source":
-        return _learn_source(field, posting)
-    if qclass == "pronouns":
-        return _pronouns(field, facts)
-    if posting is None or not field.options:
-        return None
-    worked = _employer_key(posting.employer) in {_employer_key(e) for e in facts.employers}
-    return _pick(field, qclass, "affirmative" if worked else "negative")
+    if is_legal_fact(field.label):
+        return _legal(field, candidate, posting)
+    if is_eeo(field.label):
+        return next((o for o in field.options if option_polarity(o) == "decline"), None)
+    if _WORKED_HERE.search(text):
+        return _previous_employment(field, candidate, posting)
+    if _HEARD.search(text):  # a person's name is the owner's to give
+        return None if re.search(r"\bwho\b", text) else _learn_source(field, posting)
+    if value := _fit(field, _detail(text, candidate.personal_info)):
+        return value
+    if is_notice_question(field.label):
+        return _fit(field, str(profile.notice_period_days))
+    kinds = ((link.type.strip().casefold(), link.url) for link in candidate.links)
+    if link := next((url for kind, url in kinds if kind and kind in text), None):
+        return _fit(field, link)
+    if re.search(r"\bpronouns?\b", text):
+        return _pronouns(field, profile.pronouns)
+    return _place(field, text, candidate.personal_info.location or Location())
+
+
+def page_answers(
+    fields: Sequence[FormField], candidate: Candidate, posting: PostingContext
+) -> Mapping[str, str | None]:
+    """The answer for every field but uploads, by id. A radio group is one question: only its button is ticked."""
+    legal = [without_employer(f.label, posting.employer) for f in fields if is_legal_fact(f.label)]
+    if any(set(country_codes(label)) - {posting.country} for label in legal):
+        # A form shared with jobs elsewhere: "do you need sponsorship?" may mean that other country.
+        posting = replace(posting, country=None)
+    answers: dict[str, str | None] = {}
+    for field in fields:
+        if field.kind == "file":
+            continue
+        question, _, option = field.label.rpartition(" — ") if field.group else (field.label, "", "")
+        asked = field
+        if field.group:
+            offered = tuple(f.label.rpartition(" — ")[2] for f in fields if f.group == field.group)
+            asked = field.model_copy(update={"label": question, "kind": "select", "options": offered})
+        value = confirmed_answer(asked, candidate, posting)
+        answers[field.id] = value if not field.group else ("true" if value and value == option else None)
+    return answers

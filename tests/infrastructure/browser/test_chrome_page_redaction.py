@@ -1,18 +1,21 @@
-"""FIX-R2-01: ChromePage turns every vendor error into a PageError that carries no value and no chain."""
+"""ChromePage over fake tabs: value-free errors, what counts as submitted, cookie banners and next labels."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import traceback
+from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from patchright.async_api import Error, TimeoutError
+from patchright.async_api import Error, Page
 
 from job_automation.forms.ports import PageError
-from job_automation.infrastructure.browser.chrome_page import ChromePage
+from job_automation.infrastructure.browser import chrome_page
+from job_automation.infrastructure.browser.chrome_page import _NEXT, ChromePage
 
 _SECRET = "Syn-Secret-7Q!"
 
@@ -71,17 +74,6 @@ def test_fill_error_hides_value(caplog: pytest.LogCaptureFixture) -> None:
     _assert_clean(info.value, caplog)
 
 
-def test_login_password_error_hides_secret(caplog: pytest.LogCaptureFixture) -> None:
-    """FIX-R2-01"""
-    fake = _Page()
-    page = ChromePage(fake)  # type: ignore[arg-type]
-    fake.fail = TimeoutError(f"fill({_SECRET}) timed out")
-    with pytest.raises(PageError) as info:
-        asyncio.run(page.auth("login", "", _SECRET))
-    assert (info.value.code, info.value.step) == ("browser_timeout", "login")
-    _assert_clean(info.value, caplog)
-
-
 def test_fill_ok_unchanged(caplog: pytest.LogCaptureFixture) -> None:
     """FIX-R2-01"""
     caplog.set_level(logging.DEBUG)
@@ -95,7 +87,7 @@ class _Boom(_Page):
 
     def __init__(self, name: str) -> None:
         super().__init__()
-        self.name = name
+        self.name, self.url = name, "https://x.test"
 
     async def wait_for_load_state(self, *_: Any, **__: Any) -> None:
         if self.name == "settle":
@@ -133,24 +125,25 @@ class _BoomLoc(_Loc):
         return [self]
 
 
-@pytest.mark.parametrize("name", ["settle", "inner_text", "count"])
-def test_auth_maps_every_call(name: str) -> None:
-    """CR1-3: _settle, inner_text and count raise PageError, not a raw vendor Error."""
+@pytest.mark.parametrize(
+    ("call", "name", "step"),
+    [
+        (lambda page: page.arm_confirmation(), "inner_text", "snapshot"),
+    ],
+    ids=["inner_text"],
+)
+def test_every_browser_wait_and_read_is_mapped(
+    call: Callable[[ChromePage], Coroutine[Any, Any, Any]], name: str, step: str
+) -> None:
+    """CR1-3: a raw vendor Error never leaves the page adapter."""
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom(name)).auth("login", "", ""))  # type: ignore[arg-type]
-    assert info.value.step == "login" and info.value.__context__ is None
-
-
-@pytest.mark.parametrize("name", ["settle", "inner_text", "count"])
-def test_enter_code_maps_every_call(name: str) -> None:
-    with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom(name)).enter_code("123"))  # type: ignore[arg-type]
-    assert info.value.step == "code_entry" and info.value.__context__ is None
+        asyncio.run(call(ChromePage(_Boom(name))))  # type: ignore[arg-type]
+    assert info.value.step == step and info.value.__context__ is None
 
 
 def test_submitted_closed_page_is_page_error() -> None:
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom("x")).submitted())  # type: ignore[arg-type]
+        asyncio.run(ChromePage(_Boom("inner_text")).submitted())  # type: ignore[arg-type]
     assert info.value.__context__ is None
 
 
@@ -165,8 +158,6 @@ def test_snapshot_retry_wait_maps_closed_page() -> None:
 
 
 def test_launch_goto_error_is_page_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from job_automation.infrastructure.browser import chrome_page
-
     class _Ctx:
         pages = [_Boom("x")]
 
@@ -191,3 +182,132 @@ def test_launch_goto_error_is_page_error(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(PageError) as info:
         asyncio.run(ChromePage.launch("https://x.test", Path("/tmp/p")))  # noqa: S108
     assert info.value.step == "navigate" and "x.test" not in str(info.value)
+
+
+_FORM = "Thank you for your interest in Example Corp\nSubmit application"
+_URL = "https://jobs.example.test/jobs/1"
+
+
+class _Tab:
+    def __init__(self, url: str, text: str) -> None:
+        self.url, self.text, self.after = _URL, _FORM, (url, text)
+
+    async def inner_text(self, _: str) -> str:
+        return self.text
+
+    async def click(self) -> None:
+        self.url, self.text = self.after
+
+
+@pytest.fixture
+def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chrome_page, "_CONFIRM_TIMEOUT_S", 0.05)
+
+
+@pytest.mark.parametrize(
+    ("url", "text", "confirmed"),
+    [
+        (_URL, _FORM, False),  # the same "thank you" that was there before the click
+        (_URL, "Thank you for applying.", True),
+        (_URL, f"{_FORM}\nYour application has been received", True),
+        (f"{_URL}/confirmation", "Done", True),
+        ("https://jobs.example.test/login", "Sign in", False),
+    ],
+)
+@pytest.mark.usefixtures("_short_wait")
+def test_submitted_needs_a_confirmation_that_is_new(url: str, text: str, confirmed: bool) -> None:
+    async def go() -> bool:
+        tab = _Tab(url, text)
+        page = chrome_page.ChromePage(tab)  # type: ignore[arg-type]
+        await page.arm_confirmation()
+        await tab.click()  # the owner's click
+        return await page.submitted()
+
+    assert asyncio.run(go()) is confirmed
+
+
+@pytest.mark.usefixtures("_short_wait")
+def test_a_human_click_is_seen_after_arming_and_never_without() -> None:
+    async def go() -> tuple[bool, bool]:
+        tab = _Tab(f"{_URL}/confirmation", "Thank you for applying.")
+        page = chrome_page.ChromePage(tab)  # type: ignore[arg-type]
+        await tab.click()
+        unarmed = await page.submitted()
+        tab.url, tab.text = _URL, _FORM
+        await page.arm_confirmation()
+        await tab.click()
+        return unarmed, await page.submitted()
+
+    assert asyncio.run(go()) == (False, True)
+
+
+class _Button:
+    def __init__(self, page: Any) -> None:
+        self.page = page
+
+    async def is_visible(self) -> bool:
+        return True
+
+    async def click(self, *, timeout: int) -> None:
+        self.page.events.append("click")
+        if not self.page.survives:
+            self.page.banner = False
+
+
+class _Listing:
+    def __init__(self, items: list[Any]) -> None:
+        self.items = items
+
+    async def all(self) -> list[Any]:
+        return self.items
+
+
+class _Banner:
+    def __init__(self, page: Any) -> None:
+        self.page = page
+
+    async def is_visible(self) -> bool:
+        return bool(self.page.banner)
+
+    def get_by_role(self, role: str, *, name: re.Pattern[str]) -> _Listing:
+        return _Listing([_Button(self.page)] if name.fullmatch(self.page.label) else [])
+
+
+class _CookiePage:
+    def __init__(self, label: str = "", survives: bool = False) -> None:
+        self.label, self.banner, self.survives = label, bool(label), survives
+        self.events: list[str] = []
+
+    def locator(self, selector: str) -> _Listing:
+        return _Listing([_Banner(self)] if self.banner else [])
+
+    async def evaluate(self, script: str) -> dict[str, Any]:
+        self.events.append("snapshot")
+        return {"buttons": [], "fields": [], "frames": [], "markers": []}
+
+
+_DISMISSED = ["snapshot", "click", "snapshot"]
+
+
+@pytest.mark.parametrize(
+    ("label", "survives", "events"),
+    [
+        ("Accept all", False, _DISMISSED),  # dismissed only after a read-only snapshot
+        ("Got it", False, _DISMISSED),
+        ("", False, ["snapshot"]),
+        ("Accept", True, _DISMISSED),
+    ],
+)
+def test_a_cookie_banner_is_dismissed_once(
+    label: str, survives: bool, events: list[str]
+) -> None:
+    page = _CookiePage(label, survives)
+    asyncio.run(ChromePage(cast(Page, page)).snapshot())
+    assert page.events == events
+
+
+def test_navigation_never_uses_submit_or_loose_text_matches() -> None:
+    assert all(_NEXT.fullmatch(label) for label in ("Save & Continue", "Next", "Continue", "Next step"))
+    assert not any(
+        _NEXT.fullmatch(label) for label in ("Save", "Continue and submit", "Continue anyway", "See next jobs")
+    )
