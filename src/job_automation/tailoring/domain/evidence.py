@@ -202,7 +202,7 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
     where = info.location
     return EvidenceHeader(
         name=" ".join(names), place=_place(where.city, where.region, where.country) if where else "",
-        phone=info.phone_number, email=info.email, links=tuple(link.url for link in candidate.links),
+        phone=info.phone_number, email=info.email, links=tuple(dict.fromkeys(link.url for link in candidate.links)),
     )  # fmt: skip
 
 

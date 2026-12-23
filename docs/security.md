@@ -57,7 +57,7 @@ Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or 
 
 ## 4. Human-Controlled Submission & CAPTCHA Handling
 
-- **The handover:** the app fills the form, then stops. The page tells you what is still empty, and you press Submit in Chrome. This is not an offline mode: form fields and uploads can reach a site earlier.
+- **The handover:** the app fills the form, then stops. The page lists the answers to check, and you press Submit in Chrome. This is not an offline mode: form fields and uploads can reach a site earlier.
 - **No submit control for models or code:** the only click that moves a form is `advance`, which refuses the final page and a sign-in page.
 - **What counts as submitted:** a confirmation URL, or a confirmation line that was not on the page before the click. A "thank you" already on the form does not count.
 - **No code clicks Submit:** neither the form service nor the page adapter has a submit step, and `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a control. A filled form is recorded as `SUBMIT_UNCONFIRMED` before it is handed to you, so a crash or a stop never retries it.

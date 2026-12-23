@@ -8,9 +8,16 @@ from dataclasses import dataclass, field
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
-from job_automation.forms.domain.fill import may_ask, needs_thought, question_text, still_empty, text_refused
+from job_automation.forms.domain.fill import (
+    is_education,
+    may_ask,
+    needs_thought,
+    question_text,
+    still_empty,
+    text_refused,
+)
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
-from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers
+from job_automation.forms.domain.profile_answers import PostingContext, is_school, match_option, page_answers
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job, JobPostingFacts
 from job_automation.shared.llm import LLMError
@@ -140,6 +147,7 @@ class FormService:
         questions = _questions([
             f for f in snap.fields
             if may_ask(f) and run.wanted.get(f.id) is None and f.id not in run.left and f.group not in ticked
+            and (run.candidate.education or not is_education(f.label))  # nothing to answer from: it would invent
         ])
         if questions and self.open_writer is not None and run.resume_text:
             await self._ask(run, self.open_writer, questions, snap)
@@ -167,6 +175,10 @@ class FormService:
         try:
             await run.page.fill(item.id, value)
         except PageError as exc:
+            if exc.code == "option_not_found" and is_school(item.label) and value != "Other":
+                run.wanted[item.id] = "Other"  # a school the list does not have
+                await FormService._type(run, item, "Other")
+                return
             if exc.code in UNFILLABLE:
                 run.left.add(item.id)
                 return

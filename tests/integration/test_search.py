@@ -11,10 +11,13 @@ from typing import Any
 import httpx
 import pytest
 
+from job_automation.forms.application.service import CAPTCHA
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.orchestration.run_edges import MAX_REWRITES
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
+
+WROTE = "Why us? → I enjoy building reliable services."  # the model's answer, listed for the owner to check
 
 _SALARY = '<label for="pay">What salary do you expect?</label><input id="pay" type="text" required>'
 _CERTIFY = '<label for="ok">I certify that this is true.</label><input id="ok" type="checkbox" required>'
@@ -34,7 +37,7 @@ def test_every_job_stops_twice_and_a_second_search_offers_none_again(
 
     assert ending.ok and ending.text.startswith("That’s all of them")
     assert rig.waits == [7.0]  # waited as told, then carried on
-    assert len(rig.owner.approvals) == 2 and rig.owner.handovers == [(), ()]
+    assert len(rig.owner.approvals) == 2 and rig.owner.handovers == [(WROTE,), (WROTE,)]
     assert [row for row in rig.outcomes() if row[0] == "applied"] == [SENT] * 2
     assert {"searching", "posting", "documents", "form", "waiting", "submitted"} <= {e.kind for e in rig.events}
     assert not any(word in rig.said() for word in ("@", "Alex", "Mina", "555"))
@@ -67,7 +70,8 @@ def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(
     rig = run_rig(monkeypatch, tmp_path, extra=_SALARY + _CERTIFY + _HUMAN)
     assert rig.run().ok
     asked = ("What salary do you expect?", "I certify that this is true.", "The check that you are human")
-    assert rig.owner.handovers == [asked]
+    left = [q if q == CAPTCHA else f"{q} → left for you, your profile doesn’t say" for q in asked]
+    assert rig.owner.handovers == [(WROTE, *left)]
     assert {"pay", "ok"}.isdisjoint(rig.pages[0].values) and rig.pages[0].values["fn"]
     assert not any("salary" in text or "certify" in text for text in rig.wire.requests)
 

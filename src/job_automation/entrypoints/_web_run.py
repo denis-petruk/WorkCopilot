@@ -97,9 +97,9 @@ class WebPerson:
         return cast(Answer, await self._wait(job, data, get_args(Answer), documents.files))
 
     async def hand_over(
-        self, job: Job, still_empty: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
     ) -> bool:
-        data = {"kind": "handoff", "still_empty": list(still_empty)}
+        data = {"kind": "handoff", "recheck": list(recheck)}
         return await self._wait(job, data, ("submitted", "not_submitted"), {}, submitted) == "submitted"
 
 

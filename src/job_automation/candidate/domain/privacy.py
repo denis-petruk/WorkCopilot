@@ -101,6 +101,9 @@ _HARD_PII_PATTERNS = (
     ),
 )
 
+_JOINED = re.compile(r"(?P<first>[A-Za-z ]+?)\s*(?:&|/|\band\b)\s*[A-Za-z]+(?: [A-Za-z]+){0,2}:?")
+
+
 def resume_heading(line: str) -> re.Match[str] | None:
     normalized = " ".join(line.strip().split())
     while normalized:
@@ -110,7 +113,9 @@ def resume_heading(line: str) -> re.Match[str] | None:
             normalized = normalized[1:].lstrip()
         else:
             break
-    return _HEADING.fullmatch(normalized)
+    if (found := _HEADING.fullmatch(normalized)) or not (joined := _JOINED.fullmatch(normalized)):
+        return found
+    return _HEADING.fullmatch(joined["first"])  # "Education & certifications" opens the education section
 
 
 _URL = re.compile(

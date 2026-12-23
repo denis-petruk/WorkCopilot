@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from textwrap import shorten
 from typing import Any
 
 import pycountry
@@ -22,7 +23,7 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import RunDiary
-from job_automation.forms.application.service import FormService
+from job_automation.forms.application.service import CAPTCHA, LATER_PAGES, FormService
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
@@ -510,10 +511,16 @@ def open_run(
     trace = build_trace_sink(settings.app_data_root) if settings.trace_enabled else lambda row: None
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
-        return await forms.fill(
+        """The form filled in, and the one list of what the owner looks at before Submit."""
+        answered: list[str] = []
+        blank = await forms.fill(
             page, job, pair, active, resume=resume, letter=letter,
-            tell=lambda asked, given: say(RunEvent("note", f"The AI answered “{asked}”: {given}")),
+            tell=lambda asked, given: answered.append(f"{shorten(asked, 120, placeholder='…')} → {given}"),
         )  # fmt: skip
+        return (*answered, *(
+            item if item in (CAPTCHA, LATER_PAGES)
+            else f"{shorten(item, 120, placeholder='…')} → left for you, your profile doesn’t say" for item in blank
+        ))  # fmt: skip
 
     def finish(report: RunReport) -> None:
         save("", "report.json", report.model_dump(mode="json"))

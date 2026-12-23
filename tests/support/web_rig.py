@@ -110,7 +110,7 @@ class ScriptedRun:
         self.answers: list[Any] = []
         self.search: tuple[str, str] = ("", "")
         self.clicked = threading.Event()  # the owner pressed Submit in Chrome
-        self.still_empty: tuple[str, ...] = ("What salary do you expect?",)
+        self.recheck: tuple[str, ...] = ("What salary do you expect?",)
         self.stopped = False
 
     def job(self) -> Job:
@@ -137,7 +137,7 @@ class ScriptedRun:
                     break
             if answer == "approve":
                 say(RunEvent("waiting", "The form is filled in. Check it and press Submit yourself.", **where))
-                self.answers.append(await person.hand_over(job, self.still_empty, clicked))
+                self.answers.append(await person.hand_over(job, self.recheck, clicked))
                 say(RunEvent("submitted", "You sent it.", **where))
         except asyncio.CancelledError:
             self.stopped = True

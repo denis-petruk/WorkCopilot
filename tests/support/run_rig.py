@@ -94,9 +94,9 @@ class Owner:
         return self.decisions.pop(0) if self.decisions else "approve"
 
     async def hand_over(
-        self, job: Job, still_empty: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
     ) -> bool:
-        self.handovers.append(tuple(still_empty))
+        self.handovers.append(tuple(recheck))
         assert await submitted() is False  # nothing was clicked for the owner
         self.at_submit()
         if self.click:

@@ -51,7 +51,7 @@ def test_both_stops_round_trip(page: Page, run: ScriptedRun) -> None:
     assert _answer(page, review, "approve") == 409  # a stale answer changes nothing
     assert _answer(page, second, "approve") == 200
     handoff = page.decision("handoff")
-    assert handoff["still_empty"] == ["What salary do you expect?"]
+    assert handoff["recheck"] == ["What salary do you expect?"]
     assert _answer(page, handoff, "approve") == 409
     assert _answer(page, handoff, "not_submitted") == 200
     page.server.run.join(10)

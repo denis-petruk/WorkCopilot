@@ -77,6 +77,10 @@ _SPONSOR_FORM = re.compile(
     r"(?:work authori[sz]ation|employment eligibility)(?: status)?(?: (?:in|within) <c>)?)?"
     r"(?: (?:for|from|at|with) (?:us|<us>|our company|this (?:role|position|job|company)))?"
 )
+_SPONSOR_US = re.compile(  # "will you require Example Corp to sponsor you for a work permit for Canada"
+    r"(?:will|do|would) you (?:require|need) (?:<us>|us|our company|an employer) to sponsor you"
+    r"(?: for (?:an? )?(?:employment |work )?(?:visa|permit|authori[sz]ation))?(?: (?:to work )?(?:for|in) <c>)?"
+)
 _SPONSOR_HEADING = re.compile(rf"(?:visa )?sponsorship requirements?(?: for employment)?{_AT}")  # options state it
 _WITHOUT_FORM = re.compile(
     rf"(?:are you |can you )?{_LAWFULLY}(?:(?:{_ALLOWED}|able) to )?{_LAWFULLY}work{_AT} without "
@@ -96,6 +100,8 @@ _THE_COUNTRY = re.compile(  # the posting's own country, however the form says i
     rf"\bthe (?:city/)?country(?:\(s\))? (?:(?:in which|where|that) {_JOB} is (?:located|based|posted)|"
     r"(?:in which|for which|where) you are applying(?: for a (?:job|position|role)| to work)?|"
     rf"you are applying (?:to|for)|(?:of|listed for) {_JOB})(?!\w)|"
+    r"\bthe (?:country|countries|location)(?:\(s\)|s)? you (?:have )?selected(?: in){0,2}"
+    r"(?: (?:your|the) (?:previous|prior) (?:response|answer|question))?(?!\w)|"
     rf"\bthe (?:stated )?location (?:(?:of|posted for|associated with) {_JOB})(?!\w)|\bthis (?:country|location)\b"
 )
 HOME_COUNTRY = re.compile(r"\byour (?:current )?country of residence\b", re.IGNORECASE)
@@ -137,6 +143,30 @@ def is_sensitive(label: str) -> bool:
     )
 
 
+_OPT_IN = re.compile(r"\bopt(?:ing)?[- ]?(?:in|out)\b")
+
+
+def is_consent_choice(field: FormField) -> bool:
+    """Agreeing or not to something optional, offered as a list. The model picks and the owner checks it.
+
+    Never a statement that something is true, a signature, a background check, or a lone box to tick.
+    """
+    text = normalize_label(question_text(field))
+    return bool(field.options or field.group) and bool(_CONSENT.search(text) or _OPT_IN.search(text)) and not any(
+        p.search(text) for p in (_ATTESTATION, _PERSONAL, _PAY, _HARD, _EEO, _AUTH, _SPONSOR, _IMMIGRATION)
+    )
+
+
+_EDUCATION = re.compile(
+    r"\b(schools?|universit\w*|colleges?|institution|degrees?|diploma|discipline|major|(?:field|area) of study|gpa|"
+    r"graduat\w*|education\w*)\b"
+)
+
+
+def is_education(label: str) -> bool:
+    return bool(_EDUCATION.search(normalize_label(label)))
+
+
 def without_employer(label: str, employer: str) -> str:
     """The question with the employer's name as "<us>": a name may hold a country ("Example Canada") or any word."""
     name = re.escape(employer.strip()) or r"(?!)"  # no name matches nothing
@@ -158,7 +188,7 @@ def legal_question(label: str) -> LegalKind | None:
     for pattern in _WHEN:
         text = re.sub(pattern, " ", text)
     text = " ".join(text.replace(",", " ").split()).strip(" *?.:")
-    if _SPONSOR_FORM.fullmatch(text) or _SPONSOR_HEADING.fullmatch(text):
+    if _SPONSOR_FORM.fullmatch(text) or _SPONSOR_US.fullmatch(text) or _SPONSOR_HEADING.fullmatch(text):
         return "sponsorship"
     if _WITHOUT_FORM.fullmatch(text):
         return "without_sponsorship"
@@ -332,19 +362,24 @@ _NEVER_THE_MODEL = re.compile(  # legal status, origin and age in more words, an
 )
 
 
+_CUT_LIST = 100  # a search box loads its list in parts of this size: the right option may not be among them
+
+
 def may_ask(field: FormField) -> bool:
     """A required empty field the model may decide. The law, pay, consent, identity and private history never."""
     question = field.model_copy(update={"label": question_text(field)})
+    if is_consent_choice(field):
+        return field.required and field.visible and field.value.strip() in ("", "false")
     return (
-        field.required and field.visible and field.kind != "file"
+        field.required and field.visible and field.kind != "file" and bool(question.label)
         and (bool(field.group) or field.kind != "checkbox")  # a lone box to tick is a promise
         and field.value.strip() in ("", "false")
-        and (field.kind != "select" or bool(field.options))
+        and (field.kind != "select" or 0 < len(field.options) < _CUT_LIST)
         and not is_sensitive(question.label) and hard_pii_category(question.label) is None
         and not is_person_name(question.label) and not _OWNER_TOPICS.search(normalize_label(question.label))
         and not _NEVER_THE_MODEL.search(normalize_label(question.label))
         and not any(c.isalpha() and not c.isascii() for c in question.label.replace("é", "e"))
-        and len(question.label) < QUESTION_CUT
+        and (len(question.label) < QUESTION_CUT or bool(field.options or field.group))
     )  # fmt: skip
 
 
@@ -372,7 +407,7 @@ def still_empty(
     }  # fmt: skip
     names: dict[str, None] = {}  # an insertion-ordered set
     for field in fields:
-        if not field.required or field.group in ticked:
+        if not field.required or field.group in ticked or not question_text(field):  # no name: a list's own hidden input
             continue
         want = wanted.get(field.id)
         empty = not field.value.strip() or field.value == "false"

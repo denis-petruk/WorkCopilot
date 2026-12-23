@@ -28,7 +28,7 @@ from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 _GREENHOUSE_HOST = re.compile(r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io")
 _GREENHOUSE_JOB_PATH = re.compile(r"/[A-Za-z0-9_-]+/jobs/[0-9]+")
 _GREENHOUSE_EMBED = re.compile(r"[A-Za-z0-9_-]+/[0-9]+")  # board/posting of the embed form
-_MAX_TEXT = 200
+_MAX_TEXT = 600
 _NEXT_CONTROL = 'button[type="button" i],input[type="button" i],button:not([type]):not([form]):not(form button)'
 # A combobox's committed display (never the typed filter text in an open or editable input), whitespace-collapsed.
 _SHOWN = (
@@ -83,12 +83,15 @@ _SNAPSHOT = """() => {
     window.__jaSeq = seq;
     const box = ['checkbox', 'radio'].includes(el.type);
     // A radio's own label is one answer ("Yes"); the question is its group's legend.
-    const group = el.type === 'radio' && el.closest('fieldset,[role=radiogroup],[role=group]');
+    // Boxes that share a name are one question too; boxes with names of their own are each a promise.
+    const many = el.type === 'checkbox' && el.name
+      && document.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1;
+    const group = (el.type === 'radio' || many) && el.closest('fieldset,[role=radiogroup],[role=group]');
     const legend = group && group.querySelector(':scope > legend');
     const question = group
       ? named(group) || clean((legend && legend.innerText) || group.getAttribute('aria-label') || '') : '';
     const own = fieldLabel(el);
-    const label = question && question !== own ? clean(question.slice(0, 150) + ' — ' + own) : own;
+    const label = question && question !== own ? clean(question.slice(0, 450) + ' — ' + own) : own;
     const meta = (label + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
     if (vis && el.type !== 'file' && el.type !== 'email' && !/e-?mail|username|code|otp|token|passcode/.test(meta)) {
       visibleNonAuthInputs += 1;
@@ -101,7 +104,7 @@ _SNAPSHOT = """() => {
       id: el.dataset.jaId, kind: el.type === 'file' ? 'file' : box ? 'checkbox'
         : el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
       widget: combo ? 'combobox' : 'native',
-      group: el.type === 'radio' ? el.name || '' : '',
+      group: el.type === 'radio' || many ? el.name || '' : '',
       visible: vis,
       cached_options: cached,
       label,
@@ -570,6 +573,9 @@ class ChromePage:
         elif kind == "checkbox":
             await _guard(target.set_checked(value == "true"), "fill", field_id)
         elif kind == "select":
+            offered = await _guard(target.evaluate("e => [...e.options].map(o => o.text.trim())"), "fill", field_id)
+            if value not in offered:
+                raise PageError("option_not_found", "fill", field_id)
             await _guard(target.select_option(label=value), "fill", field_id)
         else:
             await _guard(target.fill(value), "fill", field_id)

@@ -65,7 +65,7 @@ class Person(Protocol):
     async def approve(self, job: Job, documents: Documents, *, rewrites_left: int) -> Answer: ...
 
     async def hand_over(
-        self, job: Job, still_empty: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
     ) -> bool:
         """Wait until the owner has pressed Submit in Chrome (``submitted`` reads the page) or says they did not."""
         ...

@@ -186,8 +186,8 @@ const views = {
   handoff(d) {
     return ["Over to you: check it, then press Submit in Chrome", [
       el("p", {}, [d.title, d.company].filter(Boolean).join(" at ")),
-      ...(d.still_empty.length ? [el("p", {}, "These are still empty. Fill them in yourself in Chrome:"),
-        el("ul", {}, ...d.still_empty.map((name) => el("li", {}, name)))] : []),
+      ...(d.recheck.length ? [el("p", {}, "Check these in Chrome before you press Submit:"),
+        el("ul", {}, ...d.recheck.map((name) => el("li", {}, name)))] : []),
       el("p", {}, "Go to Chrome and read every field. If it’s all true, press Submit there. This page will notice "
         + "and move on."),
       el("div", { className: "buttons" },

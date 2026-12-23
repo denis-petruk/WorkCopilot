@@ -22,7 +22,7 @@ It searches the job titles on your résumé, in your country and remote. **Look 
 Each job stops twice, and never for anything else:
 
 1. **Happy with these?** Read the résumé and the letter. Use both, try one again (three times at most), or skip the job for good.
-2. **Over to you.** The form is filled in. Fill in whatever the page lists as still empty, pass a human check if there is one, read every field and press Submit in Chrome. The page notices the confirmation. If it does not, press **I sent it, but nothing happened here**.
+2. **Over to you.** The form is filled in. Check the answers the page lists, complete any it left for you, pass a human check if there is one, read every field and press Submit in Chrome. The page notices the confirmation. If it does not, press **I sent it, but nothing happened here**.
 
 **A form can send what is typed, and your files, to the employer before you press Submit.** Only search where you mean to apply.
 

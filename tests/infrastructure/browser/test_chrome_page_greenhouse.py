@@ -403,6 +403,27 @@ def test_radio_group_legend_is_part_of_each_option_label() -> None:
     ]
 
 
+def test_boxes_that_share_a_name_are_one_question_and_other_boxes_are_not() -> None:
+    html = (
+        "<form><fieldset><legend>Which countries?</legend>"
+        "<input type='checkbox' id='a' name='c[]' required><label for='a'>Australia</label>"
+        "<input type='checkbox' id='b' name='c[]' required><label for='b'>Canada</label></fieldset>"
+        "<fieldset><legend>Promises</legend><input type='checkbox' id='t' name='terms' required>"
+        "<label for='t'>Terms</label></fieldset></form>"
+    )
+
+    async def scenario(tab: Any, page: ChromePage) -> tuple[FormField, ...]:
+        first = (await page.snapshot()).fields
+        await page.fill(first[1].id, "true")
+        return (await page.snapshot()).fields
+
+    fields = _run(scenario, html)
+    assert [(f.label, f.group, f.value) for f in fields] == [
+        ("Which countries? — Australia", "c[]", "false"), ("Which countries? — Canada", "c[]", "true"),
+        ("Terms", "", "false"),
+    ]
+
+
 def _open_embed(landed: str) -> None:
     """Snapshot the fixture served at ``landed`` by a page that expects the embed form; nothing leaves the machine."""
 

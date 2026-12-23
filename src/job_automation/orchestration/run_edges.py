@@ -88,7 +88,7 @@ class RunState(TypedDict):
     ranked: list[str]  # matched, best first; the first one is being worked on
     answer: str | None  # what the owner said about the documents
     rewrites: int
-    still_empty: list[str]  # fields of the open form only the owner can complete
+    recheck: list[str]  # answers on the open form the owner checks before Submit
     outcome: tuple[OutcomeStatus, str] | None  # set by the step that ends this job
 
 

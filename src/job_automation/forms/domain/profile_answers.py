@@ -119,6 +119,8 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
     country = asked_country(field.label, posting.country)
     if HOME_COUNTRY.search(field.label):
         country = _iso((candidate.personal_info.location or Location()).country)
+    elif country is None and not country_codes(field.label) and _SELECTED.search(normalize_label(field.label)):
+        country = _work_country(candidate, posting)  # what code picked in the question before
     facts = confirmed_authorizations(candidate.application_profile)
     entry = next((e for e in facts if e.country_code == country), None)
     answer = None if entry is None else legal_value(field.label, entry.authorized, entry.requires_sponsorship)
@@ -136,6 +138,10 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
     option = _pick(field.options, "affirmative" if answer else "negative")
     asks_sponsorship = legal_question(field.label) == "sponsorship"
     return _true_option(option, asks_sponsorship, entry) if option and entry else None
+
+
+def _work_country(candidate: Candidate, posting: PostingContext) -> str | None:
+    return posting.country or _iso((candidate.personal_info.location or Location()).country)
 
 
 def _country(field: FormField, value: str | None) -> str | None:
@@ -172,6 +178,77 @@ def _employer_key(name: str) -> str:
     return " ".join(tokens)
 
 
+_SCHOOL = re.compile(
+    r"(?:name of )?(?:your )?(?:most recent )?(?:school|university|college|institution|college/university)"
+    r"(?: name| attended)?"
+)
+_DEGREE = re.compile(
+    r"(?:your )?(?:highest )?(?:degree|level of education|education level)"
+    r"(?: type| level| obtained| earned| completed)?"
+)
+_FIELD_OF_STUDY = re.compile(r"(?:your )?(?:discipline|major|field of study|area of study)")
+_LEVELS = (  # how a résumé names a degree, how a list offers it
+    (r"\bmba\b|business administration \(m", r"business administration|\bmba\b"),
+    (r"\bmaster|\bm\.?sc?\b|\bm\.?eng\b", r"^master'?s"),
+    (r"\bbachelor|\bb\.?sc?\b|\bb\.?a\b|\bb\.?eng\b", r"^bachelor"),
+    (r"\bph\.?d|\bdoctor of philosophy", r"philosophy|\bph\.?d"), (r"\bassociate", r"^associate"),
+    (r"\bhigh school|\bsecondary", r"^(?:high|secondary) school"),
+)
+
+
+def is_school(label: str) -> bool:
+    return bool(_SCHOOL.fullmatch(normalize_label(label).strip(" *?:")))
+
+
+def _studied(field: FormField, candidate: Candidate) -> str | None:
+    """School, degree and field of study from the latest education; "Other" when the list has no such thing.
+
+    A search box shows only part of its schools, so the name itself is what gets typed there.
+    """
+    text = normalize_label(field.label).strip(" *?:")
+    if not candidate.education:
+        return None
+    latest = max(candidate.education, key=lambda e: e.end_date or e.start_date or "")
+    if _SCHOOL.fullmatch(text):
+        return latest.institution
+    degree = bool(_DEGREE.fullmatch(text))
+    if not degree and not _FIELD_OF_STUDY.fullmatch(text):
+        return None
+    held = (latest.credential or latest.program or "") if degree else (latest.program or "")
+    if not field.options:
+        return _fit(field, held)
+    if degree:
+        for named, offered in _LEVELS:
+            if re.search(named, held.casefold()):
+                hits = [o for o in field.options if re.search(offered, o.casefold())]
+                return hits[0] if len(hits) == 1 else None
+    return match_option(held, field.options) or match_option("other", field.options)
+
+
+_JOB_NOW = re.compile(
+    r"(?:(?:who|what) is )?(?:your |name of )*(?P<when>current|present|most recent|latest|last)"
+    r"(?P<or> ?(?:or|/) ?(?:previous|most recent|last|former|latest))? "
+    r"(?:(?P<company>company|employer|organi[sz]ation)|(?:job |role |position )?(?:title|role|position))(?: name)?"
+)
+
+
+def _job_now(text: str, candidate: Candidate) -> str | None:
+    """The current company or title; the latest one only when the question allows a previous job."""
+    asked = _JOB_NOW.fullmatch(text.strip(" *?:"))
+    held = [(e.company, p) for e in candidate.employment for p in e.positions]
+    now = [(company, p) for company, p in held if p.is_current]
+    if asked is None or not held:
+        return None
+    if not now and asked["when"] in ("current", "present") and not asked["or"]:
+        return None
+    company, position = (now or sorted(held, key=lambda h: h[1].end_date or "", reverse=True))[0]
+    return company if asked["company"] else position.title
+
+
+_WORK_COUNTRY = re.compile(
+    r"\bcountr(?:y|ies)\b.*\b(?:anticipate|plan|intend|expect|want|would like|will be)\w* (?:on )?(?:to )?(?:be )?work"
+)
+_SELECTED = re.compile(r"\b(?:country|countries|location)(?:\(s\)|s)? you (?:have )?selected\b")
 _ABOUT_APPLICANT = re.compile(
     r"^(?:(?:have|did) you (?:(?:ever|previously|formerly) )*(?:been )?(?:(?:previously|formerly) )?"
     r"(?:employed|worked)|are you (?:an? )?(?:(?:current|former) (?:or (?:current|former) )?)|"
@@ -248,6 +325,10 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
         return _previous_employment(field, candidate, posting)
     if _HEARD.search(text):  # a person's name is the owner's to give
         return None if re.search(r"\bwho\b", text) else _learn_source(field, posting)
+    if value := _studied(field, candidate) or _fit(field, _job_now(text, candidate)):
+        return value
+    if _WORK_COUNTRY.search(text):
+        return _country(field, _work_country(candidate, posting))
     if value := _fit(field, _detail(text, candidate.personal_info)):
         return value
     if is_notice_question(field.label):

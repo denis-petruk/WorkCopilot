@@ -403,10 +403,10 @@ def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> Extract
     listed = restored.get("links")
     found = list(listed) if isinstance(listed, list) else []
     seen = {bare_link(str(link.get("url", ""))).casefold() for link in found if isinstance(link, dict)}
-    found += [
-        {"type": _link_type(u), "url": u if "://" in u else f"https://{u}"}  # a stored link needs a scheme
-        for u in held.links if bare_link(u).casefold() not in seen
-    ]
+    for u in held.links:  # the text and the PDF's own annotations may both write the same address
+        if bare_link(u).casefold() not in seen:
+            seen.add(bare_link(u).casefold())
+            found.append({"type": _link_type(u), "url": u if "://" in u else f"https://{u}"})  # a link needs a scheme
     if found:
         restored["links"] = found
     if restored == data:

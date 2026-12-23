@@ -54,7 +54,7 @@ flowchart TD
     H --> I["Approve, rewrite or skip"]:::person
     I --> J["Fill names, contacts and legal answers"]:::code
     J --> K["Draft the open questions"]:::model
-    K --> L["Fill in what is still empty, click Submit"]:::person
+    K --> L["Check the listed answers, click Submit"]:::person
     L --> M["Detect the confirmation, record it"]:::code
     M --> D
     classDef code fill:#e8eef7,stroke:#33527a,color:#111

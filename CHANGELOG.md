@@ -6,6 +6,10 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 
 - **The model plans the search.** It reads titles, months, education and skills, without names or employers, and returns the titles to look for and a level. When a search runs dry it is asked again for wider ones, three times at most. *Why:* fixed title rules missed jobs, and widening them by hand never ends.
 - **One request decides the fields code left empty.** Options go to the light model, anything to write goes to the stronger one, and an answer that is not one of the options is not typed. The page lists every answer the model gave. *Why:* less code than a rule per question. The law, pay, consent, identity, origin and health are still never the model's.
+- **School, degree, current job and work country come from the profile.** A school or degree the list lacks becomes "Other". *Why:* a model picked a university the candidate never attended from the first hundred names of a long list.
+- **"Education & certifications" opens the education section.** *Why:* the joined heading was not recognised, so the school was lost from the profile and from every résumé written from it.
+- **One list to check before Submit.** It names what the model answered, optional consents included, and anything the profile cannot answer. *Why:* an "empty fields" list was homework; this is a review.
+- **Each profile link is written once in the header.** *Why:* the text and the PDF's own links both carried it.
 - **Pronouns are declined where a form offers that.** *Why:* the first real form required them, and nothing should be guessed from a name.
 - **"I didn't send this one" counts at once.** *Why:* the app finished looking at the form first, which takes seconds on a real page. Stop pressed meanwhile lost the answer.
 
