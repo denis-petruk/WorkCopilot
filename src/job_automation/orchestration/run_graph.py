@@ -49,14 +49,14 @@ class Node(Protocol):
 def _traced(run: RunContext, name: str, node: Node) -> Node:
     """Leave one trace line per step: which posting, how long and how it ended, in codes only."""
     async def step(state: RunState) -> Mapping[str, Any]:
-        posting = next(iter(state["queue"] if name == "match" else state["ranked"]), "")
+        posting = next(iter(state["ranked"]), "")  # empty while many are matched
         started, reported, ended = time.perf_counter(), len(run.outcomes), "ok"
         try:
             with run_trace(name, run.ports.run_id):
                 result = await node(state)
             if outcome := result.get("outcome"):
                 ended = ":".join(outcome)
-            elif len(run.outcomes) > reported:
+            elif name == "record" and len(run.outcomes) > reported:
                 ended = f"{run.outcomes[-1].status}:{run.outcomes[-1].reason}"
             return result
         except GraphInterrupt:

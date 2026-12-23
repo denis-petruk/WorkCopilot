@@ -69,6 +69,7 @@ class WithheldIdentity:
     urls: tuple[tuple[str, str], ...]  # (token in the text, the real URL)
     links: tuple[str, ...]  # the candidate's own profile and website links
     withheld: tuple[str, ...]  # lines that are not sent; for the owner only
+    releasable: tuple[str, ...]  # of those, the ones the owner may let go
 
     @property
     def approved(self) -> str:
@@ -293,13 +294,13 @@ def withhold_identity(
     """``text`` is exactly what may be sent: work lines only, masked. Code reads everything else.
 
     ``private_lines`` are lines of ``text`` that the owner marked; they are removed too. ``released_lines`` are
-    withheld lines that the owner lets go; one that is not ``releasable`` stays here.
+    withheld lines that the owner lets go. One with a contact, an identifier or a name stays, whoever asks.
     """
     released = frozenset(line.strip() for line in released_lines if releasable(line, words))
     lines = classify(source_text, name=words, released=released)
     held = private_values(lines.withheld)
-    blocks, dropped, _ = split_private_blocks("\n".join(lines.kept), released)
-    kept = "".join(line for line in blocks if line.strip() != PLACEHOLDER_HARD_PII)
+    blocks, dropped, _ = split_private_blocks(lines.kept, released)
+    kept = "\n".join(line for line in blocks if line.strip() != PLACEHOLDER_HARD_PII)
     stated = (*lines.withheld, *lines.released)  # releasing a line to the model does not change what it says
     local = _contacts(private_values(stated), stated)
     name_parts = tuple(
@@ -319,7 +320,8 @@ def withhold_identity(
     text = "\n".join(line for line in shown if line.strip() not in marked).strip("\n")
     return WithheldIdentity(
         text, local, identifiers, tuple(urls.items()), own,
-        tuple(line.rstrip("\n") for line in (*lines.withheld, *dropped, *removed) if line.strip()),
+        tuple(line for line in (*lines.withheld, *dropped, *removed) if line.strip()),
+        (*lines.releasable, *(line for line in dropped if releasable(line, words)), *removed),
     )
 
 

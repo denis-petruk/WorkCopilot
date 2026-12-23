@@ -40,6 +40,10 @@ def _saved() -> Candidate:
     return found
 
 
+def _shown(rows: list[dict[str, Any]]) -> list[str]:
+    return [row["shown"] for row in rows]
+
+
 def _refused(page: Page, body: dict[str, Any]) -> str:
     status, _, reply = page.request("POST", "/api/begin", body)
     assert status == 409
@@ -56,8 +60,9 @@ def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: py
         shown = page.details()
         assert {row["key"]: row["value"] for row in shown["contacts"]}["email"] == "alex@example.test"
         assert shown["work"] == [{"country": "", "authorized": "", "sponsorship": ""}]  # nothing is preselected
-        assert any("Built internal tools" in line for line in shown["sent"])
-        assert "alex" not in " ".join(shown["sent"]).casefold() and "alex@example.test" in " ".join(shown["kept"])
+        assert "Built internal tools in Python." in _shown(shown["sent"])  # as a person reads it, without "- "
+        assert "alex" not in " ".join(_shown(shown["sent"])).casefold()
+        assert "alex@example.test" in " ".join(_shown(shown["kept"]))
 
         for answers in ({"authorized": ""}, {"sponsorship": ""}, {"authorized": "maybe"}):
             assert "Answer both questions" in _refused(page, page.form(**answers))
@@ -98,7 +103,7 @@ def test_an_uncertain_name_is_the_third_question(monkeypatch: pytest.MonkeyPatch
         assert page.request("POST", "/api/name", {"name": "Somebody Else"})[0] == 409  # not in this résumé
         assert model.sent == []
         assert page.post("/api/name", {"name": "Zephyrine Quillfeather"})["step"] == "check"
-        assert "quillfeather" not in " ".join(page.details()["sent"]).casefold()
+        assert "quillfeather" not in " ".join(_shown(page.details()["sent"])).casefold()
         page.post("/api/begin", page.form())
         page.decision("review")
     assert model.sent and not any("quillfeather" in text.casefold() for text in model.sent)
@@ -110,7 +115,7 @@ def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPat
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
         page.post("/api/resume", resume_pdf())
-        private = [line for line in page.details()["sent"] if "Built internal tools" in line]
+        private = [row["line"] for row in page.details()["sent"] if "Built internal tools" in row["line"]]
         assert private
         page.post("/api/begin", page.form() | {"private": private})
         page.decision("review")
@@ -127,11 +132,11 @@ def test_a_name_corrected_on_the_check_screen_hides_the_lines_again_before_anyth
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
         assert page.post("/api/resume", resume_pdf(wrong))["step"] == "check"
-        assert "quillfeather" in " ".join(page.details()["sent"]).casefold()  # what the owner sees and corrects
+        assert "quillfeather" in str(page.details()["sent"]).casefold()  # what the owner sees and corrects
         form = page.form(name="Zephyrine Quillfeather")
         assert "taken out" in _refused(page, form)
         assert model.sent == [] and page.state()["run"]["status"] == "idle"
-        assert "quillfeather" not in " ".join(page.details()["sent"]).casefold()
+        assert "quillfeather" not in str(page.details()["sent"]).casefold()
         assert "lines below have changed" in _refused(page, form | {"private": ["a line that is not shown"]})
         page.post("/api/begin", form)
         page.decision("review")
@@ -140,6 +145,26 @@ def test_a_name_corrected_on_the_check_screen_hides_the_lines_again_before_anyth
     assert saved.personal_info.last_name == "Quillfeather"
     later, _ = mask("Letter by Zephyrine Quillfeather, called Zephyrine", candidate_identifiers(saved))
     assert "quillfeather" not in later.casefold() and "zephyrine" not in later.casefold()
+
+
+def test_a_kept_work_line_can_be_sent_and_a_personal_one_cannot(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = RESUME + "\n## Interests\n\n**Robotics** club\n\n**Alex** paints\n"
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        page.post("/api/resume", resume_pdf(text))
+        kept = {row["shown"]: row for row in page.details()["kept"]}
+        assert not any(mark in shown for shown in kept for mark in ("*", "#"))
+        club = next(row for shown, row in kept.items() if "Robotics" in shown)
+        fixed = [row["line"] for shown, row in kept.items() if "Alex" in shown or "@" in shown]
+        assert club["tick"] and len(fixed) >= 3 and not any(r["tick"] for r in kept.values() if r["line"] in fixed)
+        for line in (*fixed, "a line that is not in the résumé"):  # a forged request
+            assert "can’t be sent" in _refused(page, page.form() | {"released": [club["line"], line]})
+        assert model.sent == []
+        page.post("/api/begin", page.form() | {"released": [club["line"]]})
+        page.decision("review")
+    assert model.sent and "Robotics" in model.sent[0]
+    assert not any("alex" in text.casefold() for text in model.sent)
 
 
 def _stop(page: Page) -> None:

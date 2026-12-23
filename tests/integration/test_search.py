@@ -214,7 +214,7 @@ def test_every_step_leaves_one_trace_line_of_codes(monkeypatch: pytest.MonkeyPat
         ("fill", "ok"), ("hand_over", "waiting_for_owner"), ("hand_over", "applied:OWNER_SUBMITTED"),
         ("record", "applied:OWNER_SUBMITTED"),
     ]  # fmt: skip
-    assert len({row["run_id"] for row in steps[:9]}) == 1 and all(row["posting"] for row in steps[1:9])
+    assert len({row["run_id"] for row in steps[:9]}) == 1 and all(row["posting"] for row in steps[2:9])
     assert all(set(row) >= {"seconds"} and "Example Corp" not in str(row) for row in steps)
     models = [row for row in rig.traces() if str(row["event"]).startswith("call.")]
     assert models and all(row["run_id"] == steps[0]["run_id"] for row in models)
@@ -227,3 +227,61 @@ def test_a_failed_rewrite_keeps_what_the_owner_already_saw(monkeypatch: pytest.M
     assert rig.run().ok
     first, second = rig.owner.approvals
     assert first == second
+
+
+def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = run_rig(monkeypatch, tmp_path, jobs=7)
+    lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(3)
+
+    def together(schema: str, text: str) -> httpx.Response | None:
+        if schema != "JobModelExtraction":
+            return None
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+            first = len([r for r in rig.wire.requests if "JobModelExtraction" in r]) <= 3
+        if first:
+            turn.wait(10)  # goes on only when three are on their way
+        with lock:
+            now[0] -= 1
+        # a job that asks for what the owner lacks is ruled out, whichever answer comes first
+        return reply({"content": json.dumps({"required_skills": [{"name": "Cobol"}]})}) if "Team 2." in text else None
+
+    rig.wire.fault = together
+    rig.owner.decisions = ["skip"] * 7
+    assert rig.run().ok
+    assert most[0] == 3
+    asked = [e.title for e in rig.events if e.kind == "posting"]
+    assert asked == [f"Software Engineer {n}" for n in (1, 3, 4, 5, 6, 7)]
+
+
+def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = run_rig(monkeypatch, tmp_path, jobs=9)
+    three, answered = threading.Event(), threading.Event()
+
+    def slow(schema: str, text: str) -> httpx.Response | None:
+        if len(rig.wire.requests) >= 3:
+            three.set()
+        answered.wait(20)
+        return None
+
+    rig.wire.fault = slow
+
+    async def stopped() -> None:
+        task = asyncio.create_task(rig.search())
+        while not three.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+
+    try:
+        asyncio.run(stopped())
+        assert len(rig.wire.requests) == 3
+    finally:
+        answered.set()
+    rig.wire.requests.clear()
+    rig.wire.fault = lambda schema, text: httpx.Response(503, json={})
+    assert not rig.run().ok
+    # two rounds of three postings, each tried once more: the other six are never sent into the outage
+    assert len(rig.wire.requests) <= 12 and rig.outcomes() == []

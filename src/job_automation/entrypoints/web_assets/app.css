@@ -61,6 +61,8 @@ input[type="checkbox"]:checked::after { content: ""; display: block; width: 26px
   clip-path: polygon(14% 52%, 40% 70%, 88% 12%, 42% 92%); }
 .secret { -webkit-text-security: disc; }
 .lines label { display: flex; gap: 0.7rem; margin-top: 0.35rem; cursor: pointer; }
+.lines p { margin: 0.35rem 0 0; }
+.lines em { flex: none; margin-left: auto; }
 #sent-lines input:checked + span { text-decoration: line-through; }
 .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.7rem 1rem; }
 .row > input { flex: 1; min-width: 14rem; width: auto; }

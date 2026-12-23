@@ -140,8 +140,7 @@ def test_a_personal_line_stays_here_and_costs_no_work_line(row: str, where: str)
     assert (secret or plain) not in held.text
     assert any(plain in kept for kept in held.withheld)
     assert [work for work in _KEPT if work not in held.text] == []
-    is_label = line.startswith(("Supervisor", "Emergency", "Father", "S/O"))  # someone else's name: the owner's call
-    assert releasable(plain, _NAME) is is_label
+    assert not releasable(plain, _NAME) and not any(plain in line for line in held.releasable)
 
 
 @pytest.mark.parametrize("line", _table(_WORK))
@@ -156,6 +155,7 @@ def test_every_line_a_private_label_removes_is_listed_and_can_be_released() -> N
     after = _KEPT[2:5]
     assert not any(line in held.text for line in after)
     assert all(line in held.withheld for line in (private.strip(), *after))
+    assert set(after) <= set(held.releasable) and private.strip() not in held.releasable
     text = f"Verity Coldstream\n\n{_JOBS.format(bullet=private)}"
     again = withhold_identity(text, _NAME, released_lines=(private.strip(), *after))
     assert all(line in again.text for line in after) and "Secret" not in again.text
@@ -173,6 +173,8 @@ def test_only_a_line_without_contacts_identifiers_or_the_name_can_be_released(li
     assert releasable(line, _NAME) is may_go
     held = withhold_identity(f"Verity Coldstream\n\nInterests\n{line}\n", _NAME, released_lines=(line,))
     assert (bool(line) and line in held.text) is may_go
+    again = withhold_identity(f"Verity Coldstream\n\nInterests\n{line}\n", _NAME)
+    assert (bool(line) and (line in again.releasable or line in again.text)) is may_go
 
 
 # Header, the name code reads, and whether it may use it without asking.

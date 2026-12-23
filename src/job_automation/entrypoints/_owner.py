@@ -45,6 +45,7 @@ from job_automation.shared.errors import (
 )
 from job_automation.shared.llm import LLMUnavailable
 from job_automation.shared.threads import in_thread
+from job_automation.tailoring.domain.documents import preview_lines
 
 KEY_REF: Final = "job-automation:nvidia_api_key"
 KEY_ENV: Final = "JOB_AGENT_NVIDIA_API_KEY"
@@ -121,6 +122,25 @@ class Draft:
     info: PersonalInfo
     sent: tuple[str, ...] = ()  # exactly the lines the model would get
     kept: tuple[str, ...] = ()
+    releasable: tuple[str, ...] = ()  # the kept lines the owner may send all the same
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Ticked:
+    """What the owner changed about the lines: work lines that stay, and kept lines that go."""
+
+    private: tuple[str, ...] = ()
+    released: tuple[str, ...] = ()
+
+
+def _plain(line: str) -> str:
+    """A résumé line as a person reads it, without markup."""
+    return " ".join(words for _, words in preview_lines(line)).lstrip("▪◦‣–\x7f ")
+
+
+def _rows(lines: tuple[str, ...], may_tick: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Each line with what the page shows and what it sends back; a rule or an empty bullet is not shown."""
+    return [{"line": line, "shown": _plain(line), "tick": line in may_tick} for line in lines if _plain(line)]
 
 
 def country_code(typed: str) -> str:
@@ -242,30 +262,28 @@ class Owner:
         name = " ".join(typed.split())[:120]
         private_directory(AppSettings().app_data_root)
         try:
-            asyncio.run(self._ingest(self.draft.data, name, None))
+            asyncio.run(self._ingest(self.draft.data, name))
         except SendReviewRequiredError as review:  # always, because nobody has checked the lines yet
             info = self.draft.info.model_copy(update=dict(name_fields(tuple(name.split()))))
-            self.draft = Draft(self.draft.data, name, info, review.sent, review.withheld)
+            self.draft = Draft(self.draft.data, name, info, review.sent, review.withheld, review.releasable)
         except OwnerNameRequiredError:
             if name:
                 raise NotAllowed("That name isn’t in your résumé. Write it the way it’s spelled there.") from None
 
     @staticmethod
-    async def _ingest(data: bytes, name: str, private: list[str] | None) -> Candidate:
+    async def _ingest(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
         return await _service().ingest_and_extract_resume(
-            raw_bytes=data, filename="resume.pdf", owner_name=name or None, private_lines=private
+            raw_bytes=data, filename="resume.pdf", owner_name=name or None,
+            private_lines=None if ticked is None else ticked.private,
+            released_lines=() if ticked is None else ticked.released,
         )
 
-    def recheck(self, typed: str, private: list[str]) -> None:
-        """Stop unless what the owner checked was hidden with this name: another name hides other words."""
-        if self.draft is None:
-            return
-        if typed.casefold().split() != self.draft.name.casefold().split():
+    def recheck(self, typed: str) -> None:
+        """Stop if the lines the owner checked were hidden with another name: this one hides other words."""
+        if self.draft and typed.casefold().split() != self.draft.name.casefold().split():
             self.name(typed)
             raise NotAllowed("You changed your name, so it’s now taken out of the lines below. Look at them again, "
-                             "tick what should stay here, and press the button once more.")
-        if not set(private) <= set(self.draft.sent):
-            raise NotAllowed("The lines below have changed. Look at them again and tick what should stay here.")
+                             "tick what you want changed, and press the button once more.")
 
     def details(self) -> dict[str, Any]:
         """What the check screen and "my details" show."""
@@ -284,8 +302,9 @@ class Owner:
             rows.insert(0, {"country": country, "authorized": "", "sponsorship": ""})
         return {
             "contacts": _contacts(info), "work": rows if self.step == "ready" else rows[:1],
-            "sent": draft.sent if draft else (), "kept": draft.kept if draft else (),
-            "history": self._history(), "unplaced": self.unplaced,
+            "sent": _rows(draft.sent, draft.sent) if draft else [],
+            "kept": _rows(draft.kept, draft.releasable) if draft else [],
+            "history": self._history(), "unplaced": list(filter(None, map(_plain, self.unplaced))),
             "location": search_country(candidate) if candidate else "",
         }  # fmt: skip
 
@@ -314,28 +333,36 @@ class Owner:
             work += [entry for entry in before if entry.country_code not in codes]
         return info, work
 
+    def ticked(self, form: dict[str, Any]) -> Ticked:
+        private, released = (tuple(map(str, form.get(key, ()))) for key in ("private", "released"))
+        if not set(private) <= set(self.draft.sent if self.draft else ()):
+            raise NotAllowed("The lines below have changed. Look at them again and tick what should stay here.")
+        if not set(released) <= set(self.draft.releasable if self.draft else ()):
+            raise NotAllowed("That line can’t be sent. It has something personal in it.")
+        return Ticked(private, released)
+
     def change(self, form: dict[str, Any]) -> None:
         """Save changed contacts and answers of a profile that is already in use."""
         if self.step != "ready":
             raise NotAllowed("Finish the résumé step first.")
-        asyncio.run(self.save(*self.confirmed(form), []))
+        asyncio.run(self.save(*self.confirmed(form), Ticked()))
 
-    async def save(self, info: PersonalInfo, work: list[WorkAuthorization], private: list[str]) -> None:
+    async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
         stopped = threading.Event()
         try:
-            await in_thread(lambda: asyncio.run(self._save(info, work, private, stopped)))
+            await in_thread(lambda: asyncio.run(self._save(info, work, ticked, stopped)))
         finally:
             stopped.set()
             self.refresh()
 
     async def _save(
-        self, info: PersonalInfo, work: list[WorkAuthorization], private: list[str], stopped: threading.Event
+        self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked, stopped: threading.Event
     ) -> None:
         settings, draft, service = AppSettings(), self.draft, _service()
         if draft is not None:
             try:
-                await self._ingest(draft.data, draft.name, private)
+                await self._ingest(draft.data, draft.name, ticked)
             except Exception as exc:
                 build_run_diary(settings).record_load(exc)
                 raise

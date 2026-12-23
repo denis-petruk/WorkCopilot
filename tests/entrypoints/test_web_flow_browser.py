@@ -23,7 +23,7 @@ _SHOTS = os.environ.get("WORKCOPILOT_SCREENSHOTS")
 _TITLE = "Python Developer" if _SHOTS else HOSTILE  # pictures show ordinary data; the check run is hostile
 _FORMATTED = RESUME.replace("alex@example.test |", "Toronto, ON, Canada | alex@example.test |").replace(
     "Built internal tools in Python.", "Built **internal** tools in Python."
-)
+) + "\n## Interests\n\n**Robotics** club\n"
 
 
 def _shoot(tab: Page, name: str, *, whole: bool = False) -> None:
@@ -93,13 +93,19 @@ def _check(tab: Page) -> None:
     allowed = tab.get_by_label("Are you allowed to work in Canada?")
     sponsorship = tab.get_by_label("Will you need sponsorship there?")
     assert (allowed.input_value(), sponsorship.input_value()) == ("", "")  # nothing is preselected
-    assert not tab.locator("#sent-lines").is_visible()
+    assert not tab.locator("#sent-lines").is_visible() and not tab.locator("#kept-lines").is_visible()
     _shoot(tab, "3-check", whole=True)
     tab.locator("#sent-count").click()
     assert "alex" not in tab.locator("#sent-lines").inner_text().casefold()
     assert tab.locator("#sent-lines input:checked").count() == 0
     tab.locator("#kept-count").click()
     assert "alex@example.test" in tab.locator("#kept-lines").inner_text()
+    for box in ("#sent-lines", "#kept-lines"):
+        rows = tab.locator(box).inner_text().splitlines()
+        assert rows and not [row for row in rows if "*" in row or row.lstrip().startswith(("-", "#"))]
+    ticks = tab.locator("#kept-lines label")  # name and contacts have none
+    assert [text.split("\n")[0] for text in ticks.all_inner_texts()] == ["Interests", "Robotics club"]
+    tab.get_by_label("Robotics club").check()
     _shoot(tab, "4-check-opened", whole=True)
 
     find = tab.locator("#check-form").get_by_role("button", name="Find me jobs")

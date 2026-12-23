@@ -2,7 +2,7 @@
 
 A line is sent only when it is work content (a work heading or a line under one, a bullet, a dated line, a sentence,
 or a line naming a role or a school) and holds nothing that looks personal. The owner checks the result, may hold
-back more, and may release a withheld line.
+back more, and may release a withheld line, but never a contact, an identifier or a name.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import re
 from dataclasses import astuple, dataclass, replace
 
 from job_automation.candidate.domain.privacy import BULLET, HEADING_KEYS, redact_hard_pii, resume_heading
-from job_automation.shared.egress import EMAIL, GOVERNMENT_ID, PHONE, blank_references, phone_spans
+from job_automation.shared.egress import EMAIL, GOVERNMENT_ID, PHONE, Identifiers, blank_references, mask, phone_spans
 
 
 def _names(*lists: str) -> frozenset[str]:
@@ -212,6 +212,7 @@ class Lines:
     kept: tuple[str, ...]  # may go to a model, after scrubbing and masking
     withheld: tuple[str, ...]  # read by code only
     released: tuple[str, ...]  # withheld by code, sent because the owner said so
+    releasable: tuple[str, ...]  # of the withheld ones, those the owner may let go
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -382,6 +383,15 @@ class _Name:
         return bool(self.family) and self.given in folded and self.family in folded
 
 
+def _never_sent(line: str, name: _Name) -> bool:
+    """The owner cannot release this line: it holds a contact, an identifier or somebody's name."""
+    return (
+        _identifying(line, name.parts) or bool(_REFEREE.search(line) or _OTHER_PERSON.search(line))
+        or redact_hard_pii(line)[0].strip() != line.strip()
+        or mask(line, Identifiers(names=tuple(name.words)))[0] != line
+    )  # fmt: skip
+
+
 def _about_the_owner(line: str, name: _Name) -> bool:
     if not line.strip():
         return False
@@ -390,10 +400,8 @@ def _about_the_owner(line: str, name: _Name) -> bool:
 
 
 def releasable(line: str, name: tuple[str, ...]) -> bool:
-    """Whether the owner may send a line that code kept back: it holds no contact, identifier or part of the name."""
-    text, owner = line.strip(), _Name.of(name)
-    named = owner.words & {word for word in re.findall(r"[^\W\d_]+", text.casefold())}
-    return bool(text) and not named and not _identifying(text, owner.parts) and redact_hard_pii(text)[0] == text
+    """Whether the owner may send a line that code kept back, wherever it stands."""
+    return bool(line.strip()) and not _never_sent(line, _Name.of(name))
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +411,7 @@ class _Verdict:
     evidence: bool  # work content on its own
     work: bool  # evidence, or a work heading
     sendable: bool
+    fixed: bool  # not even the owner can release it
 
 
 def _judge(
@@ -417,6 +426,7 @@ def _judge(
         evidence=evidence,
         work=evidence or opened == "work",
         sendable=evidence or section == "work",
+        fixed=hidden or _never_sent(line, name),
     )
 
 
@@ -443,34 +453,39 @@ def _read(lines: list[str], name: _Name) -> list[_Verdict]:
     return verdicts
 
 
-def _sendable(lines: list[str], verdicts: list[_Verdict]) -> list[bool]:
-    """A short unclear line touching a personal line belongs to the same block ("Lesser Wapping")."""
-    sendable = [verdict.sendable for verdict in verdicts]
+def _sendable(lines: list[str], verdicts: list[_Verdict]) -> tuple[list[bool], list[bool]]:
+    """Which lines may go, and which never can. A short unclear line touching a personal line belongs to the same
+    block ("Lesser Wapping")."""
+    sendable, fixed = [verdict.sendable for verdict in verdicts], [verdict.fixed for verdict in verdicts]
     for start in (i for i, verdict in enumerate(verdicts) if verdict.seed):
         for step in (-1, 1):
             for i in range(start + step, start + 4 * step, step):
                 if not (0 <= i < len(lines)) or not lines[i].strip() or verdicts[i].work or len(lines[i].split()) > 6:
                     break
                 sendable[i] = False
-    return sendable
+                fixed[i] = fixed[i] or verdicts[start].fixed
+    return sendable, fixed
 
 
 def classify(text: str, *, name: tuple[str, ...] = (), released: frozenset[str] = frozenset()) -> Lines:
-    """``released`` are stripped lines the owner lets go although code withheld them."""
+    """``released`` are stripped lines the owner lets go although code withheld them; a fixed one stays anyway."""
     lines = [cell for line in text.splitlines() for cell in _CELLS.split(line)]
     verdicts = _read(lines, _Name.of(name))
     kept: list[str] = []
     withheld: list[str] = []
     freed: list[str] = []
-    for line, verdict, may_go in zip(lines, verdicts, _sendable(lines, verdicts), strict=True):
+    releasable: list[str] = []
+    for line, verdict, may_go, fixed in zip(lines, verdicts, *_sendable(lines, verdicts), strict=True):
         if not line.strip() or (may_go and not verdict.private):
             kept.append(line)
-        elif line.strip() in released:
+        elif line.strip() in released and not fixed:
             kept.append(line)
             freed.append(line)
         else:
             withheld.append(line)
-    return Lines(tuple(kept), tuple(withheld), tuple(freed))
+            if not fixed:
+                releasable.append(line)
+    return Lines(tuple(kept), tuple(withheld), tuple(freed), tuple(releasable))
 
 
 def private_values(lines: tuple[str, ...]) -> Private:

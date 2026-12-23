@@ -241,12 +241,12 @@ function followCountry() {
 
 const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
 
-function tickList(id, lines) {
+function lineList(id, rows, hint) {
   const before = ticked(id);
-  $(id).replaceChildren(...lines.map((line) => {
-    const box = el("input", { type: "checkbox", value: line, checked: before.includes(line) });
-    return el("label", {}, box, el("span", {}, line));
-  }));
+  const box = (line) => el("input", { type: "checkbox", value: line, checked: before.includes(line) });
+  $(id).replaceChildren(...rows.map((row) => row.tick
+    ? el("label", {}, box(row.line), el("span", {}, row.shown), ...(hint ? [el("em", {}, hint)] : []))
+    : el("p", {}, row.shown)));
 }
 
 const list = (lines) => lines.map((line) => el("li", {}, line));
@@ -254,8 +254,8 @@ const counted = (lines, one, many) => `${lines.length} ${lines.length === 1 ? on
 
 function showLines(data) {
   $("sent-box").hidden = !data.sent.length;
-  tickList("sent-lines", data.sent);
-  $("kept-lines").replaceChildren(...list(data.kept));
+  lineList("sent-lines", data.sent);
+  lineList("kept-lines", data.kept, "send this one");
   $("sent-count").textContent = `${counted(data.sent, "line", "lines")} about your work`;
   $("kept-count").textContent = `${counted(data.kept, "line stays", "lines stay")} here`;
 }
@@ -265,7 +265,7 @@ function showDetails(data) {
     el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
   $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
   $("work").replaceChildren(...data.work.map(workRow));
-  $("sent-lines").replaceChildren();  // nothing is ticked for a new résumé
+  for (const id of ["sent-lines", "kept-lines"]) $(id).replaceChildren();  // nothing is ticked for a new résumé
   showLines(data);
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
   $("check-close").hidden = !editing;
@@ -318,8 +318,9 @@ onSubmit("check-form", async () => {
     editing = "";
     render(saved);
   } else {
+    const lines = { private: ticked("sent-lines"), released: ticked("kept-lines") };
     try {
-      render(await begin({ contacts, work, private: ticked("sent-lines"), title: "", location: "" }));
+      render(await begin({ contacts, work, ...lines, title: "", location: "" }));
     } catch (error) {  // another name hides other words, so the lines may be new; what was typed stays
       showLines(await call("/api/details"));
       throw error;

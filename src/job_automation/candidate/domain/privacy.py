@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast, overload
 from urllib.parse import unquote, unquote_plus
@@ -280,7 +280,7 @@ def _decoded_label(label_text: str) -> str:
     return decoded
 
 
-def _wrapped_label(lines: list[str], index: int, label_text: str) -> tuple[re.Match[str], str, int] | None:
+def _wrapped_label(lines: Sequence[str], index: int, label_text: str) -> tuple[re.Match[str], str, int] | None:
     """A private label that starts at the end of this line and ends on one of the next two: the match, the
     joined text and how many of those lines it takes."""
     anchor = label_text[-64:]
@@ -322,14 +322,15 @@ def _is_work(line: str, label_text: str) -> bool:
     )
 
 
-def split_private_blocks(text: str, released: frozenset[str] = frozenset()) -> tuple[list[str], list[str], bool]:
+def split_private_blocks(
+    lines: Sequence[str], released: frozenset[str] = frozenset()
+) -> tuple[list[str], list[str], bool]:
     """The lines to keep, with a placeholder for each block under a private label (up to the next heading); the lines
     those blocks held; and whether a title-like line was among them. ``released`` are lines the owner lets go."""
     kept: list[str] = []
     dropped: list[str] = []
     private = False
     uncertain = False
-    lines = text.splitlines(keepends=True)
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -365,7 +366,7 @@ def split_private_blocks(text: str, released: frozenset[str] = frozenset()) -> t
 
 def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
     text = text.replace("\x00", "")  # invisible, can split a number in two, and marks a set-aside number below
-    blocked, _, uncertain = split_private_blocks(text)
+    blocked, _, uncertain = split_private_blocks(text.splitlines(keepends=True))
     value, url_redacted = _scrub_url_identifiers("".join(blocked))
     for pattern in _HARD_PII_PATTERNS:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
