@@ -100,7 +100,7 @@ _CASES = [
      "job you are applying for is primarily located?", SPONSOR),
     ("Are you legally authorized to work in the country where you are applying (Canada or US)?", OWNER),
     ("If you are not authorized to work in this location, what sponsorship would you require?", OWNER),
-    ("Will you require sponsorship for a visa to remain in your current location?", OWNER),
+    ("Will you require sponsorship for a visa to remain in your current location?", SPONSOR),
     ("We cannot sponsor anyone. Will you require sponsorship to work in Canada?", OWNER),
     ("Is there anything that would legally prevent you from working in Canada?", OWNER),
     ("Are you legally restricted from working for a competitor in Canada?", OWNER),

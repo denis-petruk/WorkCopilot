@@ -150,6 +150,32 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
     return _true_option(option, asks_sponsorship, entry) if option and entry else None
 
 
+_ANY_EMPLOYER = re.compile(
+    r"i am authori[sz]ed to work for any employer in the country in which this (?:position|role|job) is "
+    r"(?:based|located)"
+)
+
+
+def _work_status(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
+    """A list headed "Work Authorization": the option that says what the owner's two answers say."""
+    facts = confirmed_authorizations(candidate.application_profile)
+    entry = next((e for e in facts if e.country_code == posting.country), None)
+    if entry is None or not entry.authorized or entry.requires_sponsorship is not False:
+        return None
+    return next((o for o in field.options if _ANY_EMPLOYER.fullmatch(normalize_label(o).strip(" ."))), None)
+
+
+_WHERE_TO_WORK = re.compile(r"(?:from )?where do you (?:intend|plan|expect) to work(?: from)?\b")
+
+
+def _near_already(field: FormField, home: Location) -> str | None:
+    """"I already live near <home city>", on a list about moving."""
+    if not home.city or not re.search(r"\brelocat", normalize_label(field.label)):
+        return None
+    already = re.compile(rf"\bi (?:already|currently) (?:live|reside)\b.*\b{re.escape(home.city.casefold())}\b")
+    return next((o for o in field.options if already.search(normalize_label(o))), None)
+
+
 def _work_country(candidate: Candidate, posting: PostingContext) -> str | None:
     return posting.country or _iso((candidate.personal_info.location or Location()).country)
 
@@ -276,6 +302,20 @@ def _previous_employment(field: FormField, candidate: Candidate, posting: Postin
     return _pick(field.options, "affirmative" if _worked_here(candidate, posting) else "negative")
 
 
+_AT_A_COMPANY = re.compile(r"\b(?:worked|employed) (?:at|by) [A-Z]")
+
+
+def _worked_at_another(field: FormField, candidate: Candidate) -> str | None:
+    """A question about a parent company: "No" when the résumé names no company in it."""
+    text = normalize_label(field.label)
+    if not _AT_A_COMPANY.search(field.label) or _OTHER_PEOPLE.search(text):
+        return None
+    held = (_employer_key(e.company).split()[:1] for e in candidate.employment)
+    return None if any(re.search(rf"\b{re.escape(w)}\b", text) for ws in held for w in ws) else _pick(
+        field.options, "negative"
+    )
+
+
 def _worked_here(candidate: Candidate, posting: PostingContext) -> bool:
     return _employer_key(posting.employer) in {_employer_key(e.company) for e in candidate.employment}
 
@@ -317,6 +357,37 @@ def _wants_this_job(field: FormField, home: Location, posting: PostingContext) -
     return _pick(field.options, "affirmative")
 
 
+# "I have read your privacy policy": agreed to on the owner's instruction, and shown to them before Submit.
+_POLICY = re.compile(r"\b(?:willingness to be contacted|privacy|personal (?:data|information)|"
+    r"polic(?:y|ies)|guidelines)\b")
+_READ_OR_AGREED = re.compile(
+    r"\b(?:i (?:have |hereby )?(?:read|acknowledge|agree|understand|consent|accept)|review and acknowledge|"
+    r"by submitting)\b"
+)
+# These bind the owner or vouch for facts, so they stay the owner's.
+_BINDING = re.compile(
+    r"arbitrat|certif|attest|\btrue\b|truthful|accurate|background|signature|\bsign\b|"
+    r"authori[sz]|compete|investigat|waive"
+)
+_AGREED = re.compile(
+    r"^(?:yes|i (?:have|agree|acknowledge|accept|consent|understand)|acknowledge|agree|accept|confirm)\b"
+)
+
+
+def _policy_read(field: FormField) -> bool:
+    text = normalize_label(field.label)
+    said = " ".join((text, *map(normalize_label, field.options)))
+    return bool(
+        field.required and field.options and _POLICY.search(text) and _READ_OR_AGREED.search(said)
+        and not _BINDING.search(said)
+    )
+
+
+def _agreed(field: FormField) -> str | None:
+    hits = [o for o in field.options if _AGREED.search(normalize_label(o))]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _pay(field: FormField, posting: PostingContext) -> str | None:
     """The posted range is fine, and what is wanted is its top. Without a range the model estimates."""
     if asks_if_in_range(field.label):
@@ -328,7 +399,8 @@ def _pay(field: FormField, posting: PostingContext) -> str | None:
 
 # Wordings that say a little more than "allowed to work" and "needs no sponsorship", the two answers they rest on.
 _WIDER_THAN_ASKED = re.compile(
-    r"unrestricted|any employer|immigration-related|assistance|immigration (?:or work permit )?case"
+    r"unrestricted|any employer|immigration-related|assistance|immigration (?:or work permit )?case|"
+    r"to remain in your current location|^work authorization\W*$"
 )
 
 
@@ -337,7 +409,8 @@ def shown_to_owner(label: str) -> bool:
     text = normalize_label(label)
     return bool(_TIES.search(text) or _WORKED_HERE.search(text) or _NEWS.search(text) or _AT_THE_OFFICE.search(text)
                 or is_pay_expectation(label)
-                or _WIDER_THAN_ASKED.search(text))
+                or _WIDER_THAN_ASKED.search(text)
+                or (_POLICY.search(text) and not _BINDING.search(text)))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -348,7 +421,7 @@ _NOT_WHERE_YOU_LIVE = re.compile(
 )
 _PREFERRED_NAME = re.compile(r"preferred (first )?name|nickname|name you (go|like)")
 _WORKED_HERE = re.compile(
-    r"previously (been )?(employed|worked)|former(ly)? (employee|employed)|current or former (\S+ )?employee\b|"
+    r"previously,? (been )?(employed|worked)|former(ly)? (employee|employed)|current or former (\S+ )?employee\b|"
     r"(ever )?(been )?employed (by|at|with)|worked (for|at|with) .{0,40}before|ever worked (for|at)\b"
 )
 _HEARD = re.compile(  # about the job or the company, not "tell us what you learned about graphics"
@@ -424,6 +497,14 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     home = candidate.personal_info.location or Location()
     if not is_sensitive(field.label) and (value := _wants_this_job(field, home, posting)):
         return value
+    if _policy_read(field):
+        return _agreed(field)
+    if value := _near_already(field, home):
+        return value
+    if text == "work authorization" and field.options:
+        return _work_status(field, candidate, posting)
+    if _WHERE_TO_WORK.match(text) and not field.options and home.city:
+        return _fit(field, ", ".join(filter(None, (home.city, home.region, home.country))))
     if asks_if_you_live_there(field.label) and (country := asked_country(field.label, posting.country)):
         return _pick(field.options, "affirmative") if country == _iso(home.country) else None
     if is_user_only(field.label) and legal_question(field.label) is None:  # "(e.g. you are a citizen)" is an example
@@ -435,7 +516,10 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     if _WORKED_HERE.search(text):
         # "Have you or a relative worked here?": "No" would be false when the résumé names the company
         also_ties = _TIES.search(text) and not _worked_here(candidate, posting)
-        return _previous_employment(field, candidate, posting) or (_ties(field) if also_ties else None)
+        return (
+            _previous_employment(field, candidate, posting) or (_ties(field) if also_ties else None)
+            or _worked_at_another(field, candidate)
+        )  # fmt: skip
     if _TIES.search(text):
         return _ties(field)
     if _HEARD.search(normalize_label(without_employer(field.label, posting.employer))):

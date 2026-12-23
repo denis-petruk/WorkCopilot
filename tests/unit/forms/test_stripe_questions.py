@@ -275,3 +275,56 @@ def test_living_in_the_country_of_the_job_is_answered_from_the_profile(
     given = confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
                              PostingContext("Acme", country, "Greenhouse"))  # fmt: skip
     assert given == expected
+
+
+_YN = ("Yes", "No")
+_STATUS = ("I am authorized to work for any employer in the country in which this position is based.",
+           "I require/will require Acme's sponsorship to obtain work authorization.")  # fmt: skip
+_MOVE = ("I am willing to relocate before starting employment.",
+
+    "I already reside within commutable distance to Toronto and am able to work at an On-site Office.")  # fmt: skip
+
+
+@pytest.mark.parametrize(("label", "kind", "options", "expected"), [
+    ('I have read and understand Acme\'s "Candidate Privacy Policy" and "AI Guidelines".', "select", ("Yes",),
+     "Yes"),
+    ("Please review and acknowledge Acme's Applicant Privacy Notice", "select", ("I acknowledge",), "I acknowledge"),
+    ("I understand that this application signals my willingness to be contacted for contract work.", "select", _YN,
+     "Yes"),
+    ("Please review and acknowledge Acme's Arbitration Agreement and Privacy Policy", "select", ("I acknowledge",),
+     None),
+    ("I certify that my answers are accurate and I have read the Privacy Policy", "select", _YN, None),
+    ("I agree to a background check under the Privacy Policy", "select", _YN, None),
+    ("How would you improve a privacy policy?", "select", _YN, None),
+    ("Do you currently, or have you previously, worked at Parent Bank or a company it bought?", "select", _YN, "No"),
+    ("Do you currently, or have you previously, worked at Harbor Tools?", "select", _YN, None),
+    ("Have you previously worked with Kubernetes?", "select", _YN, None),
+    ("Will you now or in the future require sponsorship for a visa to remain in your current location?", "select",
+     ("No", "Yes, EU Blue Card"), "No"),
+    ("Work Authorization", "select", _STATUS, _STATUS[0]),
+    ("If you do not live near the office, are you open to relocating?", "select", _MOVE, _MOVE[1]),
+    ("From where do you intend to work? Employees must be based in Canada", "text", (), "Toronto, ON, Canada"),
+])  # fmt: skip
+def test_what_the_owner_wants_filled_and_what_still_waits_for_them(
+    label: str, kind: str, options: tuple[str, ...], expected: str | None
+) -> None:
+    candidate = _candidate()
+    info = candidate.personal_info.model_copy(update={
+        "location": Location(city="Toronto", region="ON", country="Canada"),
+    })  # fmt: skip
+    field = FormField.model_validate({"id": "q", "label": label, "kind": kind, "options": options, "required": True})
+    given = confirmed_answer(field, candidate.model_copy(update={"personal_info": info}),
+                             PostingContext("Acme", "CA", "Greenhouse"))  # fmt: skip
+    assert given == expected
+
+
+def test_a_long_essay_question_goes_to_the_model_but_long_terms_do_not() -> None:
+    essay = "Tell us about your experience with graphics. " + "What have you built and which tools did you use? " * 5
+    terms = "These are the terms of this application and of the process that follows it. " * 4
+    assert may_ask(FormField(id="q", label=essay, kind="textarea", required=True))
+    assert not may_ask(FormField(id="q", label=terms, kind="textarea", required=True))
+
+
+def test_restrictions_from_an_earlier_employer_are_not_guessed_by_the_model() -> None:
+    label = "Are you subject to any employment agreements and/or post-employment restrictions?"
+    assert not may_ask(FormField(id="q", label=label, kind="select", options=_YN, required=True))

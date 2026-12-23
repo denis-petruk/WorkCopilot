@@ -73,7 +73,7 @@ _SPONSOR_FORM = re.compile(
     r"(?: for (?:an? )?(?:employment|work|employment-based)(?: visa| work permit| permit| authori[sz]ation)?"
     r"(?: status)?| for (?:an? )?(?:work )?(?:visa|permit)(?: status)?)?"
     rf"(?: (?:in order )?to {_LAWFULLY}(?:work|be employed|continue working){_FOR_US}?{_AT}(?: <c>)?"
-    r"| (?:for|in|within) <c>)?"
+    r"| (?:for|in|within) <c>| to (?:remain|stay) in <c>)?"
     r"(?: to (?:obtain|maintain|keep|retain|continue|extend)(?: or (?:continue|extend))? (?:your )?"
     r"(?:work authori[sz]ation|employment eligibility)(?: status)?(?: (?:in|within) <c>)?)?"
     r"(?: (?:for|from|at|with) (?:us|<us>|our company|this (?:role|position|job|company)))?"
@@ -123,7 +123,8 @@ _THE_COUNTRY = re.compile(  # the posting's own country, however the form says i
     rf"\bthe (?:stated )?location (?:(?:of|posted for|associated with) {_JOB})(?!\w)|\bthis (?:country|location)\b"
 )
 HOME_COUNTRY = re.compile(
-    r"\byour (?:current )?country of residence\b|\bthe country (?:in which |where )?you (?:currently )?reside\b",
+    r"\byour (?:current )?country of residence\b|(?<=remain in )your current location\b|"
+    r"\bthe country (?:in which |where )?you (?:currently )?reside\b",
     re.IGNORECASE,
 )
 LegalKind = Literal["authorization", "authorization_here", "sponsorship", "without_sponsorship"]
@@ -305,7 +306,9 @@ _OWNER_TOPICS = re.compile(  # personal histories that read like work questions,
     r"health|mental|illness\w*|diseases?|injur\w*|diagnos\w*|conditions?|therap\w*|medication|sick\w*|"
     r"well-?being|neurodiver\w*|autis\w*|adhd|dyslexi\w*|chronic|impair\w*|surgery|vaccin\w*|"
     # nationality and origin
-    r"nationalit\w*|origins?|countr(?:y|ies)|home ?town|where (?:are|were|did) you|where you|grew up|grow up|"
+    r"nationalit\w*|origins?|countr(?:y|ies)|home ?town|where (?:are|were|did) you|"
+    r"where you(?!['’]ve (?:built|used|led|solved|shipped))|"
+    r"grew up|grow up|"
     r"mother tongue|first language|native|heritage|ancestr\w*|descent|foreign\w*|abroad|overseas|emigrat\w*|passport"
     r")\b"
 )
@@ -402,7 +405,8 @@ _NEVER_THE_MODEL = re.compile(  # what `is_sensitive` names in other words, and 
     # legal status and limits on working
     r"\b(itar|u\.?s\.? person|green card|opt|cpt|h-?1b|refugee|protected person|asylum|residen(?:t|cy)|permits?|"
     r"(?:im)?migra\w*|autori[sz]\w*|patrocin\w*|parrainage|(?:current|legal) status|unrestricted|without restrictions?|"
-    r"any employer|able to work here|covenants?|obligations?|conflicts? of interest|shares in|"
+    r"any employer|able to work here|post-employment|employment agreements?|"
+    r"covenants?|obligations?|conflicts? of interest|shares in|"
     r"outside (?:business|employment|activities)|government (?:official|employee)|for the government|"
     # an address it was never shown, and a check for work in the United States
     r"address line|(?:street|home|mailing|postal) address|i-9|"
@@ -430,6 +434,12 @@ _NEVER_THE_MODEL = re.compile(  # what `is_sensitive` names in other words, and 
 _CUT_LIST = 100  # a search box loads its list in parts of this size: the right option may not be among them
 
 
+def _is_long_essay(field: FormField) -> bool:
+    """"Tell us about ...", however long; terms to accept do not start like that."""
+    text = normalize_label(field.label)
+    return field.kind == "textarea" and len(text) < 4 * QUESTION_CUT and bool(_OPENER.match(_POLITE.sub("", text)))
+
+
 def may_ask(field: FormField) -> bool:
     """A required empty field the model may decide. The law, pay, consent, identity and private history never."""
     question = field.model_copy(update={"label": question_text(field)})
@@ -445,7 +455,7 @@ def may_ask(field: FormField) -> bool:
         and not _NEVER_THE_MODEL.search(normalize_label(question.label))
         and not WHERE_YOU_LIVE.search(normalize_label(question.label))
         and not any(c.isalpha() and not c.isascii() for c in question.label.replace("é", "e"))
-        and (len(question.label) < QUESTION_CUT or bool(field.options or field.group))
+        and (len(question.label) < QUESTION_CUT or bool(field.options or field.group) or _is_long_essay(question))
     )  # fmt: skip
 
 
