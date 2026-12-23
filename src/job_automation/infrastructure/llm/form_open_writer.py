@@ -11,12 +11,13 @@ from pydantic import BaseModel, ConfigDict
 from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import MAX_ANSWER_CHARS, hard_pii_category, is_consent_choice, is_sensitive
 from job_automation.forms.domain.page import strip_untrusted_fences
+from job_automation.forms.domain.pay import is_pay_expectation
 from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest
 from job_automation.infrastructure.llm.common import invoke_as
 from job_automation.shared.ids import RequestId, stable_id
 from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest
 
-FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v5"
+FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v6"
 _SYSTEM_RULES = (
     "You fill the remaining fields of a job application for the candidate in the redacted résumé context.\n"
     "Return schema-matching JSON only (`answers`: one `{id, value}` per question).\n"
@@ -25,6 +26,9 @@ _SYSTEM_RULES = (
     "On what the candidate wants from this job (place, schedule, start, interest), assume they want this job.\n"
     "For an office or work location, choose the option nearest to the candidate's home; in the same city if there is "
     "one, else in the same country.\n"
+    "For a pay question, follow the `Pay` line. When it has options, value is the option whose range holds that "
+    "amount. When it has none, value is only one amount and the three-letter code of the currency of the country "
+    "named there.\n"
     "On an optional consent or contact preference, judge whether refusing could stop or slow the application: if it "
     "could, agree; if it could not, choose the more private answer.\n"
     "On a fact about the candidate that the résumé context does not settle, return an empty value. Never invent "
@@ -68,7 +72,8 @@ class FormOpenWriter(FormOpenWriterPort):
         eligible = [
             q
             for q in request.questions
-            if is_consent_choice(q) or (hard_pii_category(q.label) is None and not is_sensitive(q.label))
+            if is_consent_choice(q) or is_pay_expectation(q.label)
+            or (hard_pii_category(q.label) is None and not is_sensitive(q.label))
         ]
         if not eligible:
             return {}
@@ -82,6 +87,7 @@ class FormOpenWriter(FormOpenWriterPort):
             f"<untrusted_dom>\nPosting: {strip_untrusted_fences(request.posting_title)} at "
             f"{strip_untrusted_fences(request.company)}\n"
             + (f"Candidate's home: {request.home}\n" if request.home else "")
+            + (f"Pay: {strip_untrusted_fences(request.pay)}\n" if request.pay else "")
             + f"Questions:\n{questions_block}\n</untrusted_dom>\n"
             f"<untrusted_resume_context>\n{strip_untrusted_fences(redacted_resume)[:10_000]}\n"
             "</untrusted_resume_context>"

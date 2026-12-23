@@ -17,12 +17,13 @@ from job_automation.forms.domain.fill import (
     text_refused,
 )
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
+from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
 from job_automation.forms.domain.profile_answers import (
     PostingContext,
-    answers_no_by_default,
     is_school,
     match_option,
     page_answers,
+    shown_to_owner,
 )
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job, JobPostingFacts
@@ -87,6 +88,15 @@ def _questions(fields: list[FormField]) -> list[FormField]:
     return list(asked.values())
 
 
+def _pay_hint(run: _Filling) -> str:
+    if run.posting.pay:
+        return f"ask for {run.posting.pay}, the top of the posted range"
+    home, there = run.candidate.personal_info.location, run.job.posting.location
+    place = there if there and there.city else home
+    where = ", ".join(filter(None, (place.city, place.region, run.posting.country))) if place else run.posting.country
+    return f"no range is posted; estimate the median yearly base pay for this role in {where or 'its country'}"
+
+
 def _signature(snap: PageSnapshot) -> tuple[object, ...]:
     return snap.url, snap.step_signature, snap.final, frozenset((f.id, f.kind, f.label) for f in snap.fields)
 
@@ -108,7 +118,8 @@ class FormService:
         if pair.resume.basis != candidate.review_stamp:  # written before the last résumé check: never sent
             text = ""
         posting = PostingContext(
-            job.posting.company, posting_country(job.posting), job.canonical_source.provider.capitalize()
+            job.posting.company, country := posting_country(job.posting), job.canonical_source.provider.capitalize(),
+            top_of_range(job.description.text if job.description else "", country),
         )
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
         previous, repeats = None, 0
@@ -140,7 +151,12 @@ class FormService:
 
     async def _fill_page(self, run: _Filling, snap: PageSnapshot) -> PageSnapshot:
         run.wanted, run.left = {}, set()
-        snap = await self._upload(run, snap)
+        try:
+            snap = await self._upload(run, snap)
+        except PageError as exc:  # a site may draw its form anew right after loading
+            if exc.code != "field_missing":
+                raise
+            snap = await self._upload(run, await run.page.snapshot())
         for _ in range(_MOUNT_ROUNDS):
             new = [f for f in snap.fields if f.kind != "file" and f.id not in run.wanted]
             if not new:
@@ -149,7 +165,7 @@ class FormService:
             for item in new:
                 run.wanted[item.id] = answers[item.id]
                 await self._type(run, item, answers[item.id])
-                if (given := answers[item.id]) and item.id not in run.left and answers_no_by_default(item.label):
+                if (given := answers[item.id]) and item.id not in run.left and shown_to_owner(item.label):
                     run.tell(question_text(item), _option(item) if item.group else given)
             snap = await run.page.snapshot()
         ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
@@ -172,7 +188,8 @@ class FormService:
         sent = False
         for name, found in (("resume", resumes), ("letter", letters)):
             if len(found) == 1 and name in run.files:
-                await run.page.upload(found[0].id, run.files.pop(name))
+                await run.page.upload(found[0].id, run.files[name])
+                del run.files[name]
                 sent = True
         return await run.page.snapshot() if sent else snap  # a site may fill fields from the résumé
 
@@ -206,6 +223,7 @@ class FormService:
             resume_context_redacted=strip_untrusted_fences(redact_hard_pii(run.resume_text)[0]),
             questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
             home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_office else "",
+            pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
             hard=any(map(needs_thought, questions)),
         )
         try:
@@ -216,6 +234,8 @@ class FormService:
             text = drafts.get(question.id, "").strip()
             if question.options:
                 text = match_option(text, question.options) or ""
+            elif is_pay_expectation(question.label):  # one amount, not a sentence
+                text = pay_amount(text)
             if text_refused(text, run.candidate):
                 continue
             target, value = question, text

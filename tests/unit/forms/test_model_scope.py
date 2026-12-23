@@ -82,7 +82,7 @@ OWNER_ONLY = (
     "Are you 18 or older?",
     "What year were you born?",
     "What are your political views?",
-    "What compensation are you looking for?",
+    "What is your current compensation?",
     "Does $90,000 work for you?",
     "Is the information in this application true and complete?",
     "Type your initials",

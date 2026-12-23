@@ -60,6 +60,7 @@ class OpenResponseRequest(BaseModel):
     resume_context_redacted: str
     questions: tuple[FormField, ...]
     home: str = ""  # city, region and country, only when a question is about an office
+    pay: str = ""  # what to ask for, or where to estimate it for, only when a question is about pay
     hard: bool = True  # something has to be written: the stronger model
 
 

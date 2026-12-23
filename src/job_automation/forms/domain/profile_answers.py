@@ -28,6 +28,7 @@ from job_automation.forms.domain.fill import (
     without_employer,
 )
 from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.pay import asks_if_in_range, is_pay_expectation
 from job_automation.jobs.domain.policies import normalize_label
 
 Polarity = Literal["affirmative", "negative", "decline"]
@@ -48,6 +49,7 @@ class PostingContext:
     employer: str
     country: str | None  # ISO code of the one country the posting is for
     source: str
+    pay: str = ""  # the top of the range posted for this country
 
 
 def match_option(value: str, options: Sequence[str]) -> str | None:
@@ -285,10 +287,19 @@ def _ties(field: FormField) -> str | None:
     return _pick(field.options, "negative")
 
 
-def answers_no_by_default(label: str) -> bool:
-    """Code answers from what the résumé does not say, so the owner is shown the answer."""
+def _pay(field: FormField, posting: PostingContext) -> str | None:
+    """The posted range is fine, and what is wanted is its top. Without a range the model estimates."""
+    if asks_if_in_range(field.label):
+        if field.options:
+            return _pick(field.options, "affirmative")
+        return f"Yes, up to {posting.pay}" if posting.pay else "Yes"
+    return None if field.options else posting.pay or None
+
+
+def shown_to_owner(label: str) -> bool:
+    """Code answers what the résumé does not say, so the owner is shown the answer."""
     text = normalize_label(label)
-    return bool(_TIES.search(text) or _WORKED_HERE.search(text))
+    return bool(_TIES.search(text) or _WORKED_HERE.search(text) or is_pay_expectation(label))
 
 
 _NOT_AN_ADDRESS = re.compile(
@@ -339,6 +350,8 @@ def _place(field: FormField, text: str, home: Location) -> str | None:
 def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
     """What the confirmed profile puts in this field, or None when only the owner can answer it."""
     text, profile = normalize_label(field.label).strip(" *"), candidate.application_profile
+    if is_pay_expectation(field.label):
+        return _pay(field, posting) if field.kind in ("text", "textarea", "select") else None
     if is_user_only(field.label):
         return None
     if is_legal_fact(field.label):

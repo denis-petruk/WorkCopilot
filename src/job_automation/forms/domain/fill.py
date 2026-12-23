@@ -10,6 +10,7 @@ import pycountry
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.pay import is_pay_expectation
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.shared.egress import has_placeholder
 
@@ -388,7 +389,7 @@ _CUT_LIST = 100  # a search box loads its list in parts of this size: the right 
 def may_ask(field: FormField) -> bool:
     """A required empty field the model may decide. The law, pay, consent, identity and private history never."""
     question = field.model_copy(update={"label": question_text(field)})
-    if is_consent_choice(field):
+    if is_consent_choice(field) or (is_pay_expectation(question.label) and (field.kind != "checkbox" or field.group)):
         return field.required and field.visible and field.value.strip() in ("", "false")
     return (
         field.required and field.visible and field.kind != "file" and bool(question.label)
@@ -405,7 +406,7 @@ def may_ask(field: FormField) -> bool:
 
 def needs_thought(field: FormField) -> bool:
     """A question to write about, not a fact to pick: worth the stronger model."""
-    return field.kind == "textarea" or is_open_question(field)
+    return not is_pay_expectation(field.label) and (field.kind == "textarea" or is_open_question(field))
 
 
 def text_refused(text: str, candidate: Candidate) -> bool:

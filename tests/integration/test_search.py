@@ -20,7 +20,7 @@ from tests.support.scripted_wire import reply
 
 WROTE = "Why us? → I enjoy building reliable services."  # the model's answer, listed for the owner to check
 
-_SALARY = '<label for="pay">What salary do you expect?</label><input id="pay" type="text" required>'
+_SALARY = '<label for="pay">What is your current salary?</label><input id="pay" type="text" required>'
 _CERTIFY = '<label for="ok">I certify that this is true.</label><input id="ok" type="checkbox" required>'
 _HUMAN = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
 _US = {"country_code": "US", "authorized": True, "requires_sponsorship": False,
@@ -70,7 +70,7 @@ def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path, extra=_SALARY + _CERTIFY + _HUMAN)
     assert rig.run().ok
-    asked = ("What salary do you expect?", "I certify that this is true.", "The check that you are human")
+    asked = ("What is your current salary?", "I certify that this is true.", "The check that you are human")
     left = [q if q == CAPTCHA else f"{q} → left for you, your profile doesn’t say" for q in asked]
     assert rig.owner.handovers == [(WROTE, *left)]
     assert {"pay", "ok"}.isdisjoint(rig.pages[0].values) and rig.pages[0].values["fn"]

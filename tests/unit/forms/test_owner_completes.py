@@ -54,7 +54,7 @@ async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("question", [
-    "What are your salary expectations?", "I certify this is true.", "Do you consent to us keeping your data?",
+    "What is your current salary?", "I certify this is true.", "Do you consent to us keeping your data?",
     "Are you a citizen?", "Have you ever been refused a visa?", "Do you hold a valid work permit?",
     "Social security number", "Personal website",
 ])  # fmt: skip
@@ -77,8 +77,8 @@ async def test_eeo_is_declined_when_the_form_offers_it_and_left_empty_otherwise(
 
 @_sync
 async def test_a_page_with_an_empty_required_question_is_handed_over_where_it_stands(tmp_path: Path) -> None:
-    page = HtmlPage([_form(*_KNOWN, _field("p", "What salary do you expect?")), _form(*_KNOWN, final=True)])
-    assert await _Rig(tmp_path).fill(page) == ("What salary do you expect?", LATER_PAGES)
+    page = HtmlPage([_form(*_KNOWN, _field("p", "What was your last salary?")), _form(*_KNOWN, final=True)])
+    assert await _Rig(tmp_path).fill(page) == ("What was your last salary?", LATER_PAGES)
     assert page.advanced == 0
 
 
@@ -92,3 +92,19 @@ async def test_the_list_names_an_unticked_box_a_missing_file_and_a_field_marked_
         final=True,
     )])  # fmt: skip
     assert await rig.fill(page) == (box, "Transcript", "Phone")
+
+
+@_sync
+async def test_a_form_that_is_drawn_anew_while_loading_still_gets_both_files(tmp_path: Path) -> None:
+    class Redrawn(HtmlPage):
+        tries = 0
+
+        async def upload(self, field_id: str, path: str) -> None:
+            self.tries += 1
+            if self.tries == 1:
+                raise PageError("field_missing", "upload", field_id)
+            await super().upload(field_id, path)
+
+    page = Redrawn([_form(*_KNOWN, _field("r", "Resume", typ="file"), _field("c", "Cover letter", typ="file"),
+                          final=True)])  # fmt: skip
+    assert await _Rig(tmp_path).fill(page) == () and page.tries == 3
