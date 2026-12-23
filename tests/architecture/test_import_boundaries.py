@@ -134,7 +134,7 @@ _PLANTED = {
     "shared/d.py": "from job_automation.entrypoints import app\nimport langgraph.graph\n",
     "orchestration/run_edges.py": "import langchain_core\nfrom job_automation.infrastructure.llm import port\n",
     "orchestration/form_nodes.py": "from langgraph.types import Command\n",
-    "skills/e.py": "from job_automation.infrastructure.llm.recommend import _tag, public\n",
+    "skills/e.py": "from job_automation.infrastructure.llm.tailoring import _tag, public\n",
     "infrastructure/llm/ollama.py": "ollama.chat\n",
 }
 _EXPECTED = (
@@ -143,7 +143,7 @@ _EXPECTED = (
     "c.py: use case job_automation.forms.application.service", "c.py: ollama ollama",
     "d.py: entrypoints job_automation.entrypoints.app", "d.py: langgraph langgraph.graph",
     "run_edges.py: edges langchain_core", "run_edges.py: edges job_automation.infrastructure.llm",
-    "form_nodes.py: more than interrupt", "e.py: private job_automation.infrastructure.llm.recommend._tag",
+    "form_nodes.py: more than interrupt", "e.py: private job_automation.infrastructure.llm.tailoring._tag",
     "ollama.py: bypass ollama.chat",
 )  # fmt: skip
 
@@ -154,7 +154,7 @@ def test_each_rule_reports_a_planted_violation(tmp_path: Path) -> None:
         (tmp_path / name).write_text(text, encoding="utf-8")
     found = "\n".join(_file_violations(tmp_path))
     assert not [expected for expected in _EXPECTED if expected not in found], found
-    assert "private job_automation.infrastructure.llm.recommend.public" not in found
+    assert "private job_automation.infrastructure.llm.tailoring.public" not in found
 
 
 def test_every_context_has_its_layers_and_the_root_stays_empty() -> None:

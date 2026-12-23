@@ -45,7 +45,6 @@ from job_automation.infrastructure.llm.job_inference import (
     job_model_input_digest,
 )
 from job_automation.infrastructure.llm.ollama import OllamaLLMAdapter
-from job_automation.infrastructure.llm.recommend import LLMRecommender
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.skill_relation_proposer import LLMSkillRelationProposer
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
@@ -811,25 +810,12 @@ def _profile_saver(settings: AppSettings) -> Callable[[ApplicationProfile], None
 
 
 def build_resolve_service(
-    settings: AppSettings,
-    database: SQLiteDatabase,
-    outcomes: SQLiteOutcomeStore,
-    *,
-    counters: RunCounters | None = None,
+    settings: AppSettings, database: SQLiteDatabase, outcomes: SQLiteOutcomeStore
 ) -> ResolveService:
-    """The resolver behind the graph's resolve node (D21), on the real outcome store; no network until used."""
-    async def no_pause(_: str) -> bool:
-        return False
-
-    async def no_submit(_: tuple[tuple[str, str], ...]) -> Literal["submit", "changes"]:
-        return "changes"  # the graph's form steps own the review; this legacy path never submits
-
-    forms = build_forms_container(settings, database, pause=no_pause, review=no_submit, counters=counters)
-    writer = _traced_role_port(settings, "MODEL_WRITER", "resolve", counters=counters)
+    """The resolver behind the graph's resolve node (D21), on the real outcome store; no model and no network."""
     return ResolveService(
-        forms=forms.service, repository=forms.repo,
+        repository=FileFormRepository(settings.app_data_root),
         candidate=_active_candidate(SQLiteCandidateRepository(database)), save_profile=_profile_saver(settings),
-        port=LLMRecommender(writer, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
         outcomes=outcomes,
     )  # fmt: skip
 
@@ -1179,7 +1165,7 @@ class _Run:
 
         resolver = None
         if not self.settings.public_start:
-            resolver = build_resolve_service(self.settings, self.database, outcomes, counters=self.counters)
+            resolver = build_resolve_service(self.settings, self.database, outcomes)
         return replace(
             ports,
             record=SQLitePipelineRepository(self.database).record,

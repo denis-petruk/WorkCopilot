@@ -131,8 +131,8 @@ class _Rig:
             self.candidate = self.candidate.model_copy(update={"application_profile": profile})
 
         return ResolveService(
-            forms=self.service, repository=self.repo, candidate=lambda: self.candidate, save_profile=save_profile,
-            port=None, outcomes=None,  # type: ignore[arg-type]  # neither is used to ask or save
+            repository=self.repo, candidate=lambda: self.candidate, save_profile=save_profile,
+            outcomes=None,  # type: ignore[arg-type]  # not used to ask or save
         )  # fmt: skip
 
     async def apply(self, page: HtmlPage, job: Job | None = None) -> ApplyResult:

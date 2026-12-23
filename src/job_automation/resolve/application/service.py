@@ -1,20 +1,16 @@
-"""Issue resolution after discovery: select parked postings, ask once, resume one at a time, report, recommend.
-
-Python decides everything except the wording of recommendations (one call per run, none for an empty pool).
-"""
+"""Parked postings: list them, batch their open questions, save the owner's answers, close them. Python decides."""
 
 from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager
 
 import pycountry
 
 from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations
-from job_automation.forms.application.service import FormError, FormService
+from job_automation.forms.application.service import FormError, posting_country
 from job_automation.forms.domain.fill import (
     GENERAL,
     choices_of,
@@ -25,19 +21,14 @@ from job_automation.forms.domain.fill import (
     legal_value,
     saved_scope,
 )
-from job_automation.forms.ports import PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.jobs.ports import OutcomeStore
 from job_automation.orchestration.run_edges import OutcomeRecord, ParkedItem, ParkedRecord, QuestionItem
-from job_automation.resolve.domain.gaps import rank_gaps
-from job_automation.resolve.domain.models import Parked, PoolJob, Question, Recommendation, Report
-from job_automation.resolve.ports import AnswerStore, RecommendPort, RecommendRequest
+from job_automation.resolve.domain.models import Parked
+from job_automation.resolve.ports import AnswerStore
 from job_automation.shared.errors import PathTraversalError
 
-MAX_ROUNDS = 3
-MAX_PER_KIND = 3
-MAX_GAPS = 10
 PROFILE = "profile"
 
 
@@ -116,16 +107,12 @@ class ResolveService:
     def __init__(
         self,
         *,
-        forms: FormService,
         repository: AnswerStore,
         candidate: Callable[[], Candidate | None],
         save_profile: Callable[[ApplicationProfile], None],
-        port: RecommendPort,
         outcomes: OutcomeStore,
     ) -> None:
-        self.forms, self.repo, self.candidate, self.save_profile, self.port = (
-            forms, repository, candidate, save_profile, port,
-        )  # fmt: skip
+        self.repo, self.candidate, self.save_profile = repository, candidate, save_profile
         self._held: dict[str, Parked] = {}
         self.outcomes = outcomes  # required: a close must reach the store that lists the parked postings
 
@@ -141,40 +128,12 @@ class ResolveService:
     def _scope(self, job: Job, label: str) -> str:
         """A shared answer that is already saved did not fit this form, so this one stays with the employer."""
         company = job.posting.company
-        scope = saved_scope(company, label, self.forms.posting_country(job), job.job_id)
+        scope = saved_scope(company, label, posting_country(job), job.job_id)
         return company if scope == GENERAL and self.repo.answer(GENERAL, label) is not None else scope
-
-    def _ask_country(self, code: str, ask: Callable[[Question], str], sponsorship: bool = False) -> None:
-        """Ask only the missing country facts and save each answer to the profile as soon as it is given."""
-        profile = self._profile()
-        entry = _entry(confirmed_authorizations(profile), code)
-        if (country := pycountry.countries.get(alpha_2=code)) is None:
-            return  # an unknown code is not a question anyone can answer
-        if entry is None:
-            label = _country_question(None, country.name)
-            assert label is not None
-            entry = _new_authorization(code, ask(Question(PROFILE, label)))
-            self._store(profile, entry)
-        # after a "no": only if a form asks
-        if (label := _country_question(entry, country.name, sponsorship)) is not None:
-            answer = ask(Question(PROFILE, label))
-            self._store(self._profile(), entry.model_copy(update={"requires_sponsorship": _yes(answer)}))
 
     def _store(self, profile: ApplicationProfile, entry: WorkAuthorization) -> None:
         kept = [e for e in profile.work_authorizations if e.country_code != entry.country_code]
         self.save_profile(profile.model_copy(update={"work_authorizations": [*kept, entry]}))
-
-    def _ask_labels(self, item: Parked, labels: Sequence[str], ask: Callable[[Question], str]) -> dict[str, bool]:
-        """Ask employer-scoped questions; country questions are returned for the profile batch."""
-        employer, countries = _plan_labels(labels, confirmed_authorizations(self._profile()))
-        for label in employer:
-            posting = "" if is_reusable(label) else item.job.job_id
-            scope = self._scope(item.job, label)
-            if (key := (scope, normalize_label(label), posting)) not in self._asked:
-                self._asked.add(key)
-                if value := ask(Question(scope, label)).strip():
-                    self.repo.save_answer(scope, label, value)
-        return countries
 
     def pending(self, parked: Sequence[ParkedRecord]) -> Sequence[ParkedItem]:
         """List parked records for selection; an unconfirmed submit offers close only (A20). Reads nothing else."""
@@ -254,81 +213,3 @@ class ResolveService:
         self.outcomes.record(
             f"close-{utc_now().isoformat()}", key, OutcomeRecord("skipped", "CLOSED", None, None, (), None)
         )
-
-    async def _finish(
-        self,
-        item: Parked,
-        ask: Callable[[Question], str],
-        session: Callable[[Parked], AbstractAsyncContextManager[tuple[PagePort, str]]],
-    ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-        """Run one posting to applied or skipped; questions the form newly reveals are asked at once."""
-        async with session(item) as (page, resume):
-            reasons: tuple[str, ...] = ()
-            for _ in range(MAX_ROUNDS):
-                result = await self.forms.apply(item.job, item.pair, page, resume)
-                reasons = result.reasons or (result.status.upper(),)
-                missing = [r.partition(":")[2] for r in reasons if r.startswith("MISSING:")]
-                if result.status != "parked" or not missing:
-                    return result.status, reasons, result.details
-                for code, sponsorship in self._ask_labels(item, missing, ask).items():
-                    self._ask_country(code, ask, sponsorship)
-        return "skipped", ("UNRESOLVED", *reasons), ()
-
-    async def run(
-        self,
-        parked: Sequence[Parked],
-        *,
-        select: Callable[[Sequence[Parked]], set[str]],
-        ask: Callable[[Question], str],
-        session: Callable[[Parked], AbstractAsyncContextManager[tuple[PagePort, str]]],
-        pool: Sequence[PoolJob] = (),
-        close_countries: Sequence[str] = (),
-    ) -> Report:
-        chosen = select(parked)
-        report = Report()
-        self._asked: set[tuple[str, str, str]] = set()
-        selected = [p for p in parked if p.job.job_id in chosen]
-        for item in parked:
-            if item.job.job_id not in chosen:
-                self.repo.unpark(item.job.job_id)
-                report.skipped[item.job.job_id] = ("NOT_SELECTED",)
-        countries = dict.fromkeys(close_countries, False)
-        for item in selected:  # an answer for one posting is asked when its own form is open, not ahead of time
-            upfront = [label for label in item.questions if is_reusable(label)]
-            _merge(countries, self._ask_labels(item, upfront, ask))
-        for code in sorted(countries):
-            self._ask_country(code, ask, countries[code])
-        applied: list[str] = []
-        joined = list(pool)
-        for item in selected:
-            status, reasons, report.details[item.job.job_id] = await self._finish(item, ask, session)
-            self.repo.unpark(item.job.job_id)
-            if status == "applied":
-                applied.append(item.job.job_id)
-                joined.append(PoolJob(item.job.job_id, item.job.posting.title, item.gaps))
-            else:
-                report.skipped[item.job.job_id] = reasons
-        report.applied = tuple(applied)
-        report.recommendations = await self._recommend(joined)
-        return report
-
-    async def _recommend(self, pool: Sequence[PoolJob]) -> tuple[Recommendation, ...]:
-        groups = rank_gaps(pool)[:MAX_GAPS]
-        if not groups:
-            return ()  # empty eligible pool: no call
-        jobs = {g.gap: g.jobs for g in groups}
-        answer = await self.port.recommend(RecommendRequest(gaps=groups))
-        linked = []
-        for item in answer.items:
-            named = tuple(g for g in dict.fromkeys(item.gaps) if g in jobs)
-            if named:
-                helped = tuple(dict.fromkeys(j for g in named for j in jobs[g]))
-                linked.append(Recommendation(item.kind, item.title, named, helped))
-        linked.sort(key=lambda r: -len(r.jobs))
-        counts = {"project": 0, "certification": 0}
-        kept = []
-        for rec in linked:
-            if counts[rec.kind] < MAX_PER_KIND:
-                counts[rec.kind] += 1
-                kept.append(rec)
-        return tuple(kept)

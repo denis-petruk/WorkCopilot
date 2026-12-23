@@ -109,6 +109,14 @@ def _progress_sig(snap: PageSnapshot) -> tuple[str, frozenset[str], str]:
     )
 
 
+def posting_country(job: Job) -> str | None:
+    """The one country the posting is for, or None when it names none or several."""
+    facts = job.posting
+    if facts.location and facts.location.country_code:
+        return facts.location.country_code
+    return facts.remote_country_codes[0] if len(facts.remote_country_codes) == 1 else None
+
+
 class FormError(DomainError):
     """The posting cannot be filled (no confirmed candidate)."""
 
@@ -287,16 +295,10 @@ class FormService:
         found = resolve_field(asked, self._facts(candidate), posting)
         return "true" if found is not None and found.value == option else None
 
-    def posting_country(self, job: Job) -> str | None:
-        return self._posting_context(job).country
-
     @staticmethod
     def _posting_context(job: Job) -> PostingContext:
         facts = job.posting
-        loc = facts.location
-        country = loc.country_code if loc and loc.country_code else None
-        if country is None and len(facts.remote_country_codes) == 1:
-            country = facts.remote_country_codes[0]
+        country = posting_country(job)
         summary = job.description.text[:SUMMARY_CHARS] if job.description else ""
         return PostingContext(
             employer=facts.company, title=facts.title, country=country,
