@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Annotated, Any, ClassVar, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
 import pycountry
@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_
 
 from job_automation.candidate.domain.dates import (
     EducationEndStatus,
-    PartialDate,
     PartialDateStr,
     parse_iso_partial_date,
 )
@@ -222,11 +221,9 @@ class Language(CandidateModel):
     proficiency: str | None = None
 
 
-AmbiguousEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | Link
-ConflictValue = str | int | float | bool | Location | list[str] | None
-ValueType = Literal["string", "number", "boolean", "string_list", "location", "position_location"]
-EntityRef = tuple[EntityKind, str | None, AmbiguousEntity]
-ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
+ResumeEntity = Employment | Position | Project | CandidateSkill | Education | Credential | Language | Link
+EntityRef = tuple[EntityKind, str | None, ResumeEntity]
+ENTITY_ID_FIELDS: dict[type[ResumeEntity], str] = {
     Employment: "employment_id",
     Position: "position_id",
     Project: "project_id",
@@ -236,17 +233,6 @@ ENTITY_ID_FIELDS: dict[type[AmbiguousEntity], str] = {
     Language: "language_id",
     Link: "link_id",
 }
-ENTITY_TYPES: dict[EntityKind, type[AmbiguousEntity]] = {
-    "employment": Employment,
-    "position": Position,
-    "project": Project,
-    "skill": CandidateSkill,
-    "education": Education,
-    "credential": Credential,
-    "language": Language,
-    "link": Link,
-}
-ENTITY_KINDS: dict[type[AmbiguousEntity], EntityKind] = {model: kind for kind, model in ENTITY_TYPES.items()}
 ENTITY_COLLECTIONS: dict[EntityKind, str] = {
     "employment": "employment",
     "project": "projects",
@@ -259,7 +245,7 @@ ENTITY_COLLECTIONS: dict[EntityKind, str] = {
 SKILL_REF_FIELDS: tuple[str, ...] = ("position_ids", "project_ids", "education_ids", "credential_ids")
 
 
-def entity_id(entity: AmbiguousEntity) -> str:
+def entity_id(entity: ResumeEntity) -> str:
     value: object = getattr(entity, ENTITY_ID_FIELDS[type(entity)])
     assert isinstance(value, str)
     return value
@@ -284,113 +270,10 @@ def intake_gap(field_key: str, reason: str, *, blocking: bool = False, detail: s
     )
 
 
-def moved_gap(gap: IntakeGap, field_key: str, *id_parts: str) -> IntakeGap:
-    """The same finding about another field."""
-    return gap.model_copy(update={"field_key": field_key, "gap_id": stable_id("gap", field_key, *id_parts)})
-
-
-class MergeAmbiguity(CandidateModel):
-    ambiguity_id: NonBlank
-    entity_kind: EntityKind
-    parent_entity_id: str | None = None
-    candidate_entity_ids: list[NonBlank]
-    incoming_entity: AmbiguousEntity
-    linked_skill_names: tuple[str, ...] = ()
-    linked_project_ids: tuple[str, ...] = ()
-    resolution_status: Literal["pending", "merged_into_existing", "created_new", "discarded"] = "pending"
-    resolved_target_id: str | None = None
-    resolved_at: datetime | None = None
-
-    @model_validator(mode="after")
-    def _right_entity_kind(self) -> Self:
-        if ENTITY_KINDS[type(self.incoming_entity)] != self.entity_kind:
-            raise CandidateInvariantError("merge_ambiguity:entity_kind_mismatch")
-        if self.entity_kind == "position" and not (self.parent_entity_id and self.parent_entity_id.strip()):
-            raise CandidateInvariantError("merge_ambiguity:parent_required")
-        if self.entity_kind not in ("position", "link") and self.parent_entity_id is not None:
-            raise CandidateInvariantError("merge_ambiguity:unexpected_parent")
-        if len(set(self.candidate_entity_ids)) != len(self.candidate_entity_ids):
-            raise CandidateInvariantError("merge_ambiguity:duplicate_targets")
-        status = self.resolution_status
-        if (status == "pending") != (self.resolved_at is None):
-            raise CandidateInvariantError("merge_ambiguity:resolution_timestamp_mismatch")
-        if status in ("pending", "discarded") and self.resolved_target_id is not None:
-            raise CandidateInvariantError("merge_ambiguity:unexpected_resolved_target")
-        if status == "created_new" and self.resolved_target_id != entity_id(self.incoming_entity):
-            raise CandidateInvariantError("merge_ambiguity:invalid_created_target")
-        if status == "merged_into_existing" and self.resolved_target_id not in self.candidate_entity_ids:
-            raise CandidateInvariantError("merge_ambiguity:invalid_merge_target")
-        return self
-
-
-class MergeConflict(CandidateModel):
-    conflict_id: NonBlank
-    target_entity_id: str | None = None
-    field_key: NonBlank
-    value_type: ValueType
-    existing_value: ConflictValue
-    incoming_value: ConflictValue
-    resolution_status: Literal["pending", "kept_confirmed", "accepted_incoming", "custom_edited"] = "pending"
-    resolved_at: datetime | None = None
-
-    _value_classes: ClassVar[dict[ValueType, tuple[type[object], ...]]] = {
-        "string": (str,),
-        "number": (int, float),
-        "boolean": (bool,),
-        "location": (Location,),
-        "position_location": (str, Location),
-        "string_list": (list,),
-    }
-
-    @model_validator(mode="after")
-    def _right_value_type(self) -> Self:
-        if (self.resolution_status == "pending") != (self.resolved_at is None):
-            raise CandidateInvariantError("merge_conflict:resolution_timestamp_mismatch")
-        if not is_valid_editable_field_key(self.field_key, target_entity_id=self.target_entity_id):
-            raise CandidateInvariantError("merge_conflict:invalid_field_key")
-        for value in (self.existing_value, self.incoming_value):
-            if value is None:
-                continue
-            right_type = type(value) in self._value_classes[self.value_type]
-            if self.value_type == "position_location" and isinstance(value, str):
-                right_type = value == "remote"
-            if isinstance(value, list):
-                right_type = right_type and all(isinstance(entry, str) for entry in value)
-            if not right_type:
-                raise CandidateInvariantError("merge_conflict:value_type_mismatch")
-        return self
-
-
-class ConflictResolution(CandidateModel):
-    conflict_id: NonBlank
-    action: Literal["keep_confirmed", "accept_incoming", "custom_edit"]
-    custom_value: ConflictValue = None
-
-    @model_validator(mode="after")
-    def _valid_action(self) -> Self:
-        if (self.action == "custom_edit") != ("custom_value" in self.model_fields_set):
-            raise CandidateInvariantError("conflict_resolution:invalid_custom_value")
-        return self
-
-
-class AmbiguityResolution(CandidateModel):
-    ambiguity_id: NonBlank
-    action: Literal["merge_into_existing", "create_new", "discard"]
-    target_entity_id: NonBlank | None = None
-
-    @model_validator(mode="after")
-    def _valid_action(self) -> Self:
-        if (self.action == "merge_into_existing") != (self.target_entity_id is not None):
-            raise CandidateInvariantError("ambiguity_resolution:invalid_target")
-        return self
-
-
 class ReviewReadinessSnapshot(CandidateModel):
     base_revision: int = Field(ge=0)
     upfront_facts_reviewed: bool
     pending_blocking_gap_count: int = Field(ge=0)
-    pending_ambiguity_count: int = Field(ge=0)
-    pending_conflict_count: int = Field(ge=0)
 
 
 # Raised when what may be read from a résumé gets stricter: an older profile is reviewed again before a model call.
@@ -405,7 +288,6 @@ class Candidate(CandidateModel):
     master_artifact_id: str | None = None
     send_review_version: int = 0
     reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
-    typed_ids: frozenset[str] = frozenset()  # entries the owner added by hand
     private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
@@ -419,8 +301,6 @@ class Candidate(CandidateModel):
     languages: list[Language] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
     confirmed_fields: frozenset[str] = frozenset()
-    cleared_fields: frozenset[str] = frozenset()
-    deleted_entity_keys: frozenset[str] = frozenset()
     confirmed_at: datetime | None = None
 
     @property
@@ -445,23 +325,9 @@ class Candidate(CandidateModel):
             *([f"Summary: {self.professional_summary}"] if self.professional_summary else []),
         )
 
-    def without_resume_content(self) -> Candidate:
-        """Contact details and the owner's answers stay; everything read from the résumé is read again."""
-        mine = ("personal_info.", "application_profile")
-        return self.model_copy(update={
-            "professional_summary": None, "links": [], "employment": [], "projects": [], "skills": [],
-            "education": [], "credentials": [], "languages": [], "interests": [],
-            "confirmed_fields": frozenset(f for f in self.confirmed_fields if f.startswith(mine)),
-            "cleared_fields": frozenset(f for f in self.cleared_fields if f.startswith(mine)),
-        })  # fmt: skip
-
-    def supported_by(self, approved: str, held_back: Sequence[str]) -> Candidate:
-        """Only what the newly approved text supports; a typed entry stays unless a held back line holds it."""
-        return _Support(self, approved, held_back).prune()
-
     def entities(self) -> Iterator[EntityRef]:
         for kind, field in ENTITY_COLLECTIONS.items():
-            rows: list[AmbiguousEntity] = getattr(self, field)
+            rows: list[ResumeEntity] = getattr(self, field)
             for row in rows:
                 yield kind, None, row
                 if isinstance(row, Employment):
@@ -507,131 +373,19 @@ class Candidate(CandidateModel):
             or not review_state.upfront_facts_reviewed
             or self.missing_required_fields()
             or review_state.pending_blocking_gap_count
-            or review_state.pending_ambiguity_count
-            or review_state.pending_conflict_count
         ):
             raise CandidateNotReadyError("candidate:review_incomplete")
-        fields = set(self.confirmed_fields)
-        for prefix, model in (("personal_info", self.personal_info), ("application_profile", self.application_profile)):
-            fields.update(populated_paths(model, prefix))
-        if self.interests:
-            fields.add("interests")
-        if self.professional_summary:
-            fields.add("professional_summary")
-        for kind, _, row in self.entities():
-            fields.update(
-                populated_paths(
-                    row,
-                    f"{kind}:{entity_id(row)}",
-                    exclude={ENTITY_ID_FIELDS[type(row)], "positions", "links"},
-                )
-            )
-        return self.model_copy(
-            update={"intake_status": "ready", "confirmed_at": now, "confirmed_fields": frozenset(fields)}
-        )
+        fields = frozenset({*self.confirmed_fields, *populated_paths(self.personal_info, "personal_info")})
+        return self.model_copy(update={"intake_status": "ready", "confirmed_at": now, "confirmed_fields": fields})
 
 
-def populated_paths(
-    model: BaseModel, prefix: str, *, exclude: frozenset[str] | set[str] = frozenset()
-) -> Iterator[str]:
-    for name in type(model).model_fields.keys() - exclude:
+def populated_paths(model: BaseModel, prefix: str) -> Iterator[str]:
+    for name in type(model).model_fields:
         value: object = getattr(model, name)
-        if value is None or value == "" or value == [] or (isinstance(value, PartialDate) and value.kind == "unknown"):
+        if value is None or value == "":
             continue
         key = f"{prefix}.{name}"
-        if isinstance(value, Location) and ":" not in prefix:
+        if isinstance(value, Location):
             yield from populated_paths(value, key)
         else:
             yield key
-
-
-def is_valid_editable_field_key(field_key: str, *, target_entity_id: str | None = None) -> bool:
-    parts = field_key.split(".")
-    where = parts[0]
-    if ":" in where:
-        kind, row_id = where.split(":", maxsplit=1)
-        model_cls = ENTITY_TYPES.get(kind) if kind in ENTITY_TYPES else None
-        if not row_id or model_cls is None or row_id != target_entity_id or len(parts) != 2:
-            return False
-        return parts[1] in model_cls.model_fields.keys() - {ENTITY_ID_FIELDS[model_cls], "positions", "links"}
-    if target_entity_id is not None:
-        return False
-    if field_key in {"professional_summary", "interests"}:
-        return True
-    if where == "personal_info" and len(parts) == 3:
-        return parts[1] == "location" and parts[2] in Location.model_fields
-    if where == "personal_info" and len(parts) == 2:
-        return parts[1] in PersonalInfo.model_fields
-    if where == "application_profile" and len(parts) == 2:
-        return parts[1] in ApplicationProfile.model_fields
-    return False
-
-
-def _flat(text: str) -> str:
-    return " ".join(text.casefold().split())
-
-
-# Fields read from résumé lines; each row is dropped with its identifying field, the others are blanked.
-_NAMING = {"company", "title", "name", "institution"}
-_READ = ("location", "description", "tech_stack", "program", "credential", "issuer", "highlights", "technologies")
-
-
-class _Support:
-    def __init__(self, candidate: Candidate, approved: str, held_back: Sequence[str]) -> None:
-        self.candidate, self.approved = candidate, _flat(approved)
-        self.held_back = tuple(_flat(line) for line in held_back if len(line.strip()) > 3)
-        self.gone: set[str] = set()
-
-    def ok(self, value: object, typed: bool) -> bool:
-        if isinstance(value, BaseModel):
-            return all(self.ok(v, typed) for v in value.__dict__.values() if isinstance(v, str | BaseModel))
-        if not isinstance(value, str) or not value.strip():
-            return True
-        text = _flat(value)
-        if not typed:
-            return text in self.approved
-        word = re.compile(rf"(?<!\w){re.escape(text)}(?!\w)")
-        return not any(word.search(line) or line in text for line in self.held_back)
-
-    def row(self, row: Any, inherited: bool = False) -> Any:
-        typed = inherited or entity_id(row) in self.candidate.typed_ids
-        updates: dict[str, Any] = {}
-        for name, value in row.__dict__.items():
-            if name in _NAMING and not self.ok(value, typed):
-                self.gone.add(entity_id(row))
-                return None
-            if name in _READ:
-                if isinstance(value, list):
-                    updates[name] = [item for item in value if self.ok(item, typed)]
-                elif not self.ok(value, typed):
-                    updates[name] = None
-            elif name == "positions":
-                updates[name] = [kept for p in value if (kept := self.row(p, typed)) is not None]
-            elif name == "links":
-                updates[name] = [link for link in value if self.ok(link.url, typed)]
-        return row.model_copy(update=updates)
-
-    def prune(self) -> Candidate:
-        found = self.candidate
-        update: dict[str, Any] = {
-            field: [kept for row in getattr(found, field) if (kept := self.row(row)) is not None]
-            for field in ("employment", "projects", "skills", "education", "credentials", "languages")
-        }
-        update["skills"] = _with_live_refs(update)
-        update["links"] = [link for link in found.links if self.ok(link.url, entity_id(link) in found.typed_ids)]
-        update["interests"] = [i for i in found.interests if self.ok(i, False)]
-        if not self.ok(found.professional_summary, False):
-            update["professional_summary"] = None
-        dropped = tuple(f":{i}." for i in self.gone)
-        for field in ("confirmed_fields", "cleared_fields"):
-            update[field] = frozenset(k for k in getattr(found, field) if not any(d in k for d in dropped))
-        return found.model_copy(update=update)
-
-
-def _with_live_refs(kept: dict[str, Any]) -> list[CandidateSkill]:
-    valid = {entity_id(r) for f in ("projects", "education", "credentials") for r in kept[f]}
-    valid |= {p.position_id for e in kept["employment"] for p in e.positions}
-    return [
-        s.model_copy(update={f: [i for i in getattr(s, f) if i in valid] for f in SKILL_REF_FIELDS})
-        for s in kept["skills"]
-    ]

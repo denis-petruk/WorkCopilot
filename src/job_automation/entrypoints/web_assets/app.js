@@ -51,7 +51,9 @@ function render(state) {
     : "You’ll need Google Chrome for the forms. Get it at google.com/chrome, then reload this page.";
   if (!busy) $("upload").disabled = !state.key || running;
   $("start").disabled = !state.key || !state.ready || running;
-  $("start-hint").textContent = state.key && state.ready ? "" : "Needs your key and résumé first.";
+  $("start-hint").textContent = state.key && state.ready ? ""
+    : state.outdated ? "Your saved profile is from an older version. Upload your résumé again."
+      : "Needs your key and résumé first.";
   renderRun(run);
   renderDecision(state.decision);
   refreshSetAside(run.status, running);

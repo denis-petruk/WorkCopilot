@@ -191,8 +191,11 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
         path = settings.app_data_root / "application.db"
         if not path.exists():
             return Identifiers()
-        found = SQLiteCandidateRepository(SQLiteDatabase(path)).get_active_candidate()
+        repository = SQLiteCandidateRepository(SQLiteDatabase(path))
+        found = repository.get_active_candidate()
         if found is None:
+            if repository.has_outdated_profile() and not loading():  # nothing says what to mask
+                raise CandidateNotReadyError("candidate:resume_upload_required")
             return Identifiers()
         if found[0].needs_resume_review and not loading():
             raise CandidateNotReadyError("candidate:resume_review_required")  # the guard then sends nothing
@@ -423,7 +426,7 @@ def _ready(
     def ready() -> str | None:
         found = candidates.get_active_candidate()
         if found is None:
-            return "run:no_candidate"
+            return "candidate:resume_upload_required" if candidates.has_outdated_profile() else "run:no_candidate"
         candidate, review = found
         if candidate.needs_resume_review:  # say so once, before any posting is tried
             return "candidate:resume_review_required"
