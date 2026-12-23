@@ -6,8 +6,6 @@ from job_automation.candidate.domain.identity import WithheldIdentity, restore_l
 from job_automation.candidate.domain.identity import withhold_identity as _withhold
 from job_automation.candidate.domain.intake import ExtractedLink, ExtractedProject, ExtractedResume
 from job_automation.candidate.domain.privacy import (
-    LocalPIIExtraction,
-    extract_and_scrub_local_pii,
     sanitize_redacted_values,
 )
 from job_automation.shared.egress import mask
@@ -28,14 +26,13 @@ University of Testland, 2019
 """
 
 
-def withhold_identity(text: str, local: LocalPIIExtraction) -> WithheldIdentity:
+def withhold_identity(text: str) -> WithheldIdentity:
     first = text.partition("\n")[0].partition("|")[0]
-    return _withhold(text, local, tuple(first.split()))
+    return _withhold(text, tuple(first.split()))
 
 
 def test_name_and_links_are_withheld_and_nothing_else() -> None:
-    local = extract_and_scrub_local_pii(_SOURCE)
-    held = withhold_identity(_SOURCE, local)
+    held = withhold_identity(_SOURCE)
     folded = held.text.casefold()
     for private in ("zephyrine", "quillfeather", "zq-synthetic", "zqcodes", "zq-example", "555-0147", "@"):
         assert private not in folded
@@ -45,7 +42,7 @@ def test_name_and_links_are_withheld_and_nothing_else() -> None:
 
 
 def test_code_restores_project_links_and_adds_the_header_links() -> None:
-    held = withhold_identity(_SOURCE, extract_and_scrub_local_pii(_SOURCE))
+    held = withhold_identity(_SOURCE)
     token = next(t for t, url in held.urls if url.endswith("/widget"))
     assert token in held.text
     model = ExtractedResume(projects=[ExtractedProject(name="Widget", links=[ExtractedLink(type="repo", url=token)])])
@@ -72,7 +69,7 @@ Software Developer, Example Corp (2021 - 2024)
 
 
 def test_the_contact_header_is_not_sent_and_code_reads_the_address() -> None:
-    held = withhold_identity(_HEADER, extract_and_scrub_local_pii(_HEADER))
+    held = withhold_identity(_HEADER)
     assert held.text.startswith("Summary\n")
     for private in ("Larkspur", "M6H", "1207", "Mireille"):
         assert private not in held.text

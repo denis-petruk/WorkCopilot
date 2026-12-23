@@ -7,7 +7,6 @@ from datetime import date
 import pytest
 
 from job_automation.candidate.domain.identity import WithheldIdentity, withhold_identity
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.shared.egress import Identifiers, mask
 from job_automation.tailoring.domain.documents import context_block
 
@@ -16,7 +15,7 @@ _WORK = ("Example Corp", "Served 2,000 users with Python 3 under ISO 27001")
 
 
 def _held(text: str, name: tuple[str, ...] = ("Zephyrine", "Quillfeather"), *marked: str) -> WithheldIdentity:
-    return withhold_identity(text, extract_and_scrub_local_pii(text), name, private_lines=marked)
+    return withhold_identity(text, name, private_lines=marked)
 
 
 @pytest.mark.parametrize(
@@ -226,7 +225,7 @@ def test_a_released_line_is_sent_with_identifiers_still_masked() -> None:
     )
     text = _section("\n".join(lines), "Interests")
     held = withhold_identity(
-        text, extract_and_scrub_local_pii(text), ("Zephyrine", "Quillfeather"), released_lines=lines
+        text, ("Zephyrine", "Quillfeather"), released_lines=lines
     )
     assert "Jordan Vale keeps bees" in held.text
     for secret in ("900123", "zq@example", "SW1A", "Zephyrine", "Quillfeather", "AB1234567"):
@@ -259,6 +258,6 @@ def test_a_phone_is_never_taken_for_a_certificate_number(line: str) -> None:
 def test_a_released_identifier_stays_masked(line: str, value: str) -> None:
     text = _section(line, "Interests")
     held = withhold_identity(
-        text, extract_and_scrub_local_pii(text), ("Imogen", "Tarrowby"), released_lines=(line,)
+        text, ("Imogen", "Tarrowby"), released_lines=(line,)
     )
     assert value not in held.text, held.text

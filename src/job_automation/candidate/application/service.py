@@ -8,14 +8,7 @@ from datetime import UTC, date, datetime
 from typing import NamedTuple
 from uuid import uuid4
 
-from job_automation.candidate.domain.extraction import (
-    bind_extraction_notices,
-    clean_candidate_skills,
-    map_extracted_resume_indexed,
-    project_tech_stacks,
-    section_skills,
-    validate_and_normalize_extraction,
-)
+from job_automation.candidate.domain.extraction import checked_extraction, map_extracted_resume
 from job_automation.candidate.domain.identity import (
     WithheldIdentity,
     name_fields,
@@ -24,7 +17,7 @@ from job_automation.candidate.domain.identity import (
     withhold_identity,
 )
 from job_automation.candidate.domain.intake import (
-    ROLE_EVIDENCE_REVIEW,
+    RESUME_EXTRACTION_VERSION,
     ConfirmReadyCommand,
     DecodedDocument,
     ExtractedResume,
@@ -37,16 +30,14 @@ from job_automation.candidate.domain.models import (
     SEND_REVIEW_VERSION,
     Candidate,
     PersonalInfo,
-    intake_gap,
 )
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.candidate.domain.review import (
     apply_human_review_patch,
     build_review_readiness_snapshot,
     compute_intake_gaps,
     replace_resume,
 )
-from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames, match_text
+from job_automation.candidate.domain.skill_names import PlainSkillNames, SkillNames
 from job_automation.candidate.domain.work_auth import with_home_work_authorization
 from job_automation.candidate.ports import (
     ArtifactStorePort,
@@ -100,15 +91,14 @@ def _hold_back(
     private_lines: Sequence[str] | None,
     released_lines: Sequence[str],
 ) -> _HeldBack:
-    local = extract_and_scrub_local_pii(text)
-    words = owner_words(text, local, owner_name=owner_name, stored=_confirmed_name(candidate))
+    words = owner_words(text, owner_name=owner_name, stored=_confirmed_name(candidate))
     if owner_name and candidate is not None:  # the owner's correction wins over the stored name
         info = candidate.personal_info.model_copy(update=dict(name_fields(words)))
         candidate = candidate.model_copy(update={"personal_info": info})
     # Decided by code, then checked by the owner, before anything is stored or sent.
     released = tuple(released_lines)
     marks = tuple(private_lines or ())
-    held = withhold_identity(text, local, words, private_lines=marks, released_lines=released)
+    held = withhold_identity(text, words, private_lines=marks, released_lines=released)
     known = candidate.private_line_hashes if candidate is not None else frozenset()
     freed = {line.strip() for line in released}
     remembered = tuple(
@@ -116,7 +106,7 @@ def _hold_back(
     )
     if remembered:  # marked at an earlier load: kept back again unless released now
         marks = (*marks, *remembered)
-        held = withhold_identity(text, local, words, private_lines=marks, released_lines=released)
+        held = withhold_identity(text, words, private_lines=marks, released_lines=released)
     return _HeldBack(candidate, words, held, marks, known, freed)
 
 
@@ -134,38 +124,23 @@ def _send_review(candidate: Candidate | None, held: WithheldIdentity) -> SendRev
 
 
 def _read_profile(
-    stored: Candidate | None,
-    review: IntakeReviewState | None,
-    extracted: ExtractedResume,
-    names: SkillNames,
-    back: _HeldBack,
-    *,
-    same_document: bool,
+    extracted: ExtractedResume, names: SkillNames, back: _HeldBack, review: IntakeReviewState | None
 ) -> tuple[Candidate, IntakeReviewState]:
-    """The profile the newly read résumé gives, and what in it needs a check."""
-    approved = back.held.approved
+    """The profile the newly read résumé gives, and what in it is missing."""
+    stored, approved = back.candidate, back.held.approved
     linked = "\n".join((approved, *back.held.links))  # the header links code itself read and added back
-    normalized = validate_and_normalize_extraction(extracted, source_text=linked, names=names)
-    read, position_ids, local_gaps = map_extracted_resume_indexed(
-        normalized.payload, back.held.local, candidate_id=stored.candidate_id if stored else None,
-        names=names, tech_stacks=project_tech_stacks(approved),
-        source_text=approved,
+    checked = checked_extraction(extracted, source_text=linked, names=names)
+    read = map_extracted_resume(
+        checked, back.held.local, candidate_id=stored.candidate_id if stored else None, names=names
     )
-    section = {match_text(n): (n, c) for n, c in section_skills(approved, names)}
     read = read.model_copy(update={
         "personal_info": read.personal_info.model_copy(update=dict(name_fields(back.words))),  # never from the model
-        "skills": clean_candidate_skills(read.skills, names=names, section=section, source_text=approved),
+        "extraction_version": RESUME_EXTRACTION_VERSION,
     })  # fmt: skip
     profile = replace_resume(stored, read)
-    extra = [*bind_extraction_notices(read, normalized.notices, position_ids=position_ids), *local_gaps]
-    if extracted.role_evidence_only:
-        extra.append(intake_gap("employment", ROLE_EVIDENCE_REVIEW, blocking=True))
-    if same_document and review is not None:
-        # A later model response cannot prove omitted roles were recovered: that check stays until the owner makes it.
-        extra += [gap for gap in review.gaps if gap.reason == ROLE_EVIDENCE_REVIEW]
-    gaps = compute_intake_gaps(profile, sensitivity_flags=back.held.local.sensitivity_flags, extra_gaps=extra)
     reviewed = review is not None and review.upfront_facts_reviewed
-    return profile, IntakeReviewState(base_revision=profile.revision, upfront_facts_reviewed=reviewed, gaps=tuple(gaps))
+    gaps = tuple(compute_intake_gaps(profile))
+    return profile, IntakeReviewState(base_revision=profile.revision, upfront_facts_reviewed=reviewed, gaps=gaps)
 
 
 def _finalize(profile: Candidate, back: _HeldBack, now: datetime, *, owner_named: bool) -> Candidate:
@@ -274,7 +249,9 @@ class CandidateIntakeService:
             same_document = (
                 held_artifact is not None and self._repository.get_artifact_sha256(held_artifact) == document.sha256
             )
-            stale = candidate is not None and candidate.needs_resume_review
+            stale = candidate is not None and (
+                candidate.needs_resume_review or candidate.extraction_version != RESUME_EXTRACTION_VERSION
+            )
             if same_document and not owner_name and not stale:
                 if candidate is not None and review is not None and not review.has_pending_items:
                     return candidate, review  # nothing to read again
@@ -295,7 +272,7 @@ class CandidateIntakeService:
             try:
                 if pending is not None:
                     self._artifacts.write_reserved_artifact(pending, raw_bytes)
-                profile, review = await self._extract(back, review, same_document=same_document)
+                profile, review = await self._extract(back, review)
                 final = _finalize(profile, back, now, owner_named=bool(owner_name))
                 saved = self._repository.commit_intake_result(
                     candidate=final,
@@ -312,14 +289,12 @@ class CandidateIntakeService:
             return saved, review.model_copy(update={"base_revision": saved.revision})
 
     async def _extract(
-        self, back: _HeldBack, review: IntakeReviewState | None, *, same_document: bool
+        self, back: _HeldBack, review: IntakeReviewState | None
     ) -> tuple[Candidate, IntakeReviewState]:
-        """The one model call: only the held-back text is sent."""
+        """The model reading: only the held-back text is sent."""
         with known_identifiers(back.held.identifiers):
             extracted = restore_links(await self._extractor.extract(back.held.text), back.held)
-        return _read_profile(
-            back.candidate, review, extracted, self._skill_names(), back, same_document=same_document
-        )
+        return _read_profile(extracted, self._skill_names(), back, review)
 
     def _reserve(self, document: DecodedDocument, byte_size: int, now: datetime) -> PendingArtifact:
         artifact_id = f"art-{uuid4().hex}"

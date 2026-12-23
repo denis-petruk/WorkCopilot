@@ -1,4 +1,4 @@
-"""Keep only what the résumé states about each entry the model returned.
+"""Keep only what the résumé states about each entry the model returned: the one check on a model's reading.
 
 One rule: a value stays when the lines of its own entry support it, else it is emptied. Spelling, case, accents,
 dashes, line wraps, province and state codes, degree and month forms do not count as differences.
@@ -15,7 +15,7 @@ from typing import cast
 from pydantic import ValidationError
 
 from job_automation.candidate.domain.dates import PartialDate, format_partial_date, parse_partial_date
-from job_automation.candidate.domain.privacy import recognize_country_name, resume_heading
+from job_automation.candidate.domain.privacy import HEADING_KEYS, recognize_country_name, resume_heading
 from job_automation.candidate.domain.skill_names import SkillNames, strip_control_glyphs
 from job_automation.shared.errors import CandidateInvariantError
 
@@ -47,6 +47,50 @@ _ONGOING = re.compile(r"\b(?:present|current(?:ly)?|now|ongoing|today|since)\b|\
 _EXPECTED = re.compile(r"\b(?:expected|anticipated|candidate|pursuing|in progress)\b", re.I)
 _REMOTE = re.compile(r"\b(?:remote(?:ly)?|wfh|work(?:ing)? from home)\b", re.I)
 _BULLET = re.compile(r"^\s*[-•*–·◦▪●‣\ue000-\uf8ff]")
+_PLANNED_BLOCK = re.compile(
+    r"\b(?:not yet verified|unverified|"
+    r"planned\s+(?:portfolio|projects?|work|skills?|development|learning|study|roadmap)|"
+    r"(?:learning|study)\s+(?:plan|roadmap)|(?:future|upcoming)\s+(?:projects?|skills?|learning|study))\b",
+    re.IGNORECASE,
+)
+_PLANNED_LINE = re.compile(
+    r"^(?:(?:current(?:ly)?|active|ongoing|in[- ]progress|planned|future|self)[- ]*"
+    r"(?:study|studying|learning|exploring|preparing)\b|studying for\b|preparing for\b|planned\s*:|"
+    r"status\s*:\s*planned\b|no (?:completed )?hands-on implementation\b|not yet verified\b|unverified\b)|"
+    r"\((?:planned|unverified|not yet verified|studying|current study)\)",
+    re.IGNORECASE,
+)
+
+
+def _planned(line: str) -> tuple[bool, bool]:
+    """(this line states no fact, it also opens a planned block)."""
+    bare = re.sub(r"\*+|`", "", line.strip().lstrip("-•*#").strip()).strip()
+    bullet = bool(_BULLET.match(line))
+    if found := _PLANNED_BLOCK.search(bare):
+        prefix, rest = bare[: found.start()].rstrip(), bare[found.end() :].lstrip()
+        label = not rest or rest.startswith(("—", "–", ":", "(", "|"))
+        opens = not prefix or (len(prefix) <= 40 and prefix.endswith(("—", "–", "-", ":", "(", "|")))
+        if opens and (not bullet or label or bool(prefix)):
+            return True, not bullet
+    return bool(_PLANNED_LINE.search(bare)), False
+
+
+def stated_lines(source_text: str) -> list[str]:
+    """The résumé without planned work and current study."""
+    kept, planned = [], False
+    for raw in source_text.splitlines():
+        line = strip_control_glyphs(raw).strip()
+        if not line:
+            continue
+        if heading := resume_heading(line):
+            planned = False
+            kept.append(line if not _planned(line)[0] else heading["label"])
+            continue
+        skip, opens = _planned(line)
+        planned = planned or opens
+        if not (planned or skip):
+            kept.append(line)
+    return kept
 
 
 def _words(text: str) -> list[str]:
@@ -177,7 +221,8 @@ def _mentions(lines: list[_Line], key: str) -> list[int]:
     """Lines that name ``key``, one of them wrapped onto the next if need be; headers before bullets."""
     single = [i for i, x in enumerate(lines) if not x.heading and _Text([x.text]).has(key)]
     if not single:
-        single = [i for i in range(len(lines) - 1) if _Text([lines[i].text, lines[i + 1].text]).has(key)]
+        pairs = enumerate(zip(lines, lines[1:], strict=False))
+        single = [i for i, (a, b) in pairs if not (a.heading or b.heading) and _Text([a.text, b.text]).has(key)]
     return [i for i in single if not lines[i].bullet] or single
 
 
@@ -270,8 +315,27 @@ def _ground_entry(row: dict[str, object], head: _Text, body: _Text, names: Skill
         row["skills"] = [s for s in cast(list[object], skills) if isinstance(s, str) and body.skill(s, names)]
 
 
-def ground(data: dict[str, object], source_text: str, names: SkillNames) -> dict[int, list[str]]:
-    """Empty every value in ``data`` the résumé does not support; returns each entry's header lines by ``id``."""
+def _section(lines: list[_Line], index: int) -> str | None:
+    for line in reversed(lines[:index]):
+        if heading := resume_heading(line.text):
+            return HEADING_KEYS.get(heading["label"].lower())
+    return None
+
+
+def _as_project(data: dict[str, object], role: dict[str, object]) -> None:
+    """A leadership or community entry is never a job: it would count towards years of experience."""
+    data["experience"] = [row for row in _rows(data, "experience") if row is not role]
+    title, projects = str(role.get("title") or ""), _rows(data, "projects")
+    if not any(_Text([str(row.get("name") or "")]).has(title) for row in projects):
+        dates = " – ".join(str(role[k]) for k in ("start_date", "end_date") if role.get(k))
+        about = " · ".join(str(part) for part in (role.get("company"), role.get("location"), dates) if part)
+        data["projects"] = [*projects, {
+            "name": title, "description": about, "highlights": role.get("highlights"), "skills": role.get("skills"),
+        }]  # fmt: skip
+
+
+def ground(data: dict[str, object], source_text: str, names: SkillNames) -> None:
+    """Empty every value in ``data`` the résumé does not support."""
     lines = _lines(source_text)
     everything = _Text([source_text])
     entries = [(field, row) for field in _IDENTITY for row in _rows(data, field)]
@@ -287,8 +351,7 @@ def ground(data: dict[str, object], source_text: str, names: SkillNames) -> dict
         )
         for key in keys
     ]
-    headers: dict[int, list[str]] = {}
-    for (_, row), (starts, employers) in zip(entries, anchors, strict=True):
+    for (field, row), (starts, employers) in zip(entries, anchors, strict=True):
         own = starts | employers
         others = set().union(*(s | e for s, e in anchors)) - own
         head: set[int] = set()
@@ -301,8 +364,10 @@ def ground(data: dict[str, object], source_text: str, names: SkillNames) -> dict
             shared = [above, *(i for i in (above + 1,) if i < len(lines) and not (lines[i].prose or i in others))]
             head.update(shared)
             body.update(shared)
-        headers[id(row)] = [lines[i].text for i in sorted(head)]
-        _ground_entry(row, _Text(headers[id(row)]), _Text(lines[i].text for i in sorted(body)), names)
+        entry_head, entry = (_Text(lines[i].text for i in sorted(found)) for found in (head, body))
+        _ground_entry(row, entry_head, entry, names)
+        if field == "experience" and starts and _section(lines, min(starts)) == "leadership":
+            _as_project(data, row)
 
     if "skills" in data:
         data["skills"] = [r for r in _rows(data, "skills") if everything.skill(str(r.get("name") or ""), names)]
@@ -317,4 +382,3 @@ def ground(data: dict[str, object], source_text: str, names: SkillNames) -> dict
     country = data.get("location_country")
     if isinstance(country, str) and not everything.names_country(recognize_country_name(country) or country):
         data["location_country"] = None
-    return headers

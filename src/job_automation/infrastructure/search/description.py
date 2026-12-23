@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii, has_identifier_value
+from job_automation.candidate.domain.privacy import has_identifier_value, scrub_pii
 from job_automation.infrastructure.plain_text import CONTROL_CHARS, plain_text
 
 DescriptionIssue = Literal["missing", "oversize", "incomplete", "needs_human"]
@@ -22,7 +22,7 @@ def sanitize_description(raw: object, *, max_bytes: int) -> tuple[str | None, De
         return None, "missing"
     if has_identifier_value(raw) or has_identifier_value(text):  # a mention like "criminal record check" is fine
         return None, "needs_human"
-    safe = extract_and_scrub_local_pii(text).llm_safe_text
+    safe = scrub_pii(text)
     safe = CONTROL_CHARS.sub("", safe).strip()
     if not safe:
         return None, "missing"

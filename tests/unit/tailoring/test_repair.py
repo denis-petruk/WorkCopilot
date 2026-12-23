@@ -7,7 +7,6 @@ import dataclasses
 import pytest
 
 from evals.runtime import candidates
-from job_automation.candidate.domain.extraction import match_text, project_tech_stacks
 from job_automation.candidate.domain.models import Candidate
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
@@ -319,10 +318,6 @@ def test_a_project_is_printed_once_even_when_the_stored_stack_holds_its_descript
     text = _rendered(select_evidence(_candidate(projects=[project]), ()))
     block = text.split("## Projects\n")[1].split("\n\n")[0]
     assert block == f"**Tide Table Explainer** · Python, SQLite, Flask\n- {about}"
-    wrapped = "Projects\nTide Table Explainer\nPython, SQLite, Flask. An agent for tide tables from open\ndata.\n"
-    assert project_tech_stacks(wrapped) == {match_text("Tide Table Explainer"): "Python, SQLite, Flask"}
-    prose = "Projects\nTide Table Explainer\nAn agent that answers questions about tides from open data, with tools\n"
-    assert project_tech_stacks(prose) == {}
 
 
 def test_every_skill_and_certification_stays_and_the_asked_ones_lead() -> None:

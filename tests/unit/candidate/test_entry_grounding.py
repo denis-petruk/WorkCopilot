@@ -4,8 +4,9 @@ from typing import Any
 
 import pytest
 
-from job_automation.candidate.domain.extraction import validate_and_normalize_extraction
+from job_automation.candidate.domain.extraction import checked_extraction
 from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.skill_names import PlainSkillNames
 
 _SOURCE = """Professional Experience
 Data Developer, Harbor Mills
@@ -27,7 +28,7 @@ Harbor Safety Ticket, 2019
 
 def _checked(source: str, **sections: object) -> dict[str, Any]:
     payload = ExtractedResume.model_validate(sections)
-    kept = validate_and_normalize_extraction(payload, source_text=source).payload
+    kept = checked_extraction(payload, source_text=source, names=PlainSkillNames())
     return kept.model_dump(exclude_none=True)
 
 
@@ -56,8 +57,7 @@ def test_invented_values_are_emptied_in_every_section() -> None:
         interests=["Skydiving"],
     )  # fmt: skip
     assert result["experience"] == [
-        {"company": "Harbor Mills", "title": "Data Developer", "start_date": "2024", "end_date": "2025",
-         "highlights": ["Built remote sensing dashboards."], "skills": []}
+        {"company": "Harbor Mills", "title": "Data Developer", "highlights": [], "skills": []}
     ]  # fmt: skip
     assert result["projects"] == [{"name": "Dock Ledger", "skills": []}]
     assert result["education"] == [{"institution": "North Lake College", "coursework": []}]

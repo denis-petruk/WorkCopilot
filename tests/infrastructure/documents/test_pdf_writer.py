@@ -18,7 +18,6 @@ from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
 from job_automation.candidate.domain.identity import owner_words, withhold_identity
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
@@ -280,9 +279,9 @@ def _decode(data: bytes) -> str:
 def _assert_header_apart(text: str) -> None:
     lines = text.splitlines()
     assert "Zephyrine Quillfeather" in lines
-    local = extract_and_scrub_local_pii(text)
+    held = withhold_identity(text, owner_words(text, owner_name="Zephyrine Quillfeather"))
+    local = held.local
     assert local.email == "alex@example.test" and local.phone_number and local.phone_number.endswith("416-555-0147")
-    held = withhold_identity(text, local, owner_words(text, local, owner_name="Zephyrine Quillfeather"))
     assert any(link.endswith("github.com/zq-synthetic") for link in held.links)
     for private in _PRIVATE:
         assert private not in held.text.casefold(), private

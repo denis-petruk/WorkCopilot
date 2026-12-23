@@ -491,8 +491,8 @@ def _assert_load_private(text: str) -> None:  # S44D-03 (load)
     ("fail", "status", "err", "actual", "issues"),
     [
         (None, 0, "", "the profile was saved.", []),
-        ("experience", 1, "candidate:role_review_required\n", "review stop `candidate:role_review_required`.",
-         [("candidate:role_review_required", "load:review")]),
+        ("experience", 1, "resume:schema_validation\n", "error `resume:schema_validation`.",
+         [("resume:schema_validation", "load:extract")]),
         ("projects", 1, "resume:schema_validation\n", "error `resume:schema_validation`.",
          [("resume:schema_validation", "load:extract")]),
     ],

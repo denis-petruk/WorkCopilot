@@ -17,7 +17,7 @@ from tests.support.offline import ExtractPort
 
 _TITLE_FIRST = """Cloud Architect
 Zephyrine Quillfeather
-zephyrine.quillfeather@example.test | linkedin.com/in/zq-synthetic
+zq.dev@example.test | linkedin.com/in/zq-synthetic
 
 Experience
 Developer, Example Corp (2021 - 2024)
@@ -59,7 +59,7 @@ def test_nothing_is_sent_until_the_owner_gives_the_name(tmp_path: Path) -> None:
     stored = SQLiteCandidateRepository(SQLiteDatabase(settings.app_data_root / "application.db")).get_active_candidate()
     assert stored is not None
     known = candidate_identifiers(stored[0])
-    assert "Zephyrine Quillfeather" in known.names and known.emails == ("zephyrine.quillfeather@example.test",)
+    assert "Zephyrine Quillfeather" in known.names and known.emails == ("zq.dev@example.test",)
     assert any("zq-synthetic" in link for link in known.links)
 
 
