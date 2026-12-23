@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import httpx
 import pytest
@@ -15,14 +14,13 @@ from job_automation.jobs.application.pipeline import (
     posting_key,
     precheck_route,
     prescreen,
-    run_pipeline,
     unhandled,
 )
 from job_automation.jobs.domain.policies import CandidateBackground, apply_key
 from job_automation.jobs.domain.search_plan import build_search_plan
 from job_automation.jobs.ports import PROFILE_TITLE, JobChunks, SearchQuery
 from job_automation.orchestration.run_edges import SeenRecord
-from tests.support.pipeline_fakes import FULL, _Fakes, posting
+from tests.support.pipeline_fakes import posting
 
 _OPEN_TO_CANADA = {
     "onsite": ["Canada", "Toronto", "New York, NY or Toronto, ON", "US or Canada", "Vancouver, BC; Austin, TX"],
@@ -83,7 +81,7 @@ def test_apply_key_is_the_same_on_every_form_of_a_link_and_old_keys_are_still_se
         assert apply_key(same, "Example", None) == apply_key(page, "Example", None)
     post = posting("one").model_copy(update={"apply_url": page})
     stored = posting_key(post).replace("job-boards.greenhouse.io", "boards.greenhouse.io")
-    seen = {stored: SeenRecord("applied", None, None, 0, ())}
+    seen = {stored: SeenRecord("applied", None, None)}
     assert precheck_route(post, set(), seen, lambda _: False, None).route == "applied"
 
 
@@ -111,13 +109,13 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
         result = asyncio.run(adapter.search(query))
         assert result.matched == 30
         for item in result.postings:
-            handled.setdefault(posting_key(item), SeenRecord("skipped", "jd_not_found", None, 0, ()))
+            handled.setdefault(posting_key(item), SeenRecord("skipped", "jd_not_found", None))
         return [item.alias.source.provider_job_id for item in result.postings]
 
     assert len(search()) == 20
     assert search() == [f"example:{n}" for n in range(21, 31)]
     assert search() == []
-    handled[next(iter(handled))] = SeenRecord("failed", "jd_unavailable", None, 1, ())
+    handled[next(iter(handled))] = SeenRecord("failed", "jd_unavailable", None)
     assert search() == ["example:1"]  # a failed posting is retried
 
 
@@ -151,12 +149,3 @@ def test_alternatives_count_once_and_clearance_needs_a_confirmed_fact() -> None:
         chunks = JobChunks(requirements=f"Requirements\n- {line}")
         assert prescreen(chunks, nobody) == "hard_clearance"
         assert prescreen(chunks, cleared) is None
-
-
-@pytest.mark.parametrize(("found", "nothing_left"), [([], True), ([posting("x", FULL + " match-fail")], False)])
-def test_report_tells_an_empty_search_from_a_batch_with_nothing_eligible(
-    tmp_path: Path, found: list[object], nothing_left: bool
-) -> None:
-    fake = _Fakes(found)  # type: ignore[arg-type]
-    report = asyncio.run(run_pipeline(fake.ports(), max_requests=1, backoff=0))
-    assert (report.stopped, report.nothing_left) == ("no_postings", nothing_left)

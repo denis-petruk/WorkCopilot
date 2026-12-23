@@ -1,4 +1,4 @@
-"""A field code cannot fill does not end the posting: the open form goes to the owner with a plain list."""
+"""What code cannot answer or a control refuses is left empty and named for the owner at the open form."""
 
 from __future__ import annotations
 
@@ -8,13 +8,10 @@ from typing import cast
 
 import pytest
 
-from job_automation.forms.application.service import LATER_PAGES, FillStep
-from job_automation.forms.application.toolbox import FormToolbox
+from job_automation.forms.application.service import LATER_PAGES
 from job_automation.forms.ports import PageError, PageErrorCode
-from tests.support.forms_rig import _authorization, _field, _form, _Rig, _sync
+from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
-
-_AUTHORIZED = "Are you legally authorized to work in Canada?"
 
 
 @dataclass
@@ -31,106 +28,67 @@ class _Stubborn(HtmlPage):
             await super().fill(field_id, value)
 
 
-def _page(*extra: str, final: bool = True, **refusing: object) -> _Stubborn:
-    def box(i: str, label: str) -> str:
-        return f'<label for="{i}">{label}</label><input id="{i}" type="text" required>'
-
-    inputs = [box("fn", "First name *"), box("em", "Email *"), box("city", "Location (City) *"), *extra]
-    html = f"<form{' data-final' if final else ''}>{''.join(inputs)}</form>"
-    return _Stubborn([html], **refusing)  # type: ignore[arg-type]  # raises or drops
-
-
-async def _fill(rig: _Rig, page: _Stubborn) -> FillStep:
-    rig.service.hand_over = True  # as `auto` and the web page wire it
-    return await rig.fill(page)
+_CITY = _field("city", "Location (City) *")
 
 
 @pytest.mark.parametrize("code", ["option_not_found", "option_not_selected", "field_missing"])
 @_sync
-async def test_a_city_that_cannot_be_chosen_is_left_to_the_owner_on_the_open_form(tmp_path: Path, code: str) -> None:
+async def test_a_control_that_refuses_its_value_is_left_to_the_owner(tmp_path: Path, code: str) -> None:
+    page = _Stubborn([_form(*_KNOWN, _CITY, final=True)], raises={"city": code})
+    assert await _Rig(tmp_path).fill(page) == ("Location (City)",) and set(page.values) == {"fn", "em", "ph"}
+
+
+@_sync
+async def test_a_legal_answer_that_does_not_stay_is_listed_too(tmp_path: Path) -> None:
+    asked = "Are you legally authorized to work in Canada?"
+    page = _Stubborn([_form(_field("auth", asked), final=True)], drops={"auth"})
+    assert await _Rig(tmp_path).fill(page) == (asked,)
+
+
+@_sync
+async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> None:
+    page = _Stubborn([_form(*_KNOWN, _CITY, final=True)], raises={"city": "browser_error"})
+    with pytest.raises(PageError) as caught:
+        await _Rig(tmp_path).fill(page)
+    assert (caught.value.code, caught.value.label, caught.value.kind) == ("browser_error", "Location (City) *", "text")
+
+
+@pytest.mark.parametrize("question", [
+    "What are your salary expectations?", "I certify this is true.", "Do you consent to us keeping your data?",
+    "Are you a citizen?", "Have you ever been refused a visa?", "Do you hold a valid work permit?",
+    "Social security number", "Personal website", "Years of Rust",
+])  # fmt: skip
+@_sync
+async def test_what_only_the_owner_knows_is_left_empty_listed_and_never_sent(tmp_path: Path, question: str) -> None:
     rig = _Rig(tmp_path)
-    page = _page(raises={"city": code})
-
-    step = await _fill(rig, page)
-
-    assert (step.status, step.manual) == ("review", ("Location (City)",))
-    assert set(page.values) == {"fn", "em"} and rig.repo.parked("job-0") is None
+    page = HtmlPage([_form(*_KNOWN, _field("q", question), final=True)])
+    assert await rig.fill(page) == (question,)
+    assert "q" not in page.values and rig.writer.requests == []
 
 
 @_sync
-async def test_a_page_that_cannot_be_left_is_handed_over_where_it_stands(tmp_path: Path) -> None:
+async def test_eeo_is_declined_when_the_form_offers_it_and_left_empty_otherwise(tmp_path: Path) -> None:
+    page = HtmlPage([_form(
+        _select("g", "Gender", ("Woman", "Man", "Decline to answer"), blank="Select"),
+        _select("v", "Veteran status", ("Yes", "No"), blank="Select"), final=True,
+    )])  # fmt: skip
+    assert await _Rig(tmp_path).fill(page) == ("Veteran status",) and page.values == {"g": "Decline to answer"}
+
+
+@_sync
+async def test_a_page_with_an_empty_required_question_is_handed_over_where_it_stands(tmp_path: Path) -> None:
+    page = HtmlPage([_form(*_KNOWN, _field("p", "What salary do you expect?")), _form(*_KNOWN, final=True)])
+    assert await _Rig(tmp_path).fill(page) == ("What salary do you expect?", LATER_PAGES)
+    assert page.advanced == 0
+
+
+@_sync
+async def test_the_list_names_an_unticked_box_a_missing_file_and_a_field_marked_wrong(tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    page = _page(final=False, raises={"city": "option_not_found"})
-
-    step = await _fill(rig, page)
-
-    assert (step.status, step.manual) == ("review", ("Location (City)", LATER_PAGES)) and page.advanced == 0
-
-
-@_sync
-async def test_a_confirmed_legal_answer_the_control_refuses_is_listed_too(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    box = f'<label for="auth">{_AUTHORIZED}</label><input id="auth" type="text" required>'
-    page = _page(box, drops={"auth"})
-
-    step = await _fill(rig, page)
-
-    assert (step.status, step.manual) == ("review", (_AUTHORIZED,))
-
-
-@_sync
-async def test_an_unanswered_legal_question_still_parks_for_the_owner(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    box = '<label for="visa">Have you ever been refused a visa?</label><input id="visa" type="text" required>'
-    page = _page(box, raises={"city": "option_not_found"})
-
-    step = await _fill(rig, page)
-
-    assert step.status == "parked" and step.reasons == ("MISSING:Have you ever been refused a visa?",)
-
-
-@_sync
-async def test_another_page_failure_still_stops(tmp_path: Path) -> None:
-    with pytest.raises(PageError) as caught:  # a broken page is not the owner's to complete
-        await _fill(_Rig(tmp_path), _page(raises={"city": "browser_error"}))
-    assert caught.value.code == "browser_error"
-
-
-@_sync
-async def test_a_control_the_model_picks_and_cannot_be_filled_is_left_to_the_owner(tmp_path: Path) -> None:
-    page = _page('<label for="why">Why us?</label><input id="why" type="text" required>')
-    page.raises = {"why": "field_missing"}
-    toolbox = FormToolbox(page=page, candidate=_Rig(tmp_path).candidate, hand_over=True)
-
-    result = await toolbox.fill_form_fields({"why": "Because of the work."})
-
-    assert result == {"filled": [], "refused": {"why": "left_to_owner"}} and toolbox.unfillable == {"why"}
-
-
-@_sync
-async def test_without_an_owner_at_the_browser_the_failure_is_still_raised(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    with pytest.raises(PageError) as caught:  # a bounded run parks the posting and records it in the diary
-        await rig.fill(_page(raises={"city": "option_not_found"}))
-    assert caught.value.code == "option_not_found"
-
-
-@_sync
-async def test_the_list_says_later_pages_were_not_checked(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    rig.service.hand_over = True
-    page = HtmlPage([_form(_field("city", "Location (City)")), _form(_field("p", "Phone"), final=True)])
-    page.fill_error = "option_not_found"
-    step = await rig.fill(page)
-    assert any("Later pages were not checked" in name and "legal" in name for name in step.manual), step.manual
-
-
-@_sync
-async def test_the_list_names_an_unticked_box_and_a_file_the_app_lacks(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    rig.service.hand_over = True
     rig.confirm(_authorization("CA", False, True))
     box = "Are you authorized to work in Canada without sponsorship?"
-    html = _form(_field("c", box, typ="checkbox"), _field("t", "Transcript", typ="file"), final=True)
-    step = await rig.fill(HtmlPage([html]))
-    assert step.status == "review" and set(step.manual) == {box, "Transcript"}, (step.reasons, step.manual)
+    page = HtmlPage([_form(
+        _field("c", box, typ="checkbox"), _field("t", "Transcript", typ="file"), _field("ph", "Phone", bad=True),
+        final=True,
+    )])  # fmt: skip
+    assert await rig.fill(page) == (box, "Transcript", "Phone")

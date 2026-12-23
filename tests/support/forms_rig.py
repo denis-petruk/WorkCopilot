@@ -1,4 +1,4 @@
-"""The form service on synthetic pages: builders and one rig with a scripted model."""
+"""The form service on synthetic pages: builders and one rig with a scripted writer."""
 
 from __future__ import annotations
 
@@ -10,13 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
-from job_automation.forms.application.service import FillStep, FormCursor, FormService
-from job_automation.infrastructure.storage.form_repo import FileFormRepository
-from job_automation.jobs.domain.models import Job
-from job_automation.orchestration.form_graph import LangGraphFormToolLoop
-from job_automation.resolve.application.service import ResolveService
-from job_automation.shared.llm import LLMToolRequest, LLMToolResponse, ToolCallItem
-from job_automation.shared.llm_counting import CountingLLMPort
+from job_automation.forms.application.service import FormService
+from job_automation.forms.ports import OpenResponseRequest, PagePort
+from job_automation.jobs.domain.models import Job, JobLocation
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, build_job, make_pair, sample_forms_candidate
 
@@ -63,22 +59,19 @@ async def _values(page: HtmlPage) -> dict[str, str]:
     return {f.id: f.value for f in (await page.snapshot()).fields}
 
 
-class _Model:
-    """Reads the page, types the scripted answers if there are any, then says it is done."""
+class _Writer:
+    """Drafts the scripted answers, and "Drafted text." for anything else it is asked."""
 
     def __init__(self, answers: dict[str, str]) -> None:
         self.answers = answers
+        self.requests: list[OpenResponseRequest] = []
 
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        done = sum(1 for message in request.messages if message.role == "tool")
-        script: list[tuple[str, dict[str, Any]]] = [("inspect_page", {})]
-        if self.answers:
-            script.append(("fill_form_fields", {"answers": self.answers}))
-        if done >= len(script):
-            return LLMToolResponse(content="done", tool_calls=())
-        name, arguments = script[done]
-        call = ToolCallItem(id=f"c{done}", name=name, arguments=arguments)
-        return LLMToolResponse(content="", tool_calls=(call,))
+    def draft(self, request: OpenResponseRequest) -> dict[str, str]:
+        self.requests.append(request)
+        return {f.id: self.answers.get(f.id, "Drafted text.") for f in request.questions}
+
+    def seen(self) -> str:
+        return "\n".join(r.model_dump_json() for r in self.requests)
 
 
 class _Rig:
@@ -87,31 +80,24 @@ class _Rig:
         self.job: Job = build_job(
             "job-0", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
         )
-        self.repo = FileFormRepository(tmp_path / "data")
-        self.llm = CountingLLMPort(_Model(answers or {}), record_requests=True)
-        self.trace: list[tuple[str, dict[str, str]]] = []
-        self.service = FormService(
-            candidate=lambda: self.candidate, repository=self.repo, tool_loop=LangGraphFormToolLoop(self.llm),
-            trace=lambda name, data: self.trace.append((name, dict(data))),
-        )  # fmt: skip
+        self.writer = _Writer(answers or {})
+        self.service = FormService(open_writer=self.writer)
 
     def confirm(self, *entries: WorkAuthorization, **profile: Any) -> None:
         """Replace the application profile with these confirmed authorizations."""
         confirmed = ApplicationProfile(work_authorizations=list(entries), **profile)
         self.candidate = self.candidate.model_copy(update={"application_profile": confirmed})
 
-    def resolver(self) -> ResolveService:
-        def save_profile(profile: ApplicationProfile) -> None:
-            self.candidate = self.candidate.model_copy(update={"application_profile": profile})
+    def posted_in(self, country: str | None) -> None:
+        location = JobLocation(country_code=country) if country else None
+        posting = self.job.posting.model_copy(update={"location": location})
+        self.job = self.job.model_copy(update={"posting": posting})
 
-        return ResolveService(
-            repository=self.repo, candidate=lambda: self.candidate, save_profile=save_profile,
-            outcomes=None,  # type: ignore[arg-type]  # not used to ask or save
-        )  # fmt: skip
-
-    async def fill(self, page: HtmlPage, job: Job | None = None, cursor: FormCursor | None = None) -> FillStep:
-        job = job or self.job
-        return await self.service.fill(page, job, make_pair(job.job_id), cursor, resume_path="resume.pdf")
-
-    def prompts(self) -> str:
-        return "\n".join(m.content for r in self.llm.recorded_requests for m in r.messages)
+    async def fill(self, page: PagePort, resume: str = "Backend engineer.") -> tuple[str, ...]:
+        """What is left for the owner at the page where the form is handed over."""
+        pair = make_pair(self.job.job_id)
+        written = pair.resume.model_copy(update={"text": resume, "basis": self.candidate.review_stamp})
+        pair = pair.model_copy(update={"resume": written})
+        return await self.service.fill(
+            page, self.job, pair, self.candidate, resume="resume.pdf", letter="letter.pdf"
+        )

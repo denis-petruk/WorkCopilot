@@ -26,7 +26,7 @@ REFERENCE = date(2026, 12, 6)
 
 
 _FASTAPI_EDGE = SkillRelation(  # the §4.8 LLM-validated FastAPI → Backend Web APIs
-    source_skill_id="sk-fastapi", target_skill_id="sk-web-api", relation_type="implies", source="llm_validated"
+    source_skill_id="sk-fastapi", target_skill_id="sk-web-api", relation_type="implies"
 )
 
 

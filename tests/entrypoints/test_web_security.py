@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from job_automation.entrypoints import _web_owner, web
+from job_automation.entrypoints import _owner, web
 from tests.support.web_rig import KEY, PDF_HEADERS, MemoryKeys, Page, ScriptedRun, serving
 
-_ROUTES = [("GET", "/"), ("GET", "/app.js"), ("GET", "/api/state"), ("GET", "/api/profile"), ("POST", "/api/stop"),
-           ("GET", "/api/answers"), ("POST", "/api/answers")]
+_ROUTES = [("GET", "/"), ("GET", "/app.js"), ("GET", "/api/state"), ("GET", "/api/details"), ("POST", "/api/stop"),
+           ("POST", "/api/begin"), ("POST", "/api/answer")]
 
 
 @pytest.fixture
@@ -81,7 +82,11 @@ def test_assets_load_nothing_external_and_never_build_markup() -> None:
     unsafe = ("innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "document.write")
     assert not any(word in script for word in unsafe)
     markup = (assets / "index.html").read_text(encoding="utf-8")
-    assert "http://" not in markup and "https://" not in markup and "<style" not in markup
+    outside = re.findall(r'<a [^>]*href="https?://[^>]*>', markup)
+    assert len(re.findall(r"https?://", markup)) == len(outside) == 2  # links to click, nothing loaded
+    assert "https://build.nvidia.com" in outside[0] and "https://www.google.com/chrome" in outside[1]
+    assert all('rel="noopener noreferrer"' in link for link in outside)
+    assert "<style" not in markup
     assert "@import" not in (assets / "app.css").read_text(encoding="utf-8")
 
 
@@ -89,7 +94,7 @@ def test_the_key_goes_to_the_keychain_and_is_never_shown_or_logged(
     page: Page, capfd: pytest.CaptureFixture[str]
 ) -> None:
     status, _, body = page.request("POST", "/api/key", {"key": KEY})
-    assert status == 200 and MemoryKeys.saved == {_web_owner.KEY_REF: KEY}
+    assert status == 200 and MemoryKeys.saved == {_owner.KEY_REF: KEY}
     assert page.state()["key"] == "keychain"
     assert KEY.encode() not in body + page.request("GET", "/api/state")[2]
     root = Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])
@@ -114,21 +119,21 @@ def test_a_bad_key_is_refused_without_echoing_it(page: Page, key: str) -> None:
     assert status == 409 and (not key or key.encode() not in body)
 
 
-@pytest.mark.parametrize(("data", "headers", "said"), [
-    (b"hello", PDF_HEADERS, b"PDF"), (b"%PDF-1.5", {"Content-Type": "application/pdf"}, b"full name"),
+@pytest.mark.parametrize(("data", "said"), [
+    (b"hello", b"PDF"), (b"%PDF-1.5", b"read that"),
 ])  # fmt: skip
-def test_an_upload_that_is_not_a_pdf_or_has_no_owner_name_is_refused(
-    page: Page, data: bytes, headers: dict[str, str], said: bytes
-) -> None:
-    page.request("POST", "/api/key", {"key": KEY})
-    status, _, body = page.request("POST", "/api/resume", data, headers=headers)
-    assert status == 409 and said in body
+def test_a_file_that_is_not_a_readable_pdf_is_refused(page: Page, data: bytes, said: bytes) -> None:
+    page.post("/api/key", {"key": KEY})
+    status, _, body = page.request("POST", "/api/resume", data, headers=PDF_HEADERS)
+    assert status == 409 and said in body and page.state()["step"] == "resume"
 
 
 def test_the_search_cannot_start_before_setup_and_the_location_is_checked(page: Page) -> None:
-    assert page.request("POST", "/api/start", {"title": "", "location": "CA"})[0] == 409
+    assert page.request("POST", "/api/begin", {"title": "", "location": "CA"})[0] == 409
     with pytest.raises(Exception, match="two letters for the country"):
-        _web_owner.search_terms("", "Canada")
+        _owner.search_terms("", "Canada", None)
+    with pytest.raises(Exception, match="Say first if you can work there"):
+        _owner.search_terms("", "US", None)
 
 
 def test_there_is_no_route_that_submits(page: Page) -> None:

@@ -1,122 +1,68 @@
-"""Document nodes: tailor the résumé and letter, then wait for the owner's review."""
+"""Write the résumé and letter, and stop for the owner to approve them."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
-from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from langgraph.types import interrupt
 
-from job_automation.jobs.application.pipeline import (
-    FormOutcome,
-    Scored,
-    TailoredPosting,
-    tailoring_job,
-)
-from job_automation.orchestration.run_context import (
-    RunContext,
-    posting_state,
-)
-from job_automation.orchestration.run_edges import (
-    MAX_REVISIONS,
-    RunState,
-    sanitize_label,
-)
-from job_automation.shared.llm_trace import run_trace
+from job_automation.jobs.application.pipeline import tailoring_job
+from job_automation.orchestration.run_context import RunContext, ends_this_job
+from job_automation.orchestration.run_edges import MAX_REWRITES, RunState
+from job_automation.orchestration.run_ports import Documents
+from job_automation.shared.errors import DomainError
+from job_automation.shared.llm import LLMUnavailable
+from job_automation.shared.threads import in_thread
+from job_automation.tailoring.ports import Kind
 
-if TYPE_CHECKING:
-    from job_automation.jobs.domain.models import Job
+_KINDS: Mapping[str | None, Kind] = {"rewrite_resume": "resume", "rewrite_letter": "letter"}
 
 
 class DocumentNodes:
-    """Writing and reviewing the documents."""
-
     def __init__(self, run: RunContext) -> None:
         self.run = run
 
-    def tailor(self, state: RunState) -> dict[str, Any]:
-        run = self.run
-        item = next(r for r in run.ranked if r.key == state["current"])
-        run.active, run.key = item, item.key
-        run.reset_posting()
-        key = item.key
+    @ends_this_job("write", "docs")
+    async def write(self, state: RunState) -> dict[str, Any]:
+        """Both documents for the best posting left, or one of them again when the owner asked."""
+        run, writer, item = self.run, self.run.ports.writer, self.run.scored[state["ranked"][0]]
+        kind = _KINDS.get(state["answer"])
+        if kind is not None:
+            run.documents = await self._again(kind, item.key)
+            return {"answer": None, "rewrites": state["rewrites"] + 1}
+        run.documents = None
+        if run.sent_before(item):
+            return {"outcome": ("skipped", "REPEAT_APPLICATION")}
         run.job = job = tailoring_job(item.posting, item.jd, item.model)
-        run.step, run.calls = "tailor", run.calls + 1
-        tailored = run.call(partial(self._write, job, item))
-        gated = tailored if isinstance(tailored, TailoredPosting) else None
-        route = self._keep_documents(key, gated.files if gated is not None else tailored, gated)
-        return self._tailor_update(state, item, gated, route)
+        run.say("posting", "Writing your résumé and letter.", item)
+        run.documents = documents = await in_thread(lambda: asyncio.run(writer.write(job)))
+        for name, data in documents.files.items():
+            run.ports.save(item.key, name, data)
+        if documents.refused:
+            return {"outcome": ("skipped", f"docs:{documents.refused[0]}")}
+        run.say("documents", "The résumé and letter are ready for you to read.", item)
+        return {"answer": None}
 
-    async def _write(self, job: Job, item: Scored) -> Any:
-        run, ports = self.run, self.run.ports
-        meta: dict[str, str | bool | int] = {"form_site_kind": run.site_kinds.get(item.key, "unknown")}
-        with run_trace("tailor", ports.run_id, meta):  # the writer's trace rows read node and run_id here
-            return await ports.tailor(job)
+    async def _again(self, kind: Kind, key: str) -> Documents:
+        """The rewrite, or the version the owner already saw when it did not work."""
+        run = self.run
+        job, documents = run.job, run.documents
+        assert job is not None and documents is not None
+        try:
+            return await in_thread(lambda: asyncio.run(run.ports.writer.rewrite(job, documents.pair, kind)))
+        except LLMUnavailable:
+            raise
+        except (DomainError, ValueError) as exc:
+            run.failed(exc, key)
+            return documents
 
-    def _keep_documents(self, key: str, files: Mapping[str, str | bytes], gated: TailoredPosting | None) -> str:
-        """Write the new documents and return the posting's route."""
-        run, ports = self.run, self.run.ports
-        run.calls += gated.gate_calls if gated else 0
-        for name, data in files.items():
-            ports.write(key, name, data)
-            run.documents.append(f"{key}/{name}")
-        run.gated = gated
-        run.files, run.pair = dict(files), gated.pair if gated else None
-        run.parked = gated is not None and gated.gate == "parked"
-        run.step, run.stopped = "tailored", "after_tailoring"
-        if gated is None or not run.parked:
-            return "proceed"
-        run.form = FormOutcome("parked", tuple(f"DOCS:{flag}" for flag in gated.hard))  # no browser for it
-        run.step, run.stopped = "form", "after_form"
-        return "parked"
-
-    def _tailor_update(
-        self, state: RunState, item: Scored, gated: TailoredPosting | None, route: str
-    ) -> dict[str, Any]:
-        run, key = self.run, item.key
-        return {
-            "postings": {key: posting_state(key, item.identity, item.posting.facts.company, route)},
-            "calls": run.calls,
-            "gate": gated.gate if gated else None,
-            "hard_flags": list(gated.hard) if gated else [],
-            "docs": {**state["docs"], key: run.doc_refs(key)},
-            "cursor": None,
-            "review_rounds": 0,
-            "doc_revisions": 0,
-            "last_decision": None,
-        }
-
-    def doc_review(self, state: RunState) -> dict[str, Any]:
-        run, ports = self.run, self.run.ports
-        key = state["current"] or run.key
-        employer = state["postings"][key]["employer"] if key in state["postings"] else ""
-        decision = interrupt(  # first: nothing before it has a side effect, because a resume runs this node again
-            {
-                "kind": "doc_review",
-                "job_key": key,
-                "employer": sanitize_label(employer),
-                "gate": state["gate"] or "passed",
-                "flags": [sanitize_label(f) for f in state["hard_flags"]],
-                "hints": [],
-                "documents": run.doc_refs(key),
-                "revisions_used": state["doc_revisions"],
-            }
-        )
-        update: dict[str, Any] = {"last_decision": decision if isinstance(decision, str) else None}
-        if decision == "skip":  # the owner does not want this posting: recorded, never offered again
-            run.skipped_form = "OWNER_SKIPPED"
-        if decision == "revise":
-            update["doc_revisions"] = state["doc_revisions"] + 1
-            if ports.revise is not None and run.job is not None and state["doc_revisions"] < MAX_REVISIONS:
-                revise_port, job = ports.revise, run.job
-                run.calls += 1
-                revised = run.call(lambda: revise_port(job, key))
-                run.take_files(key, revised, revised=True)
-                update.update(
-                    calls=run.calls,
-                    gate=revised.gate,
-                    hard_flags=list(revised.hard),
-                    docs={**state["docs"], key: run.doc_refs(key)},
-                )
-        return update
+    async def approve(self, state: RunState) -> dict[str, Any]:
+        """Stop one. A resume runs this node again from the top, so nothing may happen before the interrupt."""
+        self.run.step = "approve"
+        answer = interrupt({"stop": "approve", "job": state["ranked"][0],
+                            "rewrites_left": MAX_REWRITES - state["rewrites"]})
+        if answer == "approve" or (answer in _KINDS and state["rewrites"] < MAX_REWRITES):
+            return {"answer": answer}
+        return {"outcome": ("skipped", "OWNER_SKIPPED")}  # anything that is not a yes sends nothing

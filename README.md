@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml)
 
-WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, answer what only you can answer, and click Submit yourself.
+WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, fill in what only you can answer, and click Submit yourself.
 
 ![WorkCopilot mid-run: seven jobs drawn as blades, three of them crossing the red line](docs/images/hero.png)
 
@@ -13,41 +13,36 @@ I ran the whole path live, from upload to a detected Submit, against a local sta
 ## Start without a terminal
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Google Chrome](https://www.google.com/chrome/).
-2. Create an API key at [build.nvidia.com](https://build.nvidia.com).
-3. On GitHub, choose **Code > Download ZIP** and unpack it.
-4. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
-5. A page opens in your browser. Paste the key, upload your résumé, correct the facts it read, and press Start.
+2. On GitHub, choose **Code > Download ZIP** and unpack it.
+3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
+4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, answer two questions about working in your country, and press **Find me jobs**.
 
-The page shows one decision at a time, and **Stop** ends the run. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
+Each job then stops twice: you read the documents, and you press Submit. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
 ## Start as a developer
 
 ```bash
 uv sync --locked --extra test --extra browser
-cp .env.example .env                                         # add NVIDIA_API_KEY
 .venv/bin/python -m job_automation                           # opens the local page
 ```
 
-On the page, upload your résumé, correct and confirm the facts, and press Start. To work in the terminal instead, run `load /path/to/resume.pdf`, confirm on the page, then run `auto`.
-
-`job_automation` is the name of the Python package inside WorkCopilot. The other commands are `load`, `auto`, `web` and `reset`. The [runbook](docs/runbook.md) covers the rest.
+`job_automation` is the name of the Python package inside WorkCopilot. The only other command is `reset`, which archives your profile and history. Settings are optional and listed in [.env.example](.env.example). The [runbook](docs/runbook.md) covers the rest.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["Résumé: work lines picked out"]:::code --> A2["Check what will be sent"]:::person
+    A["Résumé: name, contacts and work lines read"]:::code --> A2["Check contacts, answer two questions"]:::person
     A2 --> B["Read work history and skills"]:::model
-    B --> C["Confirm the facts"]:::person
-    C --> D["Search boards, drop postings that cannot fit"]:::code
+    B --> D["Search boards, drop postings that cannot fit"]:::code
     D --> E["Read the job description"]:::model
     E --> F["Decide eligibility, rank"]:::code
     F --> G["Write résumé bullets and letter"]:::model
     G --> H["Drop what no fact supports"]:::code
     H --> I["Approve, rewrite or skip"]:::person
     I --> J["Fill names, contacts and legal answers"]:::code
-    J --> K["Fill the open questions left"]:::model
-    K --> L["Check the form, click Submit"]:::person
+    J --> K["Draft the open questions"]:::model
+    K --> L["Fill in what is still empty, click Submit"]:::person
     L --> M["Detect the confirmation, record it"]:::code
     M --> D
     classDef code fill:#e8eef7,stroke:#33527a,color:#111
@@ -55,7 +50,7 @@ flowchart TD
     classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
 ```
 
-Blue is Python, orange is a model call, green is you. A CAPTCHA also stops the run until you solve it. The run ends when nothing eligible is left or the daily limit is reached.
+Blue is Python, orange is a model call, green is you. A CAPTCHA is yours to pass before you click Submit. The run ends when nothing eligible is left or the daily limit is reached.
 
 ## What the model sees
 
@@ -65,7 +60,7 @@ Blue is Python, orange is a model call, green is you. A CAPTCHA also stops the r
 | City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
 | Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers |
 
-Only résumé lines that code classifies as work content are sent, and you see those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: read the preview. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
+Only résumé lines that code classifies as work content are sent, and the page lists those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: open the lists. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
 
 ## Results
 
@@ -94,7 +89,8 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - Greenhouse is the only job site and NVIDIA Build the only supported model provider.
 - Your work history does leave your computer. There is no fully local mode in this version.
 - The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
-- When the app cannot fill a field, such as some city search boxes, it hands you the open form with a list of what is left.
+- The app never asks during a run. What it cannot fill, such as pay, consent or some city search boxes, is listed when it hands you the form.
+- The page and the run were rebuilt on 2026-12-23. They pass offline tests and a scripted run in real Chrome. *Live check pending.*
 - The full path ran live against a stand-in site, not a real employer. Tests and evaluations never submit an application.
 - The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
 
@@ -105,22 +101,22 @@ See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md)
 ```text
 src/job_automation/
   candidate/ skills/ jobs/      profile, skill catalog, matching: plain Python rules
-  tailoring/ forms/ resolve/    documents, form answers, open questions
-  orchestration/                the two LangGraph graphs
+  tailoring/ forms/             documents, form answers
+  orchestration/                the LangGraph graph: seven steps, two stops
   infrastructure/               NVIDIA, SQLite, Chrome, Greenhouse, PDF
-  entrypoints/                  terminal commands, local web page, wiring
+  entrypoints/                  local web page, wiring
 evals/                          dataset, graders, thresholds, results
 tests/                          offline tests, including import-boundary checks
 ```
 
 | Read | For |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Layers, both graphs, the path of a model request |
+| [Architecture](docs/architecture.md) | Layers, the graph, the path of a model request |
 | [Decisions](docs/decisions.md) | What I chose, what I rejected and what it costs |
 | [Evaluation](docs/evaluation.md) | Measurements, thresholds and what they changed |
 | [Responsible AI](docs/responsible-ai.md) | Rules, mechanisms, tests and remaining risk |
 | [Security](docs/security.md) | Data handling in detail |
-| [Runbook](docs/runbook.md) | Commands, pauses and recovery |
+| [Runbook](docs/runbook.md) | Starting, stopping and recovery |
 | [The cleanup](docs/cleanup.md) | Code quality before and after, and how I checked it |
 | [Changelog](CHANGELOG.md) | The diary of changes, with reasons |
 

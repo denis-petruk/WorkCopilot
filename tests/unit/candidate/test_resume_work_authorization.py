@@ -9,9 +9,8 @@ import pytest
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations, with_home_work_authorization
-from job_automation.forms.domain.fill import expected
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import profile_facts
+from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
 from tests.support.intake_fakes import MemoryRepo, load_resume
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
@@ -69,9 +68,9 @@ def test_move_replaces_stale_default_and_keeps_confirmed_entries() -> None:  # S
     assert _facts(updated) == [("US", True, True, "human_confirmed"), ("GB", True, False, "resume_default")]
 
 
-def _load(repo: MemoryRepo, text: str, revision: int | None) -> Candidate:
+def _load(repo: MemoryRepo, text: str) -> Candidate:
     named = ExtractedResume.model_validate({"first_name": "Pat", "last_name": "Doe"})
-    return load_resume(repo, text, named, now=_NOW, revision=revision)
+    return load_resume(repo, text, named, now=_NOW)
 
 
 _RESUME = "Pat Doe\nToronto, ON, Canada · +1 416-555-0100 · pat@example.test\n\nEXPERIENCE\nAcme Corp\n"
@@ -79,7 +78,7 @@ _RESUME = "Pat Doe\nToronto, ON, Canada · +1 416-555-0100 · pat@example.test\n
 
 def test_load_records_home_default_and_later_load_keeps_override() -> None:  # S44B-01, S44B-02
     repo = MemoryRepo()
-    saved = _load(repo, _RESUME, None)
+    saved = _load(repo, _RESUME)
     assert saved.personal_info.location is not None and saved.personal_info.location.country == "Canada"
     assert _facts(saved) == [("CA", True, False, "resume_default")]
 
@@ -87,7 +86,7 @@ def test_load_records_home_default_and_later_load_keeps_override() -> None:  # S
     repo.candidate = saved.model_copy(
         update={"application_profile": ApplicationProfile(work_authorizations=[override])}
     )
-    again = _load(repo, _RESUME + "SKILLS\nPython\n", saved.revision)  # a different document
+    again = _load(repo, _RESUME + "SKILLS\nPython\n")  # a different document
     assert _facts(again) == [("CA", True, True, "human_confirmed")]
 
 
@@ -97,5 +96,5 @@ def test_the_resume_country_is_a_suggestion_that_nothing_uses() -> None:
                       options=("Yes", "No"), required=True)  # fmt: skip
 
     assert confirmed_authorizations(candidate.application_profile) == []
-    assert expected(candidate, field) is None and profile_facts(candidate).authorizations == ()
+    assert confirmed_answer(field, candidate, PostingContext("X", "CA", "Greenhouse")) is None
     assert [e.country_code for e in candidate.application_profile.work_authorizations] == ["CA"]  # still offered

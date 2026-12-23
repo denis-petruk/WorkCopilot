@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobAlias, JobPostingFacts, JobSourceKey, ProviderPosting
 from job_automation.jobs.ports import BoardSearchResult, LookupCoverage, SearchQuery
@@ -17,11 +15,8 @@ from job_automation.shared.llm import (
     LLMError,
     LLMRequest,
     LLMResult,
-    LLMToolRequest,
-    LLMToolResponse,
     UsageSnapshot,
 )
-from job_automation.skills.application.service import SkillCatalogService
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _SCRIPT: dict[str, dict[str, object]] = {
@@ -42,14 +37,8 @@ _SCRIPT: dict[str, dict[str, object]] = {
 class ScriptedLLM:
     """Canned JSON per prompt id (``schema_name``); an unscripted prompt is a typed error."""
 
-    def __init__(
-        self,
-        script: dict[str, dict[str, object]] | None = None,
-        *,
-        tool_script: dict[str, Sequence[LLMToolResponse]] | None = None,
-    ) -> None:
+    def __init__(self, script: dict[str, dict[str, object]] | None = None) -> None:
         self.script = _SCRIPT if script is None else script
-        self.tool_script: dict[str, list[LLMToolResponse]] = {k: list(v) for k, v in (tool_script or {}).items()}
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         canned = self.script.get(request.schema_name)
@@ -61,12 +50,6 @@ class ScriptedLLM:
             model_name="offline",
             usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
         )
-
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        queue = self.tool_script.get(request.prompt_id)
-        if not queue:
-            raise LLMError(f"offline:unscripted_tools:{request.prompt_id}")
-        return queue.pop(0)
 
 
 class FakeJobSearch:
@@ -98,29 +81,23 @@ _CANDIDATE = sample_forms_candidate()
 
 
 def seed_candidate(db: SQLiteDatabase, case: dict[str, Any] | None = None) -> None:
-    """A confirmed (ready) synthetic candidate as intake leaves it: artifact, row, review."""
+    """A confirmed (ready) synthetic candidate as intake leaves it."""
     extra = {k: v for k, v in (case or {}).items() if k == "work_authorizations"}
     candidate = build_candidate({**_CANDIDATE, "application_profile": {**_CANDIDATE["application_profile"], **extra}})
     candidate = candidate.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # loaded by this version
     columns = {"candidate_id", "revision", "schema_version", "intake_status", "master_artifact_id", "confirmed_at"}
     with db.transaction() as con:
-        con.execute("INSERT INTO artifacts (artifact_id, kind, status, media_type, original_filename, sha256,"
-                    " byte_size, rel_path, created_at, updated_at) VALUES ('art', 'master_resume', 'active',"
-                    " 'text/plain', 'r.txt', ?, 1, 'artifacts/master/art.txt', 'now', 'now')", ("0" * 64,))
         con.execute("INSERT INTO candidates (candidate_id, schema_version, revision, intake_status, is_active,"
                     " master_artifact_id, payload_json, created_at, updated_at, confirmed_at) VALUES"
-                    " (?, 3, 0, 'ready', 1, 'art', ?, 'now', 'now', '2026-01-01T00:00:00+00:00')",
+                    " (?, 3, 0, 'ready', 1, NULL, ?, 'now', 'now', '2026-01-01T00:00:00+00:00')",
                     (candidate.candidate_id, candidate.model_dump_json(exclude=columns)))
-        con.execute("INSERT INTO intake_reviews VALUES (?, 0, 'art', 1, '[]', '[]', '[]', 'now')",
-                    (candidate.candidate_id,))  # fmt: skip
 
 
 def seeded_database(root: Path, case: dict[str, Any] | None = None) -> SQLiteDatabase:
-    """A migrated application database under ``root`` with a confirmed candidate and the skill catalog."""
+    """A migrated application database under ``root`` with a confirmed candidate."""
     db = SQLiteDatabase(root / "application.db")
     db.apply_migrations()
     seed_candidate(db, case)
-    SkillCatalogService(SQLiteSkillRepository(db)).ensure_seeded()
     return db
 
 

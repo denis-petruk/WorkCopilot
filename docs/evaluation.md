@@ -109,11 +109,11 @@ The privacy stage also measures the other side of withholding, on synthetic rés
 
 | Measure | Value | How to read it |
 | --- | --- | --- |
-| Withheld or marked words that reach any later request | 0 of 8 | Load, tailoring, revision and both form paths, offline. |
+| Withheld or marked words that reach any later request | 0 of 8 | Reading, tailoring, revision and the form writer, offline. |
 | Work lines kept, on the layouts in the privacy stage | 38 of 38 | **Tuned.** I fixed the code against these lines, so this is a regression check only. |
 | Work lines kept, held-out set, at commit `d17c43b` | 61 of 78 (78%) | **Held out.** Ten résumés written by a separate reviewer, nine outside software, worst for a warehouse and a nursing résumé. Not tuned on and not in this repository. Not measured again since. |
 
-The held-out figure is the honest one. A lost line is listed in the preview, where you can release it.
+The held-out figure is the honest one. A lost line is listed on the check screen, but you cannot release it there.
 
 ## Which form questions reach a model
 

@@ -57,8 +57,6 @@ class JsonlTraceSink:
         line = (json.dumps(row, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         append_private(self._dir, f"{now:%Y-%m-%d}.jsonl", line, self._lock)
 
-    record_direct = __call__
-
 
 def build_trace_sink(app_data_root: Path) -> JsonlTraceSink:
     return JsonlTraceSink(app_data_root)

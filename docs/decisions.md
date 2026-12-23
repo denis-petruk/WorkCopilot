@@ -18,16 +18,16 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 3. Code decides, a model reads and writes
 
-**What:** Search, eligibility, ranking, legal answers and the order of steps are code. A model uses tools only for open form questions, within fixed limits.
+**What:** Search, eligibility, ranking, legal answers and the order of steps are code. A model reads postings and the résumé, and writes text. It has no tools.
 **Why:** Form layouts vary too much for rules alone, but the high-stakes parts have to be repeatable.
 **Rejected:** One agent running the whole process. It is hard to predict, hard to test and open to injected text.
-**Costs:** Some fillable forms are set aside.
+**Costs:** The person fills in more fields.
 
-## 4. LangGraph for runs, no saved state for forms
+## 4. LangGraph for the run, nothing saved
 
-**What:** The run is a LangGraph graph with interrupts, its state held in memory. The form graph saves nothing. Saved checkpoints went away with the `run` command: recorded outcomes are what recovery needs.
-**Why:** A plain loop handles human pauses and crashes badly. Form pages hold personal text that should not reach disk.
-**Rejected:** A hand-written resume mechanism, and saving form conversations.
+**What:** The run is one LangGraph graph of seven steps with two interrupts, its state held in memory. Recorded outcomes are all that recovery needs.
+**Why:** The two stops for a person and the routes between steps are easy to see and to test. Form pages hold personal text that should not reach disk.
+**Rejected:** A second graph in which a model chose tools to fill forms. It cost many calls for questions that belong to the person or to one writing call.
 **Costs:** A crash in the middle of a round starts that posting again, unless it was already handed to the person.
 
 ## 5. Patchright with a visible Chrome window
@@ -61,12 +61,10 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 9. Three kinds of form field
 
-**What:** Legal and identity fields: profile or person only. Open writing: a model with a redacted résumé. Ordinary choices: a model, limited to the options on the page.
+**What:** Legal and identity fields: profile or person only. Open writing: a model with a redacted résumé. Everything else: an exact rule from a confirmed fact, or the person.
 **Why:** A guess in a legal field is a false statement in someone's name.
 **Rejected:** One prompt that asks the model to be careful.
-**Costs:** More questions for the person.
-
-One suggestion remains: the country of the résumé address is offered as a place where the owner can work. Nothing uses it until the owner answers for that country, on the profile page or at the terminal, because an address is not a work permit.
+**Costs:** More fields for the person to fill in.
 
 ## 10. Outcomes are added, never rewritten
 
@@ -89,12 +87,14 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Rejected:** Keeping them as a dashboard.
 **Costs:** Quality checks need a key and time, and vary between runs.
 
-## 13. At most five calls to read a résumé
+## 13. One reading of a résumé
 
-**What:** One call per section, plus one retry for experience. Volunteer and leadership entries are stored as projects, not jobs.
-**Why:** A volunteer entry counted as a job inflates years of experience.
-**Rejected:** Unlimited retries.
-**Costs:** A failed section can need a manual check.
+**What:** One call per part (work, projects, the rest), each repeated at most once. Every value is checked against its own entry's lines, and code reads the name and contacts itself. Volunteer and leadership entries are stored as projects, not jobs. There is no second way to read a résumé: no role scanner, and no code that fills in what the model left out.
+**Why:** A guess is printed as the person's fact, and a volunteer entry counted as a job inflates years of experience.
+**Rejected:** Repair steps after the model, and a partial profile built from role lines when the model fails.
+**Costs:** A reading that fails twice stops the load. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
+
+*Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
 ## 14. One automatic loop over public Greenhouse boards
 
@@ -163,28 +163,32 @@ One suggestion remains: the country of the résumé address is offered as a plac
 
 ## 23. A CAPTCHA is never bypassed
 
-**What:** The run pauses until the person solves it, for up to 15 minutes. Then the posting is set aside.
+**What:** A check on a filled form is listed at the Submit stop, and the person passes it there. If a check hides the form itself, the job is skipped with that reason.
 **Why:** The site is asking for a human, and the answer should come from one.
 **Rejected:** Solving services, and switching browsers to avoid the check.
-**Costs:** An unattended run waits or loses that posting.
+**Costs:** Jobs behind an early check are lost.
+
+*Changed on 2026-12-23:* the run used to pause for up to 15 minutes.
 
 ## 24. The owner sees the exact lines before they are sent
 
-**What:** Code sorts each résumé line into work or not work. The owner sees both lists before the first model call, can hold back more, and can release a line held back by mistake. Later requests are built only from approved lines.
+**What:** Code sorts each résumé line into work or not work. Before the first model call the page counts both lists, opens them on request, and lets the owner hold back more. Later requests are built only from approved lines.
 **Why:** Pattern matching kept missing things: a contact block at the bottom, a referee, a street taken for a city. An independent check then found that held-back lines came back through the stored profile, because code had read the whole résumé a second time.
 **Rejected:** Better patterns alone. Sending the full résumé after masking.
-**Costs:** One more screen. On ten résumés the filter was not tuned on, it kept 78% of work lines, so the owner has to release the rest. Nursing and warehouse résumés did worst.
+**Costs:** On ten résumés the filter was not tuned on, it kept 78% of work lines, and the rest never reach the documents. Nursing and warehouse résumés did worst.
+
+*Changed on 2026-12-23:* the lists are folded, and a kept line can no longer be released on the page.
 
 ## 25. A model writes only questions that code recognises as open
 
-**What:** A model may draft an answer only when code recognises an English free-text question about work, motivation or experience. Every other question is answered by an exact rule from a confirmed fact, or goes to the owner. The model's own tools enforce this.
+**What:** A model may draft an answer only when code recognises an English free-text question about work, motivation or experience. Every other question is answered by an exact rule from a confirmed fact, or goes to the owner. The writer is only ever given those questions.
 **Why:** The first version listed sensitive topics and let the model take the rest. An attack with 105 new wordings found 24 legal or personal questions that the list had missed, some in French and Spanish.
 **Rejected:** A longer list of forbidden words, because each attack found new wordings.
 **Costs:** The owner answers more: 16 questions instead of 13 on the three test forms, and 7 of 20 ordinary open questions.
 
 ## 26. A larger model writes, a smaller one reads
 
-**What:** A 120B model writes documents. The 30B model still reads postings, and also writes when the larger one is unavailable.
+**What:** A 120B model writes documents. The 30B model reads postings.
 **Why:** In a blind comparison the 120B letters ranked first on all five postings and needed less repair, at about five seconds each. When reading postings it missed the required years on 3 of 14, and the smaller one missed none.
 **Rejected:** The 550B model, whose drafts had the most unsupported wording. One model for everything.
 **Costs:** One run per writer, ranked by an AI reviewer rather than a recruiter. Two models to keep an eye on.
@@ -195,3 +199,10 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Why:** The first page looked like any admin panel and said nothing about how the app works. The line shows its main rule at a glance: the app prepares, the person sends. The wording is now how people talk.
 **Rejected:** Cards, counters, icons and status colours. A light theme next to the dark one.
 **Costs:** The typeface has old-style figures, so a 1 or 0 in a phone number takes a second look. Errors have no colour of their own, because red belongs to the line.
+
+## 28. Two questions before, two stops per job
+
+**What:** The page takes the key, the résumé, the contacts and two legal answers. Then nothing is asked until a job is ready: once to approve the documents, once to press Submit. What the app cannot answer stays empty and is listed at Submit.
+**Why:** Questions, pauses and lists of jobs set aside kept interrupting. The person is at the form anyway when it is time to submit, so that is where the rest belongs.
+**Rejected:** Asking at the end of each round, remembering answers between employers, and the terminal commands `load` and `auto`, which needed the same screens a second time.
+**Costs:** Pay or notice period is typed on every form that asks. A job in a country without an answer is skipped. There is no list to bring a skipped job back.

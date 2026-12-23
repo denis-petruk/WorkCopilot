@@ -6,7 +6,7 @@ import asyncio
 import json
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,23 +16,18 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from job_automation.candidate.domain.intake import IntakeReviewState
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate
 from job_automation.entrypoints.config import AppSettings, load_env_files
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.llm import (
     LLMPort,
     LLMRequest,
     LLMResult,
-    LLMToolPort,
-    LLMToolRequest,
-    LLMToolResponse,
     ModelRole,
 )
-from job_automation.skills.application.service import SkillCatalogService
+from job_automation.skills.domain.seed import build_seed_catalog
 
 DATA = Path(__file__).parent / "data"
 MAX_429_RETRIES = 4
@@ -49,7 +44,7 @@ class Call:
     completion_tokens: int = 0
 
 
-class Recorder(httpx.AsyncBaseTransport, httpx.BaseTransport):
+class Recorder(httpx.AsyncBaseTransport):
     """Records every outgoing request. Offline it answers from ``responder`` and nothing leaves the process;
     live it forwards, waits out HTTP 429 a bounded number of times and records each attempt."""
 
@@ -100,23 +95,6 @@ class Recorder(httpx.AsyncBaseTransport, httpx.BaseTransport):
         assert response is not None
         return response
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if self.responder is not None:
-            return self._offline(request)
-        for attempt in range(MAX_429_RETRIES + 1):
-            started = time.perf_counter()
-            response = None
-            try:
-                with httpx.Client(timeout=None) as client:
-                    response = client.send(request)
-            finally:
-                self._record(request, response, started)
-            if response.status_code != 429 or attempt == MAX_429_RETRIES:
-                break
-            time.sleep(self._wait(response, attempt))
-        assert response is not None
-        return response
-
     def usage(self, start: int = 0) -> dict[str, float]:
         calls = self.calls[start:]
         return {
@@ -128,20 +106,15 @@ class Recorder(httpx.AsyncBaseTransport, httpx.BaseTransport):
         }
 
 
-class Router(LLMPort, LLMToolPort):
+class Router(LLMPort):
     """One port for every role, each served by the app's own ``NvidiaLLMAdapter`` over the recorder."""
 
     def __init__(self, settings: AppSettings, recorder: Recorder) -> None:
-        roles: tuple[ModelRole, ...] = ("MODEL_EXTRACT", "MODEL_WRITER", "MODEL_FORM")
-        self.adapters = {
-            r: NvidiaLLMAdapter(settings, r, async_transport=recorder, sync_transport=recorder) for r in roles
-        }
+        roles: tuple[ModelRole, ...] = ("MODEL_EXTRACT", "MODEL_WRITER")
+        self.adapters = {r: NvidiaLLMAdapter(settings, r, async_transport=recorder) for r in roles}
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         return await self.adapters[request.model_role].invoke(request, schema)
-
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        return self.adapters[request.model_role].invoke_tools(request)
 
 
 def candidates() -> dict[str, dict[str, Any]]:
@@ -179,16 +152,13 @@ def world(*, live: bool, recorder: Recorder, candidate: str | None = None) -> It
         settings = settings_for(Path(folder) / "data", live=live)
         database = SQLiteDatabase(settings.app_data_root / "application.db")
         database.apply_migrations()
-        catalog = SkillCatalogService(SQLiteSkillRepository(database)).ensure_seeded()
+        catalog = build_seed_catalog()
         names = tuple(n for s in catalog.skills for n in (s.canonical_name, *s.aliases))
         confirmed: Candidate | None = None
         if candidate is not None:
-            # Stored as a draft: the repository only lets an imported résumé become "ready", and no stage here needs it.
-            found = Candidate.model_validate(candidates()[candidate] | {"intake_status": "draft", "confirmed_at": None})
-            SQLiteCandidateRepository(database).upsert_upfront_candidate(
-                found, IntakeReviewState(base_revision=found.revision), expected_revision=None
-            )
-            confirmed = Candidate.model_validate(candidates()[candidate])
+            found = Candidate.model_validate(candidates()[candidate])
+            confirmed = found.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # its lines were checked
+            SQLiteCandidateRepository(database).save(confirmed, expected_revision=None)
         yield World(settings, database, recorder, Router(settings, recorder), names, confirmed)
 
 
@@ -196,17 +166,10 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def reply(content: object = "", tool_calls: Sequence[tuple[str, Mapping[str, object]]] = ()) -> dict[str, Any]:
+def reply(content: object = "") -> dict[str, Any]:
     """A chat-completions envelope for the offline responder."""
-    message: dict[str, Any] = {
-        "role": "assistant", "content": content if isinstance(content, str) else json.dumps(content)
-    }  # fmt: skip
-    if tool_calls:
-        message["tool_calls"] = [
-            {"id": f"c{n}-{name}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
-            for n, (name, args) in enumerate(tool_calls, 1)
-        ]
+    text = content if isinstance(content, str) else json.dumps(content)
     return {
-        "choices": [{"message": message, "finish_reason": "tool_calls" if tool_calls else "stop"}],
+        "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 100, "completion_tokens": 100},
     }

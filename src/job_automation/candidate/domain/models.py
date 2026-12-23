@@ -18,7 +18,6 @@ from job_automation.candidate.domain.dates import (
     parse_iso_partial_date,
 )
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
-from job_automation.shared.ids import stable_id
 from job_automation.skills.domain.models import CandidateSkill, ClosedModel
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -251,31 +250,6 @@ def entity_id(entity: ResumeEntity) -> str:
     return value
 
 
-class IntakeGap(CandidateModel):
-    gap_id: NonBlank
-    field_key: NonBlank
-    reason: NonBlank
-    blocking: bool
-    detail: str | None = None
-
-
-def intake_gap(field_key: str, reason: str, *, blocking: bool = False, detail: str | None = None) -> IntakeGap:
-    """A gap whose id follows from its field and reason, so the same finding is stored once."""
-    return IntakeGap(
-        gap_id=stable_id("gap", field_key, reason),
-        field_key=field_key,
-        reason=reason,
-        blocking=blocking,
-        detail=detail,
-    )
-
-
-class ReviewReadinessSnapshot(CandidateModel):
-    base_revision: int = Field(ge=0)
-    upfront_facts_reviewed: bool
-    pending_blocking_gap_count: int = Field(ge=0)
-
-
 # Raised when what may be read from a résumé gets stricter: an older profile is reviewed again before a model call.
 SEND_REVIEW_VERSION: Final = 1
 
@@ -285,9 +259,10 @@ class Candidate(CandidateModel):
     schema_version: SchemaVersion = 3
     revision: int = Field(default=0, ge=0)
     intake_status: IntakeStatus = "draft"
-    master_artifact_id: str | None = None
+    master_artifact_id: str | None = None  # only in a profile whose résumé file an older version stored
     send_review_version: int = 0
     reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
+    extraction_version: str | None = None  # the reading that built the résumé entries
     private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
@@ -306,7 +281,8 @@ class Candidate(CandidateModel):
     @property
     def needs_resume_review(self) -> bool:
         """A résumé was loaded by a version that could keep lines the owner never saw."""
-        return self.master_artifact_id is not None and self.send_review_version < SEND_REVIEW_VERSION
+        was_read = self.master_artifact_id is not None or bool(self.resume_entries())
+        return was_read and self.send_review_version < SEND_REVIEW_VERSION
 
     @property
     def review_stamp(self) -> str:
@@ -366,14 +342,9 @@ class Candidate(CandidateModel):
             if not value
         )
 
-    def confirm_ready(self, now: datetime, *, review_state: ReviewReadinessSnapshot) -> Candidate:
-        if (
-            self.intake_status not in ("in_review", "ready")
-            or review_state.base_revision != self.revision
-            or not review_state.upfront_facts_reviewed
-            or self.missing_required_fields()
-            or review_state.pending_blocking_gap_count
-        ):
+    def confirm_ready(self, now: datetime) -> Candidate:
+        """The owner has checked the profile: a résumé was read and the required facts are there."""
+        if self.intake_status == "draft" or self.missing_required_fields():
             raise CandidateNotReadyError("candidate:review_incomplete")
         fields = frozenset({*self.confirmed_fields, *populated_paths(self.personal_info, "personal_info")})
         return self.model_copy(update={"intake_status": "ready", "confirmed_at": now, "confirmed_fields": fields})

@@ -30,18 +30,6 @@ _GREENHOUSE_JOB_PATH = re.compile(r"/[A-Za-z0-9_-]+/jobs/[0-9]+")
 _GREENHOUSE_EMBED = re.compile(r"[A-Za-z0-9_-]+/[0-9]+")  # board/posting of the embed form
 _MAX_TEXT = 200
 _NEXT_CONTROL = 'button[type="button" i],input[type="button" i],button:not([type]):not([form]):not(form button)'
-_CHALLENGE_SIGNALS = """() => {
-  const shown = e => {
-    const box = e.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && getComputedStyle(e).visibility === 'visible';
-  };
-  const markers = [...document.querySelectorAll('[id],[class]')]
-    .filter(shown)
-    .flatMap(e => [e.id, ...e.classList])
-    .filter(t => /captcha|challenge|turnstile|cf-/i.test(t));
-  const frames = [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src);
-  return { markers, frames };
-}"""
 # A combobox's committed display (never the typed filter text in an open or editable input), whitespace-collapsed.
 _SHOWN = (
     "e => { if (e.getAttribute('aria-expanded') === 'true') return '';"
@@ -161,11 +149,16 @@ _SNAPSHOT = """() => {
   const signIn = hasVisiblePw || hasVisibleCode || clickTexts.some(t => authButton.test(t))
     || (authCue && visibleNonAuthInputs === 0 && (emailBox || clickTexts.some(t => /\\bcontinue\\b|^next$/i.test(t))));
 
-  const signals = (__CHALLENGE_SIGNALS__)();
+  const shown = e => {
+    const box = e.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(e).visibility === 'visible';
+  };
+  const markers = [...document.querySelectorAll('[id],[class]')].filter(shown)
+    .flatMap(e => [e.id, ...e.classList]).filter(t => /captcha|challenge|turnstile|cf-/i.test(t));
+  const frames = [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src);
   const buttonText = b => clean(named(b) || b.getAttribute('aria-label') || b.innerText || b.value);
   const buttons = [...document.querySelectorAll('button,input[type=submit],[role=button]')]
     .filter(isVisible).map(buttonText);
-  const nextButtons = [...document.querySelectorAll('__NEXT_CONTROL__')].filter(isVisible).map(buttonText);
   const cues = [...document.querySelectorAll('h1,h2,h3,legend,[role=heading],[aria-current="step"]')]
     .filter(isVisible)
     .map(h => clean(h.innerText))
@@ -173,12 +166,10 @@ _SNAPSHOT = """() => {
   const stepSignature = cues.join(' ');
   if (bodyText) cues.push(bodyText);
   return {
-    fields: out, ...signals, buttons, nextButtons, auth: signIn, cues,
+    fields: out, markers, frames, buttons, auth: signIn, cues,
     url: window.location?.href || '', step_signature: stepSignature,
   };
-}""".replace("__MAX_TEXT__", str(_MAX_TEXT)).replace(
-    "__NEXT_CONTROL__", _NEXT_CONTROL,
-).replace("__CHALLENGE_SIGNALS__", _CHALLENGE_SIGNALS).replace("__SHOWN__", _SHOWN)
+}""".replace("__MAX_TEXT__", str(_MAX_TEXT)).replace("__SHOWN__", _SHOWN)
 # Record a confirmed pick: React-Select clears its input after a pick, so the snapshot reads this back while the
 # display still shows what the pick produced (a compact "+1" for "Canada +1"); a changed display reads as itself.
 _REMEMBER_PICK = f"(e, v) => {{ e.dataset.jaChosen = v; e.dataset.jaShown = ({_SHOWN})(e); }}"
@@ -196,7 +187,6 @@ _PROBE_TIMEOUT_MS = 1500
 _PROBE_BUDGET_MS = 15000
 _MAX_PROBES = 30
 _SELECT_TIMEOUT_MS = 3000
-_SELECT_RETRIES = 1
 _PLACE_TIMEOUT_MS = 6000  # a geocoder answers slower than a fixed list
 _MAX_OPTIONS = 500
 _SUBMIT = re.compile(r"\bsubmit\b", re.IGNORECASE)
@@ -302,8 +292,8 @@ def _is_final(raw: dict[str, Any]) -> bool:
     )
 
 
-def _signals(raw: dict[str, Any]) -> PageSnapshot:
-    return PageSnapshot(frames=tuple(raw["frames"]), markers=tuple(raw["markers"]))
+def _challenged(raw: dict[str, Any]) -> bool:
+    return detect_challenge(PageSnapshot(frames=tuple(raw["frames"]), markers=tuple(raw["markers"])))
 
 
 def _form_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -350,13 +340,6 @@ async def _settle(
     raise failure
 
 
-async def _visible_all(locator: Locator, step: PageStep) -> tuple[list[Locator], int]:
-    """Return all visible matches for ``locator`` alongside the total match count."""
-    matches = await _guard(locator.all(), step)
-    visible = [el for el in matches if await _guard(el.is_visible(), step)]
-    return visible, len(matches)
-
-
 class ChromePage:
     def __init__(self, page: Page, *, expected_greenhouse_url: str | None = None) -> None:
         self.page = page
@@ -381,26 +364,18 @@ class ChromePage:
         if self._rejected_navigation:
             raise PageError("navigation_rejected", step)
 
-    async def _cookie_banners(self) -> list[Locator]:
-        try:
-            banners = await self.page.locator(_COOKIE_BANNER).all()
-            return [banner for banner in banners[:20] if await banner.is_visible()]
-        except Exception:
-            return []
-
     async def _dismiss_cookie_banner(self) -> bool:
-        """Try one visible, explicitly allowed button inside a cookie banner."""
+        """Click one visible "accept" button inside a cookie banner; a banner that cannot be closed is left."""
         try:
-            for banner in await self._cookie_banners():
-                buttons = await banner.get_by_role("button", name=_COOKIE_ACCEPT).all()
-                for button in buttons[:20]:
+            for banner in (await self.page.locator(_COOKIE_BANNER).all())[:20]:
+                if not await banner.is_visible():
+                    continue
+                for button in (await banner.get_by_role("button", name=_COOKIE_ACCEPT).all())[:20]:
                     if await button.is_visible():
                         self._check_destination("click")
                         await button.click(timeout=1500)
                         return True
-        except PageError:
-            raise
-        except Exception:
+        except BrowserError:
             return False
         return False
 
@@ -430,12 +405,12 @@ class ChromePage:
             raise
         return adapter, runtime
 
-    async def _read_dom(self, script: str) -> dict[str, Any]:
+    async def _read_dom(self) -> dict[str, Any]:
         failure: PageError | None = None
         for attempt in range(4):
             self._check_destination("snapshot")
             try:
-                raw: dict[str, Any] = await self.page.evaluate(script)
+                raw: dict[str, Any] = await self.page.evaluate(_SNAPSHOT)
                 self._check_destination("snapshot")
                 return raw
             except BrowserError as exc:
@@ -447,35 +422,25 @@ class ChromePage:
         raise failure or PageError("browser_error", "snapshot")
 
     async def snapshot(self) -> PageSnapshot:
-        raw = await self._read_dom(_SNAPSHOT)
-        signals = _signals(raw)
-        if detect_challenge(signals):
-            return signals  # Do not click a banner or probe fields while the human owns the page.
-        banner = bool(await self._cookie_banners())
-        if banner and await self._dismiss_cookie_banner():
-            raw = await self._read_dom(_SNAPSHOT)
-            signals = _signals(raw)
-            if detect_challenge(signals):
-                return signals
-            banner = bool(await self._cookie_banners())
+        raw = await self._read_dom()
+        challenged = _challenged(raw)  # then fields are read, but nothing on the page is clicked to read them
+        if not challenged and await self._dismiss_cookie_banner():
+            raw = await self._read_dom()
         auth = bool(raw.get("auth")) or has_sign_in_wording(tuple(str(c) for c in (raw.get("cues") or ())))
-        rows = await self._with_options(raw["fields"])
-        final = _is_final(raw)
+        rows = await self._with_options(raw["fields"], probe=not challenged)
         return PageSnapshot(
             fields=tuple(FormField(**{**_form_row(f), "options": tuple(f["options"])}) for f in rows),
-            frames=signals.frames,
-            markers=signals.markers,
-            final=final,
+            frames=tuple(raw["frames"]),
+            markers=tuple(raw["markers"]),
+            final=_is_final(raw),
             auth=auth,
-            has_next_button=not final and any(_NEXT.fullmatch(b) for b in raw.get("nextButtons", ())),
-            cookie_banner_survived=banner,
             url=str(raw.get("url") or ""),
             step_signature=str(raw.get("step_signature") or ""),
         )
 
-    async def _with_options(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def _with_options(self, rows: list[dict[str, Any]], *, probe: bool) -> list[dict[str, Any]]:
         """Comboboxes with 1..``_MAX_OPTIONS`` options become selects; probing is capped by count and time."""
-        started, probes = time.monotonic(), 0
+        started, probes = time.monotonic(), 0 if probe else _MAX_PROBES
         out: list[dict[str, Any]] = []
         for row in rows:
             if row.get("widget") == "combobox" and row.get("visible"):
@@ -539,9 +504,7 @@ class ChromePage:
             return
         editable = await _guard(target.evaluate("e => !e.readOnly"), "fill", field_id)
         failure = await self._pick_once(target, field_id, value, editable)
-        for _ in range(_SELECT_RETRIES):
-            if failure is None or failure.code == "option_not_found":  # the list will not change on a second try
-                break
+        if failure is not None and failure.code == "option_not_selected":  # a missing option stays missing
             failure = await self._pick_once(target, field_id, value, editable)
         if failure is None:
             return
@@ -573,10 +536,7 @@ class ChromePage:
             normed = [_norm(t) for t in texts]
             hit = _same_place(value, texts)
         if hit is None:
-            return PageError(  # a type-ahead list derives from the typed value: its count only
-                "option_not_found", "fill", field_id, option_count=len(texts), typeahead=bool(editable),
-                options=() if editable else tuple(texts),
-            )
+            return PageError("option_not_found", "fill", field_id)
         selector = await self._options_selector(target, field_id)
         self._check_destination("fill")
         await _guard(self.page.locator(selector).nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
@@ -621,11 +581,12 @@ class ChromePage:
         await _settle(self.page, "upload")
 
     async def advance(self) -> None:
-        raw = await self._read_dom(_SNAPSHOT)
-        if detect_challenge(_signals(raw)) or _is_final(raw):
+        raw = await self._read_dom()
+        if _is_final(raw) or _challenged(raw):
             raise PageError("field_missing", "click")
         candidates = self.page.locator(_NEXT_CONTROL).and_(self.page.get_by_role("button", name=_NEXT))
-        visible, _ = await _visible_all(candidates, "click")
+        matches = await _guard(candidates.all(), "click")
+        visible = [button for button in matches if await _guard(button.is_visible(), "click")]
         if len(visible) != 1:
             raise PageError("field_ambiguous" if visible else "field_missing", "click")
         self._check_destination("click")
@@ -658,11 +619,3 @@ class ChromePage:
             if self._before_submit is None or asyncio.get_running_loop().time() >= deadline:
                 return False
             await asyncio.sleep(min(0.2, _CONFIRM_TIMEOUT_S))
-
-    async def captcha_status(self) -> Literal["success", "unclear"]:
-        """Success only when no challenge signal remains on the live page; anything else stays paused."""
-        signals = _signals(await self._read_dom(_CHALLENGE_SIGNALS))
-        return "unclear" if detect_challenge(signals) else "success"
-
-    async def wait_settle(self, timeout_ms: int = 4000) -> None:
-        await _settle(self.page, "navigate", timeout_ms=min(max(1, timeout_ms), 4000))

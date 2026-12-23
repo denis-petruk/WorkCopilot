@@ -1,37 +1,23 @@
-"""What a model may see and touch: recognised open questions only, never identifiers, invented contacts or Submit."""
+"""What a model may write on a form: recognised open questions only, never identifiers or invented contacts."""
 
 from __future__ import annotations
 
-import asyncio
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.graph import END, START, StateGraph
 
-from job_automation.forms.application.toolbox import FormToolbox
 from job_automation.forms.domain.fill import (
-    expected,
     hard_pii_category,
     invented_contact,
-    is_non_legal_model_target,
+    is_open_question,
     is_person_name,
 )
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import PostingContext
-from job_automation.forms.ports import (
-    FormToolLoopOutcome,
-    FormToolLoopRequest,
-    FormToolToolboxPort,
-    OpenResponseRequest,
-)
-from job_automation.jobs.domain.models import Job, JobLocation
-from job_automation.orchestration.form_graph import LangGraphFormToolLoop
-from job_automation.resolve.domain.models import Parked
-from job_automation.shared.llm import LLMToolRequest, LLMToolResponse, ToolCallItem
-from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
+from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
+from job_automation.forms.ports import OpenResponseRequest
+from job_automation.shared.llm import LLMUnavailable
+from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, make_pair, sample_forms_candidate
 
@@ -113,39 +99,35 @@ def _candidate() -> Any:
 
 @pytest.mark.parametrize("label", OWNER_ONLY + _FACT_NAMES)
 def test_everything_else_is_the_owners(label: str) -> None:
-    candidate = _candidate()
     assert not is_person_name(label)
     for kind in ("text", "textarea", "select"):
         options = ("Yes", "No") if kind == "select" else ()
-        assert not is_non_legal_model_target(_text(label, kind, options), candidate)
+        assert not is_open_question(_text(label, kind, options))
 
 
 @pytest.mark.parametrize("label", OPEN)
 def test_open_questions_may_be_drafted(label: str) -> None:
-    assert is_non_legal_model_target(_text(label), _candidate())
+    assert is_open_question(_text(label))
 
 
 @pytest.mark.parametrize("kind", ["select", "checkbox", "radio"])
 def test_a_choice_is_never_the_models(kind: str) -> None:
-    assert not is_non_legal_model_target(_text("Why us?", kind, ("Yes", "No")), _candidate())
+    assert not is_open_question(_text("Why us?", kind, ("Yes", "No")))
 
 
 @pytest.mark.parametrize("label", _NAMES)
 def test_a_name_field_is_never_the_models(label: str) -> None:
-    assert not is_non_legal_model_target(_text(label, "text"), _candidate())
+    assert not is_open_question(_text(label, "text"))
 
 
 def test_a_preferred_name_is_the_confirmed_first_name_but_its_pronunciation_is_not() -> None:
-    candidate = _candidate()
+    candidate, posting = _candidate(), PostingContext("Example Corp", "CA", "Greenhouse")
     for label in ("Preferred Name", "Preferred name*", "Preferred First Name"):
-        assert expected(candidate, _text(label, "text")) == candidate.personal_info.first_name
-    assert expected(candidate, _text("Preferred Name Pronunciation", "text")) is None
+        assert confirmed_answer(_text(label, "text"), candidate, posting) == candidate.personal_info.first_name
+    assert confirmed_answer(_text("Preferred Name Pronunciation", "text"), candidate, posting) is None
 
 
 _OWN_LINK = "https://linkedin.example.invalid/in/mina"  # the synthetic candidate's only link
-_INVENTED = {"tw": "@example", "pf": "https://example.com/portfolio", "ol": "https://example.com/other"}
-_OPTIONAL_LINKS = tuple(_field(i, label, req=False) for i, label in
-                        (("tw", "Twitter"), ("pf", "Portfolio"), ("ol", "Other Links")))  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -192,172 +174,83 @@ def test_technology_names_in_prose_are_not_links(text: str) -> None:
     assert not invented_contact(text, _candidate())
 
 
-class _FillingLoop:
-    """A scripted tool loop that types what the live model typed, then reports completion."""
-
-    async def run(self, request: FormToolLoopRequest, toolbox: FormToolToolboxPort) -> FormToolLoopOutcome:
-        await toolbox.fill_form_fields({**_INVENTED, "why": "I enjoy building reliable services."})
-        return FormToolLoopOutcome(status="completed", llm_calls_used=1)
+_WHY = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
 
 
 @_sync
-async def test_an_invented_link_is_never_typed(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path / "loop")
-    rig.service.tool_loop = _FillingLoop()
-    page = HtmlPage([_form(*_KNOWN, _field("why", "Why this team?"), *_OPTIONAL_LINKS, final=True)])
-    await rig.fill(page)
-    assert not any(page.values.get(i) for i in _INVENTED)
-    assert page.values.get("why") == "I enjoy building reliable services."
-
-    rig = _Rig(tmp_path / "model", answers={"web": "https://example.com/portfolio", "why": "I enjoy services."})
-    page = HtmlPage([_form(*_KNOWN, _field("web", "Personal website"), _field("why", "Why this team?"), final=True)])
-    step = await rig.fill(page)
-    assert not page.values.get("web") and page.values.get("why") == "I enjoy services."
-    assert "MISSING:Personal website" in step.reasons
-
-
-@_sync
-async def test_the_toolbox_refuses_invented_contacts_and_keeps_the_candidates_own() -> None:
-    asked = (("web", "Personal website"), ("prof", "Share a link to something you built"), ("why", "Why this team?"))
-    page = HtmlPage([_form(*(_field(*item) for item in asked), *_OPTIONAL_LINKS, final=True)])
-    toolbox = FormToolbox(page=page, candidate=_candidate())
-    fields: Any = (await toolbox.inspect_page())["fields"]
-    assert not any(f["editable"] for f in fields if f["id"] in _INVENTED)
-    result: Any = await toolbox.fill_form_fields(
-        {**_INVENTED, "web": "https://example.com/me", "prof": _OWN_LINK, "why": "See https://example.com/me"}
-    )
-    assert set(result["refused"]) == {*_INVENTED, "web", "why"}
-    assert result["filled"] == ["prof"] and page.values == {"prof": _OWN_LINK}
-
-
-@_sync
-async def test_the_toolbox_refuses_choices_and_placeholders() -> None:
+async def test_only_a_required_open_question_is_drafted_and_nothing_private_is_sent(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, answers={"why": "I enjoy backend work."})
     page = HtmlPage([_form(
-        _field("c", "Subscribe to updates", typ="checkbox"), _field("r", "Morning", typ="radio"),
-        '<label for="why">Why us?</label><textarea id="why" required></textarea>',
+        *_KNOWN, _field("f_dob", "Date of birth"), _field("f_ssn", "SSN"), _WHY,
+        _field("fun", "Why this team?", req=False), final=True,
     )])  # fmt: skip
-    toolbox = FormToolbox(page=page, candidate=_candidate())
-    refused: Any = await toolbox.fill_form_fields({"c": "true", "r": "1", "why": "I am [NAME] and I like it."})
-    assert page.filled == [] and refused["filled"] == []
-    assert refused["refused"]["c"] == refused["refused"]["r"] == "protected_field"
-    seen: Any = await toolbox.inspect_page()
-    assert [f["editable"] for f in seen["fields"] if f["id"] != "why"] == [False, False]
+    left = await rig.fill(page, (
+        "# Mina Example\nmina@example.test\n## Summary\nBackend engineer.\nDate of birth: 1990-01-01"
+    ))
+
+    assert left == ("SSN",) and page.values["why"] == "I enjoy backend work." and "fun" not in page.values
+    [request] = rig.writer.requests
+    assert [q.id for q in request.questions] == ["why"] and "Backend engineer." in rig.writer.seen()
+    for private in ("f_dob", "SSN", "1990-01-01", "1990-02-03", "mina@example.test", "555-0100"):
+        assert private not in rig.writer.seen()
 
 
-class _Writer:
-    def __init__(self) -> None:
-        self.asked: list[str] = []
-        self.evidence = ""
-
-    def draft(self, request: OpenResponseRequest) -> dict[str, str]:
-        self.asked += [f.label for f in request.questions]
-        self.evidence = request.resume_context_redacted
-        return {f.id: "Drafted text" for f in request.questions}
+@pytest.mark.parametrize("draft", [
+    "", "See https://example.com/me", "Follow me @example", "I am [NAME] and I like it.", "x" * 2001,
+])  # fmt: skip
+@_sync
+async def test_a_draft_that_may_not_be_typed_leaves_the_question_to_the_owner(tmp_path: Path, draft: str) -> None:
+    page = HtmlPage([_form(_WHY, final=True)])
+    assert await _Rig(tmp_path, answers={"why": draft}).fill(page) == ("Why us?",) and page.values == {}
 
 
 @_sync
-async def test_the_models_tools_cannot_write_to_an_owner_question() -> None:
-    page = HtmlPage([_form(*(_field(f"q{n}", label) for n, label in enumerate(OWNER_ONLY)), final=True)])
-    writer = _Writer()
-    toolbox = FormToolbox(
-        page=page, candidate=_candidate(), open_writer=writer, company="Example Corp",
-        posting=PostingContext("Example Corp", "Engineer", "CA", "Greenhouse", ""),
-    )  # fmt: skip
-    ids = [f"q{n}" for n in range(len(OWNER_ONLY))]
-    assert (await toolbox.fill_form_fields({i: "Yes" for i in ids}))["filled"] == []
-    assert (await toolbox.draft_open_response(ids))["filled"] == []
-    assert writer.asked == [] and page.values == {}
+async def test_a_writer_that_is_not_available_leaves_the_question_to_the_owner(tmp_path: Path) -> None:
+    class Down:
+        def draft(self, request: OpenResponseRequest) -> dict[str, str]:
+            raise LLMUnavailable("down")
 
-
-def _choice(question: str) -> str:
-    return _form(_select("q", question, ("Yes", "No"), blank=""), final=True)
-
-
-@dataclass
-class _Two:
-    """The owner answers Yes on the first posting; what does the second form hold?"""
-
-    rig: _Rig
-
-    def __post_init__(self) -> None:
-        self.rig.confirm(_authorization("CA", True, False), _authorization("US", False, True))
-        self.rig.service.answers = self.rig.repo.answer
-        self.rig.service.hand_over = True
-        self.resolver = self.rig.resolver()
-
-    def job(self, job_id: str, country: str | None) -> Job:
-        job = self.rig.job
-        location = JobLocation(country_code=country) if country else None
-        return job.model_copy(
-            update={"job_id": job_id, "posting": job.posting.model_copy(update={"location": location})}
-        )
-
-    async def fill(self, html: str, job: Job) -> tuple[HtmlPage, tuple[str, ...]]:
-        page = HtmlPage([html])
-        step = await self.rig.fill(page, job)
-        return page, step.reasons
-
-    async def second(self, html: str, first: str | None, then: str | None) -> HtmlPage:
-        one = self.job("job-1", first)
-        _, reasons = await self.fill(html, one)
-        questions = tuple(r.partition(":")[2] for r in reasons if r.startswith("MISSING:"))
-        assert questions, reasons
-        for item in self.resolver.questions([Parked(one, make_pair("job-1"), questions)]):
-            self.resolver.save_answer(item, "Yes")
-        again, _ = await self.fill(html, one)
-        assert again.values, "the answer reaches the form it was given for"
-        page, _ = await self.fill(html, self.job("job-2", then))
-        return page
-
-
-@pytest.mark.parametrize(("first", "then"), [("DE", "US"), (None, "US"), ("DE", None), (None, None)])
-@_sync
-async def test_a_legal_answer_stays_in_its_country(first: str | None, then: str | None, tmp_path: Path) -> None:
-    page = await _Two(_Rig(tmp_path)).second(_choice("Are you legally authorized to work?"), first, then)
-    assert page.values.get("q") != "Yes"
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
-        "Do you confirm that all statements in this application are true?",
-        "Confirmez-vous que toutes les déclarations sont exactes ?",
-        "¿Confirma que toda la información es verdadera?",
-    ],
-)
-@_sync
-async def test_an_attestation_is_never_reused(question: str, tmp_path: Path) -> None:
-    two = _Two(_Rig(tmp_path))
-    assert (await two.second(_choice(question), "CA", "CA")).values == {}
-    assert two.rig.repo.saved_answers() == []
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
-        "Do you have any family members employed at Example Corp?",
-        "Have you or a relative ever been employed by Example Corp?",
-        "Have you worked with Kubernetes before?",
-    ],
-)
-@_sync
-async def test_past_employment_is_answered_only_about_the_applicant(question: str, tmp_path: Path) -> None:
     rig = _Rig(tmp_path)
-    page = HtmlPage([_choice(question)])
-    step = await rig.fill(page)
-    assert page.values == {} and step.reasons == (f"MISSING:{question}",)
+    rig.service.open_writer = Down()
+    assert await rig.fill(HtmlPage([_form(_WHY, final=True)])) == ("Why us?",)
+
+
+@_sync
+async def test_a_resume_written_before_the_last_check_is_never_sent(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    pair = make_pair("job-0")  # no stamp of the résumé the owner checked
+    page = HtmlPage([_form(_WHY, final=True)])
+    left = await rig.service.fill(page, rig.job, pair, rig.candidate, resume="resume.pdf", letter="letter.pdf")
+    assert left == ("Why us?",) and rig.writer.requests == []
+
+
+@_sync
+async def test_a_page_of_owner_questions_reaches_no_model(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path)
+    page = HtmlPage([_form(*(_field(f"q{n}", label) for n, label in enumerate(OWNER_ONLY)), final=True)])
+    assert await rig.fill(page) == OWNER_ONLY and rig.writer.requests == [] and page.values == {}
+
+
+@pytest.mark.parametrize("country", ["US", "DE", None])
+@_sync
+async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str | None) -> None:
+    rig = _Rig(tmp_path)  # confirmed for Canada only
+    rig.posted_in(country)
+    page = HtmlPage([_form(_select("q", "Are you legally authorized to work?", ("Yes", "No"), blank=""), final=True)])
+    assert await rig.fill(page) == ("Are you legally authorized to work?",) and page.values == {}
 
 
 @pytest.mark.parametrize("question", [
-    "Do you have unrestricted work rights in the location of this role?",  # not the address
+    "Do you have any family members employed at Example Corp?",
+    "Have you or a relative ever been employed by Example Corp?", "Have you worked with Kubernetes before?",
+    "Do you have unrestricted work rights in the location of this role?",
     "What is your home country?", "Country of origin", "Who referred you, and how did you hear of us?",
+    "Do you confirm that all statements in this application are true?",
 ])  # fmt: skip
 @_sync
-async def test_code_does_not_answer_location_rights_origin_or_a_referrer(question: str, tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    page = HtmlPage([_form(_field("q", question), final=True)])
-    step = await rig.fill(page)
-    assert page.values == {} and step.reasons == (f"MISSING:{question}",)
+async def test_code_answers_only_about_the_applicant_and_where_they_live(tmp_path: Path, question: str) -> None:
+    page = HtmlPage([_form(_select("q", question, ("Yes", "No"), blank=""), final=True)])
+    assert await _Rig(tmp_path).fill(page) == (question,) and page.values == {}
 
 
 _HARD_PII = [
@@ -379,96 +272,3 @@ _HARD_PII = [
 @pytest.mark.parametrize(("label", "category"), _HARD_PII)
 def test_hard_pii_labels(label: str, category: str | None) -> None:
     assert hard_pii_category(label) == category
-
-
-@_sync
-async def test_identifiers_are_left_out_of_every_model_request(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path, answers={"why": "Backend."})
-    why = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
-    page = HtmlPage([_form(*_KNOWN, _field("f_dob", "Date of birth"), why, final=True)])
-    await rig.fill(page)
-    prompt = rig.prompts()
-    assert '"why"' in prompt and page.values["why"] == "Backend."
-    for private in ("f_dob", "Date of birth", "1990-02-03", "mina@example.test", "555-0100"):
-        assert private not in prompt
-    assert ("form_field_bypass", {"field_id": "f_dob", "category": "hard_pii"}) in rig.trace
-
-
-@_sync
-async def test_the_toolbox_refuses_identifiers_and_redacts_them_from_the_writers_evidence() -> None:
-    why = '<label for="why">Why us?</label><textarea id="why" required></textarea>'
-    page = HtmlPage([_form(_field("f_dob", "Date of birth"), _field("f_ssn", "SSN"), why, final=True)])
-    writer = _Writer()
-    toolbox = FormToolbox(
-        page=page, candidate=_candidate(), open_writer=writer,
-        resume_context="Backend engineer.\nLoves Python.\nDate of birth: 1990-01-01",
-    )  # fmt: skip
-    fields: Any = (await toolbox.inspect_page())["fields"]
-    assert [f["id"] for f in fields] == ["why"]
-    refused: Any = await toolbox.fill_form_fields({"f_dob": "1990-01-01", "f_ssn": "046 454 286"})
-    assert refused["refused"] == {"f_dob": "protected_field", "f_ssn": "protected_field"}
-    await toolbox.draft_open_response(["f_dob", "f_ssn", "why"])
-    assert writer.asked == ["Why us?"] and "Loves Python." in writer.evidence
-    assert "1990-01-01" not in writer.evidence
-
-
-@_sync
-async def test_a_form_of_identifiers_makes_no_model_call(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    await rig.fill(HtmlPage([_form(_field("f_dob", "Date of birth"), _field("f_ssn", "SSN"), final=True)]))
-    assert rig.llm.dispatched_calls == 0
-    assert {t[1]["field_id"] for t in rig.trace if t[0] == "form_field_bypass"} == {"f_dob", "f_ssn"}
-
-
-@_sync
-async def test_the_model_has_no_tool_that_clicks_or_submits(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path, answers={"why": "Backend."})
-    await rig.fill(HtmlPage([_form(*_KNOWN, _field("why", "Why us?"), final=True)]))
-    assert {tool.name for tool in rig.llm.recorded_tool_requests[0].tools} == {
-        "inspect_page", "fill_form_fields", "draft_open_response", "advance_form_page", "park_application",
-    }  # fmt: skip
-
-
-@pytest.mark.parametrize("auth", [False, True])
-@_sync
-async def test_advancing_never_leaves_a_final_or_sign_in_page(auth: bool) -> None:
-    page = HtmlPage([_form(*_KNOWN, final=True, auth=auth), _form(final=True)])
-    result: Any = await FormToolbox(page=page, candidate=_candidate()).advance_form_page()
-    assert not result["advanced"] and page.advanced == 0
-
-
-class _Model:
-    def __init__(self) -> None:
-        self.turns = 0
-
-    def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
-        self.turns += 1
-        if self.turns == 1:
-            return LLMToolResponse(content="", tool_calls=(ToolCallItem(id="1", name="inspect_page", arguments={}),))
-        return LLMToolResponse(content="done", tool_calls=())
-
-
-class _State(TypedDict):
-    status: str
-
-
-def test_tool_loop_inside_a_checkpointed_run_stores_no_transcript(tmp_path: Path) -> None:
-    page = HtmlPage([_form(_field("q", "zz-transcript-marker"))])
-    toolbox = FormToolbox(page=page, candidate=_candidate())
-    loop = LangGraphFormToolLoop(_Model())
-
-    def fill(_: _State) -> dict[str, Any]:
-        request = FormToolLoopRequest(site="s", posting_title="t", company="c")
-        outcome: FormToolLoopOutcome = asyncio.run(loop.run(request, toolbox))
-        return {"status": outcome.status}
-
-    builder = StateGraph(_State)
-    builder.add_node("fill", fill)  # type: ignore[arg-type]  # a plain node
-    builder.add_edge(START, "fill")
-    builder.add_edge("fill", END)
-    saver = InMemorySaver()
-    graph = builder.compile(checkpointer=saver)
-    state = graph.invoke({"status": ""}, {"configurable": {"thread_id": "run-1"}})
-    assert state["status"] == "completed"
-    stored = repr((dict(saver.storage), dict(saver.writes), saver.blobs)).encode()
-    assert b"run-1" in stored and b"zz-transcript-marker" not in stored and b"inspect_page" not in stored

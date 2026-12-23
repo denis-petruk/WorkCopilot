@@ -7,7 +7,8 @@ import asyncio
 import pytest
 from pydantic import BaseModel
 
-from job_automation.candidate.domain.extraction import validate_and_normalize_extraction
+from job_automation.candidate.domain.extraction import checked_extraction
+from job_automation.candidate.domain.skill_names import PlainSkillNames
 from job_automation.infrastructure.llm.budget import output_budget, prompt_token_estimate
 from job_automation.infrastructure.llm.resume_parser import RESUME_EXTRACTION_VERSION, LLMResumeParser
 from job_automation.shared.llm import (
@@ -97,11 +98,12 @@ def test_repeated_sections_keep_distinct_positions_and_details_without_cross_sec
     assert result.projects[0].highlights == ["Charted local weather."]
 
 
-def test_failure_does_not_commit_partial_sections_or_exceed_global_budget() -> None:
-    port = _Sections(failures=frozenset(range(2, 10)))
-    with pytest.raises(LLMSchemaError):
+@pytest.mark.parametrize(("error", "calls"), [(LLMTimeout, 2), (LLMSchemaError, 3)])
+def test_only_a_broken_answer_is_asked_for_again_and_only_once(error: type[Exception], calls: int) -> None:
+    port = _Sections(failures=frozenset(range(2, 10)), error=error)
+    with pytest.raises(error):
         asyncio.run(LLMResumeParser(port, max_retries=5).extract(_SOURCE))
-    assert len(port.calls) <= 5  # the global budget (_MAX_CALLS)
+    assert len(port.calls) == calls  # the first part, then the second; a broken answer once more
 
 
 _NO_PROJECTS = _SOURCE[: _SOURCE.index("Projects\n", _SOURCE.index("Valley Library"))].replace(
@@ -132,13 +134,12 @@ def _four_sections() -> str:
     return _SOURCE.replace("Python, SQL", technical)
 
 
-def test_large_dedicated_skills_section_is_isolated_with_four_calls() -> None:
+def test_a_long_skills_section_travels_with_the_rest_of_the_profile() -> None:
     port = _Sections()
     asyncio.run(LLMResumeParser(port).extract(_four_sections()))
-    assert len(port.calls) == 4
+    assert len(port.calls) == 3
     calls_with_tools = [call for call in port.calls if "Unique tools" in call.messages[-1].content]
-    assert len(calls_with_tools) == 1 and "North Lake College" not in calls_with_tools[0].messages[-1].content
-    assert any("North Lake College" in call.messages[-1].content for call in port.calls)
+    assert len(calls_with_tools) == 1 and "North Lake College" in calls_with_tools[0].messages[-1].content
 
 
 class _SlowPort:
@@ -262,9 +263,9 @@ class _MasterShape:
 def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> None:  # FLS-01, FLS-04
     port = _MasterShape()
     extracted = asyncio.run(LLMResumeParser(port).extract(_MASTER_SHAPE))
-    result = validate_and_normalize_extraction(extracted, source_text=_MASTER_SHAPE).payload
+    result = checked_extraction(extracted, source_text=_MASTER_SHAPE, names=PlainSkillNames())
 
-    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v14"
+    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v16"
     assert sum(map(len, port.chunks.values())) <= 4
     assert any("Workshop Mentor" in chunk for chunk in port.chunks["projects"])
     assert not any("Workshop Mentor" in chunk for chunk in port.chunks["experience"])
@@ -276,7 +277,6 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     ]
     assert result.projects is not None
     assert [p.name for p in result.projects] == ["Trail Notes", "Tide Board", "Quarry Map", "Workshop Mentor"]
-    assert result.projects[0].description == "Offline field journal"
     assert result.projects[0].highlights == ["Synced notes without a network."]
     assert result.education is not None and len(result.education) == 2
     assert result.credentials is not None
@@ -285,34 +285,6 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     names = [p.name for p in result.projects] + [c.name for c in result.credentials]
     names += [s.name for s in result.skills or []]
     assert not leaked & {name.casefold() for name in names}
-
-
-# Four sections in order: profile (1), skills (2), experience (3), projects (4).
-@pytest.mark.parametrize("error", [LLMTimeout, LLMSchemaError])
-def test_failed_experience_gets_one_halved_retry_and_keeps_model_roles(error: type[Exception]) -> None:  # S44E-06
-    port = _Sections(failures=frozenset({3}), error=error)
-    result = asyncio.run(LLMResumeParser(port).extract(_four_sections()))
-    assert len(port.calls) == 5
-    assert port.calls[3].max_tokens == port.calls[2].max_tokens // 2
-    assert "Coached engineers" in port.calls[3].messages[-1].content
-    assert not result.role_evidence_only
-    assert result.experience and len(result.experience) == 3
-
-
-def test_failed_experience_retry_without_role_evidence_still_raises() -> None:  # S44E-06
-    # `_SOURCE` has no anchored role lines, so the fallback has nothing to return and the error stands as before;
-    # the grounded fallback itself is covered by test_partial_role_intake.
-    port = _Sections(failures=frozenset({3, 4}))
-    with pytest.raises(LLMSchemaError):
-        asyncio.run(LLMResumeParser(port).extract(_four_sections()))
-    assert len(port.calls) == 4
-
-
-def test_failure_outside_experience_gets_no_extra_call_on_four_sections() -> None:
-    port = _Sections(failures=frozenset({1}))
-    with pytest.raises(LLMSchemaError):
-        asyncio.run(LLMResumeParser(port).extract(_four_sections()))
-    assert len(port.calls) == 1
 
 
 _CV_TEXT = ("Built synthetic résumé index tooling for offline tests; documented intake evidence. " * 200)[:16_000]

@@ -12,29 +12,26 @@ from evals.stages.extraction import Cache, extract
 from job_automation.entrypoints import bootstrap
 from job_automation.infrastructure.llm.job_inference import chunk_jd
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
-from job_automation.infrastructure.storage.skill_repo import SQLiteSkillRepository
 from job_automation.jobs.application.pipeline import prescreen
 from job_automation.jobs.domain.models import JobModel
 from job_automation.jobs.domain.policies import match_job
-from job_automation.skills.application.service import SkillCatalogService
+from job_automation.skills.domain.seed import build_seed_catalog
 
 Decide = Callable[[Case, JobModel | None], tuple[bool, str | None]]
 
 
 def decider(context: World) -> Decide:
     """The same order as the run graph: pre-screen on the chunks, then match the job model."""
-    candidates = SQLiteCandidateRepository(context.database)
-    skills = SkillCatalogService(SQLiteSkillRepository(context.database))
-    profile = bootstrap._prescreen_profile(candidates, skills, context.skill_names, now)()
-    evidence = bootstrap._candidate_evidence(candidates, skills, now)()
-    background = bootstrap._candidate_background(candidates, now)()
+    found = SQLiteCandidateRepository(context.database).get_active_candidate()
+    assert found is not None
+    facts = bootstrap.candidate_facts(found, build_seed_catalog(), context.skill_names, now().date())
 
     def decide(case: Case, model: JobModel | None) -> tuple[bool, str | None]:
-        if reason := prescreen(chunk_jd(case.text, context.skill_names), profile):
+        if reason := prescreen(chunk_jd(case.text, context.skill_names), facts.skills):
             return False, reason
         if model is None:
             return False, "extraction_failed"
-        match = match_job(model, evidence, background)
+        match = match_job(model, facts.evidence, facts.background)
         return match.route == "proceed", match.reason
 
     return decide

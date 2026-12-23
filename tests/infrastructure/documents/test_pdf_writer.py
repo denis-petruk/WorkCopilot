@@ -2,15 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import io
-import json
-import stat
-from collections.abc import Awaitable
-from dataclasses import replace
 from datetime import date
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -18,22 +11,15 @@ from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
 from job_automation.candidate.domain.identity import owner_words, withhold_identity
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
-from job_automation.entrypoints import bootstrap
-from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
-from job_automation.jobs.application.pipeline import PipelinePorts, run_pipeline
 from job_automation.tailoring.domain.documents import (
-    Document,
-    DocumentPair,
     EvidenceHeader,
     EvidencePosition,
     EvidenceProject,
     TailoringFacts,
     render_resume,
 )
-from tests.support.pipeline_fakes import _Fakes, posting
 
 TEXT = "\n".join(
     [
@@ -169,75 +155,6 @@ def test_unmapped_character_still_raises_charset(render: str) -> None:
             render_letter_pdf(LETTER + " \u6f22", TEXT, company="X", role="Y", today=_TODAY)
 
 
-_JOB = cast(Any, SimpleNamespace(posting=SimpleNamespace(company="Harbor", title="Dev")))
-
-
-def _pair(resume: str = TEXT, letter: str = LETTER) -> DocumentPair:
-    return DocumentPair(
-        job_id="job-1",
-        resume=Document(kind="resume", revision=1, text=resume, flags=()),
-        letter=Document(kind="letter", revision=1, text=letter, flags=()),
-    )
-
-
-def _ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pair: DocumentPair) -> PipelinePorts:
-    async def tailor(job: object, route: str) -> DocumentPair:
-        return pair
-
-    async def gated(job: object) -> SimpleNamespace:  # stub ripple for TailoringService.gated (S6 decision)
-        return SimpleNamespace(  # the GateResult fields the bootstrap tailor reads (S7 ripple)
-            pair=pair, outcome="passed", resume_flags=(), letter_flags=(), hard=(), gate_calls=0, raw=None
-        )
-
-    container = SimpleNamespace(service=SimpleNamespace(tailor=tailor, gated=gated))
-    monkeypatch.setattr(bootstrap, "build_tailoring_container", lambda settings, database: container)
-    return bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
-
-
-def test_run_writes_two_pdfs_and_txt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ports = _ports(tmp_path, monkeypatch, _pair())
-    files = asyncio.run(_collect(ports.tailor(_JOB)))
-    assert sorted(files) == ["letter.pdf", "letter.txt", "resume.pdf", "resume.txt"]
-    fakes = _Fakes([posting("good")])
-    fakes.ports()  # the fake port set also accepts bytes
-    for name, data in files.items():
-        ports.write("abc", name, data)
-    folder = tmp_path / "output" / ports.run_id / "abc"
-    assert sorted(p.name for p in folder.iterdir()) == sorted(files)
-    assert all(stat.S_IMODE((folder / n).stat().st_mode) == 0o600 for n in files)
-    assert "Synthetic letter" in _text((folder / "letter.pdf").read_bytes())
-    report = asyncio.run(
-        run_pipeline(replace(fakes.ports(), tailor=_bytes_tailor), max_requests=3, backoff=0.0)
-    )
-    key = report.postings[0].key
-    assert report.documents == (f"{key}/resume.pdf", f"{key}/resume.txt")
-    assert json.loads(json.dumps(report.model_dump(mode="json")))["documents"]
-
-
-async def _collect(awaitable: Awaitable[Any]) -> Any:  # port type widened to Mapping | TailoredPosting (S6)
-    got = await awaitable
-    return getattr(got, "files", got)  # the gated tailor returns a TailoredPosting; its files are the old dict (S7)
-
-
-async def _bytes_tailor(job: object) -> dict[str, str | bytes]:
-    return {"resume.pdf": b"%PDF-1.4 synthetic", "resume.txt": "Synthetic"}
-
-
-def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ports = _ports(tmp_path, monkeypatch, _pair(resume=TEXT + "\n- filler " * 400))
-    with pytest.raises(ValueError, match="run:pdf_failed:too_long"):
-        asyncio.run(_collect(ports.tailor(_JOB)))
-    fakes = _Fakes([posting("good")])
-
-    async def failing(job: object) -> dict[str, str | bytes]:
-        raise ValueError("run:pdf_failed:too_long")
-
-    report = asyncio.run(run_pipeline(replace(fakes.ports(), tailor=failing), max_requests=3, backoff=0.0))
-    assert (report.stopped, report.documents, fakes.recorded) == ("error", (), [])
-    assert "run:pdf_failed:too_long" in report.error
-    assert not [name for key, name in fakes.files if name.endswith((".txt", ".pdf")) and key]
-
-
 def test_languages_get_their_own_section_only_when_confirmed() -> None:  # S25-03
     for languages in (("English (native)", "French (intermediate)"), ()):
         facts = TailoringFacts(
@@ -261,9 +178,9 @@ def _decode(data: bytes) -> str:
 def _assert_header_apart(text: str) -> None:
     lines = text.splitlines()
     assert "Zephyrine Quillfeather" in lines
-    local = extract_and_scrub_local_pii(text)
+    held = withhold_identity(text, owner_words(text, owner_name="Zephyrine Quillfeather"))
+    local = held.local
     assert local.email == "alex@example.test" and local.phone_number and local.phone_number.endswith("416-555-0147")
-    held = withhold_identity(text, local, owner_words(text, local, owner_name="Zephyrine Quillfeather"))
     assert any(link.endswith("github.com/zq-synthetic") for link in held.links)
     for private in _PRIVATE:
         assert private not in held.text.casefold(), private

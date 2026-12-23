@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.job_inference import chunk_jd
 from job_automation.jobs.application.pipeline import PrescreenProfile, prescreen, with_posting_facts
 from job_automation.jobs.domain.models import JobLocation, JobModel, JobPostingFacts, SkillReq
 from job_automation.jobs.domain.policies import Qualification, match_job
-from job_automation.skills.domain.models import CandidateSkill, SkillCatalog
-from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification, skill_kin
+from job_automation.skills.domain.models import CandidateSkill
+from job_automation.skills.domain.resolver import expand_terms, resolve_skill_qualification
 from job_automation.skills.domain.seed import build_seed_catalog, offer_catalog
 
 
@@ -54,37 +55,22 @@ def test_the_general_skill_never_answers_the_specific_one(asked: str, held: str)
     assert not _offered(asked, held)
 
 
-def test_what_is_offered_never_widens_what_may_be_claimed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The truth check and tailoring read the stored catalog through these two callbacks."""
+def test_what_is_offered_never_widens_what_may_be_claimed(tmp_path: Path) -> None:
+    """The truth check and tailoring read the shipped catalog; only matching reads the wider offer."""
+    settings = AppSettings(app_data_root=tmp_path / "data")
+    database = bootstrap.app_database(settings)
     stored = build_seed_catalog()
-
-    class _Repository:
-        def __init__(self, _: object) -> None: ...
-
-        def load_catalog(self) -> SkillCatalog:
-            return stored
-
-    monkeypatch.setattr(bootstrap, "SQLiteSkillRepository", _Repository)
+    service = bootstrap.build_tailoring_service(settings, database)
     for specific, general in (("PyTorch", "Machine Learning"), ("GitHub Actions", "GitHub"), ("LangGraph", "LLMs")):
-        kin = bootstrap._term_kin(tmp_path)([specific, general])  # type: ignore[arg-type]  # repository is faked
+        kin = service.term_kin([specific, general])
         assert general.casefold() not in kin[specific.casefold()]
         assert specific.casefold() not in kin[general.casefold()]
-        owned = _candidate(specific)
-        assert bootstrap._term_expander(tmp_path)(owned, [general]) == (general,)  # type: ignore[arg-type]
-    assert stored == build_seed_catalog()  # offering builds a copy
-
-    class _Held:
-        def get_active_candidate(self) -> tuple[Candidate, None]:
-            return _candidate("PyTorch"), None
-
-    class _Skills:
-        def catalog(self) -> SkillCatalog:
-            return stored
-
-    supported, _ = bootstrap._candidate_evidence(_Held(), _Skills(), lambda: datetime(2026, 1, 1))()  # type: ignore[arg-type]
-    assert supported(Qualification("skill", "Machine Learning", "required"))  # the same profile is offered it
-    assert skill_kin(stored, ["PyTorch"]) == skill_kin(build_seed_catalog(), ["PyTorch"])
+        assert service.term_expander(_candidate(specific), [general]) == (general,)
+    facts = bootstrap.candidate_facts(_candidate("PyTorch"), stored, ["Machine Learning"], date(2026, 1, 1))
+    assert facts.evidence[0](Qualification("skill", "Machine Learning", "required"))  # the same profile is offered it
+    assert "machine learning" in facts.skills.skills
     assert expand_terms(offer_catalog(stored), ["Machine Learning"], ["PyTorch"]) != ("Machine Learning",)
+    assert build_seed_catalog() == stored  # offering builds a copy
 
 
 def _model(*names: str, lines: tuple[str, ...] = ()) -> JobModel:

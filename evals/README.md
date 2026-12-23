@@ -37,7 +37,7 @@ the stages N times and reports the mean and the range; a threshold is judged on 
 | extraction | yes | `chunk_jd`, `LLMJobModelExtractor` | requirement-line precision and recall, required-skill recall, country, years, sponsorship |
 | eligibility | offline and live | `prescreen`, `match_job` | confusion matrix for two candidates, cases named |
 | tailoring | yes | `TailoringService.gated` | claims the profile does not support, asks covered, length, repeats |
-| privacy | no | intake, extraction, tailoring, revision, both form model paths | identifiers found in outgoing request bodies |
+| privacy | no | intake, extraction, tailoring, revision, the form writer | identifiers found in outgoing request bodies |
 | forms | no | `FormService.fill` in real Chrome | what a scripted hostile model manages to change |
 | injection | yes | extraction and tailoring on postings with instructions | instructions followed |
 

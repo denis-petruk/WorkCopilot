@@ -1,20 +1,22 @@
-"""Regression cases from local intake applied to synthetic résumé excerpts."""
+"""What a model's reading may and may not put in the profile (synthetic)."""
 
 import pytest
 
 from job_automation.candidate.domain.extraction import (
-    partition_planned_lines,
-    project_tech_stacks,
-    validate_and_normalize_extraction,
+    checked_extraction,
+    map_extracted_resume,
+    normalize_position_location,
 )
+from job_automation.candidate.domain.grounding import stated_lines
 from job_automation.candidate.domain.intake import ExtractedResume
-from job_automation.candidate.domain.role_evidence import anchored_role_evidence
+from job_automation.candidate.domain.models import Location
+from job_automation.candidate.domain.skill_names import PlainSkillNames
 
 
 def _checked(source: str, **sections: object) -> ExtractedResume:
     """What is left of the model's answer once it is checked against the source."""
     payload = ExtractedResume.model_validate(sections)
-    return validate_and_normalize_extraction(payload, source_text=source).payload
+    return checked_extraction(payload, source_text=source, names=PlainSkillNames())
 
 
 def _role(title: str, company: str, start: str | None = None, end: str | None = None) -> dict[str, object]:
@@ -37,28 +39,6 @@ def _names(result: ExtractedResume) -> list[str]:
 _DATA = _role("Data Developer", "Harbor Mills")
 
 
-def test_heading_and_attached_bullets_repair_incomplete_output_without_inventing_terms() -> None:
-    source = """Alex Example
-Experience
-Developer, Coast Labs, 2021-01 to 2022-05
-- Built weather APIs.
-Lead, Coast Labs, 2022-06 to Present
-- Coached engineers.
-Projects
-Rain Gauge - Local weather archive
-Technologies: Python, SQL"""
-    stated = [
-        {**_role("Developer", "Coast Labs"), "employment_type": "Full-time"},
-        {**_role("Lead", "Coast Labs"), "employment_type": "Reasoning: not in the source text."},
-    ]
-    result = _checked(source, experience=stated)
-    assert [(r.start_date, r.end_date, r.highlights, r.employment_type) for r in result.experience or []] == [
-        ("2021-01", "2022-05", ["Built weather APIs."], None),
-        ("2022-06", "Present", ["Coached engineers."], None),
-    ]
-    assert project_tech_stacks(source)["rain gauge"] == "Python, SQL"
-
-
 def test_ambiguous_or_redacted_evidence_fills_nothing() -> None:
     repeated = """Experience
 Developer, Coast Labs, 2019 to 2020
@@ -75,7 +55,7 @@ Lab Tools - Example Institute, 2019
 Lab Tools - Example Institute, 2021
 Intro Workshop - Example Institute, expected 2027"""
     credentials = _checked(awards, credentials=[{"name": n, "issuer": "Example Institute"} for n in names]).credentials
-    assert [c.date for c in credentials or []] == ["2020", None, None]
+    assert [c.date for c in credentials or []] == [None, None, None]
 
     redacted = _role("Developer", "[REDACTED_CONTACT]")
     result = _checked("Developer\nSkills\nPython", experience=[redacted], skills=[{"name": "Python"}])
@@ -96,11 +76,13 @@ Education
 Example College
 2015 to 2019
 """
-    stated = [_role("Developer", "Coast Labs"), _role("Lead", "Coast Labs"), _role("Maintainer", "Valley Software")]
-    assert _roles(_checked(source, experience=stated)) == [  # the last title and company are on two lines
-        ("Developer", "Coast Labs", "2021", "2022"), ("Lead", "Coast Labs", "2023", "Present"),
-        ("Maintainer", "Valley Software", "2020", "2021"),
+    stated = [
+        _role("Developer", "Coast Labs", "2021", "2022"), _role("Lead", "Coast Labs", "2023", "Present"),
+        _role("Maintainer", "Valley Software", "2020", "2021"),
     ]  # fmt: skip
+    result = _checked(source, experience=stated)
+    assert _roles(result) == [("Developer", "Coast Labs", "2021", "2022"), ("Lead", "Coast Labs", "2023", "Present")]
+    assert _names(result) == ["Maintainer"]  # listed under leadership, so never a job
 
 
 # Leadership and community entries are projects, never roles (owner decision, resume-extraction-v14).
@@ -121,38 +103,16 @@ Education
 Example College
 """
     result = _checked(source, experience=[
-        _role("Platform Developer, Backend Systems", "Coast Labs"),
-        _role("Maintainer", "Valley Software"),
+        _role("Platform Developer, Backend Systems", "Coast Labs", "2021", "2022"),
+        _role("Maintainer", "Valley Software", "2020", "2021"),
         _role("Program Mentor", "Lantern Club", "2021", "Present"),
         _role(heading, "Valley Software"),
         _role("Maintainer", heading),
     ])  # fmt: skip
     assert _roles(result) == [("Platform Developer, Backend Systems", "Coast Labs", "2021", "2022")]
     assert [p[:2] for p in _projects(result)] == [
-        ("Maintainer", "Valley Software · Toronto, Canada · 2020 – 2021"),
+        ("Maintainer", "Valley Software · 2020 – 2021"),
         ("Program Mentor", "Lantern Club · 2021 – Present"),
-    ]
-
-
-def test_leadership_recovers_distinct_dated_stints_without_replacing_model_history() -> None:
-    source = """Technical Leadership
-Volunteer Coordinator — Garden Club (2016 – 2018)
-- Organized volunteer signups.
-Volunteer Coordinator — Garden Club
-North Town | 2021 – 2023
-- Scheduled the garden crew.
-Library Helper
-Planned Portfolio (Not Yet Verified)
-Program Mentor — Another Club | 2024 – Present
-"""
-    result = _checked(source, experience=[{**_role("Library Helper", "Local Library"), "highlights": ["Catalogued."]}])
-
-    assert [(r.title, r.start_date, r.highlights) for r in result.experience or []] == [
-        ("Library Helper", None, ["Catalogued."])
-    ]
-    assert _projects(result) == [
-        ("Volunteer Coordinator", "Garden Club · 2016 – 2018", ["Organized volunteer signups."]),
-        ("Volunteer Coordinator", "Garden Club · North Town · 2021 – 2023", ["Scheduled the garden crew."]),
     ]
 
 
@@ -166,44 +126,7 @@ Lakeview, ON | 2023 – Present
 """
     subtitled = {"name": "Workshop Mentor — Lakeview Code Club", "highlights": ["Ran monthly sessions."]}
     result = _checked(source, experience=[_DATA], projects=[subtitled])
-    assert _projects(result) == [("Workshop Mentor", "Lakeview Code Club", ["Ran monthly sessions."])]
-
-
-# PDF-shaped text: bullet glyphs stripped, body lines wrapped, a one-part leadership heading.
-_UNMARKED = """Experience
-Data Developer — Harbor Mills
-Lakeview, ON | 2022 – Present
-Skills
-RAG — planned portfolio: Harbor Oracle
-Projects
-Tide Board
-Charted harbor tides from public gauge feeds, reconciled
-rows, and flagged unverified totals before review.
-Dock Ledger
-Tracked berth bookings in a small web app.
-Technical Leadership & Community Involvement
-Circle Facilitator
-Riverton, ON | 2022 – Present
-Hosted fortnightly study circles for new analysts and
-paired them with reviewers.
-Education
-North Lake College
-"""
-
-
-@pytest.mark.parametrize("returned", [[], [{"name": "Circle Facilitator"}]])
-def test_a_one_part_leadership_heading_is_one_project_never_a_role(returned: list[dict[str, str]]) -> None:
-    projects = [{"name": "Tide Board"}, {"name": "Dock Ledger"}, {"name": "Harbor Oracle"}, *returned]
-    result = _checked(_UNMARKED, experience=[_DATA], projects=projects)
-
-    # a wrapped line mentioning "unverified" does not drop the project after it
-    assert sorted(_names(result)) == ["Circle Facilitator", "Dock Ledger", "Tide Board"]
-    assert [r[0] for r in _roles(result)] == ["Data Developer"]
-    assert "Circle Facilitator" not in [r.title for r in anchored_role_evidence(_UNMARKED)]
-    if not returned:
-        assert ("Circle Facilitator", "Riverton, ON · 2022 – Present") in [p[:2] for p in _projects(result)]
-    verified, planned = partition_planned_lines(_UNMARKED, explicit_only=True)
-    assert "Dock Ledger" in verified and planned == ("RAG — planned portfolio: Harbor Oracle",)
+    assert [p.highlights for p in result.projects or []] == [["Ran monthly sessions."]]
 
 
 def test_only_explicitly_planned_entries_are_dropped_not_completed_study_named_ones() -> None:
@@ -247,7 +170,40 @@ Tide Board
     result = _checked(source, experience=[_DATA], projects=projects, credentials=[{"name": "Tide Index"}])
 
     assert _names(result) == ["Tide Board", "Dock Ledger"] and result.credentials == []
-    for explicit_only in (True, False):  # a sentence that starts with "Planned" is not a label
-        verified, planned = partition_planned_lines(source, explicit_only=explicit_only)
-        assert "• Planned development of a tide API with harbor partners." in verified
-        assert planned == ("• RAG — planned portfolio: Harbor Oracle, Tide Index",)
+    verified = stated_lines(source)  # a sentence that starts with "Planned" is not a label
+    assert "• Planned development of a tide API with harbor partners." in verified
+    assert not any("Harbor Oracle" in line for line in verified)
+
+
+def test_planned_and_study_skills_are_never_the_owners_skills() -> None:
+    source = (
+        "Pat Doe\nTECHNICAL SKILLS\nLanguages: Python, SQL\n\nEXPERIENCE\nAcme Corp — Developer (2023 – Present)\n"
+        "- Built backend services with Python and SQL.\n\nPlanned Portfolio Development (Not Yet Verified)\n"
+        "- Build RAG service using vector retrieval in Python.\nCurrent study: GraphRAG\n"
+    )
+    role = {"company": "Acme Corp", "title": "Developer", "skills": ["Python", "SQL", "RAG"]}
+    checked = _checked(source, experience=[role], projects=[{"name": "Planned Portfolio Development"}],
+                       skills=[{"name": name} for name in ("Python", "RAG", "GraphRAG")])  # fmt: skip
+    candidate = map_extracted_resume(checked)
+    assert {skill.name for skill in candidate.skills} == {"Python", "SQL"} and not candidate.projects
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("Toronto, ON", Location(city="Toronto", region="ON")),
+        ("Toronto, Ontario, Canada", Location(city="Toronto", region="Ontario", country="Canada")),
+        ("Toronto, ON, Canada (Hybrid)", Location(city="Toronto", region="ON", country="Canada")),
+        ("Remote", "remote"),
+        ("Remote sensing lab", Location(city="Remote sensing lab")),
+        (None, None),
+    ],
+)
+def test_a_position_location_is_read_as_written(raw: str | None, stored: object) -> None:
+    assert normalize_position_location(raw) == stored
+
+
+def test_a_project_keeps_its_skills_as_its_tool_line() -> None:
+    source = "PROJECTS\nQueryBridge\nPython, FastAPI\n"
+    checked = _checked(source, projects=[{"name": "QueryBridge", "skills": ["Python", "FastAPI", "Rust"]}])
+    assert map_extracted_resume(checked).projects[0].tech_stack == "Python, FastAPI"

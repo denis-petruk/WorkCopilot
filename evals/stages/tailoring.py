@@ -37,10 +37,10 @@ def profile_source(who: str) -> tuple[str, set[str]]:
 
 
 def draft(context: World, case: Case) -> GateResult:
-    container = bootstrap.build_tailoring_container(context.settings, context.database, llm_port=context.router)
-    container.service.candidate = lambda: context.confirmed
+    service = bootstrap.build_tailoring_service(context.settings, context.database, llm_port=context.router)
+    service.candidate = lambda: context.confirmed
     job = tailoring_job(case.posting, case.text, case.labelled_model())
-    return asyncio.run(container.service.gated(job))
+    return asyncio.run(service.gated(job))
 
 
 def claims(who: str, case: Case, output: str) -> list[str]:

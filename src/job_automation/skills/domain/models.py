@@ -20,8 +20,7 @@ from pydantic import (
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-SkillRelationType = Literal["equivalent_to", "implies", "related_to"]
-SkillRelationSource = Literal["seed", "human", "llm_validated"]
+SkillRelationType = Literal["implies", "related_to"]
 _NORMALIZE_STRIP = " .,:;–—-"
 
 
@@ -68,11 +67,10 @@ class SkillRelation(ClosedModel):
     source_skill_id: NonBlank
     target_skill_id: NonBlank
     relation_type: SkillRelationType
-    source: SkillRelationSource
 
     @property
     def edge(self) -> tuple[str, str, str]:
-        """What makes two relations the same one, whoever proposed them."""
+        """What makes two relations the same one."""
         return self.source_skill_id, self.target_skill_id, self.relation_type
 
 

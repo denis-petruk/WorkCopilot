@@ -128,11 +128,9 @@ class _BoomLoc(_Loc):
 @pytest.mark.parametrize(
     ("call", "name", "step"),
     [
-        (lambda page: page.wait_settle(), "settle", "navigate"),
         (lambda page: page.arm_confirmation(), "inner_text", "snapshot"),
-        (lambda page: chrome_page._visible_all(page.page.locator("button"), "click"), "count", "click"),
     ],
-    ids=["settle", "inner_text", "count"],
+    ids=["inner_text"],
 )
 def test_every_browser_wait_and_read_is_mapped(
     call: Callable[[ChromePage], Coroutine[Any, Any, Any]], name: str, step: str
@@ -300,12 +298,12 @@ _DISMISSED = ["snapshot", "click", "snapshot"]
         ("Accept", True, _DISMISSED),
     ],
 )
-def test_a_cookie_banner_is_dismissed_once_and_reported_when_it_survives(
+def test_a_cookie_banner_is_dismissed_once(
     label: str, survives: bool, events: list[str]
 ) -> None:
     page = _CookiePage(label, survives)
-    snap = asyncio.run(ChromePage(cast(Page, page)).snapshot())
-    assert page.events == events and snap.cookie_banner_survived is survives
+    asyncio.run(ChromePage(cast(Page, page)).snapshot())
+    assert page.events == events
 
 
 def test_navigation_never_uses_submit_or_loose_text_matches() -> None:

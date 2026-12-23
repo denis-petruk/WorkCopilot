@@ -55,10 +55,6 @@ class StaleRevisionError(DomainError):
     """The caller's Candidate revision is no longer current."""
 
 
-class CandidateNotFoundError(DomainError):
-    """No Candidate matches the operation."""
-
-
 class SingleActiveCandidateError(DomainError):
     """A different Candidate already occupies the active slot."""
 
@@ -105,16 +101,6 @@ class ExtractionInvalid(DomainError):
     def __init__(self, code: Literal["schema", "context_overflow", "llm", "empty"], raw: str | None = None) -> None:
         super().__init__(f"extraction_invalid:{code}")
         self.code, self.raw = code, raw
-
-
-_URL = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
-_EMAIL = re.compile(r"\S+@\S+\.\S+")
-
-
-def error_text(exc: BaseException, limit: int = 200) -> str:
-    """One line ``Type: message`` that is safe to log: addresses and links are masked, then capped."""
-    text = _EMAIL.sub("<email>", _URL.sub("<url>", str(exc)))
-    return f"{type(exc).__name__}: {' '.join(text.split())}"[:limit]
 
 
 def source_frames(tb: TracebackType | None, limit: int = 5) -> tuple[tuple[str, int, str], ...]:

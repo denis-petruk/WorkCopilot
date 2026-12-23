@@ -1,0 +1,203 @@
+"""From the key to the one button: what is asked, what leaves this computer and when."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from job_automation.candidate.domain.models import Candidate
+from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.shared.llm import LLMRequest, LLMResult, LLMUnavailable
+from tests.support.web_rig import (
+    KEY,
+    PDF_HEADERS,
+    RESUME,
+    Page,
+    ScriptedRun,
+    SyntheticExtract,
+    began,
+    resume_pdf,
+    serving,
+)
+
+_TITLE_FIRST = RESUME.replace("# Alex Example", "Python Developer\nZephyrine Quillfeather").replace(
+    "alex@", "hello@"  # nothing confirms the name
+)
+
+
+def _saved() -> Candidate:
+    found = bootstrap.build_intake_container(AppSettings()).service.active_candidate()
+    assert found is not None
+    return found
+
+
+def _refused(page: Page, body: dict[str, Any]) -> str:
+    status, _, reply = page.request("POST", "/api/begin", body)
+    assert status == 409
+    return str(json.loads(reply)["error"])
+
+
+def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, model = ScriptedRun(), SyntheticExtract()
+    with serving(monkeypatch, run, model) as page:
+        assert page.state()["step"] == "key"
+        assert page.request("POST", "/api/resume", resume_pdf(), headers=PDF_HEADERS)[0] == 409
+        assert page.post("/api/key", {"key": KEY})["step"] == "resume"
+        assert page.post("/api/resume", resume_pdf())["step"] == "check"  # the name was certain: no third question
+        shown = page.details()
+        assert {row["key"]: row["value"] for row in shown["contacts"]}["email"] == "alex@example.test"
+        assert shown["work"] == [{"country": "", "authorized": "", "sponsorship": ""}]  # nothing is preselected
+        assert any("Built internal tools" in line for line in shown["sent"])
+        assert "alex" not in " ".join(shown["sent"]).casefold() and "alex@example.test" in " ".join(shown["kept"])
+
+        for answers in ({"authorized": ""}, {"sponsorship": ""}, {"authorized": "maybe"}):
+            assert "Answer both questions" in _refused(page, page.form(**answers))
+        assert "Which country" in _refused(page, page.form(country="Atlantis"))
+        assert "full name" in _refused(page, page.form(name="Alex"))
+        assert model.sent == [] and page.state()["run"]["status"] == "idle"
+
+        page.post("/api/begin", page.form(phone_number="+1 416 555 0100"))
+        page.decision("review")
+        assert model.sent and not any("alex" in text.casefold() or "0100" in text for text in model.sent)
+        assert run.search == ("", "")  # the titles and the country come from the résumé
+
+    saved = _saved()
+    assert saved.intake_status == "ready" and saved.personal_info.phone_number
+    (answer,) = saved.application_profile.work_authorizations
+    assert (answer.country_code, answer.authorized, answer.requires_sponsorship) == ("CA", True, False)
+    assert answer.source == "human_confirmed"
+
+
+def test_a_second_visit_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        began(page)
+        page.decision("review")
+    run, model = ScriptedRun(), SyntheticExtract()
+    with serving(monkeypatch, run, model) as page:
+        assert page.post("/api/key", {"key": KEY})["step"] == "ready"  # this test's password store starts empty
+        page.post("/api/begin", {"title": "Python Developer", "location": "CA"})
+        page.decision("review")
+        assert run.search == ("Python Developer", "CA") and model.sent == []
+
+
+def test_an_uncertain_name_is_the_third_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        assert page.post("/api/resume", resume_pdf(_TITLE_FIRST))["step"] == "name"
+        assert page.request("POST", "/api/begin", page.form())[0] == 409
+        assert page.request("POST", "/api/name", {"name": "Somebody Else"})[0] == 409  # not in this résumé
+        assert model.sent == []
+        assert page.post("/api/name", {"name": "Zephyrine Quillfeather"})["step"] == "check"
+        assert "quillfeather" not in " ".join(page.details()["sent"]).casefold()
+        page.post("/api/begin", page.form())
+        page.decision("review")
+    assert model.sent and not any("quillfeather" in text.casefold() for text in model.sent)
+    assert _saved().personal_info.last_name == "Quillfeather"
+
+
+def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        page.post("/api/resume", resume_pdf())
+        private = [line for line in page.details()["sent"] if "Built internal tools" in line]
+        assert private
+        page.post("/api/begin", page.form() | {"private": private})
+        page.decision("review")
+    assert model.sent and not any("Built internal tools" in text for text in model.sent)
+
+
+def _stop(page: Page) -> None:
+    page.decision("review")
+    page.post("/api/stop", {})
+    page.server.run.join(10)
+
+
+def test_a_new_resume_keeps_the_other_countries_and_the_contacts_it_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        began(page)
+        _stop(page)
+        form = page.form(street="1 Sample Street")
+        form["work"].append({"country": "United States", "authorized": "no", "sponsorship": "yes"})
+        page.post("/api/details", form)
+        assert len(page.details()["work"]) == 2
+
+        assert page.post("/api/resume", resume_pdf(RESUME + "Extra line\n"))["step"] == "check"
+        contacts = {row["key"]: row["value"] for row in page.details()["contacts"]}
+        assert contacts["street"] == "1 Sample Street" and len(page.details()["work"]) == 1  # one country is asked
+        page.post("/api/begin", page.form(authorized="no", sponsorship="yes"))
+        page.decision("review")
+    answers = {a.country_code: a.authorized for a in _saved().application_profile.work_authorizations}
+    assert answers == {"CA": False, "US": False}
+
+
+def test_a_place_without_an_answer_is_not_searched(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        began(page)
+        _stop(page)
+        assert "if you can work there" in _refused(page, {"title": "", "location": "US"})
+
+
+class _Slow(SyntheticExtract):
+    def __init__(self, outcome: str) -> None:
+        super().__init__()
+        self.outcome, self.reading, self.go_on = outcome, threading.Event(), threading.Event()
+
+    async def invoke(self, request: LLMRequest, schema: Any) -> LLMResult:
+        self.reading.set()
+        self.go_on.wait(20)
+        if self.outcome == "down":
+            raise LLMUnavailable("synthetic", retry_after=9999)
+        return await super().invoke(request, schema)
+
+
+def test_stop_while_the_resume_is_read_confirms_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    model, run = _Slow("ok"), ScriptedRun()
+    with serving(monkeypatch, run, model) as page:
+        began(page)
+        assert model.reading.wait(10)
+        assert page.request("POST", "/api/key", {"key": KEY})[0] == 409  # nothing changes under a running search
+        page.post("/api/stop", {})
+        page.server.run.join(5)
+        assert page.state()["run"]["status"] == "finished" and page.state()["step"] == "check"
+        model.go_on.set()
+    assert run.search == ("", "") and run.answers == []
+
+
+def test_a_resume_that_cannot_be_read_says_why_and_keeps_the_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = _Slow("down")
+    model.go_on.set()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        began(page)
+        page.server.run.join(10)
+        state = page.state()
+        assert state["run"]["status"] == "failed" and "NVIDIA didn’t answer" in state["run"]["message"]
+        assert state["step"] == "check"
+
+
+def test_nothing_is_left_of_the_upload_before_the_button(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        page.post("/api/key", {"key": KEY})
+        page.post("/api/resume", resume_pdf())
+    root = Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])
+    assert not [path for path in root.rglob("*") if path.is_file() and path.read_bytes().startswith(b"%PDF")]
+
+
+def test_an_older_profile_needs_the_resume_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        began(page)
+        page.decision("review")
+    with SQLiteDatabase(AppSettings().app_data_root / "application.db").transaction() as connection:
+        connection.execute("UPDATE candidates SET schema_version = 2")
+    with serving(monkeypatch, ScriptedRun()) as page:
+        page.post("/api/key", {"key": KEY})
+        assert page.state()["step"] == "resume" and page.state()["outdated"]
+        assert page.request("POST", "/api/begin", {"title": "", "location": ""})[0] == 409
