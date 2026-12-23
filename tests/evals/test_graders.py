@@ -66,7 +66,7 @@ def test_unmeasured_safety_metric_blocks_the_run() -> None:
 
 def test_labels_are_verbatim_lines_of_their_postings() -> None:
     cases = dataset.load()
-    assert Counter(c.split for c in cases) == {"tuned": 16, "held_out": 6, "fresh": 4}
+    assert Counter(c.split for c in cases) == {"tuned": 17, "held_out": 6, "fresh": 4}
     for case in cases:
         lines = {graders.norm(line) for line in case.text.splitlines()}
         assert {graders.norm(x) for x in case.labels["requirement_lines"]} <= lines, case.id
