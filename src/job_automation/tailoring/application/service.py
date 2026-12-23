@@ -71,8 +71,7 @@ class TailoringService:
         text, facts = writer_facts(evidence)
         credentials = credential_status(profile, self.today())
         request = TailorInput(
-            job_id=job.job_id, posting=posting_text(job), facts=text,
-            context=context_block(self.today(), credentials),
+            posting=posting_text(job), facts=text, context=context_block(self.today(), credentials),
         )  # fmt: skip
         return _Work(job, request, evidence, facts, grounding(evidence, credentials))
 

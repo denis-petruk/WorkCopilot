@@ -32,7 +32,7 @@ def _candidate(**changes: object) -> Candidate:
 
 
 def _job(**changes: Any) -> Any:
-    return build_job("j1", {"title": "Dev", "company": "Zed", "description": "Dev", "terms": ["Python"], **changes})
+    return build_job({"title": "Dev", "company": "Zed", "description": "Dev", "terms": ["Python"], **changes})
 
 
 def _rendered(candidate: Candidate) -> str:

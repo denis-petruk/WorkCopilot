@@ -7,11 +7,8 @@ from typing import Final, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
-from job_automation.infrastructure.llm.budget import output_budget
-from job_automation.infrastructure.llm.common import invoke_as
-from job_automation.infrastructure.llm.prompt_text import tag
-from job_automation.shared.ids import RequestId, stable_id
-from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.infrastructure.llm.common import ask, tag
+from job_automation.shared.llm import LLMPort
 from job_automation.tailoring.domain.documents import (
     LETTER_WORDS,
     TAILORING_VERSION,
@@ -55,53 +52,30 @@ _RULES: Final[Mapping[str, str]] = {
              f"{_FACT_RULES}\n{_RESUME_RULES}\n{_LETTER_RULES}",
     "letter": f'Return only {{"letter":str}}. No other keys.\n{_FACT_RULES}\n{_LETTER_RULES}',
 }  # fmt: skip
+
+
 class _Letter(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
     letter: str
 
 
 class LLMTailoringWriter:
-    def __init__(
-        self, llm: LLMPort, *, max_tokens: int = 2200, context_limit: int = 8192, timeout_s: float = 240.0
-    ) -> None:
-        self.llm, self.max_tokens, self.context_limit, self.timeout_s = llm, max_tokens, context_limit, timeout_s
+    def __init__(self, llm: LLMPort) -> None:
+        self.llm = llm
 
     async def _call(self, key: str, schema: type[_T], request: TailorInput, *extra: tuple[str, str]) -> _T:
         parts = (
             ("untrusted_posting", request.posting), ("context", request.context), ("facts", request.facts), *extra
         )  # fmt: skip
-        user = "\n".join(tag(name, text) for name, text in parts)
-        messages = (
-            LLMMessage(role="system", content=_RULES[key], cacheable=True),
-            LLMMessage(role="user", content=user),
-        )
-        budget = output_budget(
-            messages, max_tokens=self.max_tokens, context_limit=self.context_limit,
-            overhead_tokens=256, minimum_tokens=256, code="tailoring",
-        )  # fmt: skip
-        return await invoke_as(
-            self.llm,
-            LLMRequest(
-                request_id=RequestId(stable_id("tailoring", request.job_id, key, user)),
-                messages=messages, cache_key=TAILORING_VERSION, schema_name=schema.__name__,
-                model_role="MODEL_WRITER", priority=LLMPriority.TAILORING, max_tokens=budget,
-                context_limit=self.context_limit, timeout_s=self.timeout_s,
-                trace_meta={"system_chars": len(_RULES[key]), "user_chars": len(user)},
-            ),
-            schema,
-            "tailoring:invalid_output",
+        return await ask(
+            self.llm, schema, _RULES[key], "\n".join(tag(name, text) for name, text in parts), role="MODEL_WRITER",
+            version=TAILORING_VERSION, max_tokens=2_200, temperature=0.3, tries=1 if extra else 2,
         )  # fmt: skip
 
     async def draft(self, request: TailorInput) -> Draft:
-        try:
-            return await self._call("draft", Draft, request)
-        except LLMSchemaError:
-            pass  # asked once more, outside the handler so the first error is not chained to the second
         return await self._call("draft", Draft, request)
 
     async def rewrite_letter(self, request: TailorInput, current: str, feedback: str) -> str:
-        extra = (("current", current), ("feedback", feedback))
-        return (await self._call("letter", _Letter, request, *extra)).letter
-
-
-__all__ = ["LLMTailoringWriter"]
+        """Asked once: a letter that comes back broken costs only this job."""
+        return (await self._call("letter", _Letter, request, ("current", current), ("feedback", feedback))).letter

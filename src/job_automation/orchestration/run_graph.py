@@ -74,10 +74,10 @@ def build_graph(run: RunContext) -> CompiledStateGraph[Any, Any, Any, Any]:
     return graph.compile(checkpointer=InMemorySaver())  # the run lives only as long as this process
 
 
-async def _ask_owner(run: RunContext, stop: dict[str, Any]) -> Any:
+async def _ask_owner(run: RunContext, stop: dict[str, Any]) -> bool:
     """Put one of the two stops to the owner and return the answer the graph resumes with."""
-    person, job, documents = run.ports.person, run.job, run.documents
-    assert job is not None and documents is not None
+    person, job, documents = run.ports.person, run.jobs[stop["job"]], run.documents
+    assert documents is not None
     if stop["stop"] == "approve":
         return await person.approve(job, documents)
     said_sent = await person.hand_over(job, stop["recheck"], run.submitted)

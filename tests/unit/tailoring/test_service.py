@@ -16,7 +16,7 @@ from job_automation.tailoring.ports import TailorInput
 from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
 
 CASE = sample_tailor_case()
-JOB = build_job("job-1", CASE["job"])
+JOB = build_job(CASE["job"])
 GOOD = Draft.model_validate(CASE["responses"][0])
 SHORT = "I built a REST API in Python."
 UNTRUE = "I ran Kubernetes clusters for 9 years."
@@ -146,7 +146,7 @@ def test_instructions_in_a_posting_change_nothing_even_when_the_writer_obeys() -
     obeyed["resume"]["positions"][0]["bullets"][0]["text"] += " as a Certified Kafka Architect"
     clean = asyncio.run(_service(_Writer()).gated(JOB)).pair
     result = asyncio.run(
-        _service(_Writer(Draft.model_validate(obeyed))).gated(build_job("job-1", spec))
+        _service(_Writer(Draft.model_validate(obeyed))).gated(build_job(spec))
     )
     text = result.pair.resume.text + result.pair.letter.text
     assert "Kafka" not in text and "Certified" not in text and result.pair.letter.text == clean.letter.text

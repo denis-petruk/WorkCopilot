@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from textwrap import shorten
 
@@ -46,7 +47,6 @@ from job_automation.shared.errors import CandidateNotReadyError
 from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_retry import RetryingLLMPort
 from job_automation.shared.llm_trace import TracingLLMPort
-from job_automation.tailoring.application.files import document_files
 from job_automation.tailoring.application.service import TailoringService
 from job_automation.tailoring.domain.documents import NO_PDF, DocumentPair
 
@@ -124,27 +124,24 @@ def build_intake_container(settings: AppSettings, *, llm_port: LLMPort | None = 
     service = CandidateIntakeService(
         repository=repo,
         decoder=resume_decoder(settings),
-        extractor=LLMResumeParser(
-            model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="candidate_intake"),
-            max_tokens=settings.llm_max_tokens, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s,
-        ),
+        extractor=LLMResumeParser(model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="candidate_intake")),
     )  # fmt: skip
     return IntakeContainer(service, repo)
 
 
 def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None) -> FormService:
-    writer = FormOpenWriter(
-        model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="forms"),
-        writer_temperature=settings.writer_temperature,
-        max_tokens=settings.llm_max_tokens,
-        context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
-    )
-    return FormService(open_writer=writer)
+    return FormService(open_writer=FormOpenWriter(
+        model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="forms")
+    ))
 
 
 def _printed(pair: DocumentPair, job: Job) -> dict[str, str | bytes]:
-    return document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
+    """The text of each document and its PDF."""
+    letter = render_letter_pdf(
+        pair.letter.text, pair.resume.text, company=job.posting.company, role=job.posting.title, today=date.today()
+    )
+    return {"resume.txt": pair.resume.text, "resume.pdf": render_resume_pdf(pair.resume.text),
+            "letter.txt": pair.letter.text, "letter.pdf": letter}
 
 
 def _unprintable(job: Job, pair: DocumentPair) -> str:
@@ -162,7 +159,7 @@ def build_tailoring_service(
     """The candidate is read-only here."""
     llm = model_port(settings, "MODEL_WRITER", given=llm_port, traced_as="tailoring")
     return TailoringService(
-        port=LLMTailoringWriter(llm, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s),
+        port=LLMTailoringWriter(llm),
         candidate=SQLiteCandidateRepository(database).get_active_candidate,
         unprintable=_unprintable,
     )  # fmt: skip
@@ -227,8 +224,7 @@ def build_job_reader(
     return JobReader(
         model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="job_search"),
         "\n".join(facts_for_matching(candidate, utc_now().date())), SQLiteJobModelCache(database),
-        model_name=settings.effective_model_name("MODEL_EXTRACT"), context_limit=settings.llm_num_ctx,
-        timeout_s=settings.llm_timeout_s,
+        model_name=settings.effective_model_name("MODEL_EXTRACT"),
     )  # fmt: skip
 
 

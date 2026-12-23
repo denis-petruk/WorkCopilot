@@ -48,25 +48,17 @@ class TracingLLMPort(LLMPort):
         self._base: dict[str, object] = {"workflow": workflow, "role": role, "model": model or role}
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        row: dict[str, object] = {
-            **self._base, "request_id": request.request_id, "schema": request.schema_name,
-            "prompt_version": request.cache_key,
-        }  # fmt: skip
+        row = {**self._base, "schema": schema.__name__, "prompt_version": request.prompt_version}
         started = time.perf_counter()
         try:
             result = await self._inner.invoke(request, schema)
-            row.update(prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens)
-            if request.trace_meta:
-                row["trace_meta"] = dict(request.trace_meta)
-            row["event"] = "call.completed"
+            row.update(event="call.completed", prompt_tokens=result.prompt_tokens,
+                       completion_tokens=result.completion_tokens)
             return result
         except BaseException as exc:
             row.update(event="call.failed", error=type(exc).__name__)
             if isinstance(exc, LLMSchemaError):
-                if exc.reason is not None:
-                    row["schema_reason"] = exc.reason.value
-                if exc.completion_tokens is not None:
-                    row["completion_tokens"] = exc.completion_tokens
+                row["schema_reason"] = str(exc)
             raise
         finally:
             row["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)

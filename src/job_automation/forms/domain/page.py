@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
 from job_automation.jobs.domain.models import DomainModel
 
 FieldKind = Literal["text", "textarea", "select", "radio", "checkbox", "file"]
-_FENCE_TAG = re.compile(
-    r"```|</?(?:untrusted_[^>\s]*|system|assistant|user|instructions|tool_call)[^>]*>",
-    re.IGNORECASE,
-)
 _CHALLENGE_HOSTS = ("google.com/recaptcha", "recaptcha.net", "hcaptcha.com", "challenges.cloudflare.com", "geetest.com")
 _CHALLENGE_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "cf-challenge", "captcha-challenge", "challenge-form")
 class FormField(DomainModel):
@@ -37,11 +32,6 @@ class PageSnapshot(DomainModel):
     final: bool = False
     auth: bool = False  # a sign-in page
     url: str = ""
-
-
-def strip_untrusted_fences(text: str) -> str:
-    """Remove code fences and prompt-role/untrusted tags so employer text cannot close its own delimiter."""
-    return _FENCE_TAG.sub("", text).strip()
 
 
 def _passive_recaptcha(src: str) -> bool:

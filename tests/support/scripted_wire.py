@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from functools import partial
@@ -47,5 +48,8 @@ def install(
         return httpx.Response(200, json=next(row for row in rows if str(row["id"]) == number))
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", get)
-    transport = httpx.MockTransport(model)
+    async def answer(request: httpx.Request) -> httpx.Response:
+        return await asyncio.to_thread(model, request)  # as on a real wire, the program goes on while it waits
+
+    transport = httpx.MockTransport(answer)
     monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", partial(NvidiaLLMAdapter, async_transport=transport))

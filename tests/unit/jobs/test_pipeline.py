@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from job_automation.candidate.domain.models import WorkAuthorization
-from job_automation.jobs.application.pipeline import CandidateFacts, posting_key, ruled_out, unhandled
+from job_automation.jobs.application.pipeline import CandidateFacts, ruled_out, unhandled
 from job_automation.jobs.domain.models import AskedSkill, JobModel, ProviderPosting
 from job_automation.jobs.domain.policies import without_instructions
 from job_automation.jobs.domain.search_plan import plan_from_titles
@@ -80,10 +80,10 @@ def test_a_job_keeps_the_key_it_was_first_stored_under() -> None:
             '"location":{"country_code":null,"region":null,"city":"apply-key"}}')
     for url in ("https://boards.greenhouse.io/example/jobs/1", "https://job-boards.greenhouse.io/example/jobs/1",
                 "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1"):  # fmt: skip
-        assert posting_key(posting(1, url=url)) == page
-    assert "job-boards.eu.greenhouse.io/" in posting_key(
-        posting(1, url="https://job-boards.eu.greenhouse.io/example/jobs/1")
-    )
+        assert posting(1, url=url).identity == page
+    assert "job-boards.eu.greenhouse.io/" in posting(
+        1, url="https://job-boards.eu.greenhouse.io/example/jobs/1"
+    ).identity
 
 
 @pytest.mark.parametrize("url", [
@@ -104,7 +104,7 @@ def test_only_what_may_have_changed_is_looked_at_again() -> None:
         7: SeenRecord("skipped", "hard_years", VersionStamp("reader-2", "6")),
     }  # fmt: skip
     found: list[ProviderPosting] = [posting(n) for n in (*seen, 8, 8)]
-    left = unhandled(found, {posting_key(posting(n)): record for n, record in seen.items()}, NOW)
+    left = unhandled(found, {posting(n).identity: record for n, record in seen.items()}, NOW)
     assert [p.source_id for p in left] == [f"example:{n}" for n in (6, 7, 8, 5)]  # a failed one goes last
 
 

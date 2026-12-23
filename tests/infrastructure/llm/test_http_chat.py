@@ -14,12 +14,10 @@ from pydantic import BaseModel, SecretStr
 
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
-from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMContextOverflow,
     LLMError,
     LLMMessage,
-    LLMPriority,
     LLMRequest,
     LLMSchemaError,
     LLMTimeout,
@@ -36,14 +34,11 @@ class _SampleOut(BaseModel):
 
 def _request() -> LLMRequest:
     return LLMRequest(
-        request_id=RequestId("req-1"),
         messages=(
             LLMMessage(role="system", content="Extract structured fields."),
             LLMMessage(role="user", content="Acme Corp - Software Engineer"),
         ),
-        schema_name="_SampleOut",
         model_role="MODEL_EXTRACT",
-        priority=LLMPriority.ANALYZER,
         max_tokens=512,
         timeout_s=15.0,
     )
@@ -105,8 +100,8 @@ def test_the_adapter_parses_structured_output_and_usage(tmp_path: Path) -> None:
     assert isinstance(result.parsed, _SampleOut)
     assert result.parsed.company == "Acme Corp"
     assert result.parsed.title == "Software Engineer"
-    assert result.usage.prompt_tokens == 120
-    assert result.usage.completion_tokens == 24
+    assert result.prompt_tokens == 120
+    assert result.completion_tokens == 24
     # A reasoning model otherwise spends the whole output budget on reasoning.
     assert captured["body"]["chat_template_kwargs"] == {"enable_thinking": False}
 

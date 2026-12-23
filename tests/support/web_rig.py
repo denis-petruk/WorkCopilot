@@ -24,7 +24,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.run_ports import Documents, Person, RunEvent
-from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm import LLMRequest, LLMResult
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 from tests.support.sample_data import build_job
 
@@ -69,8 +69,8 @@ class SyntheticExtract:
             "complete": True,
         })  # fmt: skip
         return LLMResult(
-            request_id=request.request_id, parsed=schema.model_validate(values), model_name="synthetic",
-            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
+            parsed=schema.model_validate(values), model_name="synthetic",
+            prompt_tokens=1, completion_tokens=1,
         )
 
 
@@ -113,7 +113,7 @@ class ScriptedRun:
         self.stopped = False
 
     def job(self) -> Job:
-        found = build_job("j1", {"title": "x", "company": "Example Robotics", "description": "x", "terms": ["Python"]})
+        found = build_job({"title": "x", "company": "Example Robotics", "description": "x", "terms": ["Python"]})
         return found.model_copy(update={"posting": found.posting.model_copy(update={"title": self.title})})
 
     async def __call__(

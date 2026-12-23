@@ -11,7 +11,7 @@ from job_automation.candidate.application.service import utc_now
 from job_automation.candidate.domain.facts import facts_for_matching
 from job_automation.entrypoints.bootstrap import app_database, model_port, open_run, ready_candidate
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.llm.search_planner import SearchPlanner
+from job_automation.infrastructure.llm.search_planner import plan_search
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.search.greenhouse import Listings
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
@@ -34,8 +34,7 @@ class _Ideas:
     """What to look for, asked of the model at the start and again whenever a search runs dry."""
 
     def __init__(self, settings: AppSettings, say: Callable[[RunEvent], None]) -> None:
-        port = model_port(settings, "MODEL_WRITER", traced_as="search_plan")
-        self._planner = SearchPlanner(port, context_limit=settings.llm_num_ctx, timeout_s=settings.llm_timeout_s)
+        self._llm = model_port(settings, "MODEL_WRITER", traced_as="search_plan")
         profile = ready_candidate(app_database(settings))
         self._facts, self._say = facts_for_matching(profile, utc_now().date()), say
         self._held = [position.title for employer in profile.employment for position in employer.positions]
@@ -49,7 +48,7 @@ class _Ideas:
             return None
         self._left -= 1
         try:
-            idea = await self._planner.plan(self._facts, self._tried)
+            idea = await plan_search(self._llm, self._facts, self._tried)
             plan = plan_from_titles(idea.titles, idea.level)
         except LLMError:
             plan = plan_from_titles([] if self._tried else self._held)

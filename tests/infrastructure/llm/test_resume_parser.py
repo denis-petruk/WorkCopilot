@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from job_automation.candidate.domain.extraction import stated_lines
 from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
-from job_automation.infrastructure.llm.budget import output_budget, prompt_token_estimate
+from job_automation.infrastructure.llm.common import room_for_answer
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.shared.errors import EmptyDocumentError
 from job_automation.shared.llm import (
@@ -19,7 +19,6 @@ from job_automation.shared.llm import (
     LLMResult,
     LLMSchemaError,
     LLMTimeout,
-    UsageSnapshot,
 )
 
 _SOURCE = """Alex Example
@@ -46,13 +45,13 @@ class _Model:
         if isinstance(answer, Exception):
             raise answer
         return LLMResult(
-            request_id=request.request_id, parsed=schema.model_validate(answer), model_name="synthetic",
-            usage=UsageSnapshot(calls=1, prompt_tokens=100, completion_tokens=100),
+            parsed=schema.model_validate(answer), model_name="synthetic",
+            prompt_tokens=100, completion_tokens=100,
         )  # fmt: skip
 
 
 def _read(model: _Model, text: str = _SOURCE) -> ExtractedResume:
-    return asyncio.run(LLMResumeParser(model, max_tokens=8_192, context_limit=16_384, timeout_s=5).extract(text))
+    return asyncio.run(LLMResumeParser(model).extract(text))
 
 
 def test_one_request_reads_everything_and_the_resume_cannot_close_its_own_tag() -> None:
@@ -68,8 +67,8 @@ def test_a_broken_answer_is_asked_for_once_more_at_another_temperature() -> None
     model = _Model(LLMSchemaError("cut short"), _ANSWER)
     assert _read(model).experience
     first, second = model.calls
-    assert first.temperature != second.temperature and first.request_id != second.request_id
-    with pytest.raises(LLMSchemaError, match="^resume:schema_validation$"):
+    assert first.temperature != second.temperature
+    with pytest.raises(LLMSchemaError, match="^y$"):
         _read(_Model(LLMSchemaError("x"), LLMSchemaError("y"), _ANSWER))
 
 
@@ -123,30 +122,12 @@ def test_a_line_that_says_the_work_is_not_done_supports_no_skill(line: str) -> N
 _CV_TEXT = ("Built synthetic résumé index tooling for offline tests; documented intake evidence. " * 200)[:16_000]
 
 
-def _budget(content: str, context_limit: int) -> int:
-    messages = (LLMMessage(role="user", content=content),)
-    return output_budget(
-        messages, max_tokens=8192, context_limit=context_limit, overhead_tokens=512, minimum_tokens=512, code="resume"
-    )
+def _budget(content: str) -> int:
+    return room_for_answer((LLMMessage(role="user", content=content),), 8_192)
 
 
-@pytest.mark.parametrize(
-    ("content", "context_limit", "expected"),
-    [
-        (_CV_TEXT, 16_384, 8192),  # a 16k-character prompt keeps the whole output budget
-        # 30,000 chars estimate to 8,573 prompt tokens; 12,000 - 8,573 - 512 leaves 2,915 for output.
-        ("x" * 30_000, 12_000, 2_915),
-    ],
-)
-def test_output_budget(content: str, context_limit: int, expected: int) -> None:
-    assert len(_CV_TEXT) == 16_000
-    assert _budget(content, context_limit) == expected
-
-
-def test_estimate_within_1_35x_of_realistic_range() -> None:
-    assert prompt_token_estimate((LLMMessage(role="user", content=_CV_TEXT),)) <= 1.35 * (16_000 / 4.0)
-
-
-def test_output_budget_fails_closed_below_minimum() -> None:
+def test_a_long_resume_leaves_less_room_for_the_answer_and_a_longer_one_is_not_sent() -> None:
+    assert len(_CV_TEXT) == 16_000 and _budget(_CV_TEXT) == 8_192
+    assert 3_000 < _budget("x" * 44_000) < 3_400
     with pytest.raises(LLMContextOverflow, match="context_budget_insufficient"):
-        _budget("x" * 60_000, 16_384)
+        _budget("x" * 60_000)

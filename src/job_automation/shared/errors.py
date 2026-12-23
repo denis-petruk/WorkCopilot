@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
-_PACKAGE = Path(__file__).resolve().parents[1]
-_FRAME_NAME = re.compile(r"[A-Za-z0-9_<>]{1,64}")
-
 
 class DomainError(Exception):
     """Base error for domain and infrastructure failures."""
@@ -40,10 +34,6 @@ class SendReviewRequiredError(CandidateNotReadyError):
         super().__init__("candidate:send_review_required")
         self.sent, self.withheld = sent, withheld
         self.releasable = releasable  # withheld lines the owner may let go
-
-
-class SkillCatalogInvariantError(DomainError):
-    """The documented skill catalog violates an alias, relation or cycle invariant."""
 
 
 class StaleRevisionError(DomainError):
@@ -90,5 +80,3 @@ class ScannedDocumentNeedsOCRError(DocumentDecodeError):
     """The document needs OCR before import."""
 
 
-class ExtractionInvalid(DomainError):
-    """The model's reading of a posting was unusable twice."""

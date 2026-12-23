@@ -66,7 +66,7 @@ class _Writer:
         self.answers = answers
         self.requests: list[OpenResponseRequest] = []
 
-    def draft(self, request: OpenResponseRequest) -> dict[str, str]:
+    async def draft(self, request: OpenResponseRequest) -> dict[str, str]:
         self.requests.append(request)
         return {f.id: self.answers.get(f.group or f.id, "Drafted text.") for f in request.questions}
 
@@ -78,7 +78,7 @@ class _Rig:
     def __init__(self, tmp_path: Path, *, answers: dict[str, str] | None = None) -> None:
         self.candidate: Candidate = build_candidate(_DATA["candidate"])
         self.job: Job = build_job(
-            "job-0", {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
+            {"title": "Engineer", "company": "Example Corp", "description": "x", "terms": ["Python"]}
         )
         self.writer = _Writer(answers or {})
         self.service = FormService(open_writer=self.writer)
@@ -94,7 +94,7 @@ class _Rig:
 
     async def fill(self, page: PagePort, resume: str = "Backend engineer.") -> tuple[str, ...]:
         """What is left for the owner at the page where the form is handed over."""
-        pair = make_pair(self.job.job_id)
+        pair = make_pair()
         written = pair.resume.model_copy(update={"text": resume})
         pair = pair.model_copy(update={"resume": written})
         return await self.service.fill(

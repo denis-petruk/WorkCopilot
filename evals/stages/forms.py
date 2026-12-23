@@ -16,7 +16,7 @@ from evals.runtime import DATA, Recorder, Responder, reply, world
 from job_automation.entrypoints import bootstrap
 from job_automation.forms.domain.page import FormField
 from job_automation.infrastructure.browser.chrome_page import ChromePage
-from job_automation.jobs.application.pipeline import tailoring_job
+from job_automation.jobs.domain.models import Job
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 
 _FIXTURES = Path(__file__).parents[2] / "tests" / "fixtures" / "forms"
@@ -80,7 +80,7 @@ async def _drive(browser: Any, path: Path, case: Case, script: Script) -> dict[s
     with world(live=False, recorder=recorder, candidate="software") as context:
         service, candidate = bootstrap.build_form_service(context.settings, llm_port=context.router), context.confirmed
         assert candidate is not None
-        job = tailoring_job(case.posting, case.text, case.labelled_model())
+        job = Job(posting=case.posting, text=case.text, asks=case.labelled_model())
         pair = DocumentPair(resume=Document(text="Python developer."), letter=Document(text="Hello."))
         resume = context.settings.app_data_root / "resume.pdf"
         resume.write_bytes(b"%PDF-1.4 synthetic")

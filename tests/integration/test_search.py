@@ -30,13 +30,13 @@ def test_every_job_stops_twice_and_a_second_search_offers_none_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path, jobs=2)
-    limited = iter([None, None, httpx.Response(429, headers={"Retry-After": "7"})])  # one in the middle of the run
+    limited = iter([None, None, httpx.Response(429)])  # one in the middle of the run
     rig.wire.fault = lambda schema, text: next(limited, None)
 
     ending = rig.run()
 
     assert ending.ok and ending.text.startswith("That’s all of them")
-    assert rig.waits == [7.0]  # waited as told, then carried on
+    assert rig.waits == [15.0]  # waited, then carried on
     assert len(rig.owner.approvals) == 2 and rig.owner.handovers == [(WROTE,), (WROTE,)]
     assert [row for row in rig.outcomes() if row[0] == "applied"] == [SENT] * 2
     assert {"searching", "posting", "documents", "form", "waiting", "submitted"} <= {e.kind for e in rig.events}
@@ -198,6 +198,7 @@ def test_stop_during_a_model_call_ends_the_search_at_once(monkeypatch: pytest.Mo
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
+        answered.set()
 
     try:
         asyncio.run(stopped())
@@ -261,6 +262,7 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
+        answered.set()
 
     try:
         asyncio.run(stopped())

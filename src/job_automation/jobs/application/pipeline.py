@@ -6,21 +6,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from job_automation.jobs.domain.models import Job, JobModel, ProviderPosting, SkipReason
+from job_automation.jobs.domain.models import JobModel, ProviderPosting, SkipReason
 from job_automation.jobs.domain.policies import AuthorizationFact, legal_skip
 from job_automation.orchestration.run_edges import SeenRecord, VersionStamp, worth_another_look
-from job_automation.shared.ids import stable_id
 
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
 _ENOUGH_SKILLS: Final = 0.6  # share of the required skills
-
-
-def posting_key(posting: ProviderPosting) -> str:
-    """One stored name per job, whichever of its links was read. The shape is that of the first stored keys."""
-    board, _, number = posting.source_id.partition(":")
-    host = f"job-boards{'.eu' if '.eu.' in posting.url else ''}.greenhouse.io"
-    return (f'{{"company":"{host}/{board}/jobs/{number}?","title":"apply-key",'
-            '"location":{"country_code":null,"region":null,"city":"apply-key"}}')
 
 
 def unhandled(
@@ -30,7 +21,7 @@ def unhandled(
     fresh: dict[str, ProviderPosting] = {}
     retries: dict[str, ProviderPosting] = {}
     for posting in postings:
-        key = posting_key(posting)
+        key = posting.identity
         record = seen.get(key)
         if record is not None and record.outcome == "failed":
             retries.setdefault(key, posting)
@@ -67,23 +58,3 @@ def ruled_out(model: JobModel, facts: CandidateFacts) -> SkipReason | None:
     return "skills_below_60" if too_few or model.other_profession else None
 
 
-def tailoring_job(posting: ProviderPosting, jd_text: str, model: JobModel) -> Job:
-    return Job(
-        job_id=stable_id("pipeline-job", posting_key(posting)), posting=posting, text=jd_text, asks=model
-    )
-
-
-@dataclass(frozen=True)
-class Scored:
-    """A posting worth applying to, with what the writer needs."""
-
-    posting: ProviderPosting
-    identity: str
-    key: str
-    jd: str
-    model: JobModel
-
-
-def rank(scored: Sequence[Scored]) -> list[Scored]:
-    """Best fit first; equal ones keep the order they were found in."""
-    return sorted(scored, key=lambda item: -item.model.score)

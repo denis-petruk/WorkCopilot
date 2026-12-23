@@ -14,14 +14,13 @@ from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
-from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMResult
+from job_automation.shared.llm import LLMMessage, LLMRequest, LLMResult
 from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
 
 
 def _request() -> LLMRequest:
     return LLMRequest(
-        request_id=RequestId("r"), schema_name="x", model_role="MODEL_WRITER", priority=LLMPriority.APPLICATION,
+        model_role="MODEL_WRITER",
         max_tokens=10, timeout_s=1, messages=(LLMMessage(role="user", content="hello"),),
     )  # fmt: skip
 

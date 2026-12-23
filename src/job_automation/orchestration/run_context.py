@@ -11,7 +11,6 @@ from typing import Any, Final, Literal, TypeVar, cast
 
 from job_automation.forms.application.service import FormUnusable
 from job_automation.forms.ports import PageError, PagePort
-from job_automation.jobs.application.pipeline import Scored
 from job_automation.jobs.domain.models import Job, ProviderPosting
 from job_automation.jobs.domain.policies import same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, RunState, maybe_sent
@@ -28,34 +27,33 @@ class RunContext:
 
     ports: RunPorts
     found: dict[str, ProviderPosting] = field(default_factory=dict)
-    scored: dict[str, Scored] = field(default_factory=dict)
+    jobs: dict[str, Job] = field(default_factory=dict)
     statuses: list[OutcomeStatus] = field(default_factory=list)
-    job: Job | None = None
     documents: Documents | None = None
     page: PagePort | None = None
     form: AsyncExitStack[bool | None] = field(default_factory=AsyncExitStack)
-    handed_over: Scored | None = None  # its form is with the owner, who may already have pressed Submit
+    handed_over: Job | None = None  # its form is with the owner, who may already have pressed Submit
 
     def say(
         self, kind: Literal["searching", "posting", "documents", "form", "waiting", "submitted", "skipped"],
-        text: str, item: Scored | None = None,
+        text: str, item: Job | None = None,
     ) -> None:
         if item is None:
             return self.ports.say(RunEvent(kind, text))
         posting = item.posting
-        self.ports.say(RunEvent(kind, text, item.key, posting.company, posting.title, posting.url))
+        self.ports.say(RunEvent(kind, text, item.posting.key, posting.company, posting.title, posting.url))
 
-    def sent_before(self, item: Scored) -> bool:
+    def sent_before(self, item: Job) -> bool:
         """This job, or the same job under another id, was applied to or may have been."""
         this, store = (item.posting.company, item.posting.title), self.ports.outcomes
         names = store.names()
         sent = [key for key, seen in store.latest().items() if maybe_sent(seen)]
-        return item.identity in sent or any(same_application(this, names[key]) for key in sent if key in names)
+        return item.posting.identity in sent or any(same_application(this, names[key]) for key in sent if key in names)
 
-    def persist(self, item: Scored, status: OutcomeStatus, reason: str) -> None:
+    def persist(self, item: Job, status: OutcomeStatus, reason: str) -> None:
         posting = item.posting
-        self.ports.outcomes.record(self.ports.run_id, item.identity, OutcomeRecord(
-            status, reason, self.ports.versions, item.key,
+        self.ports.outcomes.record(self.ports.run_id, item.posting.identity, OutcomeRecord(
+            status, reason, self.ports.versions, item.posting.key,
             seen_as=(posting.company, posting.title), url=posting.url,
         ))  # fmt: skip
 

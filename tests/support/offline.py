@@ -13,7 +13,6 @@ from job_automation.shared.llm import (
     LLMError,
     LLMRequest,
     LLMResult,
-    UsageSnapshot,
 )
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
@@ -33,20 +32,19 @@ _SCRIPT: dict[str, dict[str, object]] = {
 
 
 class ScriptedLLM:
-    """Canned JSON per prompt id (``schema_name``); an unscripted prompt is a typed error."""
+    """Canned JSON per prompt id (the name of its answer type); an unscripted prompt is a typed error."""
 
     def __init__(self, script: dict[str, dict[str, object]] | None = None) -> None:
         self.script = _SCRIPT if script is None else script
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        canned = self.script.get(request.schema_name)
+        canned = self.script.get(schema.__name__)
         if canned is None:
-            raise LLMError(f"offline:unscripted:{request.schema_name}")
+            raise LLMError(f"offline:unscripted:{schema.__name__}")
         return LLMResult(
-            request_id=request.request_id,
             parsed=schema.model_validate(canned),
             model_name="offline",
-            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
+            prompt_tokens=1, completion_tokens=1,
         )
 
 
@@ -93,6 +91,6 @@ class ExtractPort:
             complete=True,
         )  # fmt: skip
         return LLMResult(
-            request_id=request.request_id, parsed=schema.model_validate(values), model_name="qwen3.5:9b",
-            usage=UsageSnapshot(calls=1, prompt_tokens=120, completion_tokens=45),
+            parsed=schema.model_validate(values), model_name="qwen3.5:9b",
+            prompt_tokens=120, completion_tokens=45,
         )

@@ -9,13 +9,12 @@ from dataclasses import dataclass, field
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import may_ask, question_text, still_empty, text_refused
-from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge, strip_untrusted_fences
+from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
 from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
 from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers, shown_to_owner
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError
-from job_automation.shared.threads import in_thread
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
 
 FORM_VERSION = "form-v2"
@@ -165,17 +164,17 @@ class FormService:
         home = run.candidate.personal_info.location
         asks_place = home is not None and any(_ABOUT_PLACE.search(q.label) for q in questions)
         request = OpenResponseRequest(
-            posting_title=strip_untrusted_fences(run.job.posting.title),
-            company=strip_untrusted_fences(run.job.posting.company),
-            resume_context_redacted=strip_untrusted_fences(redact_hard_pii(run.resume_text)[0]),
-            questions=tuple(q.model_copy(update={"label": strip_untrusted_fences(q.label)}) for q in questions),
+            posting_title=run.job.posting.title,
+            company=run.job.posting.company,
+            resume_context_redacted=redact_hard_pii(run.resume_text)[0],
+            questions=tuple(questions),
             home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_place else "",
             pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
             source=run.posting.source,
-            posting_text=strip_untrusted_fences(run.job.text)[:_POSTING_CHARS],
+            posting_text=run.job.text[:_POSTING_CHARS],
         )
         try:
-            drafts = await in_thread(lambda: writer.draft(request))
+            drafts = await writer.draft(request)
         except LLMError:
             return
         for question in questions:

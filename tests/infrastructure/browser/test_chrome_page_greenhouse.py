@@ -136,7 +136,7 @@ def test_final_submit_and_continue_controls_remain_unclicked(tmp_path: Path) -> 
 
     async def scenario(tab: Any, page: ChromePage) -> None:
         left = await rig.service.fill(
-            page, rig.job, make_pair("job-0"), rig.candidate, resume=str(resume), letter=str(letter)
+            page, rig.job, make_pair(), rig.candidate, resume=str(resume), letter=str(letter)
         )
         final = await page.snapshot()
         assert left == () and final.final

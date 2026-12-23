@@ -10,8 +10,7 @@ from pydantic import BaseModel
 
 from job_automation.shared.llm import LLMPort, LLMRequest, LLMResult, LLMUnavailable
 
-WAIT_S = 15.0  # when the provider names no wait
-MAX_WAIT_S = 120.0  # a longer asked-for wait is not slept through here: the run pauses instead
+WAIT_S = 15.0
 GAP_S = 1.6  # between the starts of two requests: NVIDIA allows about 40 a minute
 
 _sleep = asyncio.sleep  # a module name so tests use a fake clock
@@ -49,11 +48,9 @@ class RetryingLLMPort(LLMPort):
         await _PACE.turn()
         try:
             return await self._inner.invoke(request, schema)
-        except LLMUnavailable as exc:
-            wait = WAIT_S if exc.retry_after is None else exc.retry_after
-            if wait > MAX_WAIT_S:
-                raise
-        _PACE.hold(wait)
-        await _sleep(wait)
+        except LLMUnavailable:
+            pass
+        _PACE.hold(WAIT_S)
+        await _sleep(WAIT_S)
         await _PACE.turn()
         return await self._inner.invoke(request, schema)

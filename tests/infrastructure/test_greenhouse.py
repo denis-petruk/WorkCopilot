@@ -13,7 +13,6 @@ from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.board_catalog import active_boards
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.jobs.application.pipeline import posting_key
 from job_automation.jobs.domain.models import ProviderPosting
 from job_automation.jobs.domain.search_plan import plan_from_titles
 from job_automation.jobs.ports import SearchQuery
@@ -76,7 +75,7 @@ def test_board_filters_and_never_follows_external_urls() -> None:
         f"{hosted}embed/job_app?for=example&token=3", *(f"{hosted}example/jobs/{n}" for n in (6, 7, 8))
     ]
     a, b = found[1], found[2]
-    assert posting_key(a) != posting_key(b)
+    assert a.identity != b.identity
     assert a.company == "Example Inc." and a.country == "CA"
     toronto = found[3]
     assert toronto.place == "Toronto, Ontario, Canada"

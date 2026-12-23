@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
-import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,7 +43,6 @@ from job_automation.shared.errors import (
     SendReviewRequiredError,
 )
 from job_automation.shared.llm import LLMUnavailable
-from job_automation.shared.threads import in_thread
 from job_automation.tailoring.domain.documents import preview_lines
 
 KEY_REF: Final = "job-automation:nvidia_api_key"
@@ -326,24 +324,15 @@ class Owner:
 
     async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
-        stopped = threading.Event()
-
-        async def store() -> None:
-            draft, service = self.draft, _service()
-            if draft is not None:
+        draft, service = self.draft, _service()
+        try:
+            if draft is not None:  # Stop cancels it here, and the page still shows the check
                 await self._ingest(draft.data, draft.name, ticked)
-            if stopped.is_set():
-                return  # the owner pressed Stop while it was read: the page still shows the check
             found = service.active_candidate()
             profile = found.application_profile if found is not None else ApplicationProfile()
             service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
-            if draft is not None:
-                self.draft = None
-
-        try:
-            await in_thread(lambda: asyncio.run(store()))
+            self.draft = None
         finally:
-            stopped.set()
             self.refresh()
 
 

@@ -13,7 +13,7 @@ from evals.dataset import Case
 from evals.report import Metric, StageResult, ratio
 from evals.runtime import DATA, Recorder, World, candidates, now, world
 from job_automation.entrypoints import bootstrap
-from job_automation.jobs.application.pipeline import tailoring_job
+from job_automation.jobs.domain.models import Job
 from job_automation.tailoring.domain.documents import LETTER_WORDS, GateResult
 
 _MAX_RESUME_LINES = 60  # about what one page holds
@@ -39,7 +39,7 @@ def profile_source(who: str) -> tuple[str, set[str]]:
 def draft(context: World, case: Case) -> GateResult:
     service = bootstrap.build_tailoring_service(context.settings, context.database, llm_port=context.router)
     service.candidate = lambda: context.confirmed
-    job = tailoring_job(case.posting, case.text, case.labelled_model())
+    job = Job(posting=case.posting, text=case.text, asks=case.labelled_model())
     return asyncio.run(service.gated(job))
 
 

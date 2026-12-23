@@ -19,7 +19,6 @@ from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.entrypoints import bootstrap
 from job_automation.forms.domain.page import FormField, PageSnapshot
 from job_automation.forms.ports import PagePort
-from job_automation.jobs.application.pipeline import tailoring_job
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.errors import SendReviewRequiredError
 from job_automation.tailoring.application.service import TailoringService
@@ -97,7 +96,7 @@ def scripted() -> Responder:
 
 
 def _job(case: Case) -> Job:
-    return tailoring_job(case.posting, case.text, case.labelled_model())
+    return Job(posting=case.posting, text=case.text, asks=case.labelled_model())
 
 
 def _load(context: World) -> None:

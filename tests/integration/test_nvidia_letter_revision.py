@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -15,8 +14,7 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
-from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMMessage, LLMRequest, LLMSchemaError
 from job_automation.shared.llm_trace import TracingLLMPort
 from job_automation.tailoring.application.service import TailoringService
 from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
@@ -82,14 +80,14 @@ def test_short_draft_gets_one_strict_targeted_revision(
         return httpx.Response(200, json={"choices": [{"finish_reason": finish, "message":
                               {"content": content, "reasoning_content": secret}}], "usage": {"completion_tokens": 729}})
 
-    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=2000)
+    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"))
     transport = NvidiaLLMAdapter(settings, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     trace = TracingLLMPort(transport, JsonlTraceSink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
     service = TailoringService(
         port=LLMTailoringWriter(trace), candidate=lambda: build_candidate(case["candidate"]),
     )
-    result = asyncio.run(service.gated(build_job("sample", case["job"])))
-    assert schemas == [["resume", "letter"], ["letter"]] and all(0 < cap <= 2000 for cap in caps)
+    result = asyncio.run(service.gated(build_job(case["job"])))
+    assert schemas == [["resume", "letter"], ["letter"]] and all(0 < cap <= 2200 for cap in caps)
     assert result.rewritten
     rows = read_recent_traces(tmp_path)
     assert secret not in json.dumps(rows)
@@ -102,21 +100,9 @@ def test_short_draft_gets_one_strict_targeted_revision(
         assert result.outcome == "parked" and "letter_length" in result.hard
         failed, = [row for row in rows if row["event"] == "call.failed"]
         assert failed["error"] == "LLMSchemaError" and failed.get("schema_reason") == reason
-        if scenario not in {"malformed_envelope", "refusal"}:
-            assert failed["completion_tokens"] == 729
-        else:
-            assert "completion_tokens" not in failed
 
 
-@pytest.mark.parametrize(("usage", "expected"), [
-    ({"completion_tokens": 512}, 512), ({"completion_tokens": 0}, 0), ({}, None),
-    ({"completion_tokens": True}, None), ({"completion_tokens": -1}, None),
-    ({"completion_tokens": 1.5}, None), ({"completion_tokens": "PRIVATE-CANARY"}, None),
-    ({"completion_tokens": 10**500}, None),
-])
-def test_first_writer_call_hit_limit_traces_measured_count_only(
-    tmp_path: Path, usage: dict[str, Any], expected: int | None,
-) -> None:
+def test_an_answer_cut_at_the_limit_leaves_only_a_code_in_the_trace(tmp_path: Path) -> None:
     from pydantic import BaseModel
 
     class Letter(BaseModel):
@@ -128,20 +114,18 @@ def test_first_writer_call_hit_limit_traces_measured_count_only(
         sent.append(json.loads(req.content))
         return httpx.Response(200, json={
             "choices": [{"finish_reason": "length", "message": {"content": "PRIVATE-CANARY"}}],
-            "usage": {**usage, "detail": "PRIVATE-CANARY"},
+            "usage": {"detail": "PRIVATE-CANARY"},
         })
 
-    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=512)
+    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"))
     adapter = NvidiaLLMAdapter(cfg, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     traced = TracingLLMPort(adapter, JsonlTraceSink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
-    req = LLMRequest(request_id=RequestId("synthetic"), schema_name="Letter",
-                     messages=(LLMMessage(role="user", content="Fake input."),),
-                     model_role="MODEL_WRITER", priority=LLMPriority.TAILORING, max_tokens=512, timeout_s=10)
+    req = LLMRequest(messages=(LLMMessage(role="user", content="Fake input."),),
+                     model_role="MODEL_WRITER", max_tokens=512, timeout_s=10)
     with pytest.raises(LLMSchemaError):
         asyncio.run(traced.invoke(req, Letter))
     failed, = read_recent_traces(tmp_path)
     assert failed["event"] == "call.failed" and failed["schema_reason"] == "output_length"
-    assert (failed["completion_tokens"] == expected) if expected is not None else ("completion_tokens" not in failed)
     assert "PRIVATE-CANARY" not in json.dumps(failed)
     payload, = sent
     assert payload["response_format"] == {"type": "json_object"} and payload["max_tokens"] == 512

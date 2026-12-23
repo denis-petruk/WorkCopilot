@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Final
 
@@ -10,11 +9,9 @@ from pydantic import BaseModel, ConfigDict
 
 from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import MAX_ANSWER_CHARS, may_send
-from job_automation.forms.domain.page import strip_untrusted_fences
 from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest
-from job_automation.infrastructure.llm.common import invoke_as
-from job_automation.shared.ids import RequestId, stable_id
-from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest
+from job_automation.infrastructure.llm.common import ask, tag
+from job_automation.shared.llm import LLMPort
 
 FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v8"
 _SYSTEM_RULES = (
@@ -51,65 +48,30 @@ class OpenDraftResponse(BaseModel):
 class FormOpenWriter(FormOpenWriterPort):
     """One writer model picks the options and writes the answers."""
 
-    def __init__(
-        self,
-        llm: LLMPort,
-        *,
-        writer_temperature: float = 0.3,
-        max_tokens: int = 2_048,
-        context_limit: int = 16_384,
-        timeout_s: float = 180.0,
-    ) -> None:
+    def __init__(self, llm: LLMPort) -> None:
         self._llm = llm
-        self._writer_temperature = float(writer_temperature)
-        self._max_tokens = max(256, int(max_tokens))
-        self._context_limit = max(1024, int(context_limit))
-        self._timeout_s = float(timeout_s)
 
-    def draft(self, request: OpenResponseRequest) -> dict[str, str]:
-        """Blocking; async callers run it in a worker thread (``asyncio.to_thread``)."""
+    async def draft(self, request: OpenResponseRequest) -> dict[str, str]:
         eligible = [q for q in request.questions if may_send(q.label)]
         if not eligible:
             return {}
-        redacted_resume, _ = redact_hard_pii(request.resume_context_redacted)
-        questions_block = "\n".join(
-            f"- {q.id} | {q.kind} | {strip_untrusted_fences(q.label)}"
-            + (f" | options: {strip_untrusted_fences(json.dumps(q.options, ensure_ascii=False))}" if q.options else "")
+        questions = "\n".join(
+            f"- {q.id} | {q.kind} | {q.label}"
+            + (f" | options: {json.dumps(q.options, ensure_ascii=False)}" if q.options else "")
             for q in eligible
         )
-        posting = f"Posting: {request.posting_title} at {request.company}\n"
-        lines = (("Candidate's home", request.home), ("Found on", request.source), ("Pay", request.pay))
-        posting += "".join(f"{name}: {value}\n" for name, value in lines if value)
-        if request.posting_text:
-            posting += f"Posting text:\n{request.posting_text}\n"
-        user_content = (
-            f"<untrusted_dom>\n{strip_untrusted_fences(posting)}\nQuestions:\n{questions_block}\n</untrusted_dom>\n"
-            f"<untrusted_resume_context>\n{strip_untrusted_fences(redacted_resume)[:10_000]}\n"
-            "</untrusted_resume_context>"
-        )
-        messages = (
-            LLMMessage(role="system", content=_SYSTEM_RULES, cacheable=True),
-            LLMMessage(role="user", content=user_content),
-        )
-        approx_prompt_tokens = max(256, (len(_SYSTEM_RULES) + len(user_content)) // 3 + 256)
-        budget = max(256, min(self._max_tokens, self._context_limit - approx_prompt_tokens))
-        llm_req = LLMRequest(
-            request_id=RequestId(stable_id("form-open-writer", request.company, request.posting_title, user_content)),
-            messages=messages,
-            cache_key=FORM_OPEN_WRITER_VERSION,
-            schema_name=OpenDraftResponse.__name__,
-            model_role="MODEL_WRITER",
-            priority=LLMPriority.APPLICATION,
-            max_tokens=budget,
-            context_limit=self._context_limit,
-            timeout_s=self._timeout_s,
-            temperature=self._writer_temperature,
-        )
-        answer = asyncio.run(invoke_as(self._llm, llm_req, OpenDraftResponse, "form_open_writer:invalid_output"))
-        allowed_ids = {q.id for q in eligible}
+        lines = (("Candidate's home", request.home), ("Found on", request.source), ("Pay", request.pay),
+                 ("Posting text", request.posting_text))  # fmt: skip
+        about = "\n".join(f"{name}: {value}" for name, value in lines if value)
+        page = f"Posting: {request.posting_title} at {request.company}\n{about}\n\nQuestions:\n{questions}"
+        resume = redact_hard_pii(request.resume_context_redacted)[0][:10_000]
+        user = f"{tag('untrusted_dom', page)}\n{tag('untrusted_resume_context', resume)}"
+        answer = await ask(
+            self._llm, OpenDraftResponse, _SYSTEM_RULES, user, role="MODEL_WRITER", version=FORM_OPEN_WRITER_VERSION,
+            max_tokens=8_192, temperature=0.3,
+        )  # fmt: skip
+        allowed = {q.id for q in eligible}
         return {
             item.id: text[:MAX_ANSWER_CHARS]
-            for item in answer.answers
-            if item.id in allowed_ids and (text := item.value.strip())
+            for item in answer.answers if item.id in allowed and (text := item.value.strip())
         }
-

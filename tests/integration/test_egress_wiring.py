@@ -17,8 +17,7 @@ from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints.config import AppSettings
 from job_automation.shared import egress, llm_retry
-from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMUnavailable
+from job_automation.shared.llm import LLMMessage, LLMRequest, LLMUnavailable
 from job_automation.tailoring.domain.documents import without_contact_header
 from tests.support.sample_data import Recorded, build_candidate, sample_forms_candidate
 
@@ -46,7 +45,7 @@ class _Limited(Recorded):
     async def invoke(self, request: LLMRequest, schema: Any) -> Any:
         self.attempts.append(json.dumps([m.content for m in request.messages]))
         if len(self.attempts) < 2:
-            raise LLMUnavailable("synthetic 429", retry_after=1)
+            raise LLMUnavailable("synthetic 429")
         return await super().invoke(request, schema)
 
 
@@ -79,7 +78,7 @@ def test_every_port_is_guarded_and_guarded_again_on_the_retry(
     else:
         guard = bootstrap.model_port(settings, "MODEL_EXTRACT", given=given)
     request = LLMRequest(
-        request_id=RequestId("r"), schema_name="x", model_role="MODEL_WRITER", priority=LLMPriority.APPLICATION,
+        model_role="MODEL_WRITER",
         max_tokens=10, timeout_s=1, messages=(LLMMessage(role="user", content="call 416-555-0147"),),
     )  # fmt: skip
     if configured:

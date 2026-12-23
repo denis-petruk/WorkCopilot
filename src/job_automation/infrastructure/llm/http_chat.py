@@ -19,17 +19,12 @@ from job_automation.shared.llm import (
     LLMUnavailable,
     LLMUnsupportedCapability,
     ModelRole,
-    SchemaFailure,
-    UsageSnapshot,
 )
 
 
 class CloudLLMSettings(Protocol):
     """Settings the adapter reads."""
 
-    llm_max_tokens: int
-    llm_temperature: float
-    writer_temperature: float
     nvidia_api_key: SecretStr
     nvidia_base_url: str
 
@@ -57,11 +52,7 @@ def _http_error(response: httpx.Response, role: ModelRole) -> LLMError:
     if status == 404:
         return LLMUnsupportedCapability(f"{role} model is unavailable in nvidia")
     if status == 429 or status >= 500:
-        after = response.headers.get("Retry-After", "").strip()
-        return LLMUnavailable(
-            f"nvidia returned error status {status}",
-            retry_after=float(after) if after.isascii() and after.isdigit() else None,
-        )
+        return LLMUnavailable(f"nvidia returned error status {status}")
     said = response.text.casefold()
     if any(token in said for token in ("context length", "maximum context", "too many tokens", "context_length")):
         return LLMContextOverflow("nvidia request exceeded context window")
@@ -77,13 +68,13 @@ def _content(body: object) -> str:
     except (LookupError, TypeError, AttributeError):
         finish, content, refusal = "invalid", None, None  # raised below, so no response text is chained
     if finish == "length":
-        raise LLMSchemaError("Completion hit output limit", reason=SchemaFailure.OUTPUT_LENGTH)
+        raise LLMSchemaError("output_length")
     if finish == "content_filter" or refusal:
-        raise LLMSchemaError("Completion refused", reason=SchemaFailure.REFUSAL)
+        raise LLMSchemaError("refusal")
     if finish not in (None, "stop") or not isinstance(content, str | None):
-        raise LLMSchemaError("Unexpected completion", reason=SchemaFailure.INVALID_ENVELOPE)
+        raise LLMSchemaError("invalid_envelope")
     if not content or not content.strip():
-        raise LLMSchemaError("No final text content", reason=SchemaFailure.EMPTY_CONTENT)
+        raise LLMSchemaError("empty_content")
     return content
 
 
@@ -96,9 +87,9 @@ def _parse(body: object, schema: type[BaseModel], *, writer: bool) -> BaseModel:
         return schema.model_validate_json(text, strict=writer or None, extra="forbid" if writer else None)
     except ValidationError as exc:
         invalid = exc.errors(include_input=False, include_url=False)[0]["type"] == "json_invalid"
-        reason = SchemaFailure.INVALID_JSON if invalid else SchemaFailure.SCHEMA_MISMATCH
+        reason = "invalid_json" if invalid else "schema_mismatch"
     # Raised outside the handler, so no validation error or its input is chained.
-    raise LLMSchemaError(f"structured output failed {schema.__name__} validation", reason=reason)
+    raise LLMSchemaError(reason)
 
 
 def _count(usage: dict[str, Any], key: str) -> int:
@@ -124,15 +115,12 @@ class NvidiaLLMAdapter(LLMPort):
         model = settings.effective_model_name(self._role)
         if not model:
             raise LLMUnsupportedCapability("nvidia model is not configured")
-        temperature = request.temperature
-        if temperature is None:
-            temperature = settings.writer_temperature if writer else settings.llm_temperature
         messages = [{"role": m.role, "content": m.content} for m in request.messages]
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": temperature,
-            "max_tokens": min(request.max_tokens, settings.llm_max_tokens),
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
             "stream": False,
             # Reasoning models otherwise spend max_tokens on reasoning and return empty content.
             "chat_template_kwargs": {"enable_thinking": False},
@@ -176,17 +164,7 @@ class NvidiaLLMAdapter(LLMPort):
             body = None  # reported as an invalid envelope, without the decoder's exception and input
         usage = body.get("usage") if isinstance(body, dict) else None
         usage = usage if isinstance(usage, dict) else {}
-        try:
-            parsed = _parse(body, schema, writer=self._role == "MODEL_WRITER")
-        except LLMSchemaError as exc:
-            measured = usage.get("completion_tokens")
-            if type(measured) is int and 0 <= measured <= payload["max_tokens"]:
-                exc.completion_tokens = measured
-            raise
         return LLMResult(
-            request_id=request.request_id, parsed=parsed, model_name=payload["model"],
-            usage=UsageSnapshot(
-                calls=1, prompt_tokens=_count(usage, "prompt_tokens"),
-                completion_tokens=_count(usage, "completion_tokens"),
-            ),
-        )  # fmt: skip
+            parsed=_parse(body, schema, writer=self._role == "MODEL_WRITER"), model_name=payload["model"],
+            prompt_tokens=_count(usage, "prompt_tokens"), completion_tokens=_count(usage, "completion_tokens"),
+        )

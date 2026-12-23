@@ -9,7 +9,7 @@ import pytest
 
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.location import open_to
-from job_automation.jobs.application.pipeline import posting_key, unhandled
+from job_automation.jobs.application.pipeline import unhandled
 from job_automation.jobs.domain.search_plan import plan_from_titles
 from job_automation.jobs.ports import SearchQuery
 from job_automation.orchestration.run_edges import SeenRecord, VersionStamp
@@ -61,7 +61,7 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
         )
         result = asyncio.run(adapter.search(query))
         for item in result:
-            handled.setdefault(posting_key(item), SeenRecord("skipped", "jd_not_found", now))
+            handled.setdefault(item.identity, SeenRecord("skipped", "jd_not_found", now))
         return [item.source_id for item in result]
 
     assert len(search()) == 20

@@ -6,13 +6,11 @@ import hashlib
 import re
 from typing import Final
 
-from job_automation.infrastructure.llm.common import invoke_as
+from job_automation.infrastructure.llm.common import ask
 from job_automation.jobs.domain.models import AskedSkill, JobModel, ProviderPosting
 from job_automation.jobs.domain.policies import without_instructions
 from job_automation.jobs.ports import JobModelCache
-from job_automation.shared.errors import ExtractionInvalid
-from job_automation.shared.ids import RequestId, stable_id
-from job_automation.shared.llm import LLMMessage, LLMPort, LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMPort
 
 JOB_MODEL_VERSION: Final = "job-reader-v1"
 _MAX_POSTING: Final = 24_000  # characters; what a posting asks for comes long before that
@@ -41,11 +39,8 @@ score: 0 to 100, how well the candidate fits."""
 
 
 class JobReader:
-    def __init__(
-        self, llm: LLMPort, facts: str, cache: JobModelCache, *, model_name: str, context_limit: int, timeout_s: float
-    ) -> None:
+    def __init__(self, llm: LLMPort, facts: str, cache: JobModelCache, *, model_name: str) -> None:
         self._llm, self._facts, self._cache, self._model_name = llm, facts, cache, model_name
-        self._context_limit, self._timeout_s = context_limit, timeout_s
 
     async def read(self, posting: ProviderPosting, text: str) -> JobModel:
         """The answer for the same posting and the same profile is kept, so a search that was stopped goes on fast."""
@@ -54,25 +49,12 @@ class JobReader:
         digest = hashlib.sha256(f"{self._model_name}\n{content}".encode()).hexdigest()
         if (known := self._cache.get(digest, JOB_MODEL_VERSION)) is not None:
             return known
-        model = self._checked(await self._ask(content), shown)
+        answer = await ask(
+            self._llm, JobModel, _RULES, content, role="MODEL_EXTRACT", version=JOB_MODEL_VERSION, max_tokens=2_500
+        )
+        model = self._checked(answer, shown)
         self._cache.put(digest, JOB_MODEL_VERSION, model)
         return model
-
-    async def _ask(self, content: str) -> JobModel:
-        for attempt in (1, 2):  # a broken answer is asked for once more
-            request = LLMRequest(
-                request_id=RequestId(stable_id("job-reader", content, str(attempt))),
-                messages=(LLMMessage(role="system", content=_RULES, cacheable=True),
-                          LLMMessage(role="user", content=content)),
-                cache_key=JOB_MODEL_VERSION, schema_name=JobModel.__name__, model_role="MODEL_EXTRACT",
-                priority=LLMPriority.APPLICATION, max_tokens=2_500, context_limit=self._context_limit,
-                timeout_s=self._timeout_s, temperature=0.0,
-            )  # fmt: skip
-            try:
-                return await invoke_as(self._llm, request, JobModel, "job_reader:invalid_output")
-            except LLMSchemaError:
-                continue
-        raise ExtractionInvalid("extraction_invalid")
 
     def _checked(self, model: JobModel, posting: str) -> JobModel:
         """Lines the posting does not have go, and so does proof that the profile does not have."""

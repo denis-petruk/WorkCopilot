@@ -12,7 +12,6 @@ from job_automation.tailoring.domain.documents import Draft
 class TailorInput:
     """Everything the writer sees of one job: no contact details and no internal ids."""
 
-    job_id: str  # names the request in traces, never in the prompt
     posting: str
     facts: str
     context: str

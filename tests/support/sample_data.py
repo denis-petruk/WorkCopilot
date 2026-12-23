@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.jobs.domain.models import AskedSkill, Job, JobModel, ProviderPosting
-from job_automation.shared.llm import LLMRequest, LLMResult, UsageSnapshot
+from job_automation.shared.llm import LLMRequest, LLMResult
 from job_automation.tailoring.domain.documents import Document, DocumentPair
 
 _FIXTURES_PATH = Path(__file__).resolve().parent / "sample_fixtures.json"
@@ -39,10 +39,9 @@ class Recorded:
         item = self.responses[min(self.used, len(self.responses) - 1)] if self.responses else {"answers": []}
         self.used += 1
         return LLMResult(
-            request_id=request.request_id,
             parsed=schema.model_validate(item),
             model_name="recorded",
-            usage=UsageSnapshot(calls=1, prompt_tokens=1, completion_tokens=1),
+            prompt_tokens=1, completion_tokens=1,
         )
 
 
@@ -50,7 +49,7 @@ def build_candidate(data: dict[str, Any]) -> Candidate:
     return Candidate.model_validate_json(json.dumps(data))
 
 
-def build_job(job_id: str, spec: dict[str, Any]) -> Job:
+def build_job(spec: dict[str, Any]) -> Job:
     """A job as the reader leaves it, built from plain lists."""
     posting = ProviderPosting(
         source_id="example:1", url="https://job-boards.greenhouse.io/example/jobs/1", title=spec["title"],
@@ -60,9 +59,9 @@ def build_job(job_id: str, spec: dict[str, Any]) -> Job:
         requirements=tuple(spec.get("requirement_lines", ())), duties=tuple(spec.get("duties", ())),
         required_skills=tuple(AskedSkill(name=name) for name in spec["terms"]), min_years=spec.get("min_years"),
     )  # fmt: skip
-    return Job(job_id=job_id, posting=posting, text=spec["description"], asks=asks)
+    return Job(posting=posting, text=spec["description"], asks=asks)
 
 
-def make_pair(job_id: str) -> DocumentPair:
+def make_pair() -> DocumentPair:
     doc = Document(text="resume")
     return DocumentPair(resume=doc, letter=doc)

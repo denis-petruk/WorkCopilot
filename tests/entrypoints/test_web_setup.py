@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import threading
@@ -16,6 +17,7 @@ from job_automation.entrypoints import bootstrap
 from job_automation.entrypoints._owner import Owner, Ticked
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.shared import llm_retry
 from job_automation.shared.egress import mask
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMUnavailable
 from tests.support.web_rig import (
@@ -221,9 +223,10 @@ class _Slow(SyntheticExtract):
 
     async def invoke(self, request: LLMRequest, schema: Any) -> LLMResult:
         self.reading.set()
-        self.go_on.wait(20)
+        while not self.go_on.is_set():
+            await asyncio.sleep(0.01)
         if self.outcome == "down":
-            raise LLMUnavailable("synthetic", retry_after=9999)
+            raise LLMUnavailable("synthetic")
         return await super().invoke(request, schema)
 
 
@@ -243,6 +246,7 @@ def test_stop_while_the_resume_is_read_confirms_nothing(monkeypatch: pytest.Monk
 def test_a_resume_that_cannot_be_read_says_why_and_keeps_the_screen(monkeypatch: pytest.MonkeyPatch) -> None:
     model = _Slow("down")
     model.go_on.set()
+    monkeypatch.setattr(llm_retry, "WAIT_S", 0.0)
     with serving(monkeypatch, ScriptedRun(), model) as page:
         began(page)
         page.server.run.join(10)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Final, Literal, Self
 
@@ -27,6 +28,19 @@ class ProviderPosting(DomainModel):
     company: str = Field(pattern=r"\S")
     country: str = Field(pattern=r"^[A-Z]{2}$")  # the country it was searched for
     place: str = ""  # where the board says the job is, in its own words
+
+    @property
+    def identity(self) -> str:
+        """One stored name per job, whichever of its links was read. The shape is that of the first stored keys."""
+        board, _, number = self.source_id.partition(":")
+        host = f"job-boards{'.eu' if '.eu.' in self.url else ''}.greenhouse.io"
+        return (f'{{"company":"{host}/{board}/jobs/{number}?","title":"apply-key",'
+                '"location":{"country_code":null,"region":null,"city":"apply-key"}}')
+
+    @property
+    def key(self) -> str:
+        """The short name its files are stored under."""
+        return hashlib.sha256(self.identity.encode()).hexdigest()[:12]
 
     @model_validator(mode="after")
     def _own_page(self) -> Self:
@@ -67,7 +81,8 @@ class JobModel(BaseModel):
 
 
 class Job(DomainModel):
-    job_id: str = Field(min_length=1)
+    """A posting with its text and what the model read in it."""
+
     posting: ProviderPosting
     text: str = Field(min_length=1)
     asks: JobModel = JobModel()

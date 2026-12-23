@@ -224,7 +224,7 @@ async def test_a_draft_that_may_not_be_typed_leaves_the_question_to_the_owner(tm
 @_sync
 async def test_a_writer_that_is_not_available_leaves_the_question_to_the_owner(tmp_path: Path) -> None:
     class Down:
-        def draft(self, request: OpenResponseRequest) -> dict[str, str]:
+        async def draft(self, request: OpenResponseRequest) -> dict[str, str]:
             raise LLMUnavailable("down")
 
     rig = _Rig(tmp_path)
@@ -291,7 +291,7 @@ async def test_the_empty_fields_go_out_in_one_request(
         *_KNOWN, _select("place", "Can you work from our Toronto office twice a week?", ("Yes", "No"), blank=""),
         _select("team", "Which team would you like to join?", ("Search", "Ads"), blank=""), *extra, final=True,
     )])  # fmt: skip
-    pair = make_pair(rig.job.job_id)
+    pair = make_pair()
     pair = pair.model_copy(update={
         "resume": pair.resume.model_copy(update={"text": "Engineer."})
     })  # fmt: skip

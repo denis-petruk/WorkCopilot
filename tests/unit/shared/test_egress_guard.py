@@ -12,13 +12,10 @@ import pytest
 from pydantic import BaseModel
 
 from job_automation.shared.egress import EgressGuard, Identifiers, has_placeholder, known_identifiers, mask
-from job_automation.shared.ids import RequestId
 from job_automation.shared.llm import (
     LLMMessage,
-    LLMPriority,
     LLMRequest,
     LLMResult,
-    UsageSnapshot,
 )
 
 _IDS = Identifiers(
@@ -52,12 +49,12 @@ class _Port:
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         self.sent.append(json.dumps([m.content for m in request.messages], ensure_ascii=False))
-        return LLMResult(request_id=request.request_id, parsed=schema(), model_name="m", usage=UsageSnapshot())
+        return LLMResult(parsed=schema(), model_name="m")
 
 
 def _request(system: str, user: str) -> LLMRequest:
     return LLMRequest(
-        request_id=RequestId("r"), schema_name="_Out", model_role="MODEL_WRITER", priority=LLMPriority.TAILORING,
+        model_role="MODEL_WRITER",
         max_tokens=10, timeout_s=1,
         messages=(LLMMessage(role="system", content=system), LLMMessage(role="user", content=user)),
     )  # fmt: skip
