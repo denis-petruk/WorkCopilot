@@ -56,7 +56,7 @@ def test_each_call_leaves_one_row_without_any_request_or_answer_text() -> None:
     inner = _Port()
     port = TracingLLMPort(inner, rows.append, workflow="tailoring", role="MODEL_WRITER", model="configured-model")
 
-    asyncio.run(port.invoke(_request(trace_meta={"turn": 2}, result_meta=lambda _: {"bullets_n": 4}), _Out))
+    asyncio.run(port.invoke(_request(trace_meta={"turn": 2}), _Out))
     port.invoke_tools(LLMToolRequest(
         prompt_id="form", prompt_version="p1", tools=(), trace_meta={"tool_steps": 1, "label": _SECRET},
         messages=(LLMChatMessage(role="user", content=_SECRET),),
@@ -71,19 +71,9 @@ def test_each_call_leaves_one_row_without_any_request_or_answer_text() -> None:
         "call.completed", "req-1", "configured-model", "v1",
     )  # fmt: skip
     assert (done["prompt_tokens"], done["completion_tokens"]) == (50, 20)
-    assert done["trace_meta"] == {"turn": 2, "bullets_n": 4} and isinstance(done["elapsed_ms"], float)
+    assert done["trace_meta"] == {"turn": 2} and isinstance(done["elapsed_ms"], float)
     assert (tools["prompt_tokens"], tools["tool_calls_n"], tools["trace_meta"]) == (7, 0, {"tool_steps": 1})
     assert (failed["event"], failed["error"]) == ("call.failed", "RuntimeError")
-
-
-def test_a_count_that_cannot_be_made_does_not_fail_the_call() -> None:
-    def broken(_: object) -> dict[str, int]:
-        raise KeyError("synthetic")
-
-    rows: list[dict[str, object]] = []
-    port = TracingLLMPort(_Port(), rows.append, workflow="tailoring", role="MODEL_WRITER", model="m")
-    asyncio.run(port.invoke(_request(result_meta=broken), _Out))
-    assert [row["event"] for row in rows] == ["call.completed"]
 
 
 def test_run_keys_reach_a_row_only_when_they_are_enums() -> None:

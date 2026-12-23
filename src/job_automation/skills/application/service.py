@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
-from job_automation.shared.errors import SkillCatalogInvariantError
-from job_automation.skills.domain.models import SkillCatalog, SkillRelation
-from job_automation.skills.domain.seed import build_seed_catalog, seed_upgrade_rows
+from job_automation.skills.domain.models import SkillCatalog, normalize_skill_name
+from job_automation.skills.domain.seed import build_seed_catalog
 from job_automation.skills.ports import SkillRepository
 
 
@@ -20,37 +17,30 @@ class SkillCatalogService:
         return self._repository.load_catalog()
 
     def ensure_seeded(self) -> SkillCatalog:
-        """Upgrade the catalog to the seed in place; validate in memory before any write."""
-        catalog = self.catalog()
-        skills, relations = seed_upgrade_rows(catalog, build_seed_catalog())
-        if not skills and not relations:
-            return catalog
-        merged = {skill.skill_id: skill for skill in catalog.skills}
-        merged.update((skill.skill_id, skill) for skill in skills)
-        SkillCatalog(skills=tuple(merged.values()), relations=catalog.relations)
-        for skill in skills:
-            self._repository.upsert_skill(skill)
-        # A shipped relation that would close a cycle with a stored one is left out, not fatal.
-        self._persist_new(self.catalog(), relations)
+        """Add the shipped skills, aliases and links the stored catalog lacks; nothing stored is changed."""
+        stored, seed = self.catalog(), build_seed_catalog()
+        taken = {skill.skill_id for skill in stored.skills}
+        ids: dict[str, str] = {}
+        for skill in seed.skills:
+            have = stored.resolve_canonical(skill.canonical_name)
+            if have is None and skill.skill_id in taken:
+                continue
+            base = have or skill.model_copy(update={"aliases": ()})
+            known = {normalize_skill_name(alias) for alias in base.aliases}
+            added = tuple(
+                alias for alias in skill.aliases
+                if normalize_skill_name(alias) not in known and stored.resolve_canonical(alias) is None
+            )  # fmt: skip
+            ids[skill.skill_id] = base.skill_id
+            if have is None or added:
+                self._repository.upsert_skill(base.model_copy(update={"aliases": (*base.aliases, *added)}))
+        edges = {relation.edge for relation in stored.relations}
+        wanted = (
+            relation.model_copy(update={"source_skill_id": source, "target_skill_id": target})
+            for relation in seed.relations
+            if (source := ids.get(relation.source_skill_id)) and (target := ids.get(relation.target_skill_id))
+            and source != target
+        )  # fmt: skip
+        if new := [relation for relation in wanted if relation.edge not in edges]:
+            self._repository.upsert_relations(new)
         return self.catalog()
-
-    def _persist_new(self, catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> None:
-        """Store the relations the catalog does not have yet and can take without breaking it."""
-        known = {relation.edge for relation in catalog.relations}
-        accepted = [relation for relation in relations if relation.edge not in known]
-        if not _is_valid_with(catalog, accepted):  # one by one, leaving out those that break it
-            accepted = []
-            for relation in relations:
-                if relation.edge not in known and _is_valid_with(catalog, [*accepted, relation]):
-                    known.add(relation.edge)
-                    accepted.append(relation)
-        if accepted:
-            self._repository.upsert_relations(accepted)
-
-
-def _is_valid_with(catalog: SkillCatalog, relations: Sequence[SkillRelation]) -> bool:
-    try:
-        SkillCatalog(skills=catalog.skills, relations=(*catalog.relations, *relations))
-    except SkillCatalogInvariantError:
-        return False
-    return True

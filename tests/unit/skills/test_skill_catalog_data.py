@@ -11,7 +11,7 @@ from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import JobModel, SkillReq
 from job_automation.jobs.domain.policies import match_job, supports_name
 from job_automation.skills.application.service import SkillCatalogService
-from job_automation.skills.domain.models import CanonicalSkill, SkillRelation
+from job_automation.skills.domain.models import CanonicalSkill, SkillRelation, normalize_skill_name
 from job_automation.skills.domain.seed import build_seed_catalog
 
 
@@ -52,6 +52,11 @@ def test_ambiguous_names_match_the_skill(name: str, line: str) -> None:
 )  # fmt: skip
 def test_ordinary_words_are_not_skills(name: str, line: str) -> None:
     assert not supports_name(line, name)
+
+
+def test_no_shipped_name_or_alias_belongs_to_two_skills() -> None:
+    names = [normalize_skill_name(n) for s in build_seed_catalog().skills for n in (s.canonical_name, *s.aliases)]
+    assert len(names) == len(set(names))
 
 
 def test_a_stored_old_catalog_gets_the_new_skills_and_survives_a_conflicting_relation(tmp_path: Path) -> None:

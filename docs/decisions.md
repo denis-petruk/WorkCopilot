@@ -40,17 +40,17 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 6. Split the posting, keep its exact words
 
-**What:** Code splits a posting into sections before one model call. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
+**What:** Code splits a posting into sections before one model call; a broken or empty answer is asked for once more, then the posting is skipped with the reason. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
 **Why:** Most of a posting is not about requirements, and a model can invent one.
 **Rejected:** Sending the raw page, and one call per section.
 **Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.
 
 ## 7. Hard limits first, then coverage
 
-**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group. A posting with no readable required skills is read once more, then set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group, and a skill counts once however it is spelled; ways of working (code review, design, human in the loop) are not counted. Countries are the ones the model reads plus the one the board's location names and any the description heads a pay range with; a posting that plainly limits who may take it ("must be authorized to work in", "open only to candidates in") is open in those countries only, whatever the board says. Before the model, a pre-screen on catalog names drops only a clear mismatch (under a third of three or more skills), because that word list is noisier than the model's reading. A posting with no readable required skills is set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
-**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A required line that names no listed skill is reported as "could not check" and never counts as covered.
+**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A held skill also answers the general skill it is an instance of (PyTorch answers machine learning, never the reverse): `>` links hold everywhere, `^` links only decide which jobs are offered and are never given to the résumé, the letter or the truth check. A required line that names no listed skill is reported as "could not check" and never counts as covered.
 
 ## 8. Every bullet cites a fact
 

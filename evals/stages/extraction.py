@@ -36,7 +36,7 @@ def extract(world: World, cases: list[Case], cache: Cache) -> Cache:
                 continue
             try:
                 model = await extractor.extract(chunk_jd(case.text, world.skill_names))
-                cache[case.id] = Extracted(with_posting_facts(model, case.posting.facts))
+                cache[case.id] = Extracted(with_posting_facts(model, case.posting.facts, case.text))
             except Exception as error:  # every failure is a result, never a dropped case
                 cache[case.id] = Extracted(None, f"{type(error).__name__}: {error}"[:200])
 

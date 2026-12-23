@@ -1,50 +1,14 @@
-"""Form site classification from the apply URL (stage-35 S1, D1/D12, Threat 1).
-
-Pure and stdlib only. Matches exact host or "." + suffix on the URL hostname only,
-never on path or query, so a spoofed host cannot pick an ATS kind.
-"""
+"""Where an apply URL leads. Matches the exact host or a "." suffix of the hostname only, never the path or
+query, so a spoofed host cannot pass for Greenhouse."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from types import MappingProxyType
-from typing import Final, Literal, NamedTuple, get_args
+from collections.abc import Sequence
+from typing import Final, Literal, NamedTuple
 from urllib.parse import urlsplit
 
-SiteKind = Literal[
-    "greenhouse",
-    "lever",
-    "ashby",
-    "workday",
-    "smartrecruiters",
-    "indeed",
-    "ats",
-    "external",
-    "unknown",
-]
-
-SITE_SUFFIXES: Final[Mapping[str, SiteKind]] = MappingProxyType(
-    {
-        "greenhouse.io": "greenhouse",
-        "grnh.se": "greenhouse",
-        "lever.co": "lever",
-        "ashbyhq.com": "ashby",
-        "myworkdayjobs.com": "workday",
-        "smartrecruiters.com": "smartrecruiters",
-        "indeed.com": "indeed",
-        "icims.com": "ats",
-        "bamboohr.com": "ats",
-        "dayforcehcm.com": "ats",
-        "workable.com": "ats",
-        "sapsf.eu": "ats",
-        "oraclecloud.com": "ats",
-        "applytojobs.ca": "ats",
-        "recruiterbox.com": "ats",
-    }
-)
-
-# Kinds a site filter may name (external, unknown and ats are not filter targets).
-_FILTERABLE: Final[frozenset[str]] = frozenset(SITE_SUFFIXES.values()) - {"ats"}
+SiteKind = Literal["greenhouse", "external", "unknown"]
+_GREENHOUSE: Final = ("greenhouse.io", "grnh.se")
 
 
 class FormSiteConfigError(ValueError):
@@ -56,45 +20,24 @@ class FormSite(NamedTuple):
     host: str  # lowercased hostname, "" when unknown
 
     def label(self) -> str:
-        if self.kind == "external":
-            return f"external:{self.host}"
-        return self.kind
-
-
-_UNKNOWN: Final[FormSite] = FormSite(kind="unknown", host="")
-
-
-def _hostname(url: str) -> str | None:
-    try:
-        host = urlsplit(url).hostname
-    except ValueError:
-        return None
-    return host.lower() if host else None
+        return f"external:{self.host}" if self.kind == "external" else self.kind
 
 
 def form_site(url: str | None) -> FormSite:
-    if not url:
-        return _UNKNOWN
-    host = _hostname(url)
+    try:
+        host = (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        host = ""
     if not host:
-        return _UNKNOWN
-    for suffix, kind in SITE_SUFFIXES.items():
-        if host == suffix or host.endswith("." + suffix):
-            return FormSite(kind=kind, host=host)
-    return FormSite(kind="external", host=host)
+        return FormSite("unknown", "")
+    greenhouse = any(host == suffix or host.endswith("." + suffix) for suffix in _GREENHOUSE)
+    return FormSite("greenhouse" if greenhouse else "external", host)
 
 
 def parse_form_sites(raw: str | Sequence[str] | None) -> frozenset[SiteKind] | None:
-    """Parse a site filter. None or empty means no filter. Unknown kinds raise."""
-    if raw is None:
-        return None
-    items = raw.split(",") if isinstance(raw, str) else list(raw)
+    """Parse a site filter: None or empty means no filter, and Greenhouse is the only site it may name."""
+    items = raw.split(",") if isinstance(raw, str) else list(raw or ())
     kinds = {item.strip().lower() for item in items if item.strip()}
-    if not kinds:
-        return None
-    invalid = sorted(kinds - _FILTERABLE)
-    if invalid:
-        raise FormSiteConfigError(
-            f"unknown form site kind(s): {', '.join(invalid)}"
-        )
-    return frozenset(kind for kind in get_args(SiteKind) if kind in kinds)
+    if invalid := sorted(kinds - {"greenhouse"}):
+        raise FormSiteConfigError(f"unknown form site kind(s): {', '.join(invalid)}")
+    return frozenset({"greenhouse"}) if kinds else None
