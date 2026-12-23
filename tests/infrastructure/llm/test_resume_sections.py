@@ -98,12 +98,12 @@ def test_repeated_sections_keep_distinct_positions_and_details_without_cross_sec
     assert result.projects[0].highlights == ["Charted local weather."]
 
 
-@pytest.mark.parametrize("error", [LLMTimeout, LLMSchemaError])
-def test_a_part_is_asked_again_at_most_once_then_the_reading_fails(error: type[Exception]) -> None:
+@pytest.mark.parametrize(("error", "calls"), [(LLMTimeout, 2), (LLMSchemaError, 3)])
+def test_only_a_broken_answer_is_asked_for_again_and_only_once(error: type[Exception], calls: int) -> None:
     port = _Sections(failures=frozenset(range(2, 10)), error=error)
     with pytest.raises(error):
         asyncio.run(LLMResumeParser(port, max_retries=5).extract(_SOURCE))
-    assert len(port.calls) == 3  # the first part, then the second twice
+    assert len(port.calls) == calls  # the first part, then the second; a broken answer once more
 
 
 _NO_PROJECTS = _SOURCE[: _SOURCE.index("Projects\n", _SOURCE.index("Valley Library"))].replace(

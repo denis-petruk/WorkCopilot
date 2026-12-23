@@ -22,14 +22,12 @@ from job_automation.entrypoints.bootstrap import (
     MAX_RUN_POSTINGS,
     build_intake_container,
     build_pipeline_ports,
-    build_tailoring_container,
 )
 from job_automation.entrypoints.config import AppSettings
 from job_automation.entrypoints.run_diary import Did, build_run_diary
 from job_automation.forms.application.service import FillStep, FormCursor
 from job_automation.forms.domain.fill import question_text
 from job_automation.forms.ports import PageError, PagePort
-from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
 from job_automation.infrastructure.locking.local_lock import AdvisoryLock
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -42,8 +40,7 @@ from job_automation.resolve.application.service import PROFILE, ResolveService
 from job_automation.shared import llm_retry
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
-from job_automation.tailoring.application.files import document_files
-from job_automation.tailoring.application.service import Decision, TailoringService
+from job_automation.tailoring.application.service import Decision
 from job_automation.tailoring.domain.documents import DocumentPair, preview_lines
 from job_automation.tailoring.ports import Kind
 
@@ -184,12 +181,10 @@ class _Owner:
         return ""
 
 
-def _with_fallback(
-    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]],
-    service: TailoringService,
-    owner: _Owner,
+def _tailoring(
+    tailor: Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]], owner: _Owner
 ) -> Callable[[Job], Awaitable[Mapping[str, str | bytes] | TailoredPosting]]:
-    """45e: when tailoring still fails its checks, the owner reviews the flagged master résumé instead."""
+    """Writing, announced to the owner. A writer that gives no usable answer costs that job, not the run."""
 
     async def wrapped(job: Job) -> Mapping[str, str | bytes] | TailoredPosting:
         owner.job = job
@@ -197,16 +192,11 @@ def _with_fallback(
         try:
             result = await tailor(job)
         except LLMSchemaError:
-            pair, calls = service.fallback(job, None), 1
-        else:
-            if not (isinstance(result, TailoredPosting) and result.gate == "parked" and result.pair is not None):
-                return result
-            pair, calls = service.fallback(job, result.pair), result.gate_calls
-        owner.say("documents", "The new résumé didn’t pass its checks, so you’ll see your full one instead.")
-        files = dict(
-            document_files(pair, job, render_resume=render_resume_pdf, render_letter=render_letter_pdf, today=None)
-        )
-        return TailoredPosting(files, pair.resume.flags, pair.letter.flags, "revised", (), calls, pair=pair)
+            result = TailoredPosting({}, (), (), "parked", ("no_draft",), 0)
+        if isinstance(result, TailoredPosting) and result.gate == "parked":
+            why = " ".join(_job_search.flag_text(flag) for flag in result.hard)
+            owner.say("skipped", f"Skipped, because the résumé and letter could not be written truthfully. {why}")
+        return result
 
     return wrapped
 
@@ -372,10 +362,9 @@ def _run_round(
         settings, title=title, location=location, greenhouse_board=greenhouse_board, form_sites=form_sites
     )
     per_cycle = min(settings.run_max_postings or PER_CYCLE, MAX_RUN_POSTINGS, owner.remaining())
-    tailoring = build_tailoring_container(settings, database).service
     pipeline = replace(
         pipeline, run_max_postings=per_cycle, owner_submits=True,
-        tailor=_with_fallback(pipeline.tailor, tailoring, owner),
+        tailor=_tailoring(pipeline.tailor, owner),
     )  # fmt: skip
     _confirm_work_authorization(pipeline, owner)
     wired, session = _job_search.attach_form_stage(settings, pipeline, prompts=owner)

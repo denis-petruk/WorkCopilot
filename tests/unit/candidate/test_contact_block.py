@@ -8,7 +8,7 @@ import pytest
 
 from job_automation.candidate.domain.identity import WithheldIdentity, withhold_identity
 from job_automation.shared.egress import Identifiers, mask
-from job_automation.tailoring.domain.documents import context_block
+from job_automation.tailoring.domain.evidence import context_block
 
 _ROLE = "Developer, Example Corp (2021 - 2024)\n- Served 2,000 users with Python 3 under ISO 27001\n"
 _WORK = ("Example Corp", "Served 2,000 users with Python 3 under ISO 27001")

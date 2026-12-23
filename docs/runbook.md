@@ -37,7 +37,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 
 It stops for four things only:
 
-1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. If tailoring still fails its checks, you get your unchanged master résumé, rendered by code and flagged `fallback_master_resume`; a letter that failed is left out, never invented.
+1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. A line that could not be checked against your profile is left out, and the review says so. If a document still fails after one rewrite, the job is skipped and the run says why.
 2. **Questions only you can answer:** work authorization and sponsorship for the search country (asked before scoring; yes or no), and required form fields the profile cannot fill (asked after the round's postings; the form is then filled again). Press Enter to leave one blank; it is not asked again in that run and nothing is assumed.
 3. **A CAPTCHA:** solve it in the open Chrome window, then confirm in the terminal.
 4. **Submit:** you click it in Chrome, then press Enter. The posting is recorded as `applied` (`OWNER_SUBMITTED`) only when a confirmation page appears or you say you submitted; if you answer that you did not, it is kept aside (`NOT_SUBMITTED`). A posting handed to you is marked before you can click (`SUBMIT_UNCONFIRMED`), and no later error or crash changes that into something retried. No code path clicks Submit.
@@ -46,7 +46,7 @@ Stopping is not an answer. If you stop or the run fails at the Submit step, the 
 
 A job that matches an earlier application (same company, title and location, near-identical description; "Inc." or "(Remote)" make no difference) under a new posting id is not reviewed or filled until you answer "Apply again?" with yes. It is checked at the review and again before the form, so twins and reopened postings are caught too. The database keeps a small fingerprint of each application for this, so deleting run folders does not lose it.
 
-It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, default 10 submitted applications), after three rounds that settle nothing, when you quit a review, or on `Ctrl-C`. When the model service or every job board is rate limiting or down, each request is retried after 5, 15 and 45 seconds (or the `Retry-After` it sends, up to 120); then the run pauses 5, 15 and 30 minutes before giving up. Nothing is counted against a posting during an outage. Boards that could not be read are counted in the round's summary.
+It ends when nothing is left, at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, default 10 submitted applications), after three rounds that settle nothing, when you quit a review, or on `Ctrl-C`. When the model service or every job board is rate limiting or down, each model request is retried once, after the `Retry-After` it sends (up to 120 seconds) or 15 seconds; then the run pauses 5, 15 and 30 minutes before giving up. Nothing is counted against a posting during an outage. Boards that could not be read are counted in the round's summary.
 
 - **Search terms:** `--title` and `--location`, else `JOB_AGENT_RUN_TITLE` / `JOB_AGENT_RUN_LOCATION`, else the profile. Titles come from the profile with 0 model calls: role families from your position titles and skill clusters, your own titles, and none more senior than your experience supports. A search location is never evidence of work authorization.
 - **Sources:** by default the shipped catalog of public Greenhouse boards, stored in the app database on first use. Each round reads it again. Boards are listed without job descriptions. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests; `JOB_AGENT_GREENHOUSE_BOARDS` or `--greenhouse-board` replaces the catalog with 1–5 public board slugs for debugging. The Indeed search was removed.
@@ -122,7 +122,7 @@ A posting is **parked** whenever the app needs human input before moving forward
 ## 5. Inspecting Traces & the Local Database Safely
 
 ### Checking LLM Calls
-Model calls, prompt versions, token counts, latency and error codes are written, without personal data, to `<app_data_root>/traces/YYYY-MM-DD.jsonl`, one JSON record per line.
+Each model call leaves one JSON line in `<app_data_root>/traces/YYYY-MM-DD.jsonl`: ids, model, prompt version, token counts, latency and the error type, with no text from you or the posting.
 
 ### Reading the Run Diary
 Every `load` and every search round of `auto` or the page (success, park, stop or error) appends one anonymized entry to `<app_data_root>/run-diary/YYYY-MM.md`. It stays on your computer and is not part of the repository. Set `JOB_AGENT_RUN_DIARY_DIR` to write it elsewhere. It is written only while tracing is on (`JOB_AGENT_TRACE`), and a failed diary write never changes a run's outcome or exit status. See [security.md](security.md#6-untrusted-content--sanitized-observability) for what it may and may not contain.

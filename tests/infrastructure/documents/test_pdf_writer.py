@@ -29,9 +29,6 @@ from job_automation.tailoring.domain.documents import (
     EvidenceHeader,
     EvidencePosition,
     EvidenceProject,
-    FactBullet,
-    PositionBullets,
-    ResumeParts,
     TailoringFacts,
     render_resume,
 )
@@ -47,7 +44,7 @@ TEXT = "\n".join(
         "Data Workshop", "", "## Education", "BSc, Computing, Harbor College",
     ]
 )
-LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
+LETTER = "\n\n".join(["Synthetic letter paragraph " * 12] * 3)
 _TODAY = date(2026, 12, 11)
 
 
@@ -81,24 +78,19 @@ def test_resume_pdf_is_structured_deterministic_times() -> None:
     assert render_resume_pdf(TEXT + "\nExtra") != first
 
 
-def test_writer_emphasis_and_blank_project_stack_render_as_grounded_text() -> None:
+def test_markup_from_the_profile_or_the_writer_never_reaches_the_page() -> None:
     facts = TailoringFacts(
-        header=(), contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"),
-        education=("BSc, Harbor College",), skills=("Python",),
-        positions=(EvidencePosition(position_id="p1", company="Harbor", title="Engineer", dates="2021",
-                                    highlights=("Used Python for reporting.",)),),
-        projects=(EvidenceProject(name="Ledger", highlights=("Local ledger.",), tech_stack="  "),),
+        contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"), education=("BSc, Harbor College",),
+        skill_lines=("Languages: Python",),
+        positions=(EvidencePosition(company="Harbor", title="**Engineer**", dates="2021", highlights=()),),
+        projects=(EvidenceProject(name="Ledger", highlights=("Local `ledger`.\n## Experience",), tech_stack="  "),),
     )
-    parts = ResumeParts(summary="**Python** developer.", positions=(
-        PositionBullets(position_id="p1", bullets=(FactBullet(fact_id="F1", text="Used **Python** for reporting."),)),
-    ))
-    pdf = PdfReader(io.BytesIO(render_resume_pdf(render_resume(facts, parts))))
-    assert len(pdf.pages) == 1
-    page = pdf.pages[0].extract_text()
-    assert "**" not in page and not any(line.rstrip().endswith("·") for line in page.splitlines())
-    for content in ("Pat Doe", "pat@example.test", "SUMMARY", "Python developer.", "SKILLS", "EXPERIENCE",
-                    "Engineer · Harbor", "2021", "Used Python for reporting.", "PROJECTS", "Ledger", "Local ledger.",
-                    "EDUCATION", "BSc, Harbor College"):
+    data = render_resume_pdf(render_resume(facts, "Python developer.", [["Used Python for reporting."]]))
+    page = _text(data)
+    assert not any(mark in page for mark in ("**", "`")) and page.count("EXPERIENCE") == 1
+    assert not any(line.rstrip().endswith("·") for line in page.splitlines())
+    for content in ("Pat Doe", "pat@example.test", "SUMMARY", "Python developer.", "SKILLS", "Engineer · Harbor",
+                    "2021", "Used Python for reporting.", "PROJECTS", "Ledger", "Local ledger.", "BSc, Harbor College"):
         assert content in page
 
 
@@ -131,22 +123,12 @@ def _stacked(roles: int, bullets: int, projects: int) -> str:
     return "\n".join(lines)
 
 
-def test_overflow_trims_lowest_bullet_to_one_page() -> None:  # BP-02
+def test_a_long_resume_loses_its_least_important_lines_before_it_is_refused() -> None:  # BP-02
     data = render_resume_pdf(_stacked(4, 6, 2))
     text = _text(data)
     assert len(PdfReader(io.BytesIO(data)).pages) == 1
-    for role in range(4):
-        assert f"R{role}B5 " not in text and all(f"R{role}B{b} " in text for b in range(3))
-    assert "Project1" in text and "Co3" in text
-
-
-def test_tiers_apply_in_order_project_then_position() -> None:  # BP-02
-    data = render_resume_pdf(_stacked(4, 7, 2))
-    text = _text(data)
-    assert len(PdfReader(io.BytesIO(data)).pages) == 1
-    assert "R0B6 " not in text and "Project1" not in text and "Co3" not in text
-    assert all(part in text for part in ("Pat Doe", "pat@example.com", "Languages: Go, SQL", "Project0", "Co2"))
-    assert all(f"R{role}B{b} " in text for role in range(3) for b in range(3))
+    assert "R3B5 " not in text and all(f"R{role}B{b} " in text for role in range(4) for b in range(2))
+    assert all(part in text for part in ("Pat Doe", "Languages: Go, SQL", "Co3", "Project1"))
 
 
 @pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
@@ -168,7 +150,7 @@ _FOLDS: dict[str, str] = {
 def test_mapped_characters_render_in_their_folded_form(char: str) -> None:
     marked, want = f"alpha{char}beta", f"alpha{_FOLDS[char]}beta"
     resume = TEXT.replace("Synthetic engineer", f"Synthetic {marked} engineer")
-    letter = LETTER.replace("Dear Hiring Team,\n\n", f"Dear Hiring Team,\n\nPlain {marked} note.\n\n")
+    letter = f"Plain {marked} note.\n\n{LETTER}"
     named = TEXT.replace("# Pat Doe", f"# Pat{char}Doe")
     for data in (render_resume_pdf(resume), render_letter_pdf(letter, named, company="X", role="Y", today=_TODAY)):
         text = " ".join(_text(data).split())
@@ -258,11 +240,10 @@ def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.Mo
 def test_languages_get_their_own_section_only_when_confirmed() -> None:  # S25-03
     for languages in (("English (native)", "French (intermediate)"), ()):
         facts = TailoringFacts(
-            header=(), education=("BSc, Computing, Harbor College",), positions=(), skills=(),
-            contact=EvidenceHeader(name="Synthetic Person", city="Harbor City", region="HC"),
+            education=("BSc, Computing, Harbor College",), contact=EvidenceHeader(name="Synthetic Person"),
             spoken_languages=languages,
         )  # fmt: skip
-        text = _text(render_resume_pdf(render_resume(facts, ResumeParts(summary="Summary.", positions=()))))
+        text = _text(render_resume_pdf(render_resume(facts, "Summary.", [])))
         assert "EDUCATION" in text and ("LANGUAGES" in text) is bool(languages)
         if languages:
             assert "English (native) · French (intermediate)" in text

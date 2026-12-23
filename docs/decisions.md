@@ -4,7 +4,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 1. A local app with one model provider
 
-**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). If a role's model is unavailable, the base model answers.
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). Each call goes to its role's model and no other: if that model is unavailable, the step fails and says so.
 **Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
 **Rejected:** A local Ollama model, because it dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
 **Costs:** Work history leaves the machine, and one service can stop a run.
@@ -54,7 +54,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 ## 8. Every bullet cites a fact
 
-**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles, dates, every confirmed skill and the projects. A model summary in letter or bullet voice gives way to the confirmed one. A document gate checks both texts before any form opens.
+**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles, dates, every confirmed skill and the projects. A bullet that says more than its fact loses the unsupported ending or is left out. A summary with no true sentence is left out too.
 **Why:** A résumé with one invented fact is worse than a plain one.
 **Rejected:** Letting the model produce the whole document, or sending flagged text with a warning.
 **Costs:** True sentences are sometimes dropped, and the result can read plainly.
@@ -123,7 +123,7 @@ One suggestion remains: the country of the résumé address is offered as a plac
 
 ## 17. The person approves each résumé and letter
 
-**What:** The automatic run stops at every document pair. If tailoring fails its checks, it offers the unchanged master résumé, clearly marked.
+**What:** The automatic run stops at every document pair. If a document still fails its check after one rewrite, there is nothing to approve and the job is skipped.
 **Why:** The gate checks facts. It cannot judge tone or emphasis.
 **Rejected:** Sending whatever passed the gate.
 **Costs:** One more stop for each posting.
@@ -142,12 +142,12 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Rejected:** Asking a model to score letters.
 **Costs:** Nothing measures style or persuasion.
 
-## 20. Repair in code before asking the model again
+## 20. Remove what is untrue, rewrite once, then skip
 
-**What:** Code writes the opening and closing, removes repeats, and adds confirmed facts to a short letter. A sentence with a word no confirmed fact holds is replaced by the fact it restates, or dropped. Code also writes "You ask for X:" before the fact that shows X, when the posting itself says X. Only then does the gate decide whether to spend a retry.
-**Why:** First drafts repeated themselves and claimed things the profile did not say. Code fixes both the same way every time.
-**Rejected:** More prompt rules, and more retries.
-**Costs:** The letter reads close to the résumé, because the model's own prose rarely survives. The closing is one of four fixed forms. The word check cannot tell that two true facts were joined into a false link. The minimum length fell from 170 to 60 words, because every sentence has to be a confirmed one. That change alone lets all eight baseline letters pass the length check, so length is no evidence of quality.
+**What:** Code writes the letter's opening and closing. In between, a sentence stays only if one confirmed entry of the profile says all of it. An unsupported ending is cut, any other unsupported sentence is dropped, and nothing is put in its place. A letter under 60 words, or a job left without a bullet, goes back to the model once with the reasons. After that rewrite a letter of 45 words is enough, and only the newest job must have a bullet. Otherwise the job is skipped.
+**Why:** Code used to fill the gaps with profile lines and "You ask for X:". That was true, but it read like a list, and at MongoDB it wrote "You ask for MongoDB:".
+**Rejected:** Offering the full résumé or no letter instead, which hides that the writing failed. Skipping a job for one bad bullet, because the other lines are still true.
+**Costs:** Some jobs are skipped that used to go ahead, and a résumé can have fewer bullets or no summary. The check reads words, so a false sentence made only of one entry's words passes it. The low minimum means length is no evidence of quality.
 
 ## 21. Open Greenhouse's embedded form
 

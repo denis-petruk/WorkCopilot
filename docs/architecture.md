@@ -18,7 +18,7 @@ flowchart TB
     A --> D
 ```
 
-- **Domain** holds the rules: matching, field policy, the document gate, letter repair. It has no I/O.
+- **Domain** holds the rules: matching, field policy, the truth check on documents. It has no I/O.
 - **Application** services coordinate the rules. They reach the outside only through `Protocol` classes in each package's `ports.py`.
 - **Infrastructure** implements those protocols.
 - **Entrypoints** start the program. `bootstrap.py` is the only place that connects concrete adapters, so the whole object graph is readable in one file.
@@ -30,10 +30,10 @@ flowchart TB
 | `candidate` | The confirmed profile, reading a résumé, removing personal data |
 | `skills` | A catalog of skills and how they relate, and how much experience the profile proves |
 | `jobs` | The search plan, duplicates, eligibility and ranking |
-| `tailoring` | Choosing evidence, repairing the draft, the document gate |
+| `tailoring` | Choosing evidence, checking the draft against it, rendering the text |
 | `forms` | Which field may be answered by whom, filling, the submission gate |
 | `resolve` | Postings set aside and the questions that would free them |
-| `shared` | Model interfaces, the egress guard, retries, errors, trace schema |
+| `shared` | Model interfaces, the egress guard, the retry, errors, trace rows |
 
 ## The automatic loop
 
@@ -54,7 +54,7 @@ flowchart TD
     C -->|no| L
 ```
 
-The loop talks to the person through one protocol, `OwnerPrompts`, with four methods: `review`, `ask`, `pause` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When tailoring still fails its checks, code renders the unchanged master résumé from the confirmed profile and marks it in the review.
+The loop talks to the person through one protocol, `OwnerPrompts`, with four methods: `review`, `ask`, `pause` and `handoff`. The terminal and the web page each implement it. The loop holds one lock, so two runs cannot overlap. When a document still fails its check after one rewrite, the job is skipped and the person is told why.
 
 ## The run graph
 
@@ -143,7 +143,7 @@ Services depend on `LLMPort` for structured answers and `LLMToolPort` for tool c
 ```mermaid
 flowchart LR
     S["Service"] --> T["Trace: counts and timings only"]
-    T --> R["Retry: waits out rate limits"]
+    T --> R["Retry: once, after a wait, when busy"]
     R --> C["Count calls"]
     C --> L["Lock: one request at a time"]
     L --> G["EgressGuard: masks identifiers"]
@@ -167,7 +167,7 @@ Work is kept small as well. A résumé takes one model call per part, each repea
 | List boards and fetch descriptions | `infrastructure/search/greenhouse.py` |
 | Split a posting and read its requirements | `infrastructure/llm/job_inference.py` |
 | Decide eligibility and rank | `jobs/domain/policies.py` |
-| Repair and check documents | `tailoring/domain/repair.py`, `tailoring/domain/documents.py` |
+| Check what the model wrote | `tailoring/domain/truth.py`; the facts it is checked against: `tailoring/domain/evidence.py` |
 | Decide who may answer a field | `forms/domain/fill.py`, `forms/domain/profile_answers.py` |
 | Mask outgoing requests | `shared/egress.py` |
 | Serve the local page | `entrypoints/web.py`, `entrypoints/_web_run.py`, `entrypoints/_web_owner.py` |

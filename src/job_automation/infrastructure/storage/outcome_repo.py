@@ -17,10 +17,6 @@ from job_automation.jobs.domain.policies import PostingPrint
 from job_automation.orchestration.run_edges import DocRef, OutcomeRecord, ParkedRecord, SeenRecord, VersionStamp
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 def _stamp(row: sqlite3.Row) -> VersionStamp | None:
     values = (row["extractor_version"], row["matcher_version"], row["catalog_rev"], row["profile_rev"])
     if any(value is None for value in values):
@@ -68,10 +64,9 @@ class SQLiteOutcomeStore:
         for row in rows:
             by_key.setdefault(row["posting_key"], []).append(row)
         result = {key: self._from_rows(key, key_rows) for key, key_rows in by_key.items()}
-        for legacy_row in legacy:
-            key = legacy_row["fingerprint"]
-            if key not in result:
-                result[key] = self._from_legacy(key, legacy_row)
+        for old in legacy:
+            if old["fingerprint"] not in result:
+                result[old["fingerprint"]] = self._from_legacy(old["fingerprint"], old)
         return result
 
     def prints(self) -> dict[str, tuple[PostingPrint, str]]:
@@ -89,7 +84,7 @@ class SQLiteOutcomeStore:
     def record(self, run_id: str, key: str, row: OutcomeRecord) -> None:
         """Append one outcome (idempotent on run, key, outcome) and dual-write the first outcome of the key."""
         stamp = row.stamp
-        now = _now()
+        now = datetime.now(UTC).isoformat()
         detail = row.detail
         with self._database.transaction() as connection:
             if (seen := row.seen_as) is not None:
@@ -97,40 +92,24 @@ class SQLiteOutcomeStore:
                     "INSERT OR REPLACE INTO posting_prints VALUES (?, ?, ?, ?, ?, ?)",
                     (key, seen.company, seen.title, seen.location, row.url, json.dumps(seen.sketch)),
                 )
-            if row.outcome == "failed":  # every failed attempt counts, also within one run (D13): re-insert as newest
-                old = connection.execute(
-                    "SELECT detail FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = 'failed'",
-                    (run_id, key),
-                ).fetchone()
-                attempts = _attempts(old["detail"]) + 1 if old is not None else 1
-                connection.execute(
-                    "DELETE FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = 'failed'",
-                    (run_id, key),
-                )
-                detail = f"{_ATTEMPTS}{attempts}"
-            elif row.outcome == "parked":  # a later park of the same run (e.g. SUBMIT_UNCONFIRMED) is the newest row
-                connection.execute(
-                    "DELETE FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = 'parked'",
-                    (run_id, key),
-                )
+            # One row per run and outcome. A repeated failure or park replaces its row, so it is the newest.
+            if row.outcome in ("failed", "parked"):
+                same = (run_id, key, row.outcome)
+                where = "FROM posting_outcomes WHERE run_id = ? AND posting_key = ? AND outcome = ?"
+                if row.outcome == "failed":  # every attempt counts, also within one run (D13)
+                    old = connection.execute(f"SELECT detail {where}", same).fetchone()
+                    detail = f"{_ATTEMPTS}{_attempts(old['detail']) + 1 if old else 1}"
+                connection.execute(f"DELETE {where}", same)
             connection.execute(
                 "INSERT INTO posting_outcomes (run_id, posting_key, outcome, reason, detail, "
                 "extractor_version, matcher_version, catalog_rev, profile_rev, documents_json, artifact_dir, "
                 "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (run_id, posting_key, outcome) DO NOTHING",  # only the UNIQUE conflict; CHECK raises
                 (
-                    run_id,
-                    key,
-                    row.outcome,
-                    row.reason,
-                    detail,
-                    stamp.extractor if stamp else None,
-                    stamp.matcher if stamp else None,
-                    stamp.catalog_rev if stamp else None,
-                    stamp.profile_rev if stamp else None,
-                    json.dumps(list(row.documents), sort_keys=True),
-                    row.artifact_dir,
-                    now,
+                    run_id, key, row.outcome, row.reason, detail,
+                    stamp.extractor if stamp else None, stamp.matcher if stamp else None,
+                    stamp.catalog_rev if stamp else None, stamp.profile_rev if stamp else None,
+                    json.dumps(list(row.documents), sort_keys=True), row.artifact_dir, now,
                 ),
             )
             connection.execute(
