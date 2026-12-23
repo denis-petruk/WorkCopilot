@@ -139,8 +139,7 @@ def is_sensitive(label: str) -> bool:
 
 def without_employer(label: str, employer: str) -> str:
     """The question with the employer's name as "<us>": a name may hold a country ("Example Canada") or any word."""
-    if not (name := re.escape(employer.strip())):
-        return label
+    name = re.escape(employer.strip()) or r"(?!)"  # no name matches nothing
     text = re.sub(rf"(?<!\w){name}['’]s?(?= sponsorship)", "employer", label)
     return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
 
