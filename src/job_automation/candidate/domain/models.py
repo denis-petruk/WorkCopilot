@@ -288,6 +288,7 @@ class Candidate(CandidateModel):
     master_artifact_id: str | None = None
     send_review_version: int = 0
     reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
+    extraction_version: str | None = None  # the reading that built the résumé entries
     private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)

@@ -2,35 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from pydantic import BaseModel
 
-from job_automation.candidate.domain.intake import ROLE_EVIDENCE_REVIEW, IntakeReviewState, ReviewPatchCommand
+from job_automation.candidate.domain.intake import IntakeReviewState, ReviewPatchCommand
 from job_automation.candidate.domain.models import (
     ENTITY_COLLECTIONS,
     ApplicationProfile,
     Candidate,
-    Education,
     IntakeGap,
     Location,
     PersonalInfo,
-    Position,
     ReviewReadinessSnapshot,
     entity_id,
     intake_gap,
 )
 from job_automation.shared.errors import CandidateInvariantError, StaleRevisionError
 
-_PRESERVED_GAP_REASONS = frozenset({
-    ROLE_EVIDENCE_REVIEW,
-    "misplaced_prose_recovered",
-    "date_consistency_requires_review",
-    "unsupported_url_dropped",
-    "sensitive_content_requires_local_review",
-    "location_unparsed",
-    "location_country_conflict",
-})
 _OWN = "personal_info."
 
 
@@ -79,14 +68,8 @@ def _keep_entered(stored: Candidate, read: PersonalInfo) -> tuple[PersonalInfo, 
     return read.model_copy(update=info_updates), frozenset(confirmed)
 
 
-def is_preserved_gap(gap: IntakeGap) -> bool:
-    """A gap produced by extraction recovery is not recomputed from facts."""
-    return gap.reason in _PRESERVED_GAP_REASONS
-
-
 def _missing_local_facts(candidate: Candidate) -> list[str]:
-    facts = candidate.personal_info
-    confirmed = candidate.confirmed_fields
+    facts, confirmed = candidate.personal_info, candidate.confirmed_fields
     missing = [
         f"personal_info.{key}"
         for key in ("email", "phone_number", "date_of_birth")
@@ -101,31 +84,12 @@ def _missing_local_facts(candidate: Candidate) -> list[str]:
     return missing
 
 
-def _unknown_dates(candidate: Candidate) -> list[str]:
-    fields: list[str] = []
-    for kind, _, row in candidate.entities():
-        if not isinstance(row, (Position, Education)):
-            continue
-        if row.start_date is None:
-            fields.append(f"{kind}:{entity_id(row)}.start_date")
-        if row.end_date is None and not (isinstance(row, Position) and row.is_current is True):
-            fields.append(f"{kind}:{entity_id(row)}.end_date")
-    return fields
-
-
-def compute_intake_gaps(
-    candidate: Candidate, *, sensitivity_flags: tuple[str, ...] = (), extra_gaps: Sequence[IntakeGap] = ()
-) -> list[IntakeGap]:
-    result = [
+def compute_intake_gaps(candidate: Candidate) -> list[IntakeGap]:
+    """What is missing: required facts block readiness, the rest is only shown."""
+    return [
         *(intake_gap(f, "required_fact_missing", blocking=True) for f in candidate.missing_required_fields()),
         *(intake_gap(f, "local_fact_missing") for f in _missing_local_facts(candidate)),
-        *(intake_gap(f, "date_precision_unknown") for f in _unknown_dates(candidate)),
-        *([intake_gap("resume", "sensitive_content_requires_local_review")] if sensitivity_flags else []),
     ]
-    gaps: dict[str, IntakeGap] = {}
-    for gap in (*result, *extra_gaps):
-        gaps.setdefault(gap.gap_id, gap)
-    return list(gaps.values())
 
 
 def build_review_readiness_snapshot(candidate: Candidate, review: IntakeReviewState | None) -> ReviewReadinessSnapshot:
@@ -182,8 +146,7 @@ def apply_human_review_patch(
     update["confirmed_fields"] = frozenset(confirmed)
     result = candidate.model_copy(update=update)
 
-    preserved = tuple(gap for gap in review.gaps if is_preserved_gap(gap))
-    gaps = tuple(gap for gap in compute_intake_gaps(result, extra_gaps=preserved) if gap.gap_id not in acknowledged)
+    gaps = tuple(gap for gap in compute_intake_gaps(result) if gap.gap_id not in acknowledged)
     if result.intake_status == "ready" and any(gap.blocking for gap in gaps):
         result = result.model_copy(update={"intake_status": "in_review"})
     return result, review.model_copy(update={"gaps": gaps})

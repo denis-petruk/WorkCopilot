@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import asdict, dataclass
 
-from pydantic import ValidationError
-
-from job_automation.candidate.domain.extraction import name_line
-from job_automation.candidate.domain.identity import name_fields, owner_words, withhold_identity
+from job_automation.candidate.domain.identity import find_name, name_fields, withhold_identity
 from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo
-from job_automation.candidate.domain.privacy import extract_and_scrub_local_pii
-from job_automation.shared.errors import CandidateInvariantError, OwnerNameRequiredError
+from job_automation.candidate.domain.privacy import redact_hard_pii, resume_heading
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -24,24 +21,38 @@ class ResumeContacts:
 
 def read_contacts(text: str) -> ResumeContacts:
     """The contacts in the résumé's text, and whether the name is certain enough to be removed everywhere."""
-    local, certain = extract_and_scrub_local_pii(text), True
-    try:
-        words = owner_words(text, local)
-    except OwnerNameRequiredError:
-        words, certain = name_line(text) or (), False
-    held = withhold_identity(text, local, words)
-    found = held.local
-    place = {key: getattr(found, key) for key in ("street", "unit", "city", "region", "postal_code", "country")}
-    values = {
-        **(name_fields(words) if words else {}), "phone_number": found.phone_number, "location": Location(**place),
-    }  # fmt: skip
-    try:
-        info = PersonalInfo.model_validate({**values, "email": found.email})
-    except (ValidationError, CandidateInvariantError):  # an address the profile would refuse is left for the owner
-        info = PersonalInfo.model_validate(values)
+    safe = redact_hard_pii(text)[0]
+    words, certain = find_name(safe)
+    held = withhold_identity(safe, words)
+    found = asdict(held.local)
+    info = PersonalInfo.model_validate({
+        **(name_fields(words) if words else {}),
+        "email": found.pop("email"), "phone_number": found.pop("phone_number"), "location": Location(**found),
+    })  # fmt: skip
     return ResumeContacts(info, held.links, certain)
 
 
+def _strings(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [found for item in value.values() for found in _strings(item)]
+    if isinstance(value, list | tuple | frozenset):
+        return [found for item in value for found in _strings(item)]
+    return [value] if isinstance(value, str) else []
+
+
 def unplaced_lines(text: str, candidate: Candidate) -> tuple[str, ...]:
-    """Résumé lines that are in no part of ``candidate``. Shown quietly on the page, never asked about."""
-    return ()  # the candidate area replaces this stand-in
+    """Résumé lines that are in no part of ``candidate``. Shown quietly on the page, never asked about.
+
+    A line is placed when most of its longer words and all of its years are somewhere in the profile, so a job the
+    reading left out is listed even when its neighbours were read.
+    """
+    placed = set(re.findall(r"\w+", " ".join(_strings(candidate.model_dump())).casefold()))
+    missed = []
+    for line in (raw.strip() for raw in text.splitlines()):
+        if not line or resume_heading(line):
+            continue
+        words = [w for w in re.findall(r"\w+", line.casefold()) if len(w) > 3 and not w.isdigit()]
+        years = re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", line)
+        if (words and 2 * sum(w in placed for w in words) < len(words)) or any(y not in placed for y in years):
+            missed.append(line)
+    return tuple(missed)

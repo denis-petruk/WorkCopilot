@@ -62,6 +62,10 @@ _FIELDS: Final = (
     ("name", "Name"), ("email", "Email"), ("phone_number", "Phone"), ("street", "Street"), ("unit", "Unit"),
     ("city", "City"), ("region", "Region"), ("postal_code", "Postal code"), ("country", "Country"),
 )  # fmt: skip
+_PLAIN: Final = {
+    "artifact:import_in_progress": "It’s still reading your résumé. Give it a minute.",
+    "resume:schema_validation": "The AI’s answers about your résumé didn’t make sense twice in a row. Try again.",
+}
 _YES_NO: Final = {"yes": True, "no": False}
 
 
@@ -75,9 +79,8 @@ def plain_error(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, LLMUnavailable):
         return "NVIDIA didn’t answer. Try again in a few minutes."
-    if str(exc) == "artifact:import_in_progress":
-        return "It’s still reading your résumé. Give it a minute."
-    code = code_of(str(exc))
+    if (code := code_of(str(exc))) in _PLAIN:
+        return _PLAIN[code or ""]
     return f"Something went wrong ({code if code and ':' in code else type(exc).__name__})."
 
 

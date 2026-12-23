@@ -89,12 +89,14 @@ One suggestion remains: the country of the résumé address is offered as a plac
 **Rejected:** Keeping them as a dashboard.
 **Costs:** Quality checks need a key and time, and vary between runs.
 
-## 13. At most five calls to read a résumé
+## 13. One reading of a résumé
 
-**What:** One call per section, plus one retry for experience. Volunteer and leadership entries are stored as projects, not jobs.
-**Why:** A volunteer entry counted as a job inflates years of experience.
-**Rejected:** Unlimited retries.
-**Costs:** A failed section can need a manual check.
+**What:** One call per part (work, projects, the rest), each repeated at most once. Every value is checked against its own entry's lines, and code reads the name and contacts itself. Volunteer and leadership entries are stored as projects, not jobs. There is no second way to read a résumé: no role scanner, and no code that fills in what the model left out.
+**Why:** A guess is printed as the person's fact, and a volunteer entry counted as a job inflates years of experience.
+**Rejected:** Repair steps after the model, and a partial profile built from role lines when the model fails.
+**Costs:** A reading that fails twice stops the load. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
+
+*Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
 ## 14. One automatic loop over public Greenhouse boards
 
