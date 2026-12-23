@@ -1,0 +1,58 @@
+"""Data written by the released version (origin/main at 34f413f) still works after the upgrade (synthetic).
+
+The fixtures in ``tests/fixtures/from_main`` were written by that code: an application database after loading a
+résumé and recording three outcomes.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints.config import AppSettings
+from job_automation.infrastructure.storage.sqlite import SQLiteDatabase, private_directory
+from job_automation.jobs.application.pipeline import unhandled
+from job_automation.orchestration.run_edges import VersionStamp
+from tests.support.pipeline_fakes import posting
+from tests.support.web_rig import SyntheticExtract, read_resume, resume_pdf
+
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "from_main"
+_OLD = ("done", "waiting", "no")  # applied, parked, skipped
+_VERSIONS = VersionStamp("e", "m", "c", "p")
+
+
+def _restore(name: str, target: Path) -> None:
+    with sqlite3.connect(target) as connection:
+        connection.executescript((_FIXTURES / name).read_text(encoding="utf-8"))
+    target.chmod(0o600)
+
+
+@pytest.fixture
+def database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SQLiteDatabase:
+    root = tmp_path / "data"
+    private_directory(root)
+    _restore("application.sql", root / "application.db")
+    monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
+    monkeypatch.setenv("JOB_AGENT_RUN_DIARY_DIR", str(tmp_path / "diary"))
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic")
+    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: SyntheticExtract())
+    upgraded = SQLiteDatabase(root / "application.db")
+    assert upgraded.apply_migrations() == (8,)
+    return upgraded
+
+
+def test_the_released_database_loads_and_keeps_its_history(database: SQLiteDatabase) -> None:
+    settings = AppSettings()
+    found = bootstrap.build_intake_container(settings).service.active_candidate()
+    assert found is not None and "alex@example.test" in found.model_dump_json()
+
+    store = bootstrap.build_outcome_store(database)
+    offered = unhandled([posting(name) for name in (*_OLD, "new")], store.latest(), lambda _: False, _VERSIONS)
+    names = {item.alias.source.provider_job_id for item in offered}
+    assert names == {"no", "new"}  # sent or parked never comes back; a skip by older rules is judged again
+
+    again = read_resume(settings, resume_pdf(), name="Alex Example", private=[])
+    assert again.revision > found.revision and again.candidate_id == found.candidate_id

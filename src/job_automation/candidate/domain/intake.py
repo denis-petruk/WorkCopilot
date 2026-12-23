@@ -1,40 +1,21 @@
-"""Résumé extraction DTOs, intake commands and review state: the candidate intake value types."""
+"""What a résumé file and the model's reading of it look like."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, model_validator
+from pydantic import ConfigDict, ValidationError
 
 from job_automation.candidate.domain.dates import EducationEndStatus
-from job_automation.candidate.domain.models import (
-    AmbiguityResolution,
-    AmbiguousEntity,
-    ApplicationProfile,
-    Candidate,
-    CandidateModel,
-    ConflictResolution,
-    IntakeGap,
-    MergeAmbiguity,
-    MergeConflict,
-    NonBlank,
-    PersonalInfo,
-    hide_unknown_fields,
-)
+from job_automation.candidate.domain.models import NonBlank
+from job_automation.skills.domain.models import ClosedModel
 
-ROLE_EVIDENCE_REVIEW = "role_evidence_requires_review"
-ROLE_EVIDENCE_REVIEW_CODE = "candidate:role_review_required"
+# Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
+RESUME_EXTRACTION_VERSION = "resume-extraction-v17"
 
 
-class _ExtractionDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _hide_unknown_fields(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        return hide_unknown_fields(data, handler)
+class _ExtractionDTO(ClosedModel):
+    model_config = ConfigDict(strict=True)
 
 
 class ExtractedSkill(_ExtractionDTO):
@@ -95,15 +76,6 @@ class ExtractedLanguage(_ExtractionDTO):
 
 
 class ExtractedResume(_ExtractionDTO):
-    _role_evidence_only: bool = PrivateAttr(default=False)
-
-    @property
-    def role_evidence_only(self) -> bool:
-        return self._role_evidence_only
-
-    def mark_role_evidence_only(self) -> None:
-        self._role_evidence_only = True
-
     first_name: str | None = None
     middle_name: str | None = None
     last_name: str | None = None
@@ -119,35 +91,20 @@ class ExtractedResume(_ExtractionDTO):
     links: list[ExtractedLink] | None = None
 
 
-class UpfrontPersonalFactsCommand(CandidateModel):
-    personal_info: PersonalInfo
-    application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)
-    expected_revision: int | None = Field(default=None, ge=0)
-
-
-class UpsertEntity(CandidateModel):
-    entity: AmbiguousEntity
-    parent_entity_id: NonBlank | None = None
-
-
-class ReviewPatchCommand(CandidateModel):
-    candidate_id: NonBlank
-    expected_revision: int = Field(ge=0)
-    personal_info: PersonalInfo | None = None
-    application_profile: ApplicationProfile | None = None
-    professional_summary: str | None = None
-    interests: list[str] | None = None
-    upsert_entities: tuple[UpsertEntity, ...] = ()
-    delete_entity_ids: tuple[NonBlank, ...] = ()
-    clear_fields: tuple[NonBlank, ...] = ()
-    conflict_resolutions: tuple[ConflictResolution, ...] = ()
-    ambiguity_resolutions: tuple[AmbiguityResolution, ...] = ()
-    acknowledge_gap_ids: tuple[NonBlank, ...] = ()
-
-
-class ConfirmReadyCommand(CandidateModel):
-    candidate_id: NonBlank
-    expected_revision: int = Field(ge=0)
+def without_invalid(payload: dict[str, object]) -> ExtractedResume:
+    """``payload`` as a reading; a bad value costs that value, or the one entry that cannot do without it."""
+    while True:
+        try:
+            return ExtractedResume.model_validate(payload)
+        except ValidationError as error:
+            first = error.errors(include_input=False)[0]
+            where = first["loc"][:-1] if first["type"] == "missing" else first["loc"]
+            if not where:
+                raise
+            holder: object = payload
+            for step in where[:-1]:
+                holder = holder[step]  # type: ignore[index]  # the path pydantic reported exists
+            del holder[where[-1]]  # type: ignore[attr-defined]  # a dict key or a list index
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -157,42 +114,3 @@ class DecodedDocument:
     media_type: str
     sha256: str
     original_filename: str
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class PendingArtifact:
-    artifact_id: str
-    rel_path: str
-    media_type: str
-    original_filename: str
-    sha256: str
-    byte_size: int
-    created_at: datetime
-
-
-class IntakeReviewState(CandidateModel):
-    base_revision: int = Field(ge=0)
-    upfront_facts_reviewed: bool = False
-    gaps: tuple[IntakeGap, ...] = ()
-    ambiguities: tuple[MergeAmbiguity, ...] = ()
-    conflicts: tuple[MergeConflict, ...] = ()
-
-    @property
-    def role_evidence_requires_review(self) -> bool:
-        return any(gap.reason == ROLE_EVIDENCE_REVIEW and gap.blocking for gap in self.gaps)
-
-    @property
-    def has_pending_items(self) -> bool:
-        """Informational gaps do not block re-ingestion; unresolved review items do."""
-        return bool(
-            any(gap.blocking for gap in self.gaps)
-            or any(item.resolution_status == "pending" for item in self.ambiguities)
-            or any(item.resolution_status == "pending" for item in self.conflicts)
-        )
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class MergeResult:
-    candidate: Candidate
-    review: IntakeReviewState
-    has_semantic_delta: bool

@@ -1,0 +1,24 @@
+Python Developer
+Maple Circuit Labs | Toronto, ON
+
+About us
+We write test software for circuit board makers.
+
+What you'll do
+- Write and test internal tools
+
+Who you are
+- 2+ years of Python development
+- SQL and Git
+- Legally authorized to work in Canada
+
+Nice to have
+- pytest
+
+Please note: we are unable to offer visa sponsorship for this position.
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Maple Circuit Labs is an equal opportunity employer. Accommodations are available on request.

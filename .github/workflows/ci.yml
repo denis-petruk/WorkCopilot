@@ -12,9 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # the guard diffs against the base commit
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - name: Guard tracked files and skip markers
+        run: python .claude/hooks/guard.py --check --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+      - name: Test the guard
+        run: python .claude/hooks/test_guard.py
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.13"
@@ -23,10 +29,12 @@ jobs:
       - name: Sync locked environment
         run: uv sync --locked --extra test --extra browser --python "${{ env.PYTHON_VERSION }}"
       - name: Compile
-        run: uv run --no-sync python -m compileall -q src tests
+        run: uv run --no-sync python -m compileall -q src tests evals
       - name: Test
         run: uv run --no-sync pytest -q --tb=short
+      - name: Offline privacy and form-safety evaluation
+        run: uv run --no-sync python -m evals run
       - name: Lint
-        run: uv run --no-sync ruff check src tests
+        run: uv run --no-sync ruff check src tests evals
       - name: Typecheck
-        run: uv run --no-sync mypy --config-file pyproject.toml --python-version "${{ env.PYTHON_VERSION }}" --no-incremental src tests
+        run: uv run --no-sync mypy --config-file pyproject.toml --python-version "${{ env.PYTHON_VERSION }}" --no-incremental src tests evals

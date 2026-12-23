@@ -15,11 +15,12 @@ from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
 from job_automation.infrastructure.storage.document_repo import FileDocumentRepository
-from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_sink, read_recent_traces
+from job_automation.infrastructure.tracing.trace_sink import TracingLLMPort, build_trace_sink
 from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMPriority, LLMRequest, LLMSchemaError
+from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMSchemaError
 from job_automation.tailoring.application.service import TailoringService
 from tests.support.sample_data import build_candidate, build_job, sample_tailor_case
+from tests.support.traces import read_recent_traces
 
 
 @pytest.mark.parametrize(("scenario", "reason"), [
@@ -39,7 +40,7 @@ def test_short_draft_gets_one_strict_targeted_revision(
     case = sample_tailor_case()
     draft = case["responses"][0]
     good = draft["letter"]
-    draft["letter"] = " ".join(good.split()[:119])
+    draft["letter"] = "I would love this job."
     secret = "DO-NOT-LOG-SYNTHETIC"
     prompts: list[str] = []
     schemas: list[list[str]] = []
@@ -81,7 +82,7 @@ def test_short_draft_gets_one_strict_targeted_revision(
         return httpx.Response(200, json={"choices": [{"finish_reason": finish, "message":
                               {"content": content, "reasoning_content": secret}}], "usage": {"completion_tokens": 729}})
 
-    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), ollama_num_predict=2000)
+    settings = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=2000)
     transport = NvidiaLLMAdapter(settings, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     trace = TracingLLMPort(transport, build_trace_sink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
     service = TailoringService(
@@ -94,13 +95,13 @@ def test_short_draft_gets_one_strict_targeted_revision(
     rows = read_recent_traces(tmp_path)
     assert secret not in json.dumps(rows)
     if reason is None:
-        assert result.outcome == "revised" and not result.hard and result.raw.revision == {"letter": good}
+        assert result.outcome == "revised" and not result.hard and result.raw["letter_rewrite"] == good
         assert result.pair.resume.revision == 1 and result.pair.letter.revision == 2
         assert '"resume"' in prompts[0] and '"resume"' not in prompts[1]
         assert all("integrating an existing service is not designing or creating that service" in p for p in prompts)
-        assert all(r"\n\n" in p and "4 paragraphs" in p and "170" in p and "400" in p for p in prompts)
+        assert all(r"\n\n" in p and "2 or 3 short paragraphs" in p and "60-400 words" in p for p in prompts)
     else:
-        assert result.outcome == "parked" and "letter_length" in result.hard and result.raw.revision is None
+        assert result.outcome == "parked" and "letter_length" in result.hard and "letter_rewrite" not in result.raw
         failed, = [row for row in rows if row["event"] == "call.failed"]
         assert failed["error"] == "LLMSchemaError" and failed.get("schema_reason") == reason
         if scenario not in {"malformed_envelope", "refusal"}:
@@ -132,10 +133,11 @@ def test_first_writer_call_hit_limit_traces_measured_count_only(
             "usage": {**usage, "detail": "PRIVATE-CANARY"},
         })
 
-    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), ollama_num_predict=512)
+    cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"), llm_max_tokens=512)
     adapter = NvidiaLLMAdapter(cfg, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     traced = TracingLLMPort(adapter, build_trace_sink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
-    req = LLMRequest(request_id=RequestId("synthetic"), prompt="Fake input.", schema_name="Letter",
+    req = LLMRequest(request_id=RequestId("synthetic"), schema_name="Letter",
+                     messages=(LLMMessage(role="user", content="Fake input."),),
                      model_role="MODEL_WRITER", priority=LLMPriority.TAILORING, max_tokens=512, timeout_s=10)
     with pytest.raises(LLMSchemaError):
         asyncio.run(traced.invoke(req, Letter))

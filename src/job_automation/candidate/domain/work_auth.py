@@ -6,7 +6,12 @@ from datetime import datetime
 
 import pycountry
 
-from job_automation.candidate.domain.models import Candidate, WorkAuthorization
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
+
+
+def confirmed_authorizations(profile: ApplicationProfile) -> list[WorkAuthorization]:
+    """The owner's own answers. A résumé default is only a suggestion until the owner answers for that country."""
+    return [e for e in profile.work_authorizations if e.source == "human_confirmed"]
 
 
 def home_country_code(candidate: Candidate) -> str | None:
@@ -22,7 +27,8 @@ def home_country_code(candidate: Candidate) -> str | None:
 
 
 def with_home_work_authorization(candidate: Candidate, now: datetime) -> Candidate:
-    """Record ``authorized`` without sponsorship for the résumé home country unless the user already answered it.
+    """Suggest ``authorized`` without sponsorship for the résumé home country unless the user already answered it.
+    The entry is marked ``resume_default``: nothing uses it until the owner answers (`confirmed_authorizations`).
 
     User-confirmed entries are never changed. A previous résumé default for another country is dropped, and an
     unresolvable country records nothing (fail closed). Other countries are never inferred.

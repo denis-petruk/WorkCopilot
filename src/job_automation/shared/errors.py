@@ -24,16 +24,36 @@ class CandidateNotReadyError(DomainError):
     """The Candidate cannot cross a readiness boundary."""
 
 
+class OwnerNameRequiredError(CandidateNotReadyError):
+    """The owner's name could not be read from the résumé with confidence; nothing was sent to a model."""
+
+    def __init__(self) -> None:
+        super().__init__("candidate:owner_name_required")
+
+
+class SendReviewRequiredError(CandidateNotReadyError):
+    """The owner checks what will be sent before the first model call. Nothing has been sent.
+
+    ``sent``, ``withheld`` and ``links`` hold résumé text: show them to the owner only, never log them.
+    ``links`` says which address each [URL_n] token stands for; later requests can carry the address.
+    """
+
+    def __init__(
+        self, sent: tuple[str, ...], withheld: tuple[str, ...], links: tuple[str, ...] = (),
+        replaced: tuple[str, ...] = (), releasable: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__("candidate:send_review_required")
+        self.sent, self.withheld, self.links = sent, withheld, links
+        self.releasable = releasable  # withheld lines the owner may let go
+        self.replaced = replaced  # profile entries this load reads again, so the owner's changes to them are lost
+
+
 class SkillCatalogInvariantError(DomainError):
     """The documented skill catalog violates an alias, relation or cycle invariant."""
 
 
 class StaleRevisionError(DomainError):
     """The caller's Candidate revision is no longer current."""
-
-
-class CandidateNotFoundError(DomainError):
-    """No Candidate matches the operation."""
 
 
 class SingleActiveCandidateError(DomainError):
@@ -82,16 +102,6 @@ class ExtractionInvalid(DomainError):
     def __init__(self, code: Literal["schema", "context_overflow", "llm", "empty"], raw: str | None = None) -> None:
         super().__init__(f"extraction_invalid:{code}")
         self.code, self.raw = code, raw
-
-
-_URL = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
-_EMAIL = re.compile(r"\S+@\S+\.\S+")
-
-
-def error_text(exc: BaseException, limit: int = 200) -> str:
-    """One line ``Type: message`` that is safe to log: addresses and links are masked, then capped."""
-    text = _EMAIL.sub("<email>", _URL.sub("<url>", str(exc)))
-    return f"{type(exc).__name__}: {' '.join(text.split())}"[:limit]
 
 
 def source_frames(tb: TracebackType | None, limit: int = 5) -> tuple[tuple[str, int, str], ...]:

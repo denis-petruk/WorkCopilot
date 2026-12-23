@@ -32,3 +32,9 @@ __pycache__/
 *.key
 *.p12
 *.pfx
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Run diary entries are private and stay on this computer
+/docs/run-diary/

@@ -1,215 +1,82 @@
-# User & Troubleshooting Runbook
+# Runbook
 
-This is the practical day-to-day guide for running `job_automation` locally—how to prepare your environment, what to do when a run pauses, how to resume safely, and how to inspect your local SQLite database without touching live data.
+How to run WorkCopilot, what to do when something stops, and how to look at its data safely.
 
----
+## Start
 
-## Before You Start (Preflight Checklist)
+`python -m job_automation`, or a double-click launcher in the repository root, serves a page on `127.0.0.1` and opens it. `web --port N` fixes the port and `web --no-browser` only prints the link. Each link works once: your browser stays signed in, and a link from an earlier start no longer works. Press Ctrl-C in the launcher window, or close it, to quit.
 
-1. **NVIDIA Build (the only v1 provider):** set `NVIDIA_API_KEY` in `.env` (or shell exports). NVIDIA Build is the default provider (`LLM_PROVIDER=nvidia`). Default model: `nvidia/nemotron-3.5-lightning-30b-a3b` (`NVIDIA_MODEL`).
-   - **Paused providers (not checked in v1):** Ollama and Groq still run with `--provider ollama|groq`, but known limits make them unfit for v1: on the Groq free tier (8,000 tokens per minute) a multi-page `load` gets HTTP 429, reported as `resume:transport`; local `qwen3.5:9b` returns no education or credentials on `load`. They come back after v1.
-2. **Google Chrome installed:** Browser form filling drives your locally installed Chrome via Patchright with a private persistent browser profile.
-3. **Isolate testing when experimenting:** Set `JOB_AGENT_APP_DATA_ROOT` to a dedicated directory outside the checkout if you want to keep test data separate from your main profile.
+You need Google Chrome and a free key from [build.nvidia.com](https://build.nvidia.com).
 
-### One-command application
+1. **Key.** Paste it once. It goes into your computer's password store. Without one it lasts until you quit. A key in `.env` or the shell is used as it is.
+2. **Résumé.** A PDF up to 10 MB. Code reads it on your computer and nothing is sent yet. If your name is not certain, the page asks for it.
+3. **Check.** Correct your contacts, then answer two questions: are you allowed to work in your country, and will you need sponsorship there. You can open the exact lines that will be sent and tick any to keep back. Under the lines that stay, tick **send this one** if a line about your work landed there; lines with your name, contacts or identifiers, or about health, religion, family, ethnicity or a criminal record, have no tick. If you correct your name here, the lines are hidden again and shown once more before anything is sent.
+4. **Find me jobs.** Now the résumé is read by the model, and the search starts.
 
-```bash
-.venv/bin/python -m job_automation start /path/to/resume.pdf --provider nvidia
-```
+Later starts ask nothing: press **Find me jobs**. **Change my details**, **Use another résumé** and **Change the key** are at the bottom of the page. Another country gets its own two answers.
 
-Use `start` when you want the full bounded Greenhouse route. A live form can store answers or receive files before submission. For a document-only check, use `load` + `run --no-form` below.
+## During a search
 
-- **Search terms:** `JOB_AGENT_RUN_TITLE` takes precedence. Otherwise use the most recent position without leading seniority, falling back to no title filter. `JOB_AGENT_RUN_LOCATION` takes precedence over the profile country. The fallback is `CA` for remote search. A search location is never evidence of work authorization.
-- **Sources:** by default the app searches its shipped catalog of 294 public Greenhouse boards, stored in the app database on first use. Boards are listed without job descriptions; a description is downloaded only when a posting reaches the job-description step. A listing that fails with HTTP 429 or 5xx is tried at most 3 times; a timeout is not retried. `JOB_AGENT_GREENHOUSE_CONCURRENCY` (1–32, default 8) caps parallel board requests. For debugging, `JOB_AGENT_GREENHOUSE_BOARDS` replaces the catalog with 1–5 comma-separated public board slugs, with no spaces; leave it empty for the catalog. The app prepares at most one posting from a bounded set. Partial coverage can produce a warning even if another board returns usable jobs.
-- **Inference:** Uses NVIDIA Build behind `LLMPort` / `LLMToolPort` (paused providers still selectable). Job-model caches are automatically namespaced per provider and model so switching providers never mixes cached extractions.
-- **Eligibility:** On `load`, when the résumé address names a recognizable country, that home country is recorded as authorized to work with no sponsorship required (the `load` summary shows, for example, `Work auth: CA:yes/no-spon`). No other country is ever inferred, neither from the résumé nor from the search location, and a résumé without a recognizable country records nothing. Check this default and correct it in **2. View / edit profile** (or `profile`) if it is wrong; an answer you enter there always wins and is kept across later `load` calls. If work authorization or sponsorship for the chosen country is still unconfirmed, only provisional drafts are generated and no form opens. Denied or expired authorization stops the run. You review every answer before any Submit.
-- **Review:** `start` does not pause for routine document review; it still applies factual checks. This route does not sign in or register accounts. Complete any CAPTCHA yourself in the open Chrome window, then press Enter in the terminal during that same invocation. At final handoff, inspect the form and release Chrome with Enter in the terminal. The app does not click Submit.
+It searches the job titles on your résumé, in your country and remote. **Look for something else** takes a title or a place instead. `CA` means the whole country; `Toronto, ON, CA` means that city.
 
-### Check which sources are wired in
+Each job stops twice, and never for anything else:
 
-```bash
-.venv/bin/python -m job_automation sources
-```
+1. **Happy with these?** Read the résumé and the letter. Use both, try one again (three times at most), or skip the job for good.
+2. **Over to you.** The form is filled in. Fill in whatever the page lists as still empty, pass a human check if there is one, read every field and press Submit in Chrome. The page notices the confirmation. If it does not, press **I sent it, but nothing happened here**.
 
-This is an offline inventory, not a connectivity check. It lists one source, the public Greenhouse Job Board API. Discovery alone does not mean a form can be filled. The Indeed search was removed: the legacy `search` and `resume-search` commands stop with `search:indeed_removed` (exit 2).
+**A form can send what is typed, and your files, to the employer before you press Submit.** Only search where you mean to apply.
 
-### Pick a public Greenhouse board
+**Stop here** works at any time. It ends when nothing is left, or at today's limit (`JOB_AGENT_DAILY_APPLICATION_CAP`, 10 sent applications by default).
 
-Without `--greenhouse-board`, `run` searches the whole catalog; pick a board only to debug one site, or for a bounded `--max-postings` run, which still needs one (see known issues). Use the board slug from the public job page. For a path like `/exampleco/jobs/123` the token is `exampleco`. Replace `TOKEN` below with that slug, not an API key, full URL or job ID. Use 1–100 letters (ASCII), digits, underscores or hyphens per slug. To search multiple boards, pass up to five slugs joined by commas without spaces.
+## When a job is skipped
 
-- `--greenhouse-board TOKEN` (debug) searches these public boards instead of the catalog. `--form-site greenhouse` filters application destinations; it does not select the source.
-- `--location CA` matches jobs explicitly marked remote in Canada. Use `--location "Toronto, ON, CA"` for a specific city. A generic remote label without a country is not enough.
-- Use a title phrase present in the listing. Only eligible Greenhouse-hosted application links tied to the selected board and job ID qualify. The direct route prepares at most one top-ranked posting per run.
-- If a board has no matches, check the title, location and link format. A failed board request is not the same as a successful search with no eligible jobs. Stop on access denial or a rate limit.
+The page says why in a sentence. A skipped job is recorded, so you see it once.
 
-### Optional: stop at the PDFs
+| Why | What happens |
+| --- | --- |
+| You have not answered the two questions for its country | Skipped before anything is sent. It can come back once you answer |
+| The documents failed their check twice, or do not fit the page | Skipped |
+| The site wants an account, or a human check before it shows the form | Skipped. The app never solves or avoids a check |
+| It was at Submit and nobody knows whether it went | Never offered again, and neither is a repost of it. Look for the employer's email |
+| You said you did not send it | Not offered again |
+| The posting could not be read | Tried again in a later search |
 
-The commands below are for verified deployments only. `--no-form` stops browser filling, not inference.
+## When something fails
 
-Replace the path with a synthetic résumé. Review the profile summary after `load`. If roles are missing, entries repeat, or project counts are wrong, correct the import before matching.
+- **NVIDIA or a job board is busy.** Each request is retried once, after the wait the service asks for. Then the search pauses five minutes once. If that does not help it ends, and no job is lost.
+- **"NVIDIA didn't answer"** while a résumé is read: try again in a few minutes. Your upload is still there.
+- **"The AI's answers about your résumé didn't make sense twice in a row"**: try again. Nothing was saved.
+- **"Already running"**: another window is searching. Only one search runs at a time.
+- **The app crashed.** Start it again. The job it was on starts over, unless it was already at Submit.
+- **It asks for your résumé again.** Your profile was made by an older version. Your answers and contacts stay where they can.
 
-```bash
-.venv/bin/python -m job_automation load /path/to/resume.pdf
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --no-form
-```
+A new résumé replaces everything that was read from the old one. Contacts you typed and your answers stay. The uploaded file itself is not kept.
 
-Check the PDFs against the source profile and posting. A skipped or parked posting may not produce any documents; inspect its reason in the report.
+`python -m job_automation reset` archives the database and starts an empty one. It asks first; `--yes` skips the question.
 
-To check documents on a few postings without touching application history, add `--max-postings N` (1–3) with exactly one board:
+## Settings
 
-```bash
-.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --max-postings 3 --no-form
-```
+All are optional and listed in [.env.example](../.env.example). For experiments set two:
 
-The run scores the first N distinct postings that board returns (skips are not refilled), writes PDFs and the report to a new per-run folder, and records no applied/skipped history or checkpoint, so it cannot be resumed. The flag requires `--no-form` or `--no-submit` (see the bounded form check below) and a fresh run; with `--resume`, or with a form run that could reach Submit, it stops with `run:invalid_document_run`. A posting reaches `document_ready` only after the document gate passes and its résumé PDF is written. On NVIDIA each posting may use at most four document model requests (retries and revisions included); a fifth is refused before sending, and every request is recorded first in the private trace. A "change résumé/letter" request at document review is not sent to the writer in a bounded run; the posting parks instead.
+- `JOB_AGENT_APP_DATA_ROOT`: a folder outside the checkout. Without it a run uses your real profile and history.
+- `JOB_AGENT_RUN_DIARY_DIR`: where the run diary goes.
 
-### Form check: stop before submission
+`JOB_AGENT_GREENHOUSE_BOARDS` searches one to five boards instead of the shipped list. For a path like `/exampleco/jobs/123` the board is `exampleco`.
 
-Use this model-dependent workflow only on a verified deployment.
+## Traces and the run diary
 
-Only use a board where you have permission to test. A form may store field values, upload files or start authentication **before** the final submit click. `--no-submit` does not prevent those actions. When in doubt, keep `--no-form`.
+Each model call and each step of the graph leaves one JSON line in `<app_data_root>/traces/YYYY-MM-DD.jsonl`: ids, model, versions, counts, seconds and a code. There is no text from you or the posting.
 
-```bash
-.venv/bin/python -m job_automation run --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit
-```
+Every upload and every round of a search adds one anonymized entry to `<app_data_root>/run-diary/YYYY-MM.md`. It is on while `JOB_AGENT_TRACE` is on, and a failed write never changes a run. An entry holds stop reasons, counts, versions and one row per posting, named by a short hash. Each failure is an issue with its code, step and source line; a form failure also names the field, never what was typed. [Security](security.md#6-untrusted-content--sanitized-observability) says what it may contain.
 
-The terminal stops before submission even if you omit `--no-submit`. Review the filled form in Chrome, then press Enter in the terminal to release the browser. Do not press Enter before you finish reviewing. Check `form_reasons` for `NO_SUBMIT` in the run report. Verify the fields too: an empty search, early cancellation or parked form is not a successful check.
+Before copying anything into the repository, check that no company, title, URL, name, email, phone or city comes with it. When the same issue repeats, add a row to [known issues](known-issues.md).
 
-To check the form on a few postings from one board, without touching application history, start from a fresh profile and confirm it before the run:
+## Looking at the database
+
+Open it read-only, so you cannot change anything:
 
 ```bash
-.venv/bin/python -m job_automation reset --yes
-.venv/bin/python -m job_automation load /path/to/resume.pdf --provider nvidia
-.venv/bin/python -m job_automation profile
-.venv/bin/python -m job_automation confirm
-.venv/bin/python -m job_automation run --provider nvidia --greenhouse-board TOKEN --title "Software Engineer" --location CA --form-site greenhouse --no-submit --max-postings 3
+sqlite3 -readonly ~/.local/share/job-automation/application.db
 ```
 
-- **Confirm first:** a bounded run needs a confirmed profile; otherwise it stops with `run:unconfirmed_candidate`. Check the `Work auth` line after `load` and correct it in `profile` before `confirm`.
-- **Title:** the title is matched as a whole phrase. If `JOB_AGENT_RUN_TITLE` matches no title on the board, the run screens 0 postings; pass `--title` (and `--location`) explicitly.
-- **Location:** a country code alone (`CA`) finds remote postings only; `City, Region, CC` (for example `Toronto, ON, CA`) finds onsite and hybrid postings there. Any other shape stops with `run:invalid_document_run`.
-- **Per posting:** each processed posting opens its form, fills it and stops with `form_status: cancelled` and `NO_SUBMIT` in `form_reasons`. Review each form before you press Enter: its Chrome window closes when the next posting opens, so only the last form stays open after the run.
-- **A failing posting is parked, not the run:** in a bounded run, a model timeout or schema failure while scoring or writing one posting, a PDF the charset cannot render, or a form dropdown option or field that cannot be found parks only that posting, with a reason such as `tailor:schema_invalid`, `extract:timeout` or `form:option_not_found`. The run goes on to the next posting and ends normally; the report's next step lists each parked posting and its reason, and the run diary records the issue as before. Provider, authentication, rate-limit, storage and any other error still stops the run with `error`. A draft that fails validation is retried once before the posting is parked (one extra model call).
-- **Budget:** documents keep the four-request limit above; the form stage may use up to ten model calls per posting, tool calls included. Every call is recorded in the private trace with its posting number.
-- **What the model may fill:** only empty required non-legal fields. Optional fields are filled from your profile or left empty, never written by the model. Names come from your profile. A link, email or handle that is not your own is refused, so a required link field with no profile link parks as `MISSING:`.
-
-### Check that one bad posting does not end a bounded run
-
-A bounded run should park a posting whose model call fails and carry on with the next one. You can see this on a real run without waiting for a lucky failure: make the model time out on purpose by setting the model timeout to one second. The provider is real, the call is real, and it really times out.
-
-```bash
-JOB_AGENT_LLM_TIMEOUT_S=1 .venv/bin/python -m job_automation run --provider nvidia --greenhouse-board gitlab --form-site greenhouse --title "engineer" --location CA --no-submit --max-postings 3
-```
-
-What you should see: exit code 0, `stopped` is not `error`, the counts show every screened posting as `parked`, and the next step lists each one with a reason such as `extract:timeout`. The run diary has one issue entry per parked posting. Nothing is submitted and no form is opened in this check, because every posting fails before it gets that far.
-
-For comparison, the same command on the code before this change ended with `stopped=error` and exit code 1 after the first posting, and the other two postings were never looked at. Do not leave the one-second timeout set in your shell, since every normal run would then time out.
-
-Two more real failures you can produce on purpose, with the same expectations (exit code 0, the posting parked with a reason, the run goes on):
-
-- **Writing step:** set `JOB_AGENT_WRITER_TEMPERATURE=2`. The model then returns broken JSON, the draft is tried a second time, and the posting is parked as `tailor:schema_invalid`. The private trace shows exactly two draft dispatches for that posting.
-- **Form step:** run a posting whose required field cannot be filled. Pipe an approval into the run (`printf 'a\n\n\n' | ...`) so the document review does not end the run at the end of input; the form then parks as `form:option_not_found` or `form:field_missing`.
-
-If a posting is recieved by the form step, the same rule applies there: a dropdown option or field that cannot be found parks that posting only, with `form:option_not_found` or `form:field_missing`.
-
-For payment, identity checks or required video interviews, stop and review the requirement yourself.
-
----
-
-### What changes as v1 lands
-
-The commands above are today's. v1 replaces them step by step (see the roadmap in the README): the board catalog has removed the 5-board limit (45a, done), the profile-built search removes `--title` and the remote-only `--location` rule (45b), one run mode replaces `--max-postings` bounded runs (45d), document review and the Enter handoff are replaced by Submit detection (45e, 45f), and `python -m job_automation` with no arguments becomes the one entry (45k). This runbook is updated with each ticket.
-
----
-
-## 1. Handling a CAPTCHA Pause
-
-When a job portal presents a CAPTCHA or anti-bot verification:
-
-1. The run freezes before entering further form input and keeps the live Chrome tab open. Nothing is submitted.
-2. Solve the CAPTCHA yourself in the visible Chrome window, or choose to park the application if you prefer to skip it for now.
-3. Confirm in the terminal only after the site finishes verifying and shows the normal application page.
-4. If the challenge stays unsolved for 15 minutes (`900 s`), the posting automatically parks (`CAPTCHA_TIMEOUT`) so the run doesn't hang indefinitely.
-
----
-
-## 2. Handling Form Errors
-
-If a browser or form error occurs during filling:
-
-1. Read the short error code in the terminal and check `report.json` inside `output/<run_id>/`.
-2. **Never blindly retry a submit** if you clicked submit right before a timeout or network drop—check your email or the portal first to confirm whether the application went through.
-3. Browser errors before submit exit cleanly without raw stack traces, record the posting as `failed`, and preserve all earlier results in `report.json`.
-4. Before using `run --resume`, check which form actions already occurred. Recovery after a mid-form crash still needs live verification.
-
----
-
-## 3. Working With Parked Applications
-
-A posting is **parked** whenever the app needs human input before moving forward—for example, a document-gate warning, a missing legal answer (such as country work authorization), an unsolved CAPTCHA, or a blocked page.
-
-- A parked application is **never** submitted automatically.
-- At the end of a `run` (and during `run --resume`), the built-in `resolve` step lists parked postings from the current and previous runs.
-- From that prompt, you can pick which postings to supply answers for and finish, leave others parked for later, or close one permanently (`x<n>`).
-
----
-
-## 4. Pausing With `Ctrl-C` and Resuming (`run --resume`)
-
-`start` does not save a resumable checkpoint. Keep that invocation open while completing a CAPTCHA. If you close or interrupt it, rerun `start` with the PDF, not `run --resume`.
-
-For the separate `run` command, only resume a known checkpoint. A stored board is restored from the saved query; use a fresh run to change boards. The same stop before submission applies to resumed runs. Check which files and fields the site may have already received.
-
-```bash
-# Resume the most recent unfinished run
-.venv/bin/python -m job_automation run --resume
-
-# Or resume a specific run by ID
-.venv/bin/python -m job_automation run --resume run-20261212T192839222395Z
-```
-
-What to expect:
-- **Checkpoint recovery:** Completed stages can be restored from `<app_data_root>/run-state.db`. A step interrupted before its checkpoint may need to run again.
-- **Single-run lock:** Only one `run` or `run --resume` can execute at a time (`run:locked`).
-- **Indeed-era runs:** a run started before the Indeed search was removed (its saved query names no Greenhouse board) cannot be resumed. `run --resume` stops with `run:indeed_removed` (exit 2) before any search or model call; start a fresh run.
-- **Tamper check:** If a tailored PDF or text file was edited on disk after it was recorded, resume fails that posting (`artifact_mismatch`) instead of uploading an unverified file.
-- **Common status codes:**
-  - `run:no_unfinished` — no pending checkpoint is waiting to resume.
-  - `run:resume_incompatible` — the saved checkpoint came from an older graph version; start a fresh `run`.
-- **Clean reset note:** `.venv/bin/python -m job_automation reset --yes` archives `application.db` only. If you also want to wipe unfinished checkpoints, delete `<app_data_root>/run-state.db` (plus `-wal` and `-shm`). Deleting `run-state.db` never touches recorded outcomes in `application.db`.
-
----
-
-## 5. Inspecting Traces & the Local Database Safely
-
-### Checking LLM Calls
-To see recent model calls, prompt versions, token counts, latency, and error codes without exposing any personal data:
-
-```bash
-.venv/bin/python -m job_automation traces 25
-```
-
-### Reading the Run Diary
-Every `load` and `run` (success, park, stop or error) appends one anonymized entry to `docs/run-diary/YYYY-MM.md` in the source checkout; outside a checkout it goes to `<app_data_root>/run-diary/`. Set `JOB_AGENT_RUN_DIARY_DIR` to write it elsewhere. It is written only while tracing is on (`JOB_AGENT_TRACE`), and a failed diary write never changes a run's outcome or exit status. See [security.md](security.md#6-untrusted-content--sanitized-observability) for what it may and may not contain.
-
-- **Run entry** (`## <date> · run <run id>` or `· load <load id>`):
-  - **Did:** the command and flags; free-text values show as `<set>`.
-  - **Expected:** what that command promises. For example, with `run --no-submit` every eligible posting reaches `NO_SUBMIT`.
-  - **Actual:** the stop reason, last step, counts, model calls, documents written, search stats (`boards listed`, `boards failed`, `descriptions fetched`) and prompt/schema versions, followed by one table row per posting (`<board>#<hash>`, last step, status, reason).
-- **Issue entry** (`### Issue <fingerprint> · <code> at <step>`): one per failure or park, with the posting, the exception class and `src/` file:line frames. A form failure also names the field (id, label, type, option count, and option texts for static lists). An LLM schema failure names the section, schema reason and completion tokens. The fingerprint is derived from code, step and source site, so the same bug in a later run shows the same fingerprint.
-- **Before committing it**, run `git diff docs/run-diary` and check that no company, job title, URL, name, email, phone or city appears.
-- **Promoting an issue:** when a fingerprint repeats, or one failure ends a run, add a row to [known-issues.md](known-issues.md) with *did*, *expected* and *actual* taken from the entry, keeping its anonymization.
-
-The rules for database dumps below do not apply to the diary: it is meant to be reviewed and committed.
-
-### Safe Read-Only SQLite Inspection
-If you want to inspect `application.db` directly when debugging:
-
-1. Always open the database in **read-only URI mode** so you cannot accidentally corrupt WAL state or mutate rows:
-   ```python
-   import sqlite3
-   con = sqlite3.connect("file:/path/to/application.db?mode=ro", uri=True)
-   ```
-   Or from the shell: `sqlite3 -readonly ~/.local/share/job-automation/application.db`.
-2. If you export a dump for debugging, write it to a private directory **outside** the Git repository (never inside the project checkout, and never commit it).
-3. Treat any database dump as private personal data and delete it as soon as you finish debugging.
+A dump is personal data. Keep it outside the repository and delete it when you are done.

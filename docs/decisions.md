@@ -1,171 +1,208 @@
-# Engineering Decisions
+# Decisions
 
-When you join an existing codebase, the most useful thing a senior developer can share isn't *what* the code does (you can read the code)—it's **why** it was built this way and what alternatives we explicitly rejected.
+Each entry says what I chose, why, what I rejected and what it costs. The first fifteen keep their numbers, and I note where a later decision replaced one.
 
-This document summarizes the key active product and architectural decisions behind `job_automation`.
+## 1. A local app with one model provider
 
----
+**What:** WorkCopilot runs on the owner's computer and uses NVIDIA Build. A larger model writes résumés and letters and a smaller one reads postings ([comparison](evaluation.md#which-model-does-what)). Each call goes to its role's model and no other: if that model is unavailable, the step fails and says so.
+**Why:** Tuning three providers tripled the checks and improved none of them. NVIDIA was the one that read a full résumé reliably.
+**Rejected:** A local Ollama model, because it dropped education and credentials. Groq's free tier, because a long résumé exceeded its per-minute limit.
+**Costs:** Work history leaves the machine, and one service can stop a run.
 
-## 1. Local Terminal App, NVIDIA Build Only for v1
+## 2. Ports and adapters, without a framework
 
-**Decision (December 19, 2026, replaces the three-provider decision of December 17):** v1 runs on **NVIDIA Build** only, over the `httpx` chat-completions adapter behind `LLMPort` / `LLMToolPort`. **Ollama** and **Groq** are paused: their adapters stay in the code, frozen and not expanded, and return after v1. Until ticket 45a changes the code default, `LLM_PROVIDER` still defaults to `ollama`, so v1 runs set `LLM_PROVIDER=nvidia`. The single-user terminal app, SQLite, PDFs, ranking, form controls and private files stay local. No web or desktop shell.
+**What:** Rules in plain Python, narrow protocols, and one file that wires everything.
+**Why:** I can test eligibility without a model, a database or Chrome.
+**Rejected:** An ORM, a dependency-injection framework and global objects, because they hide what is connected to what.
+**Costs:** More files, and explicit wiring to maintain.
 
-**Why:** Groq's free tier allows 8,000 tokens per minute, and one multi-page `load` needs more than that, so it fails with HTTP 429. Local `qwen3.5:9b` is slow on this machine and drops the education and credential sections on `load`. Tuning prompts, budgets and acceptance numbers on three providers tripled the live checks without improving any one of them. NVIDIA passed every live check so far (`load` in 4 calls, documents within 4 calls per posting, forms through `NO_SUBMIT`).
+## 3. Code decides, a model reads and writes
 
-**Trade-off:** with NVIDIA, the scrubbed résumé, job descriptions and form questions leave the machine (see [security](security.md#2-hard-pii-and-model-data)). Hard-PII scrubbing, the field policy and `SubmissionGate` are enforced in Python whatever the provider.
+**What:** Search, eligibility, ranking, legal answers and the order of steps are code. A model reads postings and the résumé, and writes text. It has no tools.
+**Why:** Form layouts vary too much for rules alone, but the high-stakes parts have to be repeatable.
+**Rejected:** One agent running the whole process. It is hard to predict, hard to test and open to injected text.
+**Costs:** The person fills in more fields.
 
-**Rejected alternatives:** keeping Ollama as the default (too slow, incomplete profiles); dropping the paused adapters (they are the path back to a fully local run after v1).
+## 4. LangGraph for the run, nothing saved
 
----
+**What:** The run is one LangGraph graph of seven steps with two interrupts, its state held in memory. Recorded outcomes are all that recovery needs.
+**Why:** The two stops for a person and the routes between steps are easy to see and to test. Form pages hold personal text that should not reach disk.
+**Rejected:** A second graph in which a model chose tools to fill forms. It cost many calls for questions that belong to the person or to one writing call.
+**Costs:** A crash in the middle of a round starts that posting again, unless it was already handed to the person.
 
-## 2. Hexagonal Architecture Without Frameworks
+## 5. Patchright with a visible Chrome window
 
-**Decision:** Organize the codebase into pure domain packages (`candidate`, `skills`, `jobs`, `tailoring`, `forms`, `resolve`), narrow `Protocol` ports, concrete adapters under `infrastructure/`, and one explicit composition root (`entrypoints/bootstrap.py`). No ORM, no DI framework, no generic `BaseRepository`.
+**What:** Forms are filled in the owner's installed Chrome, in a visible window. Patchright drives it.
+**Why:** Patchright is a fork of Playwright known for making automation harder to detect. I moved to it because sites rejected a CAPTCHA even when a person had solved it in a Playwright window. I use it so the person's own answer counts, not to avoid the question.
+**Rules that go with it:** The app never solves or skips a CAPTCHA. When a job board refuses a request, the app records that and does not try another way in. The person reviews the form and clicks Submit.
+**Rejected:** Standard Playwright, for the reason above. A hidden browser for forms, because the person could not see what is sent.
+**Costs:** The tool lowers a signal that sites use, and some site owners may object to that whatever my intent is. It is also one more project to depend on, and it needs Chrome.
 
-**Why:** Keeping SQL, HTTP, LangChain, Patchright, and LangGraph completely out of `domain/` makes business rules trivial to unit-test and reason about. Explicit constructor injection in `bootstrap.py` lets you see the entire object graph in one file without hidden container magic.
+## 6. Split the posting, keep its exact words
 
-**Rejected alternatives:** SQLAlchemy ORM (hides transaction boundaries and WAL/CAS semantics); global singletons or service locators (make offline testing and isolation fragile).
+**What:** Code splits a posting into sections before one model call; a broken or empty answer is asked for once more, then the posting is skipped with the reason. Each returned requirement must match a line in the source. A catalog skill named on a required line is required even when the answer leaves it out or files it as preferred, unless the line is worded softly (helpful, ideally, optional). Results are cached by text and prompt version.
+**Why:** Most of a posting is not about requirements, and a model can invent one.
+**Rejected:** Sending the raw page, and one call per section.
+**Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.
 
----
+## 7. Hard limits first, then coverage
 
-## 3. Deterministic Python Core + Bounded Hybrid Tool Loop for Auth & Forms
+**What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group, and a skill counts once however it is spelled; ways of working (code review, design, human in the loop) are not counted. Countries are the ones the model reads plus the one the board's location names and any the description heads a pay range with; a posting that plainly limits who may take it ("must be authorized to work in", "open only to candidates in") is open in those countries only, whatever the board says. Before the model, a pre-screen on catalog names drops only a clear mismatch (under a third of three or more skills), because that word list is noisier than the model's reading. A posting with no readable required skills is set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
+**Why:** A flat skill percentage punished people for not knowing every alternative.
+**Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
+**Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A held skill also answers the general skill it is an instance of (PyTorch answers machine learning, never the reverse): `>` links hold everywhere, `^` links only decide which jobs are offered and are never given to the résumé, the letter or the truth check. A required line that names no listed skill is reported as "could not check" and never counts as covered.
 
-**Decision:** Deterministic Python owns search filtering, deduplication, matching, ranking, tailoring grounding, the document gate, the run graph, OS Keychain credentials, `SubmissionGate`, CAPTCHA pauses, hard PII, and legal/EEO fields. Bounded LangGraph tool calling (`form-tool-v1`, 11 allowlisted tools, capped at 8 LLM calls / 12 tool steps / 3 empty repeats) is permitted *only* inside Auth + Form handling.
+## 8. Every bullet cites a fact
 
-**Why:** Early attempts at purely static form rules could not keep up with multi-step ATS login flows (`email → password → verification code`) and diverse open-ended screening questions. At the same time, giving a model unrestricted control over the entire pipeline breaks reproducibility and safety. Scoping tool calling strictly to Auth + Form—while keeping zero submit tools and enforcing legal/PII rules in Python—gives us the reliability of code where stakes are highest and the adaptability of a model where web layouts vary.
+**What:** The model writes the summary, bullets and letter. Code prints names, employers, titles, dates, the projects and the skills it chose: first the ones the posting asks for, then the ones the printed jobs and projects show, at most 30 in five lines. A phrase that is not a skill name, or that repeats a shorter one, is not printed. When the résumé would not fit one page, code leaves out lines in a fixed order before it is shown: coursework and project lines first, then lines of the older jobs. What the person reads is what the PDF holds, and the text is never smaller than 9.5 points. A bullet that says more than its fact loses the unsupported ending or is left out. A summary with no true sentence is left out too.
+**Why:** A résumé with one invented fact is worse than a plain one.
+**Rejected:** Letting the model produce the whole document, or sending flagged text with a warning.
+**Costs:** True sentences are sometimes dropped, and the result can read plainly.
 
-**Rejected alternatives:** Unbounded autonomous agent loops across the whole pipeline (unpredictable, high token cost, unsafe); rigid regex-only form handling (parks too many fillable applications).
+## 9. Three kinds of form field
 
----
+**What:** Legal and identity fields: profile or person only. Open writing: a model with a redacted résumé. Everything else: an exact rule from a confirmed fact, or the person.
+**Why:** A guess in a legal field is a false statement in someone's name.
+**Rejected:** One prompt that asks the model to be careful.
+**Costs:** More fields for the person to fill in.
 
-## 4. LangGraph for Durable `run` Orchestration—and No Checkpointer for Forms
+## 10. Outcomes are added, never rewritten
 
-**Decision:** Adopt LangChain/LangGraph primitives incrementally where they beat hand-written glue (`ChatOllama` for local Ollama, plain `httpx` chat-completions adapters for NVIDIA and Groq, plus `StateGraph` and `ToolNode` for orchestration). Specifically:
-- `orchestration/run_graph.py` runs the full `run` pipeline as one LangGraph state graph with native `interrupt` points (CAPTCHA, document review, final review, resolve) and a `SqliteSaver` checkpointer in private `run-state.db`.
-- `orchestration/form_graph.py` (`LangGraphFormToolLoop`) compiles **without** a checkpointer.
+**What:** Every result is a new record with the versions that produced it.
+**Why:** When the matcher or the profile improves, old skips can be judged again. Applied postings stay applied.
+**Rejected:** One permanent status per posting.
+**Costs:** The history grows.
 
-**Why:** A plain Python `for` loop handles human pauses, `Ctrl-C`, and mid-run crash recovery poorly. `SqliteSaver` lets `run --resume` pick up cleanly with zero repeated search, extraction, or writer calls. Conversely, the ephemeral form tool loop never writes checkpoints so transient DOM messages or tool transcripts can never persist to disk.
+## 11. Check the profile before anything else
 
-**Rejected alternatives:** Hand-rolled resume state machine inside `pipeline.py` (brittle); persisting form tool-loop messages to SQLite (unnecessary data retention risk).
+**What:** The owner confirms the facts before matching or writing.
+**Why:** One duplicated job changes eligibility and every document after it.
+**Rejected:** Starting straight from what the model read.
+**Costs:** A setup step before the first result.
 
----
+## 12. No replayed answers as proof of quality
 
-## 5. Patchright Over Playwright for Browser Automation
+**What:** I removed seven suites that replayed stored model answers. Tests cover rules; live runs cover quality.
+**Why:** The replays scored perfectly while the real model failed.
+**Rejected:** Keeping them as a dashboard.
+**Costs:** Quality checks need a key and time, and vary between runs.
 
-**Decision:** Use Patchright (a drop-in Chromium driver fork) driving the locally installed Google Chrome channel with a persistent user profile for all browser adapters.
+## 13. One reading of a résumé
 
-**Why:** A visible browser lets a person inspect form state and handle any manual verification. If a site denies access, stop; do not switch drivers to get around a restriction.
+**What:** One call per part (work, projects, the rest), side by side. Code reads "Category: a, b, c" skill lines itself and leaves them out of the request. Each part has one retry: for a broken answer, or for what the answer left out, where each missed entry is asked for on its own and the answers are joined. A bad value costs that value, or the one entry that cannot do without it. Every value is checked against its own entry's lines, and code reads the name and contacts. Volunteer and leadership entries are stored as projects, not jobs. There is no role scanner and no code that fills in what the model left out.
+**Why:** A guess is printed as the person's fact, and a volunteer entry counted as a job inflates years of experience.
+**Rejected:** Repair steps after the model, and a partial profile built from role lines when the model fails.
+**Costs:** A part whose answer is broken twice stops the load. Up to one more request per missed entry. A date or bullet the model leaves out stays missing; `unplaced_lines` lists the lines that reached no entry.
 
----
+*Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
-## 6. Structured JD Chunking, Verbatim Grounding & JD-Hash Caching
+## 14. One automatic loop over public Greenhouse boards
 
-**Decision:** Deterministically split job descriptions into labeled sections (`chunk_jd`, stripping Workday/ATS metadata footers) before calling `job-model-extract-v9` once per unique posting, verify model-returned lines verbatim against the source text, run deterministic post-verification (`verify_sponsorship` resetting unverified `not_offered` to `"unknown"`, `verbatim_keyword_recall`, and `inherit_country` posting-country fallback), and cache results in `job_model_cache` keyed by `(jd_sha256, prompt_version)`.
+**What:** The search comes from the profile and covers a shipped catalog of 294 boards. The loop runs in small rounds until nothing is left.
+**Why:** Five typed boards and a typed title found too little.
+**Rejected:** Discovering boards through search engines, and one endless run whose state keeps growing.
+**Costs:** Each round lists every board again, and jobs elsewhere are missed.
 
-**Why:** Sending raw 15 KB job postings to a model wastes context tokens on company boilerplate and degrades skill recall. Verbatim line verification prevents hallucinated requirements from entering matching, and hashing the JD + prompt version means re-runs cost zero extraction calls while automatically invalidating the cache whenever the prompt changes.
+*Changed on 2026-12-22:* the first plan had no document approval and offered an automatic Submit. Decisions 16 and 17 replaced both.
 
-**Rejected alternatives:** Passing raw HTML/text directly to a model (high overflow and hallucination rate); multi-pass LLM extraction per section (multiplies latency and call count).
+## 15. Remove what v1 does not use
 
----
+**What:** The Indeed search and the old search commands are gone. Paused features stay frozen.
+**Why:** A smaller program is easier to check and to explain.
+**Rejected:** Keeping a second search path just in case.
+**Costs:** Runs started by the old search cannot be resumed.
 
-## 7. Group-Based Matching & W3 Ranking
+## 16. The person clicks Submit
 
-**Decision:**
-- Treat each requirement group (including `"A, B, or C"` `any_of` alternatives) as one unit; aliases and `implies` relations in the skill catalog count as owned, while `related_to` skills stay missing.
-- Check hard gates (country authorization, sponsorship `not_offered` vs `requires_sponsorship`, clearance, strict overall minimum years with degree-or-years alternatives and midpoint length calibration on year-only résumé spans) before scoring required-group coverage (60% floor).
-- Rank passing postings on each batch page using **W3** (`RANK_SCHEME` in `jobs/domain/policies.py`): required-group coverage → preferred coverage → count of met required groups → original batch order.
-- Record explicit `matched`, `missing`, `years`, and `degree` fields on every `match.json` result (removing the old ambiguous `unchecked` bucket).
+**What:** No command clicks Submit. The app fills the form, waits, and records the application when a new confirmation appears or the person says so.
+**Why:** It is the one step that cannot be undone, and it carries their name.
+**Rejected:** An automatic mode, even as an option. It would save one click and remove the last check.
+**Costs:** Somebody has to be there. The app cannot apply overnight.
 
-**Why:** Earlier flat skill lists penalized candidates for lacking two out of three alternatives in an `"or"` group, and a 2:1 weighted required/preferred formula (W1) scored only `0.6` on benchmark ranking splits versus `1.0` for W3. Explicit `matched` and `missing` lists make every score explainable to the user.
+## 17. The person approves each résumé and letter
 
-**Rejected alternatives:** 2:1 required/preferred weighted scoring (W1, worse ranking accuracy); fuzzy string similarity without a catalog DAG (false matches across unrelated tools).
+**What:** The automatic run stops at every document pair. If a document still fails its check after one rewrite, there is nothing to approve and the job is skipped.
+**Why:** The gate checks facts. It cannot judge tone or emphasis.
+**Rejected:** Sending whatever passed the gate.
+**Costs:** One more stop for each posting.
 
----
+## 18. Withhold first, then guard
 
-## 8. Fact-Cited Tailoring, Document Gate & Deterministic 1-Page PDFs
+**What:** Code removes contact details before a request is built. A guard on every model port then masks known identifiers, as a second layer.
+**Why:** The first evaluation found 30 identifiers in outgoing requests, even though a scrubber was already there.
+**Rejected:** The scrubber alone. A guard alone, because then every leak depends on one pattern.
+**Costs:** Loading may have to ask for a name. The guard can mask an employer that shares the owner's surname.
 
-**Decision:**
-- Generate the résumé summary, fact-cited bullets, and cover letter in one writer call (`tailoring-draft-v9`) with an expanded fact budget (`_FACTS_CAP = 9,000`) and a per-position fact floor, while Python renders contacts, employers, titles, verbatim date precision (year-only stays year-only), education, certifications, and languages from confirmed profile facts.
-- Enforce a deterministic **Document Gate** between tailoring and the browser: hard flags (`letter_length` outside `170–400` words, for a letter of four paragraphs of about 70–90 words each; `commute_unconfirmed`, `gap_admission`, `project_attribution`, `date_mismatch`, `unsupported_employer`, `status_mismatch`, `ownership_mismatch`, `unsupported_summary`) get at most one automatic targeted revision (including exact word-count delta guidance) and otherwise park the posting before the browser opens. Soft flags warn the user without blocking.
-- Auto-fit résumés to one Letter page deterministically in `pdf_writer.py` (gentle font scaling down to 9 pt, then dropping lowest-ranked bullets by tier, with clean inline bold handling, two-column Education/Certifications rows, and non-dangling header separators) and stamp `RESUME_RENDERER_VERSION` into the draft cache digest.
+## 19. Graders in code, not a model as judge
 
-**Why:** Separating prose generation from factual layout guarantees the model can never corrupt dates, employer names, or contact info. Stamping the renderer version into the cache key ensures formatting fixes immediately regenerate stale drafts without needing a prompt bump.
+**What:** Plain functions grade the evaluation, with pass marks in one file.
+**Why:** They give the same answer twice, and I can see why something failed.
+**Rejected:** Asking a model to score letters.
+**Costs:** Nothing measures style or persuasion.
 
-**Rejected alternatives:** Letting the LLM output full Markdown/HTML résumés (layout drift and hallucinated headers); silently uploading flagged documents without a gate.
+## 20. Remove what is untrue, rewrite once, then skip
 
----
+**What:** Code writes the letter's opening and closing. In between, a sentence stays only if one confirmed entry of the profile says all of it. An unsupported ending is cut, any other unsupported sentence is dropped, and nothing is put in its place. A sentence that names no employer gets one in front ("At Acme, I ...") when the facts of one job or project, and no other, say all of it. "This work cut costs" stays only if the fact told just before says so. A letter goes back to the model once, with the reasons, when it is under 60 words or has fewer than two sentences that retell a fact, one of them naming its employer or project. After that rewrite the two sentences are enough; without them the job is skipped. A job left without a usable bullet prints the person's own lines word for word, and the review says so. Facts that say what was not done are not given to the model.
+**Why:** Code used to fill the gaps with profile lines and "You ask for X:". That was true, but it read like a list, and at MongoDB it wrote "You ask for MongoDB:".
+**Rejected:** Offering the full résumé or no letter instead, which hides that the writing failed. Skipping a job for one bad bullet, because the other lines are still true.
+**Costs:** Some jobs are skipped that used to go ahead, and a résumé can have fewer bullets or no summary. The check reads words and a few patterns (numbers with what they count, helped against did, present against past, unfinished studies), so a false sentence made only of one entry's words can pass it. The low minimum means length is no evidence of quality.
 
-## 9. Safety-First Forms: Opaque `SecretVault`, 3-Level Field Matrix & `SubmissionGate`
+## 21. Open Greenhouse's embedded form
 
-**Decision:**
-- Store generated site passwords and IMAP secrets exclusively in the OS Keychain under one `job-automation` service; never write secrets into SQLite, JSON, checkpoints, prompts, or traces.
-- Inside the Auth + Form tool loop, passwords and email OTPs live behind ephemeral in-memory handles (`cred_N`, `otp_N`) inside `SecretVault`, with OTP handles purged immediately after entry and `SecretVault.redact()` scrubbing any browser/tool error.
-- Fetch email verification and login codes via `FallbackMailPort` (MCP mail primary, IMAP fallback) with strict sender-domain matching and Python-only code extraction (zero raw email HTML in LLM context). Skip secondary 2FA/SMS and SSO-only portals fail-closed.
-- Enforce the **3-level field matrix** in code: legal + hard PII are Python-only (`0` LLM overrides); non-legal open writing goes to `FormOpenWriter` at writer temperature with redacted résumé context; non-legal closed screening picks a verified DOM option at temperature `0.0`. Models answer only empty required non-legal fields; person names and links come from the confirmed profile only.
-- **Home-country work authorization on `load` (December 18, 2026):** the résumé address's home country is recorded as authorized with no sponsorship required, deterministically and with `0` LLM calls; other countries are never inferred, an unresolvable country records nothing, and a `profile` answer always wins. Without it every Greenhouse form parked on the required authorization question; the user still reviews every answer before Submit.
-- Keep `SubmissionGate` and `SubmitLedger` strictly in Python with zero submit tools exposed to any model.
+**What:** When a posting links to the employer's own site, the app opens Greenhouse's embedded form for the same board and posting. Any other address is refused.
+**Why:** Those employers' hosted job pages redirect away, so the form could not be reached.
+**Rejected:** Following links to arbitrary employer sites.
+**Costs:** It depends on a Greenhouse address format that could change.
 
-**Why:** Prompt instructions alone can drift or be manipulated by hostile web pages. Enforcing secret isolation, legal-field refusals, and final submit authorization in deterministic Python ensures safety holds even if a local model makes a bad tool call.
+## 22. A local page on the standard library
 
----
+**What:** The browser page uses Python's own HTTP server and plain HTML, CSS and JavaScript.
+**Why:** People who do not use a terminal need a way in. One local user does not need a web framework or a build step.
+**Rejected:** A hosted service, because it would hold other people's résumés. A desktop shell, because of its size.
+**Costs:** I wrote the request checks myself: loopback only, a token per launch, and host and origin checks. Each has a test.
 
-## 10. Append-Only Outcomes & Version-Stamped Re-Evaluation
+## 23. A CAPTCHA is never bypassed
 
-**Decision:** Record posting outcomes in append-only `posting_outcomes` (`applied`, `parked`, `failed`, `skipped`) alongside `submit_attempts` (idempotency reservation before any click), stamping skips with the current extractor, matcher, skill-catalog, and profile versions.
+**What:** A check on a filled form is listed at the Submit stop, and the person passes it there. If a check hides the form itself, the job is skipped with that reason.
+**Why:** The site is asking for a human, and the answer should come from one.
+**Rejected:** Solving services, and switching browsers to avoid the check.
+**Costs:** Jobs behind an early check are lost.
 
-**Why:** Early runs stored permanent skips in `pipeline_postings`, which meant fixing a matcher or catalog bug never re-evaluated previously skipped jobs. Version-stamped skips automatically re-check postings whenever your profile, skill catalog, matcher, or extractor improves, while terminal `applied` records remain permanently protected against duplicate applications.
+*Changed on 2026-12-23:* the run used to pause for up to 15 minutes.
 
----
+## 24. The owner sees the exact lines before they are sent
 
-## 11. Verify upstream facts before downstream output
+**What:** Code sorts each résumé line into work or not work. Before the first model call the page counts both lists, opens them on request, and lets the owner hold back more. Later requests are built only from approved lines.
+**Why:** Pattern matching kept missing things: a contact block at the bottom, a referee, a street taken for a city. An independent check then found that held-back lines came back through the stored profile, because code had read the whole résumé a second time.
+**Rejected:** Better patterns alone. Sending the full résumé after masking.
+**Costs:** On ten résumés the filter was not tuned on, it kept 78% of work lines, and the rest never reach the documents. Nursing and warehouse résumés did worst.
 
-**Decision:** Check the imported profile against a known source before evaluating job matching, documents or forms.
+*Changed on 2026-12-23:* the lists are folded. A kept line can be sent with a tick, unless it holds a contact, an identifier, a name or something about health, religion, family, ethnicity or a criminal record, or stands right beside a contact. Code refuses those whatever the page asks.
 
-**Why:** A duplicate role can change eligibility and produce an inaccurate résumé even when each later stage behaves as designed.
+## 25. A model writes only questions that code recognises as open
 
----
+**What:** A model may draft an answer only when code recognises an English free-text question about work, motivation or experience. Every other question is answered by an exact rule from a confirmed fact, or goes to the owner. The writer is only ever given those questions.
+**Why:** The first version listed sensitive topics and let the model take the rest. An attack with 105 new wordings found 24 legal or personal questions that the list had missed, some in French and Spanish.
+**Rejected:** A longer list of forbidden words, because each attack found new wordings.
+**Costs:** The owner answers more: 16 questions instead of 13 on the three test forms, and 7 of 20 ordinary open questions.
 
-## 12. Separate contract tests from live evidence
+## 26. A larger model writes, a smaller one reads
 
-**Decision:** Retire the seven synthetic replay suites, generated charts and CSV trend reports. Keep small, deterministic tests for safety, storage, domain contracts and reproduced regressions, and evaluate intake, matching, tailoring, and forms separately on live runs.
+**What:** A 120B model writes documents. The 30B model reads postings.
+**Why:** In a blind comparison the 120B letters ranked first on all five postings and needed less repair, at about five seconds each. When reading postings it missed the required years on 3 of 14, and the smaller one missed none.
+**Rejected:** The 550B model, whose drafts had the most unsupported wording. One model for everything.
+**Costs:** One run per writer, ranked by an AI reviewer rather than a recruiter. Two models to keep an eye on.
 
-**Why:** Replaying a valid response could produce a perfect score while the local model hit its completion limit on the real task. Record the model settings, elapsed time, actual output checks and limitations. A captured page is useful for repeatability but cannot confirm a live site works.
+## 27. The red line is Submit
 
----
+**What:** The page has one ground, one typeface and one red line. Each job is a blade drawn from the run's own events. It gets longer and wider as the job moves on, and crosses the line only when the owner has sent it. Anything the owner must read closely sits on a pale page.
+**Why:** The first page looked like any admin panel and said nothing about how the app works. The line shows its main rule at a glance: the app prepares, the person sends. The wording is now how people talk.
+**Rejected:** Cards, counters, icons and status colours. A light theme next to the dark one.
+**Costs:** The typeface has old-style figures, so a 1 or 0 in a phone number takes a second look. Errors have no colour of their own, because red belongs to the line.
 
-## 13. Sectioned `load` budget and leadership entries as projects
+## 28. Two questions before, two stops per job
 
-**Decision:** `load` makes at most five model calls per résumé, retries included: one per section, plus one retry of the experience section at half the output cap. Entries under a leadership or community heading are stored as projects, never as roles. Their organization, location and date range go into the project description, because projects carry no date fields. A project named inside a leadership entry, or returned by two section calls, is stored once.
-
-**Why:** A volunteer or leadership entry recorded as a role changes eligibility and tailoring. A duplicated or split row then flows into ranking, documents and form answers. Four calls is one per section (profile, skills, experience, projects); retries count against it, so a slow or failing section falls back to deterministic recovery instead of adding calls. Each provider is compared on the same counts: roles, projects, education, credentials, duplicate rows, calls and cap hits.
-
----
-
-## 14. v1 Is an Autonomous Greenhouse Loop With Submit Chosen per Run
-
-**Decision (December 19, 2026):** v1 is one command, `python -m job_automation`, that runs until every matching Greenhouse posting has been handled. It stops only for an answer it does not have and, in manual Submit mode, for the user's Submit click; in auto mode it clicks Submit itself once per completely filled form. The choices behind it, each picked for the most automation without giving up a safety rule:
-
-| Question | Decision | Rejected |
-| --- | --- | --- |
-| Which boards | A catalog of public Greenhouse board slugs in SQLite, seeded in the repo (a community list only if its license allows redistribution, else a curated seed plus a local import); a board that answers 404 is disabled automatically | Search-engine discovery of slugs (fragile, terms-of-service risk); the 5-board limit |
-| What to search | A search plan built from the confirmed profile with 0 model calls: role families from all positions and skill clusters, a seniority band from resolved years, home-country scopes, excluded functions; shown once and confirmed | A typed title; one model call for title synonyms |
-| Region-wide remote | "Remote – North America", "Americas", "Global", "Anywhere" count as open to a Canadian profile; the job description's country and sponsorship facts still decide eligibility | Only "Remote" plus the exact country name, which dropped onsite and hybrid postings and returned 0 results on about 10 live runs |
-| Model-call caps | 25 extractions and 3 forms per cycle; the loop keeps running cycles; a provider 429 or outage pauses with backoff instead of failing postings | Caps that end the run |
-| Document review | No approval step. A hard Document Gate flag gets one automatic revision; if it survives, the master résumé PDF is sent without a cover letter (it is the candidate's own document); the posting is parked only when the form requires a letter | Prompting for every draft; parking every flagged posting |
-| Unfillable field | The Chrome tab is handed to the user with the list of unfilled fields; the user fills them and submits, or presses `s` to skip | Parking the posting |
-| Repeated questions | Three answer levels: legal facts in the profile, reusable answers (notice period, relocation, links, EEO choice) shared by all companies, company-specific answers | Every answer scoped to one employer |
-| Unknown sponsorship | Asked inline once per country and saved; the posting is parked only while it stays unanswered | Answering "Yes" or "No" by default (a legal fact must not be guessed) |
-| After the user's Submit | Watch read-only for the confirmation page or text, record `applied`, open the next posting; `a`/`s`/`p` keys when unclear; a closed tab is never treated as applied | One keypress after every form |
-| Nothing left | Print a summary and exit | Polling the boards forever |
-| Submit | One question at the start of each run: manual (the user clicks, the default) or auto (Python clicks once per completely filled form through `SubmissionGate`). No model gets a submit tool. Decided December 19, 2026: auto-submit is kept as a mode, not removed | A model-driven click; a hidden stored setting; removing auto-submit |
-| Concurrency | One posting at a time; background preparation of the next posting is deferred | Prefetch in the first version |
-
-**Why:** the pipeline after search already works on NVIDIA; the losses were at the front (5 boards, a typed title, a location filter that dropped most postings) and in the human stops (approval of every draft, a crash when the user pressed Submit). A long loop runs as an outer supervisor of small graph cycles, so run state, checkpoints and memory stay bounded.
-
----
-
-## 15. Live Evaluation Instead of Replay Suites; One App Without Legacy Paths
-
-**Decision (December 19, 2026):** agent and prompt quality is measured on live NVIDIA runs (planned ticket 45j: intake, matching, tailoring and form metrics, prompt A/B, and a leak scan of the run diary before anything is committed). After the loop works, the legacy search (JobSpy, Indeed) and the commands that fed it are removed, every setting comes from the environment, and no helper, module or test stays without a use (45k, 45l). Paused features (Ollama, Groq, other sites, custom MCP mail, sign-in and registration) stay frozen in the code for later.
-
-**Why:** see decision 12; a smaller codebase with one entry point is easier to check, explain and keep safe.
+**What:** The page takes the key, the résumé, the contacts and two legal answers. Then nothing is asked until a job is ready: once to approve the documents, once to press Submit. What the app cannot answer stays empty and is listed at Submit.
+**Why:** Questions, pauses and lists of jobs set aside kept interrupting. The person is at the form anyway when it is time to submit, so that is where the rest belongs.
+**Rejected:** Asking at the end of each round, remembering answers between employers, and the terminal commands `load` and `auto`, which needed the same screens a second time.
+**Costs:** Pay or notice period is typed on every form that asks. A job in a country without an answer is skipped. There is no list to bring a skipped job back.

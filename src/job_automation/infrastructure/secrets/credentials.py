@@ -1,4 +1,4 @@
-"""System Keychain behind ``CredentialStore``."""
+"""Secrets in the system keychain: the NVIDIA key."""
 
 from __future__ import annotations
 
