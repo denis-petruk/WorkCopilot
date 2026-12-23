@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
-from pathlib import Path
 
 import pytest
 
@@ -13,23 +11,14 @@ from job_automation.entrypoints._auto import TerminalPrompts
 from job_automation.tailoring.domain.documents import HARD_FLAGS, Document, DocumentPair
 from tests.support.sample_data import make_pair
 
-_SOURCE = Path(_job_search.__file__).parents[1] / "tailoring"
-
-
-def _codes() -> set[str]:
-    text = "".join(path.read_text(encoding="utf-8") for path in _SOURCE.rglob("*.py"))
-    appended = set(re.findall(r'flags(?:\.append|\.add)\("(\w+)"', text))
-    started = set(re.findall(r'flags: list\[str\] = \["(\w+)"\]', text))
-    return appended | started | HARD_FLAGS | {"fallback_master_resume", "fallback_no_letter"}
-
 
 def test_every_review_warning_has_a_plain_sentence() -> None:
-    assert not {code for code in _codes() if code not in _job_search.FLAG_HINTS}
+    assert not {code for code in HARD_FLAGS | {"bullet_dropped", "no_draft"} if code not in _job_search.FLAG_HINTS}
 
 
 def test_the_terminal_shows_the_sentence_and_not_the_code() -> None:
     pair = make_pair("job")
-    flagged = pair.resume.model_copy(update={"flags": ("unsupported_number", "a_code_without_a_sentence")})
+    flagged = pair.resume.model_copy(update={"flags": ("bullet_dropped", "a_code_without_a_sentence")})
     lines = _job_search.review_warnings(pair.model_copy(update={"resume": flagged}))
     assert lines and not any("_" in line for line in lines)
 

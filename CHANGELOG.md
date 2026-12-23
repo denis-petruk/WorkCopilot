@@ -2,6 +2,12 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: true documents or none
+
+- **A job whose résumé or letter fails its check twice is skipped,** and the run says why. The full résumé and "no letter" are no longer offered instead. *Why:* a stand-in hid that the writing had failed.
+- **Code no longer writes "You ask for X:" or fills gaps with profile lines.** *Why:* letters read like a list, and one told MongoDB "You ask for MongoDB:".
+- **A line that says more than the profile is cut or left out, never replaced.** *Why:* the other lines are still true, so one bad bullet should not cost the job.
+
 ## 2026-12-22: simpler code, same app
 
 - **I broke up every tangled function and removed code nothing used.** The app has 4% fewer lines and the tests 24% fewer. *Why:* 87 functions were too tangled to change safely. The numbers, and what I did not check, are in [the cleanup](docs/cleanup.md).

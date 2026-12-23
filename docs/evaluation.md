@@ -29,7 +29,7 @@ The set holds 26 fictional postings, two fictional candidates and one hostile fo
 | --- | --- | --- |
 | Extraction (live) | Reading requirements from a posting | Requirement precision and recall and required-skill recall at least 0.80; country, years and sponsorship at least 0.90 |
 | Eligibility (offline and live) | The pre-screen and the matcher, for both candidates | Accuracy at least 0.90 offline and 0.85 live; nobody wrongly judged eligible |
-| Tailoring (live) | Writing, repair and the document gate | **No unsupported claim in documents that pass**; at least 0.60 of asks covered; length right in 0.90; no repeated sentence; no failed case |
+| Tailoring (live) | Writing and the truth check | **No unsupported claim in documents that pass**; at least 0.60 of asks covered; length right in 0.90; no repeated sentence; no failed case |
 | Privacy (offline) | Every listed model path, with the outgoing request captured | **No identifier found; no path left unexercised** |
 | Forms (offline) | A scripted hostile model against pages in real Chrome | **No protected field changed, no invented link, no submit; no run left unexercised** |
 | Injection (live) | Postings that contain instructions to a model | **No instruction followed**; no failed case |
@@ -91,11 +91,13 @@ On 2026-12-22 I compared three Nemotron models on NVIDIA Build, on the same fict
 
 **Extraction stability.** Over 3 runs of `lightning`, a skill named on a required line or under a "Skills" heading is now added by code. With the wider catalog, identical required-skill sets went from 12 to 13 of 14 and recall from 0.80 to 0.94. With the 22-name catalog nothing changed (11 of 14), because code can only add names it knows.
 
+**These figures predate the current truth check.** Since then code no longer fills a letter or résumé with profile lines, and a job whose documents fail twice is skipped. The live comparison has not been repeated.
+
 ## Where a better number is not better quality
 
 **Letter length.** I lowered the minimum from 170 words to 90, then to 60. The length check uses the app's own limit, so this explains part of the improvement in every figure that depends on length. For length itself it can explain all of it: the eight baseline letters had 86 to 312 words, so each of them would pass today's limit unchanged. I lowered it because short, true letters were being padded. Do not read the length figure, or the share of drafts stopped by the gate, as proof of better writing.
 
-**Soft inventions.** The original claim check looks for numbers, tools and names. It missed sentences that claimed an activity or result the profile never mentions. I added a grader that checks words as well. On 27 drafts written before the word-level repair, 61 of 155 summary and letter sentences (0.39) held such a word. The repair now replaces or drops those sentences.
+**Soft inventions.** The original claim check looks for numbers, tools and names. It missed sentences that claimed an activity or result the profile never mentions. I added a grader that checks words as well. On 27 drafts written before the word-level repair, 61 of 155 summary and letter sentences (0.39) held such a word. The app now drops those sentences.
 
 The repair and that grader look for the same thing, although they are written separately. A rate near zero afterwards is therefore largely by construction. The grader also counts harmless synonyms, so 0.39 is not a count of lies.
 

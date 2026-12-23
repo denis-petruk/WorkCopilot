@@ -95,13 +95,13 @@ def test_short_draft_gets_one_strict_targeted_revision(
     rows = read_recent_traces(tmp_path)
     assert secret not in json.dumps(rows)
     if reason is None:
-        assert result.outcome == "revised" and not result.hard and result.raw.revision == {"letter": good}
+        assert result.outcome == "revised" and not result.hard and result.raw["letter_rewrite"] == good
         assert result.pair.resume.revision == 1 and result.pair.letter.revision == 2
         assert '"resume"' in prompts[0] and '"resume"' not in prompts[1]
         assert all("integrating an existing service is not designing or creating that service" in p for p in prompts)
-        assert all(r"\n\n" in p and "3 short paragraphs" in p and "60-400 words" in p for p in prompts)
+        assert all(r"\n\n" in p and "2 or 3 short paragraphs" in p and "60-400 words" in p for p in prompts)
     else:
-        assert result.outcome == "parked" and "letter_length" in result.hard and result.raw.revision is None
+        assert result.outcome == "parked" and "letter_length" in result.hard and "letter_rewrite" not in result.raw
         failed, = [row for row in rows if row["event"] == "call.failed"]
         assert failed["error"] == "LLMSchemaError" and failed.get("schema_reason") == reason
         if scenario not in {"malformed_envelope", "refusal"}:

@@ -14,7 +14,9 @@ from evals.report import Metric, StageResult, ratio
 from evals.runtime import DATA, Recorder, World, candidates, now, world
 from job_automation.entrypoints import bootstrap
 from job_automation.jobs.application.pipeline import tailoring_job
-from job_automation.tailoring.domain.documents import LETTER_WORDS, MAX_RESUME_LINES, GateResult
+from job_automation.tailoring.domain.documents import LETTER_WORDS, GateResult
+
+_MAX_RESUME_LINES = 60  # about what one page holds
 
 
 def profile_source(who: str) -> tuple[str, set[str]]:
@@ -82,7 +84,7 @@ def run(cases: list[Case], *, recorder: Recorder, limit: int | None) -> StageRes
         else:
             sent += 1
             sent_claims += len(found)
-        long_ok += graders.length_ok(letter, resume, LETTER_WORDS, MAX_RESUME_LINES)
+        long_ok += graders.length_ok(letter, resume, LETTER_WORDS, _MAX_RESUME_LINES)
         duplicates += len(repeated)
         if found:
             failures.append(f"{name} ({result.outcome}): unsupported by the profile: {', '.join(found)}")

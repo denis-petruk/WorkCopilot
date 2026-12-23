@@ -1,48 +1,30 @@
-"""Tailoring ports: the model adapter and document repository contracts and the request DTO."""
+"""Tailoring ports: the writer model, the document store and what one writing request carries."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from pydantic import Field
-
-from job_automation.jobs.domain.models import DomainModel
-from job_automation.tailoring.domain.documents import (
-    Document,
-    DocumentPair,
-    Draft,
-    Grounding,
-    ModelBrief,
-    ResumeParts,
-    TailoringFacts,
-)
+from job_automation.tailoring.domain.documents import Document, DocumentPair, Draft, ResumeParts
 
 Kind = Literal["resume", "letter"]
 
 
-class TailorInput(DomainModel):
-    job_id: str
-    title: str
-    company: str
-    description: str
-    terms: tuple[str, ...]
-    evidence: TailoringFacts
-    context: str = ""
-    grounding: Grounding | None = Field(default=None, exclude=True)
-    brief: ModelBrief | None = None
+@dataclass(frozen=True, slots=True)
+class TailorInput:
+    """Everything the writer sees of one job: no contact details and no internal ids."""
+
+    job_id: str  # names the request in traces, never in the prompt
+    posting: str
+    facts: str
+    context: str
 
 
 class TailoringPort(Protocol):
     """Model adapter. ``revise`` receives only the flagged document and returns only its replacement."""
 
-    async def draft(
-        self, request: TailorInput, *, result_meta: Callable[[object], Mapping[str, int]] | None = None
-    ) -> Draft: ...
-    async def revise(
-        self, request: TailorInput, kind: Kind, current: str, feedback: str, *,
-        result_meta: Callable[[object], Mapping[str, int]] | None = None,
-    ) -> ResumeParts | str: ...  # fmt: skip
+    async def draft(self, request: TailorInput) -> Draft: ...
+    async def revise(self, request: TailorInput, kind: Kind, current: str, feedback: str) -> ResumeParts | str: ...
 
 
 class DocumentRepositoryPort(Protocol):

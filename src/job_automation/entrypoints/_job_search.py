@@ -54,28 +54,10 @@ def _ask(prompt: str) -> str:
 FLAG_HINTS: Final[Mapping[str, str]] = {
     "documents_outdated": "These documents were made before you last checked your résumé, so their text is not "
     "sent for a rewrite. Choosing rewrite or approve writes both again from your reviewed profile.",
-    "unsupported_number": "A number here is not in your profile. Check it.",
-    "unsupported_tech": "A tool or technology here is not in your profile. Check it.",
-    "status_mismatch": "A qualification is described as finished or expected differently from your profile.",
-    "ownership_mismatch": "It may say you built something that you only used or connected.",
-    "unsupported_summary": "The summary claims something that is not in your profile.",
-    "placeholder_in_output": "A blank such as [Name] was left in the text.",
-    "letter_shape": "The letter is laid out differently than usual. Read it through before you approve it.",
-    "bullet_dropped": "One line about your work was left out because it could not be checked against your profile.",
-    "position_fallback": "One job shows a line straight from your profile instead of a rewritten one.",
-    "unsupported_employer": "It names an employer that is not in your profile.",
-    "resume_over_one_page": "The résumé is longer than one page.",
+    "unsupported_work": "One of your jobs has no line that could be checked against your profile.",
     "letter_length": "The cover letter is too short or too long.",
-    "banned_phrase": "It uses a worn-out phrase you may want removed.",
-    "project_attribution": "A personal project is described as work done for an employer.",
-    "date_mismatch": "A date does not match your profile.",
-    "gap_admission": "The text apologises for experience you do not have.",
-    "letter_resume_mismatch": "The letter mentions something the résumé does not.",
-    "commute_unconfirmed": "The letter talks about office or remote work in a way the posting does not.",
-    "fallback_master_resume": (
-        "The tailored résumé did not pass the checks, so this is your full résumé from your confirmed profile."
-    ),
-    "fallback_no_letter": "No cover letter passed the checks, so none will be attached.",
+    "bullet_dropped": "One line about your work was left out because it could not be checked against your profile.",
+    "no_draft": "The writing model gave no usable answer.",
 }
 _OTHER_FLAG: Final = "Something here needs your check."
 

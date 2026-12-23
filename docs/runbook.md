@@ -37,7 +37,7 @@ This is the practical day-to-day guide for running WorkCopilot locally—how to 
 
 It stops for four things only:
 
-1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. If tailoring still fails its checks, you get your unchanged master résumé, rendered by code and flagged `fallback_master_resume`; a letter that failed is left out, never invented.
+1. **Each résumé and cover letter:** `a` approve, `r` or `l` rewrite one, `s` skip the job for good, `q` stop the run. A line that could not be checked against your profile is left out, and the review says so. If a document still fails after one rewrite, the job is skipped and the run says why.
 2. **Questions only you can answer:** work authorization and sponsorship for the search country (asked before scoring; yes or no), and required form fields the profile cannot fill (asked after the round's postings; the form is then filled again). Press Enter to leave one blank; it is not asked again in that run and nothing is assumed.
 3. **A CAPTCHA:** solve it in the open Chrome window, then confirm in the terminal.
 4. **Submit:** you click it in Chrome, then press Enter. The posting is recorded as `applied` (`OWNER_SUBMITTED`) only when a confirmation page appears or you say you submitted; if you answer that you did not, it is kept aside (`NOT_SUBMITTED`). A posting handed to you is marked before you can click (`SUBMIT_UNCONFIRMED`), and no later error or crash changes that into something retried. No code path clicks Submit.

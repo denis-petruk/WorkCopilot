@@ -43,7 +43,7 @@ flowchart TD
     D --> E["Read the job description"]:::model
     E --> F["Decide eligibility, rank"]:::code
     F --> G["Write résumé bullets and letter"]:::model
-    G --> H["Repair the text, check every fact"]:::code
+    G --> H["Drop what no fact supports"]:::code
     H --> I["Approve, rewrite or skip"]:::person
     I --> J["Fill names, contacts and legal answers"]:::code
     J --> K["Fill the open questions left"]:::model
