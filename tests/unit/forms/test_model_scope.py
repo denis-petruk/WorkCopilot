@@ -12,6 +12,7 @@ from job_automation.forms.domain.fill import (
     invented_contact,
     is_open_question,
     is_person_name,
+    may_ask,
 )
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
@@ -65,6 +66,28 @@ OWNER_ONLY = (
     "What is your motivation for leaving your home country?",
     "Tell us where you grew up and your first language",
     "Why did you move to this country from abroad?",
+    # the same topics in the words of a chatty form
+    "Are you subject to a non-compete agreement?",
+    "Do you have any relatives working here?",
+    "Which permit do you hold?",
+    "Are you free to work for any employer?",
+    "Do you have a conflict of interest?",
+    "Have you ever been charged with a crime?",
+    "Have you ever been fired?",
+    "Do you need any accommodations during the interview process?",
+    "Are you able to lift 50 pounds?",
+    "Do you have children?",
+    "Do you identify as a visible minority?",
+    "How do you identify?",
+    "Are you 18 or older?",
+    "What year were you born?",
+    "What are your political views?",
+    "What compensation are you looking for?",
+    "Does $90,000 work for you?",
+    "Is the information in this application true and complete?",
+    "Type your initials",
+    "Did you use AI to write this application?",
+    "May we contact your current employer?",
 )
 FACTS = (  # not to write about, but the model may settle them from the résumé
     "How many years of Python experience do you have?",
@@ -83,6 +106,15 @@ OPEN = (
     "What interests you about this role?",
     "Share something you built",
     "Can you describe a hard technical problem you solved?",
+)
+
+
+LOGISTICS = (  # the model may answer these; the owner sees each answer before Submit
+    "Can you work in the office three days a week?",
+    "Are you willing to relocate?",
+    "Are you open to a contract role?",
+    "Do you have experience with text generation?",
+    "How do you identify performance problems?",
 )
 
 
@@ -110,6 +142,16 @@ def test_everything_else_is_the_owners(label: str) -> None:
 @pytest.mark.parametrize("label", OPEN)
 def test_open_questions_may_be_drafted(label: str) -> None:
     assert is_open_question(_text(label))
+
+
+@pytest.mark.parametrize("label", LOGISTICS + FACTS[:-1])
+def test_simple_facts_and_logistics_stay_with_the_model(label: str) -> None:
+    assert may_ask(_text(label, "select", ("Yes", "No")))
+
+
+@pytest.mark.parametrize("label", OWNER_ONLY)
+def test_no_list_of_options_opens_an_owner_question(label: str) -> None:
+    assert not may_ask(_text(label, "select", ("Yes", "No")))
 
 
 @pytest.mark.parametrize("kind", ["select", "checkbox", "radio"])

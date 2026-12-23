@@ -36,7 +36,7 @@ _ATTESTATION = re.compile(
 )
 _PERSONAL = re.compile(
     r"\b(citizen(ship)?(?! developer)|your age|age (group|range|bracket)|of age|how old|years old|religio\w*|"
-    r"your faith|marital|are you married|civil status|arbitrat\w*|"
+    r"your faith|marital|are you married|civil status|arbitrat\w*|non-?compete|"
     r"background[- ]?(check|screen\w*|investigation|verification))\b|^age\b|\bage\W*$"
 )
 _PAY = re.compile(
@@ -355,10 +355,29 @@ def may_draft(field: FormField) -> bool:
     return field.required and field.visible and not field.value.strip() and is_open_question(field)
 
 
-_NEVER_THE_MODEL = re.compile(  # legal status, origin and age in more words, and links it was never shown
-    r"\b(itar|u\.?s\.? person|green card|opt|cpt|h-?1b|refugee|protected person|asylum|permanent resident|"
-    r"migra\w*|autori[sz]\w*|patrocin\w*|parrainage|indigen\w*|aborigin\w*|first nations?|at least \d+|over \d+|"
-    r"felony|arrest\w*|websites?|urls?|links?|portfolio|linkedin|github|twitter)\b"
+_NEVER_THE_MODEL = re.compile(  # what `is_sensitive` names in other words, and contacts and links it was never shown
+    # legal status and limits on working
+    r"\b(itar|u\.?s\.? person|green card|opt|cpt|h-?1b|refugee|protected person|asylum|residen(?:t|cy)|permits?|"
+    r"(?:im)?migra\w*|autori[sz]\w*|patrocin\w*|parrainage|(?:current|legal) status|unrestricted|without restrictions?|"
+    r"any employer|able to work here|covenants?|obligations?|conflicts? of interest|shares in|"
+    r"outside (?:business|employment|activities)|government (?:official|employee)|for the government|"
+    # the law and dismissal
+    r"felony|arrest\w*|guilty|offen[cs]es?|police|charged with|crimes?|bankrupt\w*|fired|dismissed|terminated|secret level|pre-employment|"
+    # health and family
+    r"accommodations?|medical (?:conditions?|restrictions?|needs?)|disab\w*|lift|essential functions|pregnan\w*|"
+    r"children|relatives?|smoke\w*|"
+    # origin, identity, age and beliefs
+    r"indigen\w*|aborigin\w*|first nations?|minorit\w*|equity-deserving|demographics?|you identify (?:as|with)|"
+    r"your orientation|two-spirit|at least \d+|over (?:the age of )?\d+|or older|born|your generation|"
+    r"politic\w*|union|"
+    # pay
+    r"compensation|comp|ctc|ote|annual base|(?:posted|pay) range|"
+    # statements of truth and leave to contact someone
+    r"true and|accurate|truthful\w*|initials|ai\b[^?]*\b(?:this|your) application|"
+    r"contact your (?:current |present |former )?(?:employer|manager|supervisor|references)|"
+    # contacts and links
+    r"(?:home|street|mailing) address|postal code|zip code|phone number|your e-?mail|e-?mail address|"
+    r"websites?|urls?|links?|portfolio|linkedin|github|twitter)\b|\$ ?\d|\bdo you identify\W*$"
 )
 
 
