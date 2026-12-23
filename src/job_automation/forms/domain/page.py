@@ -48,8 +48,6 @@ class PageSnapshot(DomainModel):
     markers: tuple[str, ...] = ()
     final: bool = False
     auth: bool = False  # a sign-in page
-    has_next_button: bool = False
-    cookie_banner_survived: bool = False
     url: str = ""
     step_signature: str = ""
 

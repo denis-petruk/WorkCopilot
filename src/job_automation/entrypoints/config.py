@@ -39,13 +39,6 @@ class AppSettings(BaseSettings):
         chosen = {"MODEL_WRITER": self.nvidia_writer_model, "MODEL_EXTRACT": self.nvidia_extract_model}
         return chosen.get(role, "").strip() or self.nvidia_model.strip()
 
-    def require_provider_key(self) -> None:
-        """Fail before a file is read when the provider has no key or model."""
-        if not self.nvidia_api_key.get_secret_value().strip():
-            raise ConfigurationError("config:nvidia_api_key_required")
-        if not self.nvidia_model.strip():
-            raise ConfigurationError("config:nvidia_model_required")
-
     model_config = SettingsConfigDict(
         env_prefix="JOB_AGENT_",
         extra="ignore",
@@ -62,12 +55,8 @@ class AppSettings(BaseSettings):
     max_extract_retries: int = Field(default=1, ge=0)
     artifact_pending_grace_seconds: int = Field(default=3600, ge=0)
     max_job_description_bytes: int = Field(default=131_072, ge=1)
-    max_job_model_chars: int = Field(default=12_000, ge=1)
     job_extraction_max_tokens: int = Field(default=1500, ge=1)
     job_lookup_timeout_s: float = Field(default=120.0, gt=0)
-    search_max_requests: int = Field(default=3, ge=1)
-    search_backoff_seconds: float = Field(default=2.0, ge=0)
-    job_preparation_chunk_size: int = Field(default=32, ge=1, le=32)
 
     llm_provider: LLMProvider = _setting("nvidia", "LLM_PROVIDER")
     nvidia_api_key: SecretStr = _setting(SecretStr(""), "NVIDIA_API_KEY")
@@ -83,11 +72,7 @@ class AppSettings(BaseSettings):
     writer_temperature: float = _setting(0.3, "WRITER_TEMPERATURE", ge=0, le=2)
     greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
     greenhouse_concurrency: int = Field(default=8, ge=1, le=32)  # open Greenhouse board/detail requests
-    run_title: str = _setting("", "RUN_TITLE")
-    run_location: str = _setting("", "RUN_LOCATION")
-    run_max_postings: int | None = _setting(None, "RUN_MAX_POSTINGS", ge=1)
-    daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # `auto` stops after this many in a day
-    run_form_sites: str | None = _setting(None, "RUN_FORM_SITES")  # comma list of application site kinds to keep
+    daily_application_cap: int = _setting(10, "DAILY_APPLICATION_CAP", ge=1)  # the search ends after this many in a day
     trace_enabled: bool = _setting(True, "TRACE")
     run_diary_dir: Path | None = _setting(None, "RUN_DIARY_DIR")  # None: <app_data_root>/run-diary
 

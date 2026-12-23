@@ -10,19 +10,19 @@ from typing import Any, TypeVar
 
 import pytest
 
-from job_automation.entrypoints import web
-from job_automation.forms.domain.fill import route_page
+from job_automation.forms.domain.fill import still_empty
 from job_automation.forms.domain.page import FormField, detect_challenge
 from job_automation.forms.ports import PageError
 from job_automation.infrastructure.browser.chrome_page import ChromePage
 from tests.support.forms_rig import _Rig
+from tests.support.import_scan import SOURCE
 from tests.support.offline_chrome import OFFLINE_ARGS
 from tests.support.sample_data import make_pair
 
 _HTML = (Path(__file__).parents[2] / "fixtures" / "forms" / "greenhouse_form.html").read_text(encoding="utf-8")
 T = TypeVar("T")
 _EMBED = "https://job-boards.greenhouse.io/embed/job_app?for=example&token=42"
-_ASSETS = Path(web.__file__).parent / "web_assets"
+_ASSETS = SOURCE / "entrypoints" / "web_assets"
 
 
 def _run(scenario: Callable[[Any, ChromePage], Awaitable[T]], html: str = _HTML) -> T:
@@ -134,11 +134,11 @@ def test_final_submit_and_continue_controls_remain_unclicked(tmp_path: Path) -> 
     rig = _Rig(tmp_path)
 
     async def scenario(tab: Any, page: ChromePage) -> None:
-        step = await rig.service.fill(
-            page, rig.job, make_pair("job-0"), None, resume_path=str(resume), letter_path=str(letter)
+        left = await rig.service.fill(
+            page, rig.job, make_pair("job-0"), rig.candidate, resume=str(resume), letter=str(letter)
         )
         final = await page.snapshot()
-        assert step.status == "review" and final.final and not final.has_next_button
+        assert left == () and final.final
         assert _by_label(final.fields, "First name").value == "Mina"
         assert _by_label(final.fields, "Email").value == "mina@example.test"
         assert _by_label(final.fields, "Resume").value == resume.name
@@ -182,10 +182,8 @@ def test_navigation_only_accepts_unique_non_submit_button() -> None:
     """
 
     async def scenario(tab: Any, page: ChromePage) -> None:
-        assert (await page.snapshot()).has_next_button
         await page.advance()
         await tab.locator('button[type="button"]').evaluate("e => e.remove()", isolated_context=False)
-        assert not (await page.snapshot()).has_next_button
         with pytest.raises(PageError):
             await page.advance()
         assert await tab.evaluate("() => [window.nextEvents, window.submitEvents]", isolated_context=False) == [1, 0]
@@ -193,7 +191,7 @@ def test_navigation_only_accepts_unique_non_submit_button() -> None:
     _run(scenario, html)
 
 
-def test_active_challenge_pauses_without_interactions() -> None:
+def test_nothing_is_clicked_while_a_challenge_shows() -> None:
     html = """
     <div id="captcha-challenge">Human verification</div>
     <div id="cookie-banner"><button type="button" onclick="window.clicks++">Accept all</button></div>
@@ -203,12 +201,10 @@ def test_active_challenge_pauses_without_interactions() -> None:
     """
 
     async def scenario(tab: Any, page: ChromePage) -> None:
-        assert detect_challenge(await page.snapshot())
-        assert await page.captcha_status() == "unclear"
+        snapshot = await page.snapshot()
+        assert detect_challenge(snapshot) and len(snapshot.fields) == 1
         with pytest.raises(PageError):
             await page.advance()
-        await tab.locator("#captcha-challenge").evaluate("e => e.remove()", isolated_context=False)
-        assert await page.captcha_status() == "success"
         assert await tab.evaluate("() => window.clicks", isolated_context=False) == 0
 
     _run(scenario, html)
@@ -269,7 +265,6 @@ def test_greenhouse_invisible_recaptcha_badge_is_not_a_challenge() -> None:
 
     async def scenario(tab: Any, page: ChromePage) -> None:
         assert not detect_challenge(await page.snapshot())
-        assert await page.captcha_status() == "success"
         await tab.evaluate(
             """() => { const f = document.createElement('iframe');
               f.src = 'https://www.recaptcha.net/recaptcha/enterprise/bframe?k=SITEKEY';
@@ -277,7 +272,6 @@ def test_greenhouse_invisible_recaptcha_badge_is_not_a_challenge() -> None:
             isolated_context=False,
         )
         assert detect_challenge(await page.snapshot())
-        assert await page.captcha_status() == "unclear"
 
     _run(scenario, html)
 
@@ -353,7 +347,7 @@ def test_snapshot_reads_a_picked_dropdown_back_as_the_chosen_option() -> None:
         values = {f.id: f.value for f in snap.fields}
         assert values[dial] == "Canada +1"
         assert values[prev] == "No"
-        assert route_page(snap, {dial: "Canada +1", prev: "No"}, {}).route == "continue"
+        assert still_empty(snap.fields, {dial: "Canada +1", prev: "No"}) == ()
         await tab.evaluate("() => { document.getElementById('dial-shown').innerHTML = ''; }", isolated_context=False)
         await tab.evaluate(
             "() => { document.getElementById('prev-shown').textContent = 'No, never'; }", isolated_context=False

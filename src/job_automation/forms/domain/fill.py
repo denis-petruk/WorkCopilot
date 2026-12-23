@@ -1,17 +1,15 @@
-"""Deterministic field answers from confirmed facts, answer validation and the page route."""
+"""What a form question asks: who may answer it, which confirmed fact does, and what is still empty."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Final, Literal
 
 import pycountry
 
-from job_automation.candidate.domain.models import Candidate, PersonalInfo, WorkAuthorization
-from job_automation.candidate.domain.work_auth import confirmed_authorizations
-from job_automation.forms.domain.page import FormField, PageSnapshot
+from job_automation.candidate.domain.models import Candidate
+from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
 from job_automation.shared.egress import has_placeholder
 
@@ -24,20 +22,18 @@ _HARD = re.compile(
 _EEO = re.compile(
     r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation|transgender|lgbt\w*)\b"
 )
-_PRONOUN = re.compile(r"\bpronouns?\b")  # sensitive like EEO, but the resolver owns the answer (D6)
+_PRONOUN = re.compile(r"\bpronouns?\b")
 _AUTH = re.compile(
     r"authori[sz]ed|legally|eligible to work|right to work|work permit|"
     r"(work|employment) authori[sz]ation|authori[sz]ation to work|employment eligibility"
 )
 _SPONSOR = re.compile(r"sponsor|visa")
 _CONSENT = re.compile(r"\b(consent|agree|agreement|acknowledge|privacy|terms)\b")
-# Only the user (or a saved answer of theirs) answers these: never a model, never a guess from the profile.
+# Only the user answers these: never a model, never a guess from the profile.
 _ATTESTATION = re.compile(
     r"\bi (hereby |have )?(read|certify|attest|declare|affirm|acknowledge|agree|consent|accept|understand|confirm|"
     r"authori[sz]e)\b|\b(certify|certifies|attest\w*|signature|e-?sign\w*)\b"
 )
-# Attestations, consent and a lone checkbox are given for one posting: never written down, never used again.
-_ONE_TIME = re.compile(r"\bby (checking|submitting|signing|clicking)\b")
 _PERSONAL = re.compile(
     r"\b(citizen(ship)?(?! developer)|your age|age (group|range|bracket)|of age|how old|years old|religio\w*|"
     r"your faith|marital|are you married|civil status|arbitrat\w*|"
@@ -93,8 +89,6 @@ _THE_COUNTRY = re.compile(
     r"\b(?:the country (?:in which|where) (?:this|the) (?:job|role|position) is (?:located|based)|"
     r"the country of (?:this|the) (?:job|role|position)|this country)\b"
 )
-_CHOOSE = " — choose one: "
-_PLACEHOLDER = re.compile(r"(select|choose|please (select|choose))\b|-+$")
 LegalKind = Literal["authorization", "sponsorship", "without_sponsorship"]
 # A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
 _PERSON_NAME = re.compile(
@@ -102,7 +96,6 @@ _PERSON_NAME = re.compile(
     r"\bsurname\b|\bnick ?names?\b|"
     r"\bname pronunciation\b|^names?\W*$"
 )
-_DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
 # A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented (live "@example").
 _CONTACT = re.compile(
     r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b|"
@@ -110,18 +103,8 @@ _CONTACT = re.compile(
     r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech|info|site|website|page|blog|online|link|us|uk)\b(?:/[^\s<>\"']*)?|"
     r"\b[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+/[^\s<>\"']*"  # letter-led labels: "3.13/3.12" is prose
 )
-_YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
-Route = Literal["continue", "park"]
-
-
-@dataclass(frozen=True, slots=True)
-class PageRoute:
-    route: Route
-    reasons: tuple[str, ...] = ()
-    manual: tuple[str, ...] = ()  # required fields code could not fill: the owner completes them in the browser
-
-
+QUESTION_CUT = 200  # a "question" this long is terms to accept, not something to answer
 HardPiiCategory = Literal["hard_pii"]
 
 
@@ -136,17 +119,6 @@ def is_user_only(label: str) -> bool:
     return any(p.search(text) for p in (_CONSENT, _ATTESTATION, _PERSONAL, _PAY))
 
 
-QUESTION_CUT = 200  # a question reaches the owner, and its answer comes back, cut to this many characters
-
-
-def is_one_time(label: str) -> bool:
-    text = normalize_label(label)
-    lone_checkbox = label.endswith(" — choose one: yes / no")  # as `open_label` writes it
-    if len(label) >= QUESTION_CUT:  # text this long is terms to accept, and its ending may be cut off
-        return True
-    return lone_checkbox or any(p.search(text) for p in (_CONSENT, _ATTESTATION, _ONE_TIME))
-
-
 def is_sensitive(label: str) -> bool:
     """Hard identifiers, legal questions, EEO, consent, personal status and pay: never answered by a model."""
     text = normalize_label(label)
@@ -157,8 +129,7 @@ def is_sensitive(label: str) -> bool:
 
 def legal_question(label: str) -> LegalKind | None:
     """Which confirmed fact answers this question, only when the whole question is a known form; else None."""
-    head, found, _ = label.rpartition(_CHOOSE)
-    text = head if found else label
+    text = label
     for code in country_codes(text):
         country = pycountry.countries.get(alpha_2=code)
         for name in (getattr(country, "official_name", None), country.name):
@@ -175,10 +146,6 @@ def legal_question(label: str) -> LegalKind | None:
     if _WITHOUT_FORM.fullmatch(text):
         return "without_sponsorship"
     return "authorization" if any(p.fullmatch(text) for p in _AUTHORIZED_FORMS) else None
-
-
-def asks_without_sponsorship(label: str) -> bool:
-    return legal_question(label) == "without_sponsorship"
 
 
 def legal_value(label: str, authorized: bool, requires_sponsorship: bool | None) -> bool | None:
@@ -288,182 +255,53 @@ def country_codes(label: str) -> list[str]:
     ]
 
 
-def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None:
-    """The confirmed entry whose country the question names. A question that names no country matches none."""
-    named = country_codes(label)
-    return next((e for e in confirmed_authorizations(candidate.application_profile) if e.country_code in named), None)
-
-
-def _first_name_asked(text: str) -> bool:
-    asked = re.search(r"first name|given name|\bpreferred names?\b", text)
-    return bool(asked) and "pronunciation" not in text
-
-
-# Personal details by the words that ask for them, in order: the first rule that matches answers.
-_DETAILS: tuple[tuple[Callable[[str, PersonalInfo], object], Callable[[PersonalInfo], str | None]], ...] = (
-    (
-        lambda text, _: re.search(r"birth|dob", text),
-        lambda info: info.date_of_birth.isoformat() if info.date_of_birth else None,
-    ),
-    (lambda text, _: _first_name_asked(text), lambda info: info.first_name),
-    (lambda text, _: re.search(r"last name|surname|family name", text), lambda info: info.last_name),
-    (
-        lambda text, _: re.fullmatch(r"(full |legal )?name", text),
-        lambda info: " ".join(part for part in (info.first_name, info.last_name) if part) or None,
-    ),
-    (lambda text, _: re.search(r"e-?mail", text), lambda info: info.email),
-    (lambda text, _: "phone" in text or "mobile" in text, lambda info: info.phone_number),
-    (
-        lambda text, info: text in ("city", "current city") and info.location,
-        lambda info: info.location.city if info.location else None,
-    ),
-)
-
-
-def _legal_word(candidate: Candidate, label: str) -> str | None:
-    entry = _authorization(candidate, label)
-    value = None if entry is None else legal_value(label, entry.authorized, entry.requires_sponsorship)
-    return None if value is None else ("Yes" if value else "No")
-
-
-def _known(candidate: Candidate, label: str) -> str | None:
-    text, info = normalize_label(label), candidate.personal_info
-    if is_user_only(label):
-        return None
-    if _SPONSOR.search(text) or _AUTH.search(text):
-        return _legal_word(candidate, label)
-    for asks, detail in _DETAILS:
-        if asks(text, info):
-            return detail(info)
-    if _NOTICE.search(text):
-        return str(candidate.application_profile.notice_period_days)
-    return next((link.url for link in candidate.links if link.type.strip() and link.type.casefold() in text), None)
-
-
-def _choose(field: FormField, value: str) -> str | None:
-    """Map a confirmed value onto the field. A choice takes the matching option, else Other for non-sensitive fields."""
-    if field.kind == "checkbox":
-        return "true" if value.casefold() in _YES else "false"
-    if field.kind not in ("select", "radio"):
-        return value
-    folded = value.casefold()
-    for option in field.options:
-        if option.casefold() == folded or (folded in ("yes", "no") and option.casefold().startswith(folded)):
-            return option
-    other = next((o for o in field.options if o.casefold() == "other"), None)
-    return None if is_sensitive(field.label) else other
-
-
-def expected(candidate: Candidate, field: FormField) -> str | None:
-    """The confirmed value for this field, or None when Python cannot decide."""
-    if field.group:  # a radio option: "Yes" for the question is not "check this button"
-        return None
-    value = _known(candidate, field.label)
-    if value is None and _EEO.search(normalize_label(field.label)):
-        return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
-    return None if value is None else _choose(field, value)
-
-
-GENERAL = "any employer"  # the scope of an answer reused wherever the same question is asked
-_HEARD = re.compile(r"\b(how|where) did you (first )?(hear|find|learn)\b")
-_RELOCATE = re.compile(r"\brelocat")
-_EXPECTED_PAY = re.compile(
+GENERAL: Final = "any employer"  # the scope of a saved answer to a question every employer asks alike
+_GENERAL_QUESTION = re.compile(
+    r"\b(how|where) did you (first )?(hear|find|learn)\b|\brelocat|"
     r"\b(salary|compensation|pay|wage|rate) (expectations?|requirements?)\b|"
     r"\b(expected|desired|target|current|minimum)\b[^.?]{0,30}\b(salary|compensation|pay|wage|rate)\b|"
     r"^(salary|compensation)\W*$"
 )
-
-
-_NOT_SHARED = re.compile(  # legal wording: one employer's answer is never given to another
+_NOT_SHARED = re.compile(  # legal wording: an answer given once is never given again
     r"\b(legal\w*|laws?|lawful\w*|permit|agree\w*|consent\w*|certif\w*|acknowledg\w*|attest\w*|accept|declare|"
     r"privacy|gdpr|non.?compete|non.?solicit\w*|restrictive covenant)\b"
 )
 
 
-def answer_scope(company: str, label: str) -> str:
-    """Who one saved answer is for: every employer for a general question, else this one only."""
-    text = normalize_label(label)
-    words = [w for w in re.sub(r"[^\w\s]", " ", company.casefold()).split() if w != "the" and len(w) > 2]
-    if words and re.search(rf"\b{re.escape(words[0])}\b", text):
-        return company
-    legal = (_NOT_SHARED, _CONSENT, _ATTESTATION, _PERSONAL, _HARD, _EEO, _IMMIGRATION)
-    if is_one_time(label) or is_country_question(label) or any(p.search(text) for p in legal):
-        return company
-    if _NOTICE.search(text) or _HEARD.search(text) or _EXPECTED_PAY.search(text):
-        return GENERAL
-    if _RELOCATE.search(text) and not re.search(r"\b(this|our)\b", text):
-        return GENERAL
-    return company
-
-
-_STATEMENT = re.compile(r"\b(confirm\w*|understand|statements?|accurate|true)\b")
-
-
 def is_legal_fact(label: str) -> bool:
-    """An authorization or sponsorship question: its answer holds in one country. A statement to confirm is not."""
-    return is_country_question(label) and not is_one_time(label) and not _STATEMENT.search(normalize_label(label))
+    """An authorization or sponsorship question: only the confirmed answer for its country is ever used."""
+    text = normalize_label(label)
+    return bool(_AUTH.search(text) or _SPONSOR.search(text))
 
 
 def is_reusable(label: str) -> bool:
-    """Only a recognised question is written down and used again; anything else is answered for one posting."""
-    return is_legal_fact(label) or answer_scope("", label) == GENERAL
+    """A question whose saved answer may be used on another form: pay, notice, relocation, where you heard of us."""
+    text = normalize_label(label)
+    blocked = (_NOT_SHARED, _CONSENT, _ATTESTATION, _PERSONAL, _HARD, _EEO, _IMMIGRATION, _AUTH, _SPONSOR)
+    if len(label) >= QUESTION_CUT or any(p.search(text) for p in blocked):
+        return False
+    return is_notice_question(label) or bool(_GENERAL_QUESTION.search(text))
 
 
-def saved_scope(company: str, label: str, country: str | None, job_id: str) -> str:
-    """Who and where one answer is for. A legal answer with no known country stays with its posting."""
-    if is_legal_fact(label):
-        return f"{company} ({country or 'posting ' + job_id})"
-    return answer_scope(company, label)
-
-
-def saved_answer(
-    lookup: Callable[[str, str], str | None], company: str, label: str, country: str | None = None, job_id: str = ""
-) -> str | None:
-    """The owner's answer for this employer (and country, if legal), else the shared one for a general question."""
-    if is_legal_fact(label):
-        return lookup(saved_scope(company, label, country, job_id), label)
+def saved_answer(lookup: Callable[[str, str], str | None], company: str, label: str) -> str | None:
+    """What the owner once answered to a general question: for this employer, else for any."""
+    if not is_reusable(label):
+        return None
     found = lookup(company, label)
-    if found is None and answer_scope(company, label) == GENERAL:
-        found = lookup(GENERAL, label)
-    return found
+    return found if found is not None else lookup(GENERAL, label)
 
 
-def question_text(label: str) -> str:
-    """The question as the form words it, without the choice list and the required mark."""
-    head, found, _ = label.rpartition(_CHOOSE)
-    return (head if found else label).rstrip(" *")
+def is_notice_question(label: str) -> bool:
+    return bool(_NOTICE.search(normalize_label(label)))
 
 
-def choices_of(label: str) -> list[str]:
-    """The choices an open question offers its owner, as `open_label` wrote them."""
-    _, found, tail = label.rpartition(_CHOOSE)
-    return tail.split(" / ") if found else []
+def is_eeo(label: str) -> bool:
+    return bool(_EEO.search(normalize_label(label)))
 
 
-def open_label(field: FormField, fields: Sequence[FormField]) -> str:
-    """What an unanswered field is asked, and its answer saved, under: a radio group is one question."""
-    if field.group:
-        parts = [f.label.rpartition(" — ") for f in fields if f.group == field.group]
-        if parts and parts[0][0] and len({question for question, _, _ in parts}) == 1:
-            return f"{parts[0][0]}{_CHOOSE}{' / '.join(option for _, _, option in parts)}"
-        return field.label
-    if field.kind == "checkbox":
-        return f"{field.label}{_CHOOSE}yes / no"
-    offered = [o for o in field.options if o.strip() and not _PLACEHOLDER.match(o.strip().casefold())]
-    plain = {o.strip().casefold() for o in offered} <= {"yes", "no"}
-    if not plain and is_country_question(field.label) and not any(" / " in o for o in offered):
-        return f"{field.label}{_CHOOSE}{' / '.join(offered)}"  # the owner picks among the form's own words
-    return field.label
-
-
-def stored_value(field: FormField, value: str | None) -> str | None:
-    """A human answer saved earlier, used only when it fits this field's current kind and choices."""
-    if field.group:  # only the button the owner named; the others are left alone
-        option = field.label.rpartition(" — ")[2]
-        return "true" if value is not None and option.casefold() == value.strip().casefold() else None
-    if value is not None and field.kind == "checkbox":
-        return "true" if value.casefold() in _YES else "false"
-    return valid_answer(field, value)
+def question_text(field: FormField) -> str:
+    """The question as the form words it, without the option of a radio button and the required mark."""
+    return (field.label.rpartition(" — ")[0] or field.label if field.group else field.label).rstrip(" *")
 
 
 def is_person_name(label: str) -> bool:
@@ -490,63 +328,36 @@ def invented_contact(value: str, candidate: Candidate) -> bool:
     return False
 
 
-def is_country_question(label: str) -> bool:
-    text = normalize_label(label)
-    return bool(_AUTH.search(text) or _SPONSOR.search(text))
+def may_draft(field: FormField) -> bool:
+    """A visible, required and still empty open question: the only thing a model writes on a form."""
+    return field.required and field.visible and not field.value.strip() and is_open_question(field)
 
 
-def valid_answer(field: FormField, value: str | None) -> str | None:
-    """A model answer is used only if it is a permitted choice or bounded text."""
-    if value is None or not value.strip():
-        return None
-    if field.kind in ("select", "radio"):
-        return next((o for o in field.options if o.casefold() == value.strip().casefold()), None)
-    return value.strip() if len(value) <= MAX_ANSWER_CHARS else None
+def text_refused(text: str, candidate: Candidate) -> bool:
+    """Drafted text that may not be typed: empty, too long, or naming a contact the candidate does not have."""
+    return not text or len(text) > MAX_ANSWER_CHARS or invented_contact(text, candidate)
 
 
-def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
-    """True when a visible, empty open question is unresolved by profile facts, so a model may draft it."""
-    if not field.visible or field.value.strip() or not is_open_question(field):
-        return False
-    return expected(profile, field) is None
+def still_empty(
+    fields: Sequence[FormField], wanted: Mapping[str, str | None], left: Collection[str] = ()
+) -> tuple[str, ...]:
+    """The required questions the owner completes in the browser, judged on what the page holds now.
 
-
-def _write_failed(field: FormField, want: str | None, refused: dict[str, str], left: Collection[str]) -> bool:
-    """Code or the model could not put an answer in this field, judged on the value actually read back."""
-    if field.id in left or (want is not None and (field.error or field.value != want)):
-        return True
-    return field.id in refused and not field.value.strip() and not is_country_question(field.label)
-
-
-def _needs_answer(field: FormField, want: str | None) -> bool:
-    """Only the owner has an answer: Python wants nothing here and the field is protected or still empty."""
-    return want is None and (is_sensitive(field.label) or not field.value.strip() or field.value == "false")
-
-
-def route_page(
-    snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str], left: Collection[str] = ()
-) -> PageRoute:
-    """Park for answers only the owner has; else continue, naming what the owner completes by hand.
-
-    A required field is judged on the value actually read back. ``left`` holds the ids code failed to fill.
+    ``wanted`` is what code or the writer put in each field; ``left`` the fields that refused it. A protected
+    question the page came with an answer to is listed too: that answer is the site's, not the owner's.
     """
-    missing: dict[str, None] = {}  # insertion-ordered sets
-    manual: dict[str, None] = {}
-    answered = {f.group for f in snapshot.fields if f.group and f.value == "true"}
-    for field in snapshot.fields:
-        if not field.required or field.group in answered:
-            continue
-        if field.kind == "file":  # nothing to ask: the owner attaches it in the browser
-            if not field.value.strip():
-                manual[field.label] = None
+    ticked = {
+        f.group for f in fields
+        if f.group and f.value == "true" and (wanted.get(f.id) == "true" or not is_sensitive(f.label))
+    }  # fmt: skip
+    names: dict[str, None] = {}  # an insertion-ordered set
+    for field in fields:
+        if not field.required or field.group in ticked:
             continue
         want = wanted.get(field.id)
-        failed = _write_failed(field, want, refused, left)
-        unticked = field.kind == "checkbox" and want is not None and field.value != "true"
-        if not failed and _needs_answer(field, want):
-            missing[f"MISSING:{open_label(field, snapshot.fields)}"] = None
-        elif failed or unticked or field.error:
-            manual[question_text(field.label.rpartition(" — ")[0] if field.group else field.label)] = None
-    if missing:
-        return PageRoute("park", tuple(missing))
-    return PageRoute("continue", manual=tuple(manual))
+        empty = not field.value.strip() or field.value == "false"
+        unanswered = want is None and field.kind != "file" and is_sensitive(field.label)
+        changed = want is not None and field.value != want
+        if empty or unanswered or changed or field.error or field.id in left:
+            names[question_text(field)] = None
+    return tuple(names)

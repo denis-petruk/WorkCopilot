@@ -31,115 +31,105 @@
       <ol id="events"></ol>
     </section>
 
-    <section id="set-aside" aria-labelledby="set-aside-title" hidden>
-      <h2 id="set-aside-title">Put aside</h2>
-      <p class="hint">These won’t come up again unless you ask for them.</p>
-      <ul id="set-aside-list"></ul>
-    </section>
-
-    <section id="setup" aria-labelledby="setup-title">
-      <h2 id="setup-title">First, your key</h2>
-      <p id="key-state"></p>
-      <details id="key-details" open>
-      <summary>Add or change the key</summary>
+    <section id="key-step" aria-labelledby="key-title" hidden>
+      <h2 id="key-title">First, your key</h2>
       <form id="key-form" autocomplete="off">
+        <p>NVIDIA’s AI does the reading and writing, and it needs a key. It’s free. Get yours at
+          <a href="https://build.nvidia.com" target="_blank" rel="noopener noreferrer">build.nvidia.com</a>.</p>
         <label for="key">NVIDIA key</label>
-        <p class="hint" id="key-hint">Make one at build.nvidia.com and paste it here. It goes into your
-          computer’s own password store, and this page won’t show it again. If Chrome offers to save it, say no.</p>
         <div class="row">
           <input id="key" type="text" class="secret" aria-describedby="key-hint" spellcheck="false" autocomplete="off" required>
           <button>Save the key</button>
         </div>
+        <p class="hint" id="key-hint">It goes into your computer’s own password store, and this page won’t show it again.
+          If Chrome offers to save it, say no.</p>
       </form>
-      </details>
-      <p id="chrome-state"></p>
     </section>
 
-    <section id="resume" aria-labelledby="resume-title">
-      <h2 id="resume-title">Then, your résumé</h2>
-      <div>
-        <p>NVIDIA’s AI reads your work history, projects, skills and education, so it can write for each job.</p>
-        <p>Your name, phone, email, address and legal answers are kept out of what it gets. They’re added here, on your
-          computer. You’ll see every line before it goes.</p>
-      </div>
+    <section id="resume-step" aria-labelledby="resume-title" hidden>
+      <h2 id="resume-title">Your résumé</h2>
       <form id="upload-form">
-        <label for="owner-name">Your full name, the way your résumé has it</label>
-        <p class="hint" id="owner-name-hint">So it can be taken out before anything is sent.</p>
-        <input id="owner-name" maxlength="120" autocomplete="name" aria-describedby="owner-name-hint" required>
+        <p id="outdated" hidden>Your saved profile is from an older version, so it needs your résumé again.</p>
         <label for="file">Your résumé, as a PDF up to 10 MB</label>
         <div class="row">
           <input id="file" type="file" accept="application/pdf,.pdf" required>
-          <button id="upload">Read my résumé</button>
+          <button id="upload">Open it</button>
         </div>
-      </form>
-      <form id="send-form" hidden>
-        <div id="replaced-note" hidden>
-          <p>Uploading a new résumé replaces what was read from the old one. Your contact details and answers stay. These
-            are replaced, along with any changes you made to them:</p>
-          <ul id="replaced-lines"></ul>
-        </div>
-        <h3>Here’s what will be sent</h3>
-        <p class="hint">Nothing has gone out yet. See something personal? Tick it and it stays with you.</p>
-        <div id="sent-lines" class="lines"></div>
-        <ul id="link-lines"></ul>
-        <details open><summary id="withheld-count">Staying on your computer</summary>
-          <p class="hint">Is one of these really about your work? Tick it to send it too. Names, phone numbers, emails and
-            common ID numbers get blanked out, but that can miss things, so read the line first.</p>
-          <div id="withheld-lines" class="lines"></div>
-        </details>
-        <button id="send-lines">Send these lines</button>
-      </form>
-      <form id="profile-form" hidden novalidate>
-        <h3>Did it get you right?</h3>
-        <p class="hint">Fix anything that’s off. Your applications are built from this.</p>
-        <div id="fields" class="grid"></div>
-        <fieldset>
-          <legend>Where can you work?</legend>
-          <p class="hint">Add each country you’re applying in. If you’re not sure about sponsorship, forms for that country
-            wait until you are.</p>
-          <div id="auths"></div>
-          <button type="button" id="add-auth" class="quiet">Add a country</button>
-        </fieldset>
-        <div class="grid">
-          <label>Notice period in days, 0 if you can start now<input name="notice_period_days" type="number" min="0" max="730"></label>
-          <label>Free from, like 2027-01-15, if you know<input name="available_from"></label>
-          <label>Pronouns, if you’d like<input name="pronouns"></label>
-        </div>
-        <p class="hint">Salary isn’t saved here. When a form asks, you’ll be asked.</p>
-        <div id="pending"></div>
-        <details><summary>See the work history, skills and education it found</summary><div id="history"></div>
-          <p class="hint">Something wrong here? Fix it in your résumé and upload it again.</p></details>
-        <button>Yes, that’s me</button>
-        <span id="profile-state" role="status"></span>
+        <p class="hint">It’s read on your computer first. Nothing gets sent yet.</p>
       </form>
     </section>
 
-    <section id="search" aria-labelledby="search-title">
-      <h2 id="search-title">Now, find jobs</h2>
-      <p>It looks through company job boards on Greenhouse and fills in the forms in a Chrome window. You check each one
-        and press Submit there yourself.</p>
-      <p class="hint">Some sites save what’s typed as it’s typed, so an employer may see it before you submit.</p>
+    <section id="name-step" aria-labelledby="name-title" hidden>
+      <h2 id="name-title">What’s your name?</h2>
+      <form id="name-form">
+        <label for="owner-name">Your full name, the way your résumé has it</label>
+        <p class="hint" id="owner-name-hint">It couldn’t tell for sure, and your name has to come out before anything is
+          sent.</p>
+        <div class="row">
+          <input id="owner-name" maxlength="120" autocomplete="name" aria-describedby="owner-name-hint" required>
+          <button>That’s me</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="check-step" aria-labelledby="check-title" hidden>
+      <h2 id="check-title">Did it get you right?</h2>
+      <form id="check-form" novalidate>
+        <h3>This stays on your computer</h3>
+        <p class="hint">Fix anything that’s off. It’s only used to fill in forms.</p>
+        <div id="contacts" class="grid"></div>
+        <div id="work"></div>
+        <div id="sent-box">
+          <h3>This gets sent to NVIDIA’s AI</h3>
+          <details><summary id="sent-count">What gets sent</summary>
+            <p class="hint">See something personal? Tick it and it stays with you.</p>
+            <div id="sent-lines" class="lines"></div>
+          </details>
+          <details><summary id="kept-count">What stays here</summary><ul id="kept-lines"></ul></details>
+        </div>
+        <button id="check-button">Find me jobs</button>
+        <button type="button" id="check-close" class="quiet" hidden>Never mind</button>
+        <p id="check-hint" class="hint">Some sites save what’s typed as it’s typed, so an employer may see it before you
+          submit.</p>
+      </form>
+    </section>
+
+    <section id="search-step" aria-labelledby="search-title" hidden>
+      <h2 id="search-title">Find jobs</h2>
       <form id="search-form">
-        <label for="title">What kind of job?</label>
-        <input id="title" maxlength="120" aria-describedby="title-hint">
-        <p class="hint" id="title-hint">Leave it empty to use the job titles from your résumé.</p>
-        <label for="location">Where?</label>
-        <input id="location" maxlength="120" required aria-describedby="location-hint">
-        <p class="hint" id="location-hint">CA means all of Canada plus remote. For one city, write Toronto, ON, CA.</p>
-        <button id="start">Start looking</button>
-        <span id="start-hint" class="hint"></span>
+        <p>It looks for the job titles on your résumé, in your country and remote. You read what it writes, and you press
+          Submit.</p>
+        <button id="start">Find me jobs</button>
+        <details><summary>Look for something else</summary>
+          <label for="title">What kind of job?</label>
+          <input id="title" maxlength="120" placeholder="The titles on your résumé">
+          <label for="location">Where?</label>
+          <input id="location" maxlength="120" aria-describedby="location-hint">
+          <p class="hint" id="location-hint">CA means all of Canada plus remote. For one city, write Toronto, ON, CA.</p>
+        </details>
       </form>
     </section>
 
-    <section id="saved" aria-labelledby="saved-title">
-      <h2 id="saved-title">What you’ve said before</h2>
-      <details id="saved-details">
-        <summary>Show my saved answers</summary>
-        <p class="hint">Things you’ve answered on forms, kept on your computer. Change one and the next form gets the new
-          version. Empty it and you’ll be asked again.</p>
-        <div id="answers"></div>
-        <p id="saved-state" role="status"></p>
-      </details>
+    <section id="more" aria-labelledby="more-title" hidden>
+      <h2 id="more-title">Yours</h2>
+      <div>
+        <p id="chrome-state" hidden>You’ll need Google Chrome for the forms.
+          <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer">Get it here</a>, then reload
+          this page.</p>
+        <details id="history-box"><summary>What it knows about your work</summary>
+          <div id="history"></div>
+          <div id="unplaced" hidden><h3>I couldn’t place these lines</h3><ul id="unplaced-lines"></ul></div>
+          <p class="hint">Something wrong here? Fix it in your résumé and upload it again.</p>
+        </details>
+        <p><button type="button" id="change-details" class="quiet">Change my details</button></p>
+        <p><button type="button" id="change-resume" class="quiet">Use another résumé</button></p>
+        <p><button type="button" id="change-key" class="quiet">Change the key</button></p>
+        <details id="saved-details"><summary>What you’ve said on forms before</summary>
+          <p class="hint">Kept on your computer. Change one and the next form gets the new version. Empty it and it’s gone.</p>
+          <div id="answers"></div>
+          <p id="saved-state" role="status"></p>
+        </details>
+      </div>
     </section>
   </main>
   <script src="/app.js"></script>

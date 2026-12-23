@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Literal, cast, get_args
+from typing import Any, cast, get_args
 
 from job_automation.forms.domain.page import FieldKind, FormField, PageSnapshot
 from job_automation.forms.ports import PageError, PageErrorCode
@@ -175,7 +175,6 @@ class HtmlPage:
 
     pages: Sequence[str]
     autofill: dict[str, str] = field(default_factory=dict)
-    progress: Sequence[Literal["success", "unclear"]] = ()
     confirms: bool = True
     index: int = 0
     values: dict[str, str] = field(default_factory=dict)
@@ -253,13 +252,3 @@ class HtmlPage:
 
     async def submitted(self) -> bool:
         return self.confirms
-
-    async def captcha_status(self) -> Literal["success", "unclear"]:
-        status = self.progress[0] if self.progress else "unclear"
-        self.progress = self.progress[1:]
-        if status == "success":
-            self._next()
-        return status
-
-    async def wait_settle(self, timeout_ms: int = 4000) -> None:
-        return None

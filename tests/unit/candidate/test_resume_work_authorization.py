@@ -9,9 +9,8 @@ import pytest
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location, WorkAuthorization
 from job_automation.candidate.domain.work_auth import confirmed_authorizations, with_home_work_authorization
-from job_automation.forms.domain.fill import expected
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import profile_facts
+from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
 from tests.support.intake_fakes import MemoryRepo, load_resume
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
@@ -97,5 +96,5 @@ def test_the_resume_country_is_a_suggestion_that_nothing_uses() -> None:
                       options=("Yes", "No"), required=True)  # fmt: skip
 
     assert confirmed_authorizations(candidate.application_profile) == []
-    assert expected(candidate, field) is None and profile_facts(candidate).authorizations == ()
+    assert confirmed_answer(field, candidate, PostingContext("X", "CA", "Greenhouse")) is None
     assert [e.country_code for e in candidate.application_profile.work_authorizations] == ["CA"]  # still offered

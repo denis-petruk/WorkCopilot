@@ -15,16 +15,24 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
-from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from job_automation.entrypoints import _set_aside, _web_owner
-from job_automation.entrypoints._prompts import AutoRun
-from job_automation.entrypoints._web_run import NotAllowed, RunController, default_auto_run, plain_error
+from job_automation.entrypoints._owner import (
+    NotAllowed,
+    Owner,
+    change_answer,
+    chrome_found,
+    plain_error,
+    saved_answers,
+    search_terms,
+)
+from job_automation.entrypoints._search import Ending, search_jobs
+from job_automation.entrypoints._web_run import RunController, WebPerson
 from job_automation.entrypoints.config import AppSettings
+from job_automation.orchestration.run_ports import RunEvent
 
 _HOST = "127.0.0.1"
 _MAX_JSON = 65_536
@@ -42,24 +50,19 @@ _CSP = (
 _PDF_CSP = "default-src 'self'; object-src 'self'; frame-ancestors 'none'"
 
 
-def _set_aside_jobs() -> dict[str, Any]:
-    return {"jobs": [asdict(entry) for entry in _set_aside.set_aside(AppSettings())]}
-
-
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int = 0, auto_run: Callable[[], AutoRun] = default_auto_run) -> None:
+    def __init__(self, port: int = 0) -> None:
         super().__init__((_HOST, port), _Handler)
         self.token = secrets.token_urlsafe(32)  # the cookie secret: never in a link
         opened, printed = secrets.token_urlsafe(32), secrets.token_urlsafe(32)  # each works once
         self.links, self._opened, self._printed = {opened, printed}, opened, printed
         self.authority = f"{_HOST}:{self.server_address[1]}"
         self.cookie = f"workcopilot_{self.server_address[1]}"
-        self.run = RunController(auto_run)
-        self.key = _web_owner.KeyHolder()
-        self.uploading = threading.Lock()
-        self.candidate = _web_owner.status()
+        self.run = RunController()
+        self.owner = Owner()
+        self.changing = threading.Lock()  # one change to the key, résumé or details at a time
 
     @property
     def url(self) -> str:
@@ -83,12 +86,30 @@ class Server(ThreadingHTTPServer):
 
     def state(self) -> dict[str, Any]:
         return {
-            "key": self.key.where,
-            "chrome": _web_owner.chrome_found(),
-            **self.candidate,
+            "step": self.owner.step,
+            "key": self.owner.key.where,
+            "chrome": chrome_found(),
+            "outdated": self.owner.outdated,
             "run": self.run.state(),
-            "decision": self.run.prompts.decision() if self.run.active else None,
+            "decision": self.run.person.decision() if self.run.active else None,
         }
+
+    def begin(self, data: dict[str, Any]) -> None:
+        """The one button: everything typed is checked first, then it reads, saves and searches without asking."""
+        owner = self.owner
+        if owner.step not in ("check", "ready"):
+            raise NotAllowed("It needs your key and your résumé first.")
+        details = owner.check(data) if owner.step == "check" else None
+        private = [str(line) for line in data.get("private", ())]
+        title, location = search_terms(str(data["title"]), str(data["location"]), owner.candidate)
+
+        async def work(person: WebPerson, say: Callable[[RunEvent], None]) -> Ending:
+            if details is not None:
+                say(RunEvent("note", "Reading your résumé."))
+                await owner.save(*details, private)
+            return await search_jobs(AppSettings(), person, say, title=title, location=location)
+
+        self.run.start(work)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -169,14 +190,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, asset.read_bytes(), kind)
             if url.path == "/api/state":
                 return self._json(self.server.state())
-            if url.path == "/api/profile":
-                return self._json(_web_owner.profile())
-            if url.path == "/api/set-aside":
-                return self._json(_set_aside_jobs())
+            if url.path == "/api/details":
+                return self._json(self.server.owner.details())
             if url.path == "/api/answers":
-                return self._json(_web_owner.saved_answers())
+                return self._json(saved_answers())
             parts = url.path.split("/")
-            if len(parts) == 4 and parts[1] == "files" and (data := self.server.run.prompts.file(parts[2], parts[3])):
+            if len(parts) == 4 and parts[1] == "files" and (data := self.server.run.person.file(parts[2], parts[3])):
                 return self._send(200, data, "application/pdf", csp=_PDF_CSP)
             self._refuse(404, "Not found.")
         except NotAllowed as exc:
@@ -195,7 +214,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(length))
         try:
             if path == "/api/resume":
-                return self._upload(body)
+                return self._change(lambda owner: owner.upload(body))
             if self.headers.get("Content-Type") != "application/json":
                 return self._refuse(415, "Expected JSON.")
             data = json.loads(body or b"{}")
@@ -210,56 +229,36 @@ class _Handler(BaseHTTPRequestHandler):
             print(f"web: request_failed {type(exc).__name__}", file=sys.stderr)
             self._refuse(500, plain_error(exc))
 
-    def _upload(self, body: bytes) -> None:
+    def _change(self, change: Callable[[Owner], None]) -> None:
+        """One change to what the owner gave; the search reads it, so not while that runs."""
         server = self.server
-        if server.key.where is None:
-            raise NotAllowed("Add your NVIDIA key first.")
         if server.run.active:
-            raise NotAllowed("Stop the search before you change your résumé.")
-        if not server.uploading.acquire(blocking=False):
-            raise NotAllowed("It’s still reading your résumé.")
+            raise NotAllowed("Stop the search first.")
+        if not server.changing.acquire(blocking=False):
+            raise NotAllowed("It’s still busy with the last thing. Give it a moment.")
         try:
-            def lines(header: str) -> list[str] | None:  # absent until the owner has checked the lines
-                value = self.headers.get(header)
-                return None if value is None else [str(line) for line in json.loads(unquote(value))]
-
-            name = unquote(self.headers.get("X-Owner-Name", ""))
-            review = _web_owner.upload(body, name, lines("X-Private-Lines"), lines("X-Released-Lines"))
+            change(server.owner)
         finally:
-            server.candidate = _web_owner.status()
-            server.uploading.release()
-        self._json(server.state() | ({"review": review} if review else {}))
+            server.changing.release()
+        self._json(server.state())
 
     def _act(self, path: str, data: dict[str, Any]) -> None:
         server = self.server
         if path == "/api/key":
-            server.key.save(str(data["key"]).strip())
-        elif path == "/api/profile":
-            if server.run.active:
-                raise NotAllowed("Stop the search before you change your details.")
-            try:
-                saved = _web_owner.save_profile(data)
-            finally:
-                server.candidate = _web_owner.status()
-            return self._json(saved)
-        elif path == "/api/start":
-            if server.key.where is None or not server.candidate["ready"]:
-                raise NotAllowed("It needs your key and your résumé first.")
-            if server.run.active:
-                raise NotAllowed("It’s already looking.")
-            server.run.start(*_web_owner.search_terms(str(data["title"]), str(data["location"])))
-        elif path == "/api/set-aside":
-            if server.run.active:
-                raise NotAllowed("Stop the search first.")
-            _set_aside.act(AppSettings(), str(data["id"]), str(data["action"]))
-            return self._json(_set_aside_jobs())
-        elif path == "/api/answers":
-            _web_owner.change_answer(data)
-            return self._json(_web_owner.saved_answers())
-        elif path == "/api/stop":
+            return self._change(lambda owner: owner.key.save(str(data["key"]).strip()))
+        if path == "/api/name":
+            return self._change(lambda owner: owner.name(str(data["name"])))
+        if path == "/api/details":
+            return self._change(lambda owner: owner.change(data))
+        if path == "/api/begin":
+            return self._change(lambda _owner: server.begin(data))
+        if path == "/api/answers":
+            change_answer(str(data["scope"]), str(data["label"]), str(data["value"]))
+            return self._json(saved_answers())
+        if path == "/api/stop":
             server.run.stop()
         elif path == "/api/answer":
-            server.run.prompts.answer(str(data["id"]), data["value"])
+            server.run.person.answer(str(data["id"]), str(data["answer"]))
         else:
             return self._refuse(404, "Not found.")
         self._json(server.state())
