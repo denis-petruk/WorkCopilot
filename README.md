@@ -8,7 +8,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 
 *Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it. (Invented jobs.)*
 
-I ran the whole path live, from upload to a detected Submit, against a local stand-in for Greenhouse: [results, including what failed](docs/proof.md), [screenshots](docs/images) and a [short video](docs/images/flow.webm).
+[**Watch a full run in 90 seconds**](docs/images/flow.webm): upload, two questions, four applications. The model is live, the person and the jobs are invented. [What it proves, what failed on the way and what it doesn't prove](docs/proof.md).
 
 ## Start without a terminal
 
@@ -90,8 +90,8 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - Your work history does leave your computer. There is no fully local mode in this version.
 - The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
 - The app never asks during a run. What it cannot fill, such as pay, consent or some city search boxes, is listed when it hands you the form.
-- The page and the run were rebuilt on 2026-12-23. They pass offline tests and a scripted run in real Chrome. *Live check pending.*
-- The full path ran live against a stand-in site, not a real employer. Tests and evaluations never submit an application.
+- The full path ran live against local copies of forms, never a real employer's page. Tests and evaluations never submit an application.
+- The privacy filter can miss things. In a test with 163 invented lines meant to fool it, from many countries, 47 got through. All 47 were on the list you check before anything is sent, so read that list.
 - The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
 
 See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md).

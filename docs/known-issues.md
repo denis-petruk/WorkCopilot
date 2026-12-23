@@ -1,6 +1,6 @@
 # Known issues
 
-Open defects, and defects fixed in code that a live run has not confirmed yet. Last checked on 2026-12-22 against [the live run](proof.md), which used a stand-in site. A row is removed when a live run confirms its fix. The **Area** column matches the [roadmap](roadmap.md). *Live check* means the fix is in the code and only the confirmation is missing.
+Open defects, and defects fixed in code that a live run has not confirmed yet. Last checked against [the live runs of 2026-12-23](proof.md), which used local copies of forms. A row is removed when a live run confirms its fix. The **Area** column matches the [roadmap](roadmap.md). *Live check* means the fix is in the code and only the confirmation is missing.
 
 ## How a row is added and closed
 

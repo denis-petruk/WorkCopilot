@@ -1,46 +1,56 @@
 # Proof of a full run
 
-Run on 2026-12-22 at commit `66b9a1f`: the real `web` command driven in Chrome, the live NVIDIA model, one invented person. Greenhouse was a local stand-in with invented postings; a proxy blocked other sites.
+One recorded run on 2026-12-23, start to finish in **90 seconds**: the real app driven in real Chrome, with the live NVIDIA model. The person, the résumé, the companies and the jobs are invented. The job site was a local copy, and a proxy blocked everything else, so no employer received anything. A script played the person: it approved the documents and clicked Submit.
 
-The video and screenshots show the page as it looked in that run. I redesigned it and rewrote its wording later the same day, and checked the new page with a scripted run in real Chrome, not with the live model. On 2026-12-23 I rebuilt the page and the run around two questions and two stops per job, so the rows about released lines, asked questions and reposts describe the older version. *Live check pending* for the new one.
+[**Watch the video**](images/flow.webm) (real speed). Pictures, from a scripted run with invented data: [key](images/1-key.png) · [check](images/2-check.png) · [approve](images/3-approve.png) · [submit](images/4-submit.png) · [on a phone](images/4-submit-phone.png) · [done](images/5-done.png).
 
-[Video](images/flow.webm) (sped up) · [screenshots](images). The 2x screenshots come from a second pass over the same data (5 more requests, 0 identifiers, nothing submitted); form and finished views are 1x from the recorded run.
-
-| Step | Result |
+| What should happen | What happened |
 | --- | --- |
-| Lines shown before sending; one kept line released | Pass: nothing sent first |
-| Review and approve documents | Pass, no warnings |
-| Salary, legal, office, certification questions | Answered by the person only |
-| Stop at handoff, Start | Pass |
-| Person clicks Submit; app notices | Pass, twice (2.4 s, 2.5 s) |
-| Not submitted, then offered again | Pass |
-| Reposted job | Pass: asks first |
-| Senior and US-only postings | Left out |
-| One more Start | Nothing left, 0 model requests |
-| Name, contact details, address, links in 28 requests | 0 found (city is sent in job lines) |
-| Word from a withheld line in any request | Not found |
-| Released line in requests | 1, as intended |
-| No browser offer to save the key | **Fail** (W-5) |
+| Nothing is sent before the person sees it | 39 work lines were shown first; 10 personal lines stayed on the computer |
+| At most three questions, none during the run | Two: allowed to work in Canada, sponsorship needed |
+| Jobs that cannot fit are left out | The senior role and the US-only role never reached the model |
+| Two stops per job | Four jobs, eight stops: approve, Submit, four times over |
+| Legal answers only for the country the person answered for | Three Canadian forms filled. A Vancouver job with a form about the US was left empty for the person |
+| Pay and "I certify this is true" are the person's | Left empty and listed on all four forms |
+| Only the person sends it | Four clicks by the person, all four noticed |
+| No name, contact detail, street, postal code or link reaches the model | 0 found in all 14 requests |
 
-Run time 8 min 37 s with the person's steps; 28 model requests, all HTTP 200; 51,282 prompt and 8,184 completion tokens; 184 s of model time.
+14 model requests, all answered; 14,941 tokens in, 3,675 out.
 
-## Failures and limits
+## The same run with a real résumé
 
-- A first recording hit a test-driver bug and was restarted (6 requests, 0 identifiers).
-- The driver's time limit cut one script; the app waited and another carried on.
-- Fixed after rehearsals: a certification answered by the person never reached the form; the email was cut off. The key-prompt fix did not work.
-- Open ([known issues](known-issues.md)): notice period typed as `0`; "CA" for Canada; documents re-approved after Stop; a progress line cut.
-- The city box offered no suggestions; the person typed it.
-- Not tested: a real employer's form, a CAPTCHA, a system keychain, the macOS and Windows launchers. The Linux launcher started from a fresh download and served the page. Not rerun here: terminal `auto`, real postings, an older profile.
+I also ran it for five minutes with my own five-page résumé, with my name and contacts replaced. The jobs came from the live Greenhouse boards and the forms had the employers' real questions, but were filled in on local copies.
+
+- **Seven applications in five minutes**, two stops each, nothing asked in between. The first was ready to read after about 75 seconds.
+- **70 model requests, 0 identifiers**, neither my real ones nor the replaced ones.
+- Every résumé and letter was one page. I found nothing false in them.
+
+That video stays private, because it shows my work history.
+
+## What these runs found
+
+Each of these was a real failure in an earlier try on the same day. Each has a test now.
+
+- A long résumé did not load: one emptied link spoiled the whole answer, and the model left out two of three projects.
+- About 200 skills never fitted on one page, so all four matching jobs were skipped.
+- The page flashed the question for a name while it was still reading the name.
+- "Do you need sponsorship?" was answered for Canada on a form that asks about the US.
+- "How did you hear about us?" got "Company website" for a job found on a job board. This was fixed after the recording.
+
+## Not proven
+
+- **No real employer's form was touched.** Real pages have date pickers, city boxes and CAPTCHAs that a local copy lacks.
+- The macOS and Windows launchers were not run.
+- One real résumé and one invented one are two people, not a study.
+- The letters are true, but they read like a list of résumé lines.
 
 ## Repeat it
 
 Offline, no model or site calls:
 
 ```bash
-uv sync --locked --extra test --extra browser
 .venv/bin/python -m pytest -q tests/integration/test_search.py tests/integration/test_never_twice.py \
   tests/entrypoints/test_web_flow_browser.py
 ```
 
-Live: `python -m job_automation web` with your own key. The stand-in site is not in the repository.
+Live: `python -m job_automation` with your own key. The local copy of the job site is not in the repository.

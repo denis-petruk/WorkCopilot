@@ -2,6 +2,13 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: a full live run, and what it found
+
+- **I ran the finished app live, with an invented person and with my own résumé,** and replaced the old video and pictures. *Why:* the old ones showed an app that no longer exists. [The proof](docs/proof.md).
+- **A form that also asks about another country leaves "do you need sponsorship?" to you.** *Why:* a Vancouver job used the form of its US jobs, and the Canadian answer could be false there.
+- **"How did you hear about us?" is never answered with "Company website".** *Why:* the job came from a job board.
+- **A profile checked by the older, weaker filter needs the résumé again.** Contacts and answers stay. *Why:* it may hold lines the new filter would keep back.
+
 ## 2026-12-23: more of what is personal stays here
 
 - **Correcting your name on the check screen hides the lines again** before anything is sent. *Why:* the résumé went out hidden with the name code had guessed.
