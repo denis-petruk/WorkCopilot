@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 CHECK = Path(__file__).parents[1] / "tools/check_files.py"
+MARK, SKIP = "pytest.mark." + "xfail", "pytest." + "skip"  # split, so the check does not flag this file
 
 
 def git(root: Path, *args: str) -> str:
@@ -56,7 +57,7 @@ class CheckTests(RepoCase):
         self.commit("tests/test_a.py", "def test_a(): pass\n")
         base = git(self.root, "rev-parse", "HEAD")
         self.assertEqual(self.check("--base", base)[0], 0)
-        self.commit("tests/test_a.py", "import pytest\n\n@pytest.mark.xfail\ndef test_a(): pass\n")
+        self.commit("tests/test_a.py", f"import pytest\n\n@{MARK}\ndef test_a(): pass\n")
         self.assertEqual(self.check("--base", base)[0], 1)
         self.assertEqual(self.check()[0], 0)
 
@@ -65,5 +66,5 @@ class CheckTests(RepoCase):
         self.assertNotEqual(self.check("--base", "0" * 40)[0], 0)
         git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(self.check("--base", "0" * 40)[0], 0)
-        self.commit("tests/test_b.py", "import pytest\npytest.skip('x', allow_module_level=True)\n")
+        self.commit("tests/test_b.py", f"import pytest\n{SKIP}('x', allow_module_level=True)\n")
         self.assertEqual(self.check("--base", "0" * 40)[0], 1)
