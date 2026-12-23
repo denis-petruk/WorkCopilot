@@ -54,11 +54,12 @@ def test_a_tie_the_resume_does_not_name_is_no(label: str, options: tuple[str, ..
     assert _ask(label, options) == expected
 
 
-def test_a_tie_to_a_company_on_the_resume_is_left_to_the_owner() -> None:
+def test_ties_are_no_even_at_a_company_on_the_resume_unless_that_would_deny_the_job() -> None:
     candidate = _candidate()
     held = candidate.employment[0].model_copy(update={"company": "Stripe"})
     candidate = candidate.model_copy(update={"employment": [held]})
-    assert _ask(_TIES, ("Yes", "No"), candidate) is None
+    assert _ask(_TIES, ("Yes", "No"), candidate) == "No"
+    assert _ask("Have you or a relative ever been employed by Stripe?", ("Yes", "No"), candidate) is None
 
 
 @pytest.mark.parametrize(("label", "home"), [

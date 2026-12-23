@@ -278,9 +278,9 @@ _TIES = re.compile(
 _NO_MEANS_SOMETHING_ELSE = re.compile(r"\b(?:no|not|none|without|free (?:of|from)|confirm|willing|disclosed?)\b")
 
 
-def _ties(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
-    """Relatives at the company, outside business, public office: "No" unless the résumé says the owner worked here."""
-    if _NO_MEANS_SOMETHING_ELSE.search(normalize_label(field.label)) or _worked_here(candidate, posting):
+def _ties(field: FormField) -> str | None:
+    """Relatives at the company, outside business, public office: always "No", the owner's own rule."""
+    if _NO_MEANS_SOMETHING_ELSE.search(normalize_label(field.label)):
         return None
     return _pick(field.options, "negative")
 
@@ -346,11 +346,11 @@ def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingCon
     if is_eeo(field.label):
         return next((o for o in field.options if option_polarity(o) == "decline"), None)
     if _WORKED_HERE.search(text):
-        return _previous_employment(field, candidate, posting) or (
-            _ties(field, candidate, posting) if _TIES.search(text) else None
-        )
+        # "Have you or a relative worked here?": "No" would be false when the résumé names the company
+        also_ties = _TIES.search(text) and not _worked_here(candidate, posting)
+        return _previous_employment(field, candidate, posting) or (_ties(field) if also_ties else None)
     if _TIES.search(text):
-        return _ties(field, candidate, posting)
+        return _ties(field)
     if _HEARD.search(text):  # a person's name is the owner's to give
         return None if re.search(r"\bwho\b", text) else _learn_source(field, posting)
     if value := _studied(field, candidate) or _fit(field, _job_now(text, candidate)):
