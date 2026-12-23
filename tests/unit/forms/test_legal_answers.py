@@ -10,7 +10,7 @@ import pytest
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.forms.domain.fill import is_sensitive, legal_question
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
+from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer, page_answers
 from tests.support.forms_rig import _authorization, _form, _Rig, _select, _sync, _values
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, sample_forms_candidate
@@ -359,3 +359,21 @@ def test_an_option_that_promises_the_other_fact_needs_both_answers() -> None:
     profile = unauthorized.application_profile.model_copy(update={"work_authorizations": entries})
     unauthorized = unauthorized.model_copy(update={"application_profile": profile})
     assert confirmed_answer(field, unauthorized, posting) is None
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [("Are you legally authorized to work in the US?", None), ("Are you authorized to work in Canada?", "No"),
+     ("Are you authorized to work for Example US?", "No")],
+)
+def test_a_form_that_asks_about_another_country_leaves_the_open_question(other: str, expected: str | None) -> None:
+    """Live: a Vancouver job used the form of its US jobs, so "No" from the Canadian answer could be false."""
+    facts = ApplicationProfile(work_authorizations=[_authorization("CA", True, False)])
+    candidate = build_candidate(sample_forms_candidate()).model_copy(update={"application_profile": facts})
+    labels = {
+        "open": "Will you now or in the future require sponsorship for work authorization?",
+        "named": "Do you require sponsorship to work in Canada?", "other": other,
+    }
+    fields = [FormField(id=key, kind="select", label=label, options=_YN) for key, label in labels.items()]
+    answers = page_answers(fields, candidate, PostingContext("Example US", "CA", "Greenhouse"))
+    assert answers["open"] == expected and answers["named"] == "No"

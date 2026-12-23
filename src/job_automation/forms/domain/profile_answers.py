@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import pycountry
@@ -257,6 +257,10 @@ def page_answers(
     fields: Sequence[FormField], candidate: Candidate, posting: PostingContext
 ) -> Mapping[str, str | None]:
     """The answer for every field but uploads, by id. A radio group is one question: only its button is ticked."""
+    legal = [without_employer(f.label, posting.employer) for f in fields if is_legal_fact(f.label)]
+    if any(set(country_codes(label)) - {posting.country} for label in legal):
+        # A form shared with jobs elsewhere: "do you need sponsorship?" may mean that other country.
+        posting = replace(posting, country=None)
     answers: dict[str, str | None] = {}
     for field in fields:
         if field.kind == "file":
