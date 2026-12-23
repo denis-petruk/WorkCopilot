@@ -425,11 +425,8 @@ class EgressGuard(LLMPort, LLMToolPort):
         messages = tuple(
             m.model_copy(update={"content": _mask_value(m.content, known, found)}) for m in request.messages
         )
-        prompt, hits = mask(request.prompt, known)
-        if not messages:  # otherwise the prompt repeats the messages: mask it, count them once
-            found.update(hits)
         self._report(found)
-        clean = request.model_copy(update={"messages": messages, "prompt": prompt})
+        clean = request.model_copy(update={"messages": messages})
         return await cast(LLMPort, self.inner).invoke(clean, schema)
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
@@ -446,9 +443,3 @@ class EgressGuard(LLMPort, LLMToolPort):
         self._report(found)
         return self.inner.invoke_tools(replace(request, messages=tuple(messages)))
 
-
-__all__ = [
-    "EMAIL", "GOVERNMENT_ID", "PHONE", "REFERENCE_NUMBER", "EgressGuard", "Identifiers", "bare_link",
-    "blank_references", "fold_accents", "has_placeholder", "known_identifiers", "loading", "mask", "phone_spans",
-    "reference_spans", "strip_placeholders",
-]  # fmt: skip

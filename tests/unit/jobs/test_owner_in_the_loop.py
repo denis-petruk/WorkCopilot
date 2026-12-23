@@ -180,8 +180,8 @@ def test_extraction_trace_rows_carry_the_run_id(tmp_path: Path) -> None:
     publisher = TracePublisher(JsonlTraceSink(tmp_path))
 
     async def extract(chunks: JobChunks) -> JobModel:
-        with publisher.scope("job_search", "extract_job_requirements"):
-            return JobModel(countries=("CA",))
+        publisher.sink({"event": "call.completed"})  # as a traced model call writes it
+        return JobModel(countries=("CA",))
 
     extractor = cast(JobModelExtractor, SimpleNamespace(extract=extract))
     _run(replace(ports, extractor=extractor, interrupts=lambda payload: "skip"))

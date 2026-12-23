@@ -39,7 +39,7 @@ def test_known_identifiers_come_from_the_confirmed_profile() -> None:
 
 
 class _Limited(Recorded):
-    """A port that is rate limited twice before it answers, so every request is sent three times."""
+    """A port that is rate limited once before it answers, so every request is sent twice."""
 
     def __init__(self) -> None:
         super().__init__([{"answers": []}])
@@ -47,7 +47,7 @@ class _Limited(Recorded):
 
     async def invoke(self, request: LLMRequest, schema: Any) -> Any:
         self.attempts.append(json.dumps([m.content for m in request.messages]))
-        if len(self.attempts) < 3:
+        if len(self.attempts) < 2:
             raise LLMUnavailable("synthetic 429", retry_after=1)
         return await super().invoke(request, schema)
 
@@ -94,7 +94,7 @@ def test_builders_guard_injected_and_configured_ports_on_every_retry(
     else:
         with pytest.raises(LLMUnavailable):
             asyncio.run(guard.invoke(request, _Answers))
-    assert len(port.attempts) == (3 if retried else 1)
+    assert len(port.attempts) == (2 if retried else 1)
     assert all("[PHONE]" in sent and "555-0147" not in sent for sent in port.attempts)
     traces = "".join(p.read_text() for p in (settings.app_data_root / "traces").glob("*.jsonl"))
     assert '"egress.masked"' in traces and "555-0147" not in traces

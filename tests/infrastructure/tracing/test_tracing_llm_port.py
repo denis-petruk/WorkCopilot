@@ -1,65 +1,36 @@
-"""Tracing LLM port records calls."""
+"""The trace file is private and one JSON object per line."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
-import pytest
-from pydantic import BaseModel
-
-from job_automation.infrastructure.tracing.trace_sink import (
-    TracingLLMPort,
-    build_trace_publisher,
-    build_trace_sink,
-)
-from job_automation.shared.ids import RequestId
-from job_automation.shared.llm import LLMMessage, LLMPriority, LLMRequest, LLMResult, UsageSnapshot
+from job_automation.infrastructure.tracing.trace_sink import build_trace_sink
+from job_automation.shared.llm_trace import run_trace
 from tests.support.traces import read_recent_traces
 
 
-def test_tracing_llm_port_records_completed_and_failed_calls(tmp_path: Path) -> None:
+def test_rows_are_appended_to_a_private_file_with_the_run_ids(tmp_path: Path) -> None:
     root = tmp_path / "data"
     sink = build_trace_sink(root)
+    sink({"event": "call.completed"})
+    with run_trace("extract", "run-1", {}):
+        sink.record_direct({"event": "call.failed"})
 
-    class _DummySchema(BaseModel):
-        ok: bool = True
+    (path,) = (root / "traces").iterdir()
+    assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
+    second, first = read_recent_traces(root)
+    assert first["event"] == "call.completed" and first["ts"] and "run_id" not in first
+    assert (second["event"], second["node"], second["run_id"]) == ("call.failed", "extract", "run-1")
 
-    class _Port:
-        def __init__(self, error: Exception | None = None) -> None:
-            self.error = error
 
-        async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-            if self.error:
-                raise self.error
-            return LLMResult(
-                request_id=request.request_id, parsed=_DummySchema(), model_name="writer-model",
-                usage=UsageSnapshot(calls=1, prompt_tokens=50, completion_tokens=20),
-            )
-
-    req = LLMRequest(
-        request_id=RequestId("req-1"),
-        schema_name="_DummySchema",
-        model_role="MODEL_WRITER",
-        priority=LLMPriority.TAILORING,
-        max_tokens=100,
-        timeout_s=10.0,
-        messages=(LLMMessage(role="user", content="hi"),),
-    )
-    ok_port = TracingLLMPort(_Port(), sink, workflow="tailoring", role="MODEL_WRITER", model="writer-model")
-    asyncio.run(ok_port.invoke(req, _DummySchema))
-
-    failing = _Port(RuntimeError("boom"))
-    fail_port = TracingLLMPort(failing, sink, workflow="forms", role="MODEL_FORM", model="form-model")
-    with pytest.raises(RuntimeError, match="boom"):
-        asyncio.run(fail_port.invoke(req, _DummySchema))
-
-    rows = read_recent_traces(root, limit=5)
-    assert len(rows) == 2
-    assert rows[0]["event"] == "call.failed" and rows[0]["error"] == "RuntimeError"
-    assert rows[1]["event"] == "call.completed" and rows[1]["prompt_tokens"] == 50
-
-    publisher = build_trace_publisher(root)
-    with publisher.scope("job_search", "extract_job_requirements"):
-        pass
-    assert len(read_recent_traces(root, limit=10)) >= 4
+def test_a_linked_trace_file_is_not_written_through(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    sink = build_trace_sink(root)
+    sink({"event": "one"})
+    (path,) = (root / "traces").iterdir()
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    path.unlink()
+    path.symlink_to(target)
+    sink({"event": "two"})  # a trace never fails the work it describes
+    assert target.read_text() == ""

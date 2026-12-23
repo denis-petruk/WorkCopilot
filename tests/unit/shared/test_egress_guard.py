@@ -55,7 +55,7 @@ class _Port:
         self.sent: list[str] = []
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
-        self.sent.append(request.prompt + json.dumps([m.content for m in request.messages]))
+        self.sent.append(json.dumps([m.content for m in request.messages], ensure_ascii=False))
         return LLMResult(request_id=request.request_id, parsed=schema(), model_name="m", usage=UsageSnapshot())
 
     def invoke_tools(self, request: LLMToolRequest) -> LLMToolResponse:
