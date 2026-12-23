@@ -209,7 +209,8 @@ _WORK_LINES: dict[str, tuple[str, ...]] = {
 def _load_layout(
     context: World, recorder: Recorder, name: str, text: str, work: tuple[str, ...], kept: list[bool],
 ) -> None:
-    """Nothing goes out until the owner has checked the lines; then only work lines do."""
+    """Nothing goes out until the owner has checked the lines; then only work lines do. A skill list that code
+    reads itself counts as kept although it is not sent."""
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
     before = len(recorder.calls)
     try:
@@ -219,13 +220,14 @@ def _load_layout(
             raise AssertionError("a request was sent before the owner checked the lines") from None
     else:
         raise AssertionError("the load did not ask the owner to check the lines")
-    asyncio.run(service.ingest_and_extract_resume(
+    saved = asyncio.run(service.ingest_and_extract_resume(
         raw_bytes=text.encode(), filename="cv.md", owner_name=name, private_lines=(),
     ))  # fmt: skip
+    read = ", ".join(skill.name for skill in saved.skills)
     sent = "\n".join(graders.request_text(call.body) for call in recorder.calls[before:])
     job = ("Developer, Example Corp (2021 - 2024)", "Served 2,000 users with 3 Python services under ISO 27001")
     lines = (*job, *work)
-    kept.extend(line in sent for line in lines)
+    kept.extend(line in sent or line.split(": ", 1)[-1] in read for line in lines)  # "Category: a, b"
 
 
 def _load_two_pages(context: World) -> None:

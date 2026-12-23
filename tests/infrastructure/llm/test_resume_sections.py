@@ -88,7 +88,7 @@ class _Sections:
 def test_repeated_sections_keep_distinct_positions_and_details_without_cross_section_echoes() -> None:
     port = _Sections(failures=frozenset({1}))
     result = asyncio.run(LLMResumeParser(port).extract(_SOURCE))
-    assert 2 <= len(port.calls) <= 4
+    assert len(port.calls) >= 4  # three parts, one of them asked twice
     assert result.first_name == "Alex" and result.education and result.education[0].institution == "North Lake College"
     assert result.experience and [(r.company, r.title) for r in result.experience] == [
         ("Coast Labs", "Developer"), ("Coast Labs", "Lead"), ("Valley Library", "Developer")
@@ -98,12 +98,13 @@ def test_repeated_sections_keep_distinct_positions_and_details_without_cross_sec
     assert result.projects[0].highlights == ["Charted local weather."]
 
 
-@pytest.mark.parametrize(("error", "calls"), [(LLMTimeout, 2), (LLMSchemaError, 3)])
+@pytest.mark.parametrize(("error", "calls"), [(LLMTimeout, 1), (LLMSchemaError, 2)])
 def test_only_a_broken_answer_is_asked_for_again_and_only_once(error: type[Exception], calls: int) -> None:
     port = _Sections(failures=frozenset(range(2, 10)), error=error)
     with pytest.raises(error):
         asyncio.run(LLMResumeParser(port, max_retries=5).extract(_SOURCE))
-    assert len(port.calls) == calls  # the first part, then the second; a broken answer once more
+    # three parts side by side; only the broken answer is asked for once more
+    assert sum(call.messages[-1].content == port.calls[1].messages[-1].content for call in port.calls) == calls
 
 
 _NO_PROJECTS = _SOURCE[: _SOURCE.index("Projects\n", _SOURCE.index("Valley Library"))].replace(
@@ -124,8 +125,8 @@ _DESCRIPTIVE = _SOURCE.replace("Selected Projects\nRain Gauge\n", "").replace(
 )
 def test_the_headings_decide_how_many_calls_are_made(source: str, calls: int, roles: int, projects: int) -> None:
     port = _Sections()
-    result = asyncio.run(LLMResumeParser(port).extract(source))
-    assert len(port.calls) == calls
+    result = asyncio.run(LLMResumeParser(port, max_retries=0).extract(source))
+    assert len(port.calls) == calls  # one call per part
     assert len(result.experience or []) == roles and len(result.projects or []) == projects
 
 
@@ -134,12 +135,11 @@ def _four_sections() -> str:
     return _SOURCE.replace("Python, SQL", technical)
 
 
-def test_a_long_skills_section_travels_with_the_rest_of_the_profile() -> None:
+def test_a_long_skills_section_is_read_by_code_not_sent() -> None:
     port = _Sections()
-    asyncio.run(LLMResumeParser(port).extract(_four_sections()))
-    assert len(port.calls) == 3
-    calls_with_tools = [call for call in port.calls if "Unique tools" in call.messages[-1].content]
-    assert len(calls_with_tools) == 1 and "North Lake College" in calls_with_tools[0].messages[-1].content
+    read = asyncio.run(LLMResumeParser(port, max_retries=0).extract(_four_sections()))
+    assert len(port.calls) == 3 and not any("Unique tools" in call.messages[-1].content for call in port.calls)
+    assert sum(skill.source_category == "Unique tools" for skill in read.skills or []) == 500
 
 
 class _SlowPort:
@@ -265,7 +265,7 @@ def test_master_shape_gives_one_row_per_entry_with_leadership_as_a_project() -> 
     extracted = asyncio.run(LLMResumeParser(port).extract(_MASTER_SHAPE))
     result = checked_extraction(extracted, source_text=_MASTER_SHAPE, names=PlainSkillNames())
 
-    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v16"
+    assert RESUME_EXTRACTION_VERSION == "resume-extraction-v17"
     assert sum(map(len, port.chunks.values())) <= 4
     assert any("Workshop Mentor" in chunk for chunk in port.chunks["projects"])
     assert not any("Workshop Mentor" in chunk for chunk in port.chunks["experience"])

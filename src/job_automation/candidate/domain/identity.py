@@ -346,7 +346,8 @@ def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> Extract
 
     def back(value: object) -> object:
         if isinstance(value, str):
-            return re.sub(r"\[URL_\d+\]", lambda m: urls.get(m[0], m[0]), value)
+            # A model sometimes drops the brackets.
+            return re.sub(r"\[?\bURL_(\d+)\b\]?", lambda m: urls.get(f"[URL_{m[1]}]", m[0]), value)
         if isinstance(value, list):
             return [back(item) for item in value]
         if isinstance(value, dict):

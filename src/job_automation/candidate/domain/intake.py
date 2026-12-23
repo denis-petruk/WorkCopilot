@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, ValidationError
 
 from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import NonBlank
 from job_automation.skills.domain.models import ClosedModel
 
 # Bump when the prompt, the grounding or the mapping changes: the same file is then read again.
-RESUME_EXTRACTION_VERSION = "resume-extraction-v16"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v17"
 
 
 class _ExtractionDTO(ClosedModel):
@@ -89,6 +89,22 @@ class ExtractedResume(_ExtractionDTO):
     languages: list[ExtractedLanguage] | None = None
     interests: list[str] | None = None
     links: list[ExtractedLink] | None = None
+
+
+def without_invalid(payload: dict[str, object]) -> ExtractedResume:
+    """``payload`` as a reading; a bad value costs that value, or the one entry that cannot do without it."""
+    while True:
+        try:
+            return ExtractedResume.model_validate(payload)
+        except ValidationError as error:
+            first = error.errors(include_input=False)[0]
+            where = first["loc"][:-1] if first["type"] == "missing" else first["loc"]
+            if not where:
+                raise
+            holder: object = payload
+            for step in where[:-1]:
+                holder = holder[step]  # type: ignore[index]  # the path pydantic reported exists
+            del holder[where[-1]]  # type: ignore[attr-defined]  # a dict key or a list index
 
 
 @dataclass(frozen=True, slots=True, repr=False)

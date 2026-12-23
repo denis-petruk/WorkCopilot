@@ -18,7 +18,7 @@ from job_automation.candidate.domain.dates import (
     parse_partial_date,
 )
 from job_automation.candidate.domain.grounding import ground, stated_lines
-from job_automation.candidate.domain.intake import ExtractedResume
+from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
 from job_automation.candidate.domain.models import (
     Candidate,
     Link,
@@ -43,11 +43,8 @@ _NON_SKILL_PATTERNS = (
     re.compile(r"I[A-Z][a-z]+[A-Z]\w*"),  # IHttpClientFactory
     re.compile(r"[A-Z]{2,}s"),  # DTOs
 )
-_REQUIRED = {
-    "experience": ("company", "title"), "projects": ("name",), "education": ("institution",),
-    "credentials": ("name",), "skills": ("name",), "languages": ("name",),
-}  # fmt: skip
 _PLAIN_NAMES = PlainSkillNames()
+_ENTRIES = ("experience", "projects", "education", "credentials", "skills", "languages")
 _REMOTE = re.compile(
     r"^(?:fully |100% )?(?:remote(?:$|\s*[,(/|—–-])|work from home$|wfh$)|[ (/-]remote\)?$", re.IGNORECASE
 )
@@ -149,22 +146,16 @@ def checked_extraction(payload: ExtractedResume, *, source_text: str, names: Ski
     """The model's answer with every unsupported value emptied, and the entries that lost their identity gone."""
     data: dict[str, object] = sanitize_redacted_values(payload.model_dump(exclude_unset=True))
     stated = "\n".join(stated_lines(source_text))  # planned and study lines support nothing
+    stated_entries = sum(len(_rows(data, field)) for field in _ENTRIES)
     ground(data, stated, names)
-    stated_entries = 0
-    for field, required in _REQUIRED.items():
-        if isinstance(data.get(field), list):
-            stated_entries += len(cast(list[object], data[field]))
-            data[field] = [row for row in _rows(data, field) if all(_text(row.get(name)) for name in required)]
     for row in (r for r in _rows(data, "projects") if "links" in r):
         row["links"] = _supported_links(row.get("links"), source_text)
     if "links" in data:
         data["links"] = _supported_links(data["links"], source_text)
-    if stated_entries and not any(data.get(field) for field in _REQUIRED):
+    checked = without_invalid(data)  # an entry that lost its name, employer or school goes with it
+    if stated_entries and not any(getattr(checked, field) for field in _ENTRIES):
         raise CandidateInvariantError("candidate:invalid_extracted_field")
-    try:
-        return ExtractedResume.model_validate(data)
-    except ValidationError:
-        raise CandidateInvariantError("candidate:invalid_extracted_field") from None
+    return checked
 
 
 def _personal_info(payload: ExtractedResume, local: LocalPIIExtraction) -> dict[str, object]:
