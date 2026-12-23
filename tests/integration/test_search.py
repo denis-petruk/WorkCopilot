@@ -314,6 +314,25 @@ def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.Monkey
     assert not any(secret in text for text in asked for secret in ("Example Corp", "@", "Alex"))
 
 
+def test_when_the_model_names_only_wrong_titles_the_resume_is_searched_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig, asked = run_rig(monkeypatch, tmp_path), list[str]()
+
+    def ideas(schema: str, text: str) -> httpx.Response | None:
+        if schema != "SearchIdea":
+            return None
+        asked.append(text)
+        titles = {"titles": ["Quantum Gardener"], "years_experience": 3, "level": "mid"}
+        return reply({"content": json.dumps(titles)})
+
+    rig.wire.fault = ideas
+    ending = rig.run(title="")
+    assert ending.ok and ending.text.startswith("That’s all of them")  # looked once more, then stopped
+    assert rig.said().count("Looking once more") == 1 and len(asked) == 2
+    assert len(rig.owner.approvals) == 1 and rig.outcomes()[-1][0] == "applied"
+
+
 def test_without_an_idea_the_titles_come_from_the_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)  # the model's answer to the plan is not one
     assert rig.run(title="").ok and "Looking for:" not in rig.said()

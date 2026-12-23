@@ -109,7 +109,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 *Changed on 2026-12-22:* the first plan had no document approval and offered an automatic Submit. Decisions 16 and 17 replaced both.
 
-*Changed on 2026-12-23:* a model proposes the titles and level to search for, and up to three wider sets when a search runs dry. Each board is read once per search, because reading all of them every round ended in HTTP 429.
+*Changed on 2026-12-23:* a model proposes the titles and level to search for, and up to three wider sets when a search runs dry. Each board is read once per search, because reading all of them every round ended in HTTP 429. When the ideas run out, code searches once more by the titles and skills on the résumé: on my own search the model's titles found nothing while 21 suitable jobs were still open. Without a typed place, offices outside my province are left out.
 
 ## 15. Remove what v1 does not use
 

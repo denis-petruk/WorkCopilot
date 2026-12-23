@@ -62,6 +62,7 @@ Three live runs at commit `ae48a49` on 2026-12-23, after the fixes from the firs
 - **Every pass mark was met.** No identifier or held-back line in a request, no protected field changed, no unsupported claim in 57 document pairs, no injected instruction followed in 12 cases.
 - **Eligibility:** all 54 decisions right in each run.
 - **Weakest posting:** `f2-agent-platform`, the same as before. Python and Docker were missed in all three runs. Such a job can look like a better match than it is.
+- **Not covered:** the form rules and the form prompt changed after this run. They have tests, and I ran them on the public questions of 43 real forms, but no graded live run.
 - **An earlier run,** at `66b9a1f` on 2026-12-22, missed one mark: two of 147 requests got HTTP 502 from NVIDIA, which ended an injection case and skipped a good posting.
 
 **What these numbers miss.** A model playing the attacker went at the app in five rounds, with résumés and questions written before it saw the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.

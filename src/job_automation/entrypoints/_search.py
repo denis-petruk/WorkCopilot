@@ -13,6 +13,7 @@ from job_automation.entrypoints.bootstrap import (
     build_search_planner,
     open_run,
     ready_candidate,
+    resume_search_plan,
     search_facts,
 )
 from job_automation.entrypoints.config import AppSettings
@@ -68,6 +69,13 @@ class _Ideas:
         return plan
 
 
+def _resume_plan(settings: AppSettings) -> SearchPlan | None:
+    try:
+        return resume_search_plan(ready_candidate(app_database(settings)))
+    except ValueError:  # no title and no known skill on the résumé
+        return None
+
+
 async def _round(ports: RunPorts, diary: RunDiary) -> RunReport:
     try:
         return await run_round(ports)
@@ -97,6 +105,11 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
             if ideas is not None and (wider := await ideas.next()) is not None:
                 plan = wider
                 continue
+            if ideas is not None and plan is not None:  # the model's titles are narrow: look once by the résumé's own
+                ideas, plan = None, _resume_plan(settings)
+                if plan is not None:
+                    say(RunEvent("note", f"Looking once more, by what your résumé says: {plan.describe()}."))
+                    continue
             return Ending(f"That’s all of them. No matching jobs left.{note}")
         if report.stopped == "model_unavailable" or report.error.startswith(_BUSY):
             if waited:

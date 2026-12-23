@@ -347,7 +347,7 @@ def search_query(title: str, location: str, boards: str) -> SearchQuery:
     )  # fmt: skip
 
 
-def _search_plan(candidate: Candidate) -> SearchPlan:
+def resume_search_plan(candidate: Candidate) -> SearchPlan:
     """The titles to look for when the owner typed none."""
     plan = build_search_plan(
         [position.title for employer in candidate.employment for position in employer.positions],
@@ -525,7 +525,7 @@ def open_run(
     query = search_query(title, location or search_country(active), settings.greenhouse_boards or CATALOG_BOARDS)
     outcomes, applied = build_outcome_store(database), _AppliedBefore(database).posting
     adapter = GreenhouseAdapter(
-        plan=(plan or _search_plan(active)) if query.title == PROFILE_TITLE else None,
+        plan=(plan or resume_search_plan(active)) if query.title == PROFILE_TITLE else None,
         unhandled=lambda found: unhandled(near_home(found, active, location), outcomes.latest(), applied, versions),
         page_size=GREENHOUSE_CANDIDATE_LIMIT, catalog=SQLiteBoardCatalog(database), listings=listings,
     )  # fmt: skip

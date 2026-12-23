@@ -14,6 +14,7 @@ This is my diary of the project: what changed and why. Newest first. The longer 
 - **Offices in another province are left out of the search.** Remote jobs, offices in my province and jobs that name no city stay. *Why:* I live in Toronto and was offered an office in Vancouver.
 - **The job site's name is typed only where a form asks how I heard about the job.** *Why:* "what you're excited to learn about rendering" in an essay question was taken for that, and got the word "Greenhouse".
 - **Postal code and street address come from the profile.** *Why:* they were there, but the forms left them to me.
+- **The search looks once more by the résumé before it gives up.** *Why:* it said "no matching jobs left" while 21 were open. The model had proposed narrow titles such as "backend developer", and "Backend Engineer" or "Data Scientist" did not match them.
 - **"I have read your privacy policy" is agreed to in code and listed before Submit.** *Why:* I want required fields filled without me. Arbitration, "I certify", background checks and signatures still wait for me.
 - **More required fields fill themselves:** a parent company I never worked at, a list headed "Work Authorization", "I already live nearby", where I will work from. Long "tell us about" questions go to the model. *Why:* on 43 real forms 24 required questions were still mine; now 17 of 336 are.
 - **Restrictions from an earlier employer are never guessed by the model.** *Why:* it answered "No" to a question about something it cannot know.

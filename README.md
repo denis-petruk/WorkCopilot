@@ -64,19 +64,49 @@ flowchart TD
 
 Blue is Python, orange is a model call, green is you. A CAPTCHA is yours to pass before you click Submit. The run ends when nothing eligible is left or the daily limit is reached.
 
-## What the model sees
+## Why I mask personal data
+
+The model needs to know what I did. It does not need to know who I am. My résumé goes to a service I do not control, so the safest detail is the one I never send.
 
 | Sent to NVIDIA | Kept on your computer |
 | --- | --- |
 | Employers, job titles, dates, projects, skills, education | Name, email, phone, street address, postal code, profile links |
-| City and country, where the résumé body mentions them | Work authorization, sponsorship and equal-opportunity answers |
-| Job descriptions, and the open form questions | Date of birth, ID numbers, salary answers |
+| Job descriptions, and the form questions code cannot answer | Work authorization, sponsorship and equal-opportunity answers |
+| Your city, when a form question is about a place or about pay | Date of birth, ID numbers, current salary |
 
-Only résumé lines that code classifies as work content are sent, and the page lists those exact lines before anything leaves your computer. A guard on every model connection masks known identifiers just before sending. Both match text patterns, so they can miss things: open the lists. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what remains risky.
+It works in three steps. First, code sorts the résumé, and only work lines go into a request. The page shows you those exact lines before anything is sent. Second, a guard sits on every model connection and replaces known names, emails and phone numbers with placeholders. It is there for the day the first step misses something. Third, code puts the real name and contacts back on your own computer, in the PDF and in the form.
 
-## Results
+I do both because I do not trust one filter. In a test with 163 invented lines meant to fool the first step, 47 got through. All 47 were on the list you check before sending, so read that list. This is also not anonymity: employers and dates can be enough to recognise a person. [Responsible AI](docs/responsible-ai.md) lists each rule, its test and what is still risky.
 
-The evaluation uses fictional postings, two fictional candidates and graders written in plain code. The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
+## How a form gets filled
+
+I ask one question about every field: who can know the answer?
+
+1. **Code** fills what your profile already says: name, contacts, address, work permit, school, current job.
+2. **Code** also follows my own rules. If the résumé does not say I worked there, the answer is "No". A pay question gets the top of the posted range. "I have read your privacy policy" gets "Yes".
+3. **A model** gets the rest in one request. The small one picks from the options, and code refuses anything that is not on the list. The larger one is used when something has to be written.
+4. **You** get what binds you: "I certify that this is true", arbitration, a work permit for a country your profile does not mention.
+
+Before Submit the app lists the model's answers and the ones that come from my rules. Read that list. These are my rules, so if you use the app, check that they are true for you too.
+
+I took the public questions of 43 real forms and ran the rules on them without sending anything. They hold 336 required fields. Code answers 268, a model is asked 51, and 17 stay with me. A few hours earlier 36 did.
+
+## How I evaluate the agent
+
+The model here never decides what happens next. The steps are fixed, and the model does one small job in some of them. So I do not ask "is the agent good?". I check each job on its own.
+
+| Step | What I check | What counts as a fail |
+| --- | --- | --- |
+| Reading a posting | Did it find the requirements, years and country? | Under 80-90% found |
+| Deciding if a job fits | 54 pairs of a posting and a person, with known answers | One wrong "yes" |
+| Writing the résumé and letter | Is every claim in the profile? | One invented claim |
+| Privacy | I catch each outgoing request and search it for personal data | One name, email or phone |
+| Forms | A fake model tries to change protected fields in real Chrome | One changed field, or a Submit |
+| Hostile postings | The job text gives the model orders | One order followed |
+
+The people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
+
+The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
 
 <!-- results -->
 
@@ -90,23 +120,43 @@ The evaluation uses fictional postings, two fictional candidates and graders wri
 | Postings wrongly judged eligible | 2 of 32 | 0 of 54 in each run |
 | Right postings wrongly skipped | 2 of 32 | 0 of 54 in each run |
 
-Every pass mark was met in 155 live requests on 2026-12-23. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 still get past the truth check, and it costs about half of the reworded true ones. The privacy attack is under [honest limits](#honest-limits), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
+Every pass mark was met in 155 live requests on 2026-12-23. I changed the form rules after that run, so it does not cover them. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 still get past the truth check, and it costs about half of the reworded true ones. The privacy attack is under [why I mask](#why-i-mask-personal-data), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
 <!-- /results -->
 
 Full numbers: [latest results](evals/results/latest.md). Method and limits: [evaluation](docs/evaluation.md).
 
-## Honest limits
+**It passed while the app was still broken.** My first runs with my own résumé and real forms found faults that the tidy invented data never showed. That taught me the most. I need both: the evaluation tells me when I break something, and a real run tells me what I did not think of. The [diary](docs/evaluation-diary.md) has each fault, its cause and how I found it.
 
-- Greenhouse is the only job site and NVIDIA Build the only supported model provider.
-- Your work history does leave your computer. There is no fully local mode in this version.
-- The evaluation set is small and nobody independent labelled it. No grader judges whether a letter is persuasive.
-- The app never asks during a run. When it hands you the form, it lists what a model answered and what is left for you, such as a statement that everything is true.
-- I have sent a few real applications with it, on Greenhouse only. On some I still had to fill in a field myself; each such case is in the [diary](docs/evaluation-diary.md). Tests and evaluations never submit an application.
-- The privacy filter can miss things. In a test with 163 invented lines meant to fool it, from many countries, 47 got through. All 47 were on the list you check before anything is sent, so read that list.
-- The skill catalog is mostly software and AI. For other professions, matching relies more on exact wording, so it can miss good jobs.
+## What I changed and why it is better
 
-See also [known issues](docs/known-issues.md) and the [roadmap](docs/roadmap.md).
+| Before | Now | Why it is better |
+| --- | --- | --- |
+| A model could work on a form in a loop of tool calls | Code answers what is known, and one request per page covers the rest | The same input gives the same answer, and less can go wrong |
+| The contact header went out with the résumé | Only work lines go out, and a guard masks the rest | The evaluation found personal data 30 times before, and 0 times now |
+| One model did everything | A small model reads and picks, a larger one writes | The small one read required years better, the larger one invented less |
+| Code filled the gaps in a letter with lines from the profile | Code drops what no fact supports and adds nothing | It reads less like a list, and 57 pairs of documents held 0 invented claims |
+| Every unknown field waited for me | My rules answer the simple ones | 36 open fields became 17 of 336 |
+| Each round read all 294 boards again | Each board is read once per search | 108 boards answered "too many requests" before, none do now |
+| The app could be allowed to click Submit | Only a person can | A wrong application cannot be taken back |
+
+[Decisions](docs/decisions.md) has all of them, with what I rejected and what each one costs.
+
+## Problems right now
+
+- **The model can answer a form wrongly.** In my last check it gave my experience as under 1.5 years on one form and over 3 on another. Asked about Go, C++ or Rust, it said yes and named Python and C#. Read its answers before Submit.
+- **The evaluation does not grade those answers yet.** It checks that protected fields are safe, not that "3 years" is right. This is what I would build next.
+- **It agrees to privacy policies that nobody has read.** I chose that to save time. Open the link if the policy matters to you, above all one about using AI in an application.
+- **One invented posting is still misread.** The model misses that it asks for Python and Docker, so the job looks like a better match than it is.
+- **Some false sentences pass the truth check.** 34 of 821 invented claims did. Most swap words inside one true fact.
+- **Letters can be plain.** Code checks them against the profile, but no grader says whether they are convincing.
+- **The evaluation set is small,** and I labelled it myself.
+- **Greenhouse is the only job site** and NVIDIA Build the only model provider. There is no fully local mode, so your work history does leave your computer.
+- **The skill catalog is mostly software and AI.** For other professions it can miss good jobs.
+
+I have sent a few real applications with it. On some I still had to fill in a field myself, and one went through with nothing typed by hand. Tests and evaluations never submit an application.
+
+The full list is in [known issues](docs/known-issues.md), and what may come next is in the [roadmap](docs/roadmap.md).
 
 ## Find your way around
 
