@@ -56,7 +56,7 @@ def test_pdf_decoder_strips_del_c0_and_pua_glyphs_and_collapses_spaces() -> None
         "Core, RESTful APIs",
         "\x7f Architecture:  Unit/Integration Testing, CI/CD, Git/GitHub",
     ])
-    decoded = decoder.decode(raw_pdf, filename="resume.pdf")
+    decoded = decoder.decode(raw_pdf)
     assert "\x7f" not in decoded
     assert "\x00" not in decoded
     assert "•" not in decoded

@@ -259,7 +259,7 @@ onSubmit("key-form", async () => {
 });
 
 onSubmit("upload-form", async () => {
-  const opened = await call("/api/resume", $("file").files[0], "application/pdf");
+  const opened = await call("/api/resume", $("file").files[0], "application/octet-stream");
   editing = "";
   shownStep = "";
   render(opened);

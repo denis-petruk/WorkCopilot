@@ -126,9 +126,9 @@ def test_a_bad_key_is_refused_without_echoing_it(page: Page, key: str) -> None:
 
 
 @pytest.mark.parametrize(("data", "said"), [
-    (b"hello", b"PDF"), (b"%PDF-1.5", b"read that"),
+    (b"\x89PNG\0", b"Pick a PDF"), (b"%PDF-1.5", b"read that"), (b"PK\x03\x04", b"read that"),
 ])  # fmt: skip
-def test_a_file_that_is_not_a_readable_pdf_is_refused(page: Page, data: bytes, said: bytes) -> None:
+def test_a_file_that_is_not_a_readable_resume_is_refused(page: Page, data: bytes, said: bytes) -> None:
     page.post("/api/key", {"key": KEY})
     status, _, body = page.request("POST", "/api/resume", data, headers=PDF_HEADERS)
     assert status == 409 and said in body and page.state()["step"] == "resume"

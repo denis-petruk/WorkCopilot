@@ -96,6 +96,15 @@ def test_a_second_visit_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         assert run.search == ("Python Developer", "CA") and model.sent == []
 
 
+def test_a_text_resume_goes_the_same_way_as_a_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        assert page.request("POST", "/api/resume", _TITLE_FIRST.encode(), headers=PDF_HEADERS)[0] == 200
+        assert page.post("/api/name", {"name": "Zephyrine Quillfeather"})["step"] == "check"
+        assert "quillfeather" not in " ".join(_shown(page.details()["sent"])).casefold() and model.sent == []
+
+
 def test_the_name_is_asked_once_and_taken_out(monkeypatch: pytest.MonkeyPatch) -> None:
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:

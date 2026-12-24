@@ -9,7 +9,7 @@ from job_automation.candidate.domain.models import Candidate
 
 
 class DocumentDecoderPort(Protocol):
-    def decode(self, raw_bytes: bytes, *, filename: str) -> str: ...
+    def decode(self, raw_bytes: bytes) -> str: ...
 
 
 class ResumeExtractionPort(Protocol):

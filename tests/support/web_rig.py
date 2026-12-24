@@ -248,5 +248,5 @@ def read_resume(
     """Read a résumé as the page does; ``private`` is None while nobody has checked the lines."""
     service = bootstrap.build_intake_container(settings, llm_port=port or SyntheticExtract()).service
     return asyncio.run(service.ingest_and_extract_resume(
-        raw_bytes=data, filename="resume.pdf", owner_name=name, private_lines=private
+        raw_bytes=data, owner_name=name, private_lines=private
     ))  # fmt: skip

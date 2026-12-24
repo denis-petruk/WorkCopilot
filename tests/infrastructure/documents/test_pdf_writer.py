@@ -159,7 +159,7 @@ _PRIVATE = ("zephyrine", "quillfeather", "alex@", "555-0147", "zq-synthetic")
 
 
 def _decode(data: bytes) -> str:
-    return LocalDocumentDecoder(max_bytes=10**7, max_pages=5).decode(data, filename="r.pdf")
+    return LocalDocumentDecoder(max_bytes=10**7, max_pages=5).decode(data)
 
 
 def _assert_header_apart(text: str) -> None:

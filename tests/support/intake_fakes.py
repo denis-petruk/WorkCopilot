@@ -15,7 +15,7 @@ class _Decoder(DocumentDecoderPort):
     def __init__(self, text: str) -> None:
         self._text = text
 
-    def decode(self, raw_bytes: bytes, *, filename: str) -> str:
+    def decode(self, raw_bytes: bytes) -> str:
         return self._text
 
 
@@ -47,5 +47,5 @@ def load_resume(
         decoder=_Decoder(text), extractor=_Extractor(payload), repository=repo, clock=lambda: now
     )
     return asyncio.run(service.ingest_and_extract_resume(
-        private_lines=(), raw_bytes=text.encode(), filename="cv.txt", owner_name=owner_name
+        private_lines=(), raw_bytes=text.encode(), owner_name=owner_name
     ))  # fmt: skip

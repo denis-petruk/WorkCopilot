@@ -83,7 +83,6 @@ class CandidateIntakeService:
         self,
         *,
         raw_bytes: bytes,
-        filename: str,
         owner_name: str,
         private_lines: Sequence[str] | None = None,
         released_lines: Sequence[str] = (),
@@ -92,7 +91,7 @@ class CandidateIntakeService:
         and ``SendReviewRequiredError`` until ``private_lines`` says the owner has checked what will be sent
         (empty when nothing more is personal). ``released_lines`` are withheld lines the owner lets go.
         The file itself is never stored."""
-        text = self._decoder.decode(raw_bytes, filename=filename)
+        text = self._decoder.decode(raw_bytes)
         if len(text) > _MAX_CHARS:
             raise LLMError("resume:character_limit")
         stored = self.active_candidate()

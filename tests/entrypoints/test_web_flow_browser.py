@@ -78,7 +78,7 @@ def _key_and_resume(tab: Page, folder: Path, name: str = "Alex Example") -> None
     key_box.fill(KEY)
     tab.get_by_role("button", name="Save the key").click()
 
-    upload = tab.get_by_label("Your résumé, as a PDF")
+    upload = tab.get_by_label("Your résumé: PDF")
     upload.wait_for()
     assert KEY not in tab.content() and _shown_steps(tab)[0] == "resume-step"
     _shoot(tab, "2-resume")

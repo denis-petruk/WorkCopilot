@@ -197,11 +197,11 @@ class Owner:
     def upload(self, data: bytes) -> None:
         if self.key.where is None:
             raise NotAllowed("Add your NVIDIA key first.")
-        if not data.startswith(b"%PDF-"):
-            raise NotAllowed("Pick a PDF file.")
         try:
-            resume_decoder(AppSettings()).decode(data, filename="resume.pdf")
+            resume_decoder(AppSettings()).decode(data)
         except (DomainError, ValueError) as exc:
+            if "unsupported_format" in str(exc):
+                raise NotAllowed("Pick a PDF, a Word file (.docx) or a text file (.txt).") from None
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
         old = self.candidate.personal_info if self.candidate else PersonalInfo()
         draft = Draft(data, "", old)
@@ -237,7 +237,7 @@ class Owner:
     @staticmethod
     async def _ingest(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
         return await _service().ingest_and_extract_resume(
-            raw_bytes=data, filename="resume.pdf", owner_name=name,
+            raw_bytes=data, owner_name=name,
             private_lines=ticked[0] if ticked else None, released_lines=ticked[1] if ticked else (),
         )
 

@@ -22,7 +22,7 @@ _KEPT = [line for line in _JOBS.replace("{bullet}", "").splitlines() if line != 
 
 
 def _decoded(text: str) -> str:
-    return LocalDocumentDecoder(max_bytes=100_000, max_pages=5).decode(text.encode(), filename="cv.md")
+    return LocalDocumentDecoder(max_bytes=100_000, max_pages=5).decode(text.encode())
 
 
 def _held(body: str) -> WithheldIdentity:

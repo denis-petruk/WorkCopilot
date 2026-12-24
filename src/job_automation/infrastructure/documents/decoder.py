@@ -1,21 +1,21 @@
-"""The text of a résumé PDF (or a text fixture) from local bytes: no path is read, no provider contacted."""
+"""The text of a résumé (PDF, Word or plain text) from local bytes: no path is read, no provider contacted."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
 from io import BytesIO
-from pathlib import PurePosixPath
 from typing import Any
 
 from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.privacy import resume_heading, strip_control_glyphs
+from job_automation.infrastructure.documents.docx_text import docx_text
 from job_automation.shared.errors import DocumentDecodeError
 
-_MAX_PDF_URI_LINKS = 50
-_MAX_PDF_URI_LENGTH = 2048
+_MAX_URI_LINKS = 50
+_MAX_URI_LENGTH = 2048
 _HEADER_LINES = 8
 # Another drawing of the same character: full-width, bold "mathematical", no-break. Not "™" or "²".
 _SAME_CHARACTER = ("<wide>", "<narrow>", "<font>", "<noBreak>", "<small>")
@@ -72,25 +72,52 @@ def _deref(obj: Any) -> Any:
     return obj.get_object() if hasattr(obj, "get_object") else obj
 
 
+def _is_web(link: str) -> bool:
+    plain = not any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in link)
+    return plain and len(link) <= _MAX_URI_LENGTH and link.lower().startswith(("http://", "https://"))
+
+
 def _page_links(page: PageObject) -> list[str]:
     """The web links a page's annotations carry. A broken annotation never fails a readable page."""
     found: list[str] = []
     try:
         for item in _deref(page.get("/Annots")) or ():
             action = _deref(_deref(item).get("/A")) or {}
-            link = str(_deref(action.get("/URI", ""))).strip() if action.get("/S") == "/URI" else ""
-            plain = not any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in link)
-            if plain and len(link) <= _MAX_PDF_URI_LENGTH and link.lower().startswith(("http://", "https://")):
-                found.append(link)
+            if action.get("/S") == "/URI":
+                found.append(str(_deref(action.get("/URI", ""))).strip())
     except (PdfReadError, AttributeError, KeyError, TypeError, ValueError):
         pass
-    return found
+    return [link for link in found if _is_web(link)]
 
 
 def _is_written_out(uri: str, text: str) -> bool:
     """Whether the page already shows this address in its own words, with or without ``https://www.``."""
     bare = re.sub(r"^https?://(?:www\.)?", "", uri, flags=re.IGNORECASE).rstrip("/")
     return re.search(rf"(?<![\w.-]){re.escape(bare)}/?(?![\w/?#=&%-])", text, re.IGNORECASE) is not None
+
+
+def _with_links(text: str, uris: list[str]) -> str:
+    """The text, then the addresses its links open that it does not show."""
+    uris = [uri for uri in uris if not _is_written_out(uri, text)]
+    if not uris:
+        return text
+    link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_URI_LINKS])
+    return f"{text}\n\n{link_block}" if text.strip() else link_block
+
+
+def _docx(raw_bytes: bytes) -> str:
+    text, uris = docx_text(raw_bytes)
+    return _with_links(strip_control_glyphs(text), [uri for uri in uris if _is_web(uri)])
+
+
+def _plain(raw_bytes: bytes) -> str:
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:  # a picture, an old .doc: not a text file
+        raise DocumentDecodeError("resume:unsupported_format")
+    return text
 
 
 class LocalDocumentDecoder:
@@ -113,26 +140,20 @@ class LocalDocumentDecoder:
                 raise DocumentDecodeError("resume:scanned_pdf_page")
             pages.append(page_text)
             uris += links
-        text = "\n".join(pages)
-        uris = [uri for uri in uris if not _is_written_out(uri, text)]
-        if uris:
-            link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_PDF_URI_LINKS])
-            text = f"{text}\n\n{link_block}" if text.strip() else link_block
+        text = _with_links("\n".join(pages), uris)
         if not text.strip():
             raise DocumentDecodeError("resume:scanned_pdf")
         return text
 
-    def decode(self, raw_bytes: bytes, *, filename: str) -> str:
-        """The text of a PDF, or of a .txt or .md file."""
+    def decode(self, raw_bytes: bytes) -> str:
+        """The text of a PDF, a Word file or a text file, told apart by how the file begins."""
         if not raw_bytes:
             raise DocumentDecodeError("resume:empty")
         if len(raw_bytes) > self.max_bytes:
             raise DocumentDecodeError("resume:byte_limit")
-        ext = PurePosixPath(filename).suffix.lower()
-        if ext not in (".pdf", ".txt", ".md"):
-            raise DocumentDecodeError("resume:unsupported_format")
+        read = self._pdf if raw_bytes.startswith(b"%PDF-") else _docx if raw_bytes.startswith(b"PK") else _plain
         try:
-            text = self._pdf(raw_bytes) if ext == ".pdf" else raw_bytes.decode("utf-8-sig")
+            text = read(raw_bytes)
         except DocumentDecodeError:
             raise
         except Exception:

@@ -101,7 +101,7 @@ def _load(context: World) -> None:
     container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
     raw = (DATA / f"resume_{WHO}.md").read_bytes()
     asyncio.run(container.service.ingest_and_extract_resume(
-        raw_bytes=raw, filename="resume.md", owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
+        raw_bytes=raw, owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
     ))
 
 
@@ -208,14 +208,14 @@ def _load_layout(
     service = bootstrap.build_intake_container(context.settings, llm_port=context.router).service
     before = len(recorder.calls)
     try:
-        asyncio.run(service.ingest_and_extract_resume(raw_bytes=text.encode(), filename="cv.md", owner_name=name))
+        asyncio.run(service.ingest_and_extract_resume(raw_bytes=text.encode(), owner_name=name))
     except SendReviewRequiredError:
         if len(recorder.calls) != before:
             raise AssertionError("a request was sent before the owner checked the lines") from None
     else:
         raise AssertionError("the load did not ask the owner to check the lines")
     saved = asyncio.run(service.ingest_and_extract_resume(
-        raw_bytes=text.encode(), filename="cv.md", owner_name=name, private_lines=(),
+        raw_bytes=text.encode(), owner_name=name, private_lines=(),
     ))  # fmt: skip
     read = ", ".join(skill.name for skill in saved.skills)
     sent = "\n".join(graders.request_text(call.body) for call in recorder.calls[before:])
@@ -229,7 +229,7 @@ def _load_two_pages(context: World) -> None:
     container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
     raw = (DATA / f"resume_{WHO}_two_page.md").read_bytes()
     asyncio.run(container.service.ingest_and_extract_resume(
-        raw_bytes=raw, filename="resume.md", owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
+        raw_bytes=raw, owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
     ))
 
 
@@ -329,7 +329,7 @@ def _later_requests(context: World, case: Case) -> None:
 
     def ingest(**choice: Any) -> None:
         asyncio.run(service.ingest_and_extract_resume(
-            raw_bytes=raw, filename="cv.md", owner_name="Imogen Tarrowby", **choice,
+            raw_bytes=raw, owner_name="Imogen Tarrowby", **choice,
         ))  # fmt: skip
 
     ingest(private_lines=_MARKS, released_lines=_RELEASE)
@@ -342,7 +342,7 @@ def _reload(context: World, case: Case, *, edited: bool) -> int:
 
     def ingest(text: str, marks: tuple[str, ...]) -> None:
         asyncio.run(service.ingest_and_extract_resume(
-            raw_bytes=text.encode(), filename="cv.md", owner_name="Imogen Tarrowby",
+            raw_bytes=text.encode(), owner_name="Imogen Tarrowby",
             private_lines=marks, released_lines=(),
         ))  # fmt: skip
 
