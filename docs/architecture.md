@@ -130,4 +130,4 @@ Work is kept small as well. A résumé takes one request, and one more when the 
 | Mask outgoing requests | `shared/egress.py` |
 | Serve the local page | `entrypoints/web.py`, `entrypoints/_web_run.py`, `entrypoints/_owner.py` |
 
-Everything personal lives in a private data folder outside the repository: SQLite, the PDFs, the Chrome profile and the traces. See [security](security.md).
+Everything personal lives in a private data folder outside the repository: SQLite, the Chrome profile and the traces. The résumés and letters of a search are in a temporary folder that goes when it ends. See [security](security.md).

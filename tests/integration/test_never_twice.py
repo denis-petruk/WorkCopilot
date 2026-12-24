@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -110,7 +109,7 @@ def test_what_an_older_version_left_at_submit_or_parked_never_comes_back(
     _again(rig)
 
 
-@pytest.mark.parametrize("change", ["new_id", "suffix_and_remote", "output_deleted"])
+@pytest.mark.parametrize("change", ["new_id", "suffix_and_remote"])
 @pytest.mark.parametrize("sent", [True, False])
 def test_a_repost_of_a_job_that_may_have_been_sent_is_skipped(
     change: str, sent: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -126,8 +125,6 @@ def test_a_repost_of_a_job_that_may_have_been_sent_is_skipped(
     rig.rows[0].update(id=9, absolute_url="https://job-boards.greenhouse.io/example/jobs/9")
     if change == "suffix_and_remote":
         rig.rows[0].update(company_name="Example Corp, Inc.", title="Software Engineer 1 (Remote)")
-    elif change == "output_deleted":  # recognised from the database alone
-        shutil.rmtree(rig.settings.app_data_root / "output")
     _again(rig)
     assert rig.latest()[-1] == ("skipped", "REPEAT_APPLICATION") and "already applied" in rig.said()
 
@@ -156,7 +153,7 @@ def test_auto_submit_clicks_once_and_believes_only_a_confirmation(
     rig.owner.auto_submit = True
     rig.owner.at_submit = lambda: setattr(rig.pages[-1], "confirms", confirms)
     assert rig.run().ok
-    assert rig.pages[-1].clicks == 1
+    assert rig.pages[-1].clicks == 1 and [page.visible for page in rig.pages] == [False]
     assert rig.latest() == [("applied", "AUTO_SUBMITTED") if confirms else ("parked", "NOT_SUBMITTED")]
     assert [e.text for e in rig.events if e.kind == "submitted"] == (["Sent for you."] if confirms else [])
     _again(rig)

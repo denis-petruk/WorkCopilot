@@ -30,21 +30,15 @@ def plain_reason(reason: str) -> str:
 
 
 async def fill(run: RunContext, state: RunState) -> dict[str, Any]:
-    """Open the form in Chrome and fill it up to Submit with the documents the owner approved."""
-    ports, key = run.ports, state["ranked"][0]
-    item, documents = run.jobs[key], run.documents
-    assert documents is not None
+    """Fill the form up to Submit in a Chrome without a window, with the documents the owner approved."""
+    item = run.jobs[state["ranked"][0]]
     run.say("form", "Filling in the form.", item)
-    # written again from memory: what is uploaded is what the owner read, whatever happened to the folder
-    paths = {name: str(ports.save(key, name, data)) for name, data in documents.files.items()}
-    run.page = page = await run.form.enter_async_context(ports.open_form(item.posting.url))
-    recheck = await ports.fill_form(page, item, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
-    await page.arm_confirmation()  # before the owner can click
+    recheck = await run.fill_form(item, visible=False)
     # from here on it may have been sent: a crash or a stop never offers the posting again
     run.persist(item, "parked", UNCONFIRMED)
     run.handed_over = item
     run.say("waiting", "The form is filled in.", item)
-    return {"recheck": list(recheck)}
+    return {"recheck": recheck}
 
 async def hand_over(run: RunContext, state: RunState) -> dict[str, Any]:
     """Stop two: the owner sends the application, or auto submit does when they turned it on."""

@@ -166,14 +166,14 @@ def search_country(candidate: Candidate) -> str:
 
 
 @asynccontextmanager
-async def open_chrome(settings: AppSettings, url: str) -> AsyncIterator[PagePort]:
-    """The form in a visible Chrome window of its own profile, closed when the job is over."""
+async def open_chrome(settings: AppSettings, url: str, visible: bool) -> AsyncIterator[PagePort]:
+    """The form in a Chrome of its own profile, closed when the job is over. Without a window it stays hidden."""
     from patchright.async_api import Error as BrowserError  # noqa: PLC0415 - only a run needs the browser
 
     from job_automation.infrastructure.browser.chrome_page import ChromePage  # noqa: PLC0415
 
     try:
-        page, runtime = await ChromePage.launch(url, settings.app_data_root / "browser_profile")
+        page, runtime = await ChromePage.launch(url, settings.app_data_root / "browser_profile", visible)
     except BrowserError:
         raise PageError("browser_error", "navigate") from None  # no vendor text
     try:
@@ -204,7 +204,7 @@ def build_job_reader(
 
 def open_run(
     settings: AppSettings, person: Person, *, plan: SearchPlan, location: str, say: Callable[[RunEvent], None],
-    room: Callable[[], int], listings: Listings | None = None,
+    room: Callable[[], int], folder: Path, listings: Listings | None = None,
 ) -> RunPorts:
     """Everything one round needs. Nothing touches the network until the graph runs."""
     database = app_database(settings)
@@ -231,11 +231,9 @@ def open_run(
         return printed(await tailoring.gated(job), job)
 
     def save(key: str, name: str, data: str | bytes) -> Path:
-        """Keeps the files of one job under ``output/<run id>``."""
-        folder = settings.app_data_root / "output" / run_id / key
-        private_directory(folder)
-        write_private(folder / name, data.encode() if isinstance(data, str) else data)
-        return folder / name
+        private_directory(folder / key)
+        write_private(folder / key / name, data.encode() if isinstance(data, str) else data)
+        return folder / key / name
 
     async def fill(page: PagePort, job: Job, pair: DocumentPair, resume: str, letter: str) -> tuple[str, ...]:
         """The form filled in, and the one list of what the owner looks at before Submit."""
@@ -258,7 +256,7 @@ def open_run(
         facts=candidate_facts(active),
         read=build_job_reader(settings, active).read,
         write=write,
-        open_form=lambda url: open_chrome(settings, url),
+        open_form=lambda url, visible: open_chrome(settings, url, visible),
         fill_form=fill,
         save=save,
         person=person,

@@ -13,13 +13,15 @@ import pytest
 
 from job_automation.candidate.domain.models import ApplicationProfile, Location
 from job_automation.forms.application.service import CAPTCHA
+from job_automation.forms.ports import PageError
 from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration import posting_nodes
+from job_automation.orchestration.run_context import NOT_REFILLED
 from job_automation.orchestration.run_ports import Documents
-from tests.support.run_rig import SENT, run_rig
+from tests.support.run_rig import SENT, ClickedPage, run_rig
 from tests.support.scripted_wire import reply
 
 WROTE = "Why us? → I enjoy building reliable services."  # the model's answer, listed for the owner to check
@@ -46,25 +48,41 @@ def test_every_job_stops_twice_and_a_second_search_offers_none_again(
     assert not any(word in rig.said() for word in ("@", "Alex", "Mina", "555"))
 
     assert rig.run().ok
-    assert len(rig.owner.approvals) == 2 and len(rig.pages) == 2
+    assert len(rig.owner.approvals) == 2 and len(rig.pages) == 4  # each is filled, then shown
 
 
-def test_what_was_approved_is_what_is_uploaded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = run_rig(monkeypatch, tmp_path)
+def test_the_form_is_filled_out_of_sight_and_then_opened_with_the_same_answers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig, kept = run_rig(monkeypatch, tmp_path), list[Path]()
+    real = ClickedPage.upload
 
-    def tampered() -> None:
-        for path in (rig.settings.app_data_root / "output").rglob("resume.pdf"):
-            path.write_bytes(b"%PDF- something else")
+    async def upload(self: ClickedPage, field_id: str, path: str) -> None:
+        kept.append(Path(path))
+        await real(self, field_id, path)
 
-    real = rig.owner.approve
-
-    async def approve(*args: Any, **kwargs: Any) -> Any:
-        tampered()
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(rig.owner, "approve", approve)
+    monkeypatch.setattr(ClickedPage, "upload", upload)
     assert rig.run().ok
-    assert rig.pages[0].uploaded == [rig.owner.approvals[0].files["resume.pdf"]]
+    hidden, shown = rig.pages
+    assert (hidden.visible, shown.visible) == (False, True)
+    assert hidden.uploaded == shown.uploaded == [rig.owner.approvals[0].files["resume.pdf"]]
+    assert sum("Why us?" in request for request in rig.wire.requests) == 1  # the model is asked once
+    assert kept and not any(path.exists() or path.parents[1].exists() for path in kept)  # gone with the search
+
+
+def test_a_window_that_cannot_be_filled_is_still_the_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = run_rig(monkeypatch, tmp_path)
+    real = ClickedPage.snapshot
+
+    async def snapshot(self: ClickedPage) -> Any:
+        if self.visible:
+            raise PageError("browser_error", "snapshot")
+        return await real(self)
+
+    monkeypatch.setattr(ClickedPage, "snapshot", snapshot)
+    rig.owner.click = rig.owner.says_sent = False
+    assert rig.run().ok
+    assert rig.owner.handovers == [(NOT_REFILLED,)] and rig.latest() == [("parked", "NOT_SUBMITTED")]
 
 
 def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(

@@ -112,7 +112,7 @@ class WebPerson:
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
-        submit: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]], show: Callable[[], Awaitable[Sequence[str]]],
     ) -> bool:
         why = ""
         if self._switches.auto_submit:
@@ -121,8 +121,8 @@ class WebPerson:
             elif await submit():
                 return True
             else:
-                why = "Not sent for you, or the site didn’t confirm it. Look in Chrome before you press Submit."
-        data = {"kind": "handoff", "recheck": list(recheck), "why": why}
+                why = "It may already be sent: the site didn’t confirm it. Look for its email before you press Submit."
+        data = {"kind": "handoff", "recheck": list(await show()), "why": why}
         return await self._wait(job, data, ("submitted", "not_submitted"), {}, submitted) == "submitted"
 
 

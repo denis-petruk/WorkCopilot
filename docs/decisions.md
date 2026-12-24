@@ -30,13 +30,14 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** A second graph in which a model chose tools to fill forms. It cost many calls for questions that belong to the person or to one writing call.
 **Costs:** A crash in the middle of a round starts that posting again, unless it was already handed to the person.
 
-## 5. Patchright with a visible Chrome window
+## 5. Patchright, and a window only for the person
 
-**What:** Forms are filled in the owner's installed Chrome, in a visible window. Patchright drives it.
+**What:** Forms are filled in the owner's installed Chrome. Patchright drives it.
 **Why:** Patchright is a fork of Playwright known for making automation harder to detect. I moved to it because sites rejected a CAPTCHA even when a person had solved it in a Playwright window. I use it so the person's own answer counts, not to avoid the question.
 **Rules that go with it:** The app never solves or skips a CAPTCHA. When a job board refuses a request, the app records that and does not try another way in. The person reviews the form and clicks Submit.
-**Rejected:** Standard Playwright, for the reason above. A hidden browser for forms, because the person could not see what is sent.
+**Rejected:** Standard Playwright, for the reason above. A window that stays in the background: on macOS Chrome came to the front at every start, also when its window was minimized right away.
 **Costs:** The tool lowers a signal that sites use, and some site owners may object to that whatever my intent is. It is also one more project to depend on, and it needs Chrome.
+*Changed on 2026-12-24:* I had rejected a hidden browser, because the person could not see what is sent. But the visible window took the screen at every job. Now the form is filled in a Chrome without a window. When the person is needed, that one closes and the form is filled again, with the same answers, in a window they can use. Costs: such a form is loaded and the résumé attached twice, and a site can tell that the first Chrome has no window. The app does not hide that, so some sites may ask for a human check more often. With auto submit on, a form that needs nothing from the person is sent without being seen.
 
 ## 6. Split the posting, keep its exact words
 

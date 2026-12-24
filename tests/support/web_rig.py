@@ -112,6 +112,7 @@ class ScriptedRun:
         self.recheck: tuple[str, ...] = ("What salary do you expect?",)
         self.stopped = False
         self.auto_clicks, self.confirms = 0, True  # by auto submit
+        self.windows = 0  # how often the filled form was opened for the owner
         self.sent_here = 0  # applications this company already got
 
     def job(self) -> Job:
@@ -134,11 +135,15 @@ class ScriptedRun:
             self.auto_clicks += 1
             return self.confirms
 
+        async def show() -> tuple[str, ...]:
+            self.windows += 1
+            return self.recheck
+
         try:
             self.answers.append(await person.approve(job, documents(), self.sent_here))
             if self.answers[-1]:
                 say(RunEvent("waiting", "The form is filled in.", **where))
-                self.answers.append(await person.hand_over(job, self.recheck, clicked, submit))
+                self.answers.append(await person.hand_over(job, self.recheck, clicked, submit, show))
                 say(RunEvent("submitted", "You sent it.", **where))
         except asyncio.CancelledError:
             self.stopped = True

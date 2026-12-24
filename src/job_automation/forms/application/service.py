@@ -85,6 +85,7 @@ def _fields_of(question: FormField, snap: PageSnapshot) -> list[FormField]:
 class FormService:
     open_writer: FormOpenWriterPort | None = None
     today: Callable[[], date] = date.today
+    _last: tuple[OpenResponseRequest, dict[str, str]] | None = None  # a form filled twice gets the same answers
 
     async def fill(
         self, page: PagePort, job: Job, pair: DocumentPair, candidate: Candidate, *, resume: str, letter: str,
@@ -212,13 +213,16 @@ class FormService:
             posting_text=run.job.text[:_POSTING_CHARS],
             facts=candidate_facts(run.candidate, run.posting),
         )
-        try:
+        if self._last is None or self._last[0] != request:
             try:
-                drafts = await writer.draft(request)
-            except LLMUnavailable:  # busy: an empty form costs the owner more than another wait
-                drafts = await writer.draft(request)
-        except LLMError:
-            return
+                try:
+                    drafts = await writer.draft(request)
+                except LLMUnavailable:  # busy: an empty form costs the owner more than another wait
+                    drafts = await writer.draft(request)
+            except LLMError:
+                return
+            self._last = request, drafts
+        drafts = self._last[1]
         for question in questions:
             text = drafts.get(question.id, "").strip()
             chosen = [text]

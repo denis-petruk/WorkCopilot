@@ -17,7 +17,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
 4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, fill in your city and country, and press **Find me jobs**.
 
-Each job then stops twice: you read the documents, and you press Submit. Under **What it does without you** two switches leave these stops out, also during a search. Both are off at every start. With auto submit on, the app presses Submit in your name, with the model's answers and any agreement in the form. It still stops for you when a field is empty, an answer is only assumed or the site checks for humans. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
+Each job then stops twice: you read the documents, and you press Submit. Under **What it does without you** two switches leave these stops out, also during a search. Both are off at every start. With auto submit on, the app presses Submit in your name, with the model's answers and any agreement in the form. It still stops for you when a field is empty, an answer is only assumed or the site checks for humans. Forms are filled out of sight, and Chrome opens only when it needs you. The résumés and letters it wrote are deleted when the search ends, so save the ones you want to keep. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
 ## Start from a clone
 

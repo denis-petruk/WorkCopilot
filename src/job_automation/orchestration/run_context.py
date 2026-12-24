@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
+from job_automation.forms.application.service import FormUnusable
 from job_automation.forms.domain.page import detect_challenge
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.jobs.domain.models import Job, ProviderPosting
@@ -15,6 +16,7 @@ from job_automation.jobs.domain.policies import same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, maybe_sent
 from job_automation.orchestration.run_ports import Documents, RunEvent, RunPorts
 
+NOT_REFILLED: Final = "Everything: the form couldn’t be filled in again for you"
 CONFIRM_LOOKS, CONFIRM_PAUSE_S = 40, 0.5  # a site takes some seconds to answer
 _CODE: Final = re.compile(r"[A-Za-z0-9_]{1,40}(:[A-Za-z0-9_.,-]{1,80}){0,3}")
 
@@ -62,6 +64,25 @@ class RunContext:
             status, reason, self.ports.versions, seen_as=(posting.company, posting.title), url=posting.url,
         ))  # fmt: skip
 
+    async def fill_form(self, item: Job, *, visible: bool) -> list[str]:
+        """Open the form and fill it up to Submit. Returns what the owner checks."""
+        ports, documents = self.ports, self.documents
+        assert documents is not None
+        await self._close_window()  # the browser profile holds one Chrome at a time
+        paths = {name: str(ports.save(item.posting.key, name, data)) for name, data in documents.files.items()}
+        self.page = page = await self.form.enter_async_context(ports.open_form(item.posting.url, visible))
+        recheck = await ports.fill_form(page, item, documents.pair, paths["resume.pdf"], paths["letter.pdf"])
+        await page.arm_confirmation()  # before anyone can click
+        return list(recheck)
+
+    async def show(self) -> list[str]:
+        """Fill the form again in a window the owner can see: a Chrome without one cannot be handed over."""
+        assert self.handed_over is not None
+        try:
+            return await self.fill_form(self.handed_over, visible=True)
+        except (FormUnusable, PageError):
+            return [NOT_REFILLED]
+
     async def submitted(self) -> bool:
         """Whether the open page shows a confirmation that appeared after the handover."""
         try:
@@ -85,8 +106,11 @@ class RunContext:
         return False
 
     async def close_form(self) -> None:
-        form, self.form, self.page, self.handed_over = self.form, AsyncExitStack(), None, None
-        self.sent_for_owner = False
+        self.handed_over, self.sent_for_owner = None, False
+        await self._close_window()
+
+    async def _close_window(self) -> None:
+        form, self.form, self.page = self.form, AsyncExitStack(), None
         await form.aclose()
 
 

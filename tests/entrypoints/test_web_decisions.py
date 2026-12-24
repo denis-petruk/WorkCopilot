@@ -116,7 +116,7 @@ def test_with_both_switched_a_job_goes_out_without_a_stop(page: Page, run: Scrip
     run.recheck = ("Notice period → Two weeks",)  # an answer of the model does not stop it
     _switched(page, skip_review=True, auto_submit=True)
     page.server.run.join(10)
-    assert run.answers == [True, True] and run.auto_clicks == 1
+    assert run.answers == [True, True] and run.auto_clicks == 1 and run.windows == 0
 
 
 @pytest.mark.parametrize(("item", "confirms", "clicks"), [
@@ -128,8 +128,9 @@ def test_auto_submit_hands_over_what_it_must_not_decide(
 ) -> None:
     run.recheck, run.confirms = (item,), confirms
     _switched(page, skip_review=True, auto_submit=True)
-    assert page.decision("handoff")["why"].startswith("Not sent for you")
-    assert run.auto_clicks == clicks
+    why = "It may already be sent" if clicks else "Not sent for you"
+    assert page.decision("handoff")["why"].startswith(why)
+    assert run.auto_clicks == clicks and run.windows == 1
 
 
 def _finished(work: Any, *, stop: bool = False) -> dict[str, Any]:
@@ -187,8 +188,11 @@ def test_an_answer_does_not_wait_for_the_look_at_the_form() -> None:
                 given_up.set()
             return False
 
+        async def show() -> tuple[str, ...]:
+            return ()
+
         job = SimpleNamespace(posting=SimpleNamespace(company="Example Robotics", title="Developer"))
-        waiting = asyncio.create_task(person.hand_over(cast(Job, job), (), look, look))
+        waiting = asyncio.create_task(person.hand_over(cast(Job, job), (), look, look, show))
         await looking.wait()
         decision = person.decision()
         assert decision is not None

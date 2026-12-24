@@ -171,15 +171,15 @@ class ChromePage:
             raise PageError("navigation_rejected", step)
 
     @classmethod
-    async def launch(cls, url: str, profile: Path) -> tuple[ChromePage, Any]:
-        """A visible Chrome window with a private profile so the human can take over the live tab."""
+    async def launch(cls, url: str, profile: Path, visible: bool) -> tuple[ChromePage, Any]:
+        """Chrome with a private profile. Only one with a window can be taken over by the human."""
         if _greenhouse_destination(url) is None:
             raise PageError("unexpected_destination", "navigate")
         runtime = await start_runtime().start()
         context = None
         try:
             context = await runtime.chromium.launch_persistent_context(
-                str(profile), channel="chrome", headless=False, no_viewport=True
+                str(profile), channel="chrome", headless=not visible, no_viewport=True
             )
             page = context.pages[0] if context.pages else await context.new_page()
             adapter = cls(page, expected_greenhouse_url=url)

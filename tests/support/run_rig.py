@@ -41,6 +41,7 @@ class ClickedPage(HtmlPage):
     clicks: int = 0  # by auto submit
     confirms: bool = True
     uploaded: list[bytes] = field(default_factory=list)
+    visible: bool = False
 
     async def upload(self, field_id: str, path: str) -> None:
         self.uploaded.append(Path(path).read_bytes())
@@ -105,9 +106,9 @@ class Owner:
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
-        submit: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]], show: Callable[[], Awaitable[Sequence[str]]],
     ) -> bool:
-        self.handovers.append(tuple(recheck))
+        self.handovers.append(tuple(recheck if self.auto_submit else await show()))
         assert await submitted() is False  # nothing was clicked for the owner
         self.at_submit()
         if self.auto_submit:
@@ -182,10 +183,10 @@ def run_rig(
     monkeypatch.setattr(_search, "BUSY_WAIT_S", 0.0)
 
     @asynccontextmanager
-    async def chrome(settings: object, url: str) -> AsyncIterator[ClickedPage]:
+    async def chrome(settings: object, url: str, visible: bool) -> AsyncIterator[ClickedPage]:
         assert url.startswith("https://job-boards.greenhouse.io/example/jobs/")
         assert not open_windows  # the browser profile holds one Chrome at a time
-        pages.append(ClickedPage([*before, _form(*_KNOWN, CV, WHY, extra, final=True)]))
+        pages.append(ClickedPage([*before, _form(*_KNOWN, CV, WHY, extra, final=True)], visible=visible))
         open_windows.append(url)
         try:
             yield pages[-1]

@@ -128,7 +128,7 @@ def test_launch_goto_error_is_page_error(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(chrome_page, "start_runtime", lambda: _Start())
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage.launch("https://job-boards.greenhouse.io/x/jobs/1", Path("/tmp/p")))  # noqa: S108
+        asyncio.run(ChromePage.launch("https://job-boards.greenhouse.io/x/jobs/1", Path("/tmp/p"), False))  # noqa: S108
     assert info.value.step == "navigate" and "x.test" not in str(info.value)
 
 

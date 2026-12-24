@@ -46,11 +46,12 @@ class Person(Protocol):
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
-        submit: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]], show: Callable[[], Awaitable[Sequence[str]]],
     ) -> bool:
         """Wait until the owner has pressed Submit in Chrome (``submitted`` reads the page) or says they did not.
 
         ``submit`` presses it for them. It is called only when they turned auto submit on.
+        ``show`` opens the filled form in a window for them, and returns what to check in it.
         """
         ...
 
@@ -74,7 +75,7 @@ class RunPorts:
     facts: CandidateFacts
     read: Callable[[ProviderPosting, str], Coroutine[None, None, JobModel]]  # with its text
     write: Callable[[Job], Coroutine[None, None, Documents]]
-    open_form: Callable[[str], AbstractAsyncContextManager[PagePort]]
+    open_form: Callable[[str, bool], AbstractAsyncContextManager[PagePort]]  # with a window or without
     fill_form: Callable[[PagePort, Job, DocumentPair, str, str], Awaitable[tuple[str, ...]]]  # résumé, letter paths
     save: Callable[[str, str, str | bytes], Path]  # posting key, file name, content
     person: Person

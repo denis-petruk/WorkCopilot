@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Final, NamedTuple
 
 from job_automation.candidate.application.service import utc_now
@@ -61,7 +63,7 @@ class _Ideas:
 
 
 async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent], None],
-                  title: str, location: str) -> Ending:
+                  title: str, location: str, folder: Path) -> Ending:
     store = SQLiteOutcomeStore(app_database(settings))
     waited, listings = False, Listings()
     ideas = None if title else _Ideas(settings, say)
@@ -75,7 +77,7 @@ async def _rounds(settings: AppSettings, person: Person, say: Callable[[RunEvent
 
     while room() > 0:
         report = await run_round(open_run(
-            settings, person, plan=plan, location=location, say=say, room=room, listings=listings
+            settings, person, plan=plan, location=location, say=say, room=room, folder=folder, listings=listings
         ))  # fmt: skip
         if report.stopped == "nothing_left":
             if ideas is not None and (wider := await ideas.next()) is not None:
@@ -104,4 +106,5 @@ async def search_jobs(
     with exclusive(settings.app_data_root / "run.lock") as ours:
         if not ours:
             return Ending("WorkCopilot is already running. Let that one finish first.", ok=False)
-        return await _rounds(settings, person, say, title, location)
+        with TemporaryDirectory(prefix="workcopilot-") as folder:  # the résumés and letters go when the search ends
+            return await _rounds(settings, person, say, title, location, Path(folder).resolve())
