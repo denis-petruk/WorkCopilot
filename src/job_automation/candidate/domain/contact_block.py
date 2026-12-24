@@ -168,6 +168,7 @@ _SENSITIVE = re.compile(
 _ATTRIBUTE = re.compile(
     r"\b(?:born|birth\w*|dob|age\s*:|years old|(?:trade|labou?r) union|union member\w*|member of [^,]{0,30}union|"
     r"citizen\w*|nationality|passport(?!\.js)|visa (?:status|type|sponsorship)|work (?:visa|permit)|"
+    r"(?:requir\w+|needs?|no)(?: [\w-]+){0,3} sponsorship|sponsorship (?:is )?(?:not )?(?:required|needed)|"
     r"permanent residen\w+|salary\s*:|(?:expected|current|desired) salary|"
     r"salary (?:expectations?|requirements?|[^,]{0,15}\d)|(?:expected|current) (?:ctc|compensation)|"
     r"né\(?e?\)? (?:le|à|en)|naissance|syndicat\w*|nationalité|salaire|rémunération|"

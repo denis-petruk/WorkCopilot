@@ -131,7 +131,7 @@ def test_the_search_cannot_start_before_setup_and_the_location_is_checked(page: 
     assert page.request("POST", "/api/begin", {"title": "", "location": "CA"})[0] == 409
     with pytest.raises(Exception, match="two letters for the country"):
         _owner.search_terms("", "Canada", None)
-    with pytest.raises(Exception, match="Say first if you can work there"):
+    with pytest.raises(Exception, match="where you live or are a citizen"):
         _owner.search_terms("", "US", None)
 
 

@@ -82,10 +82,11 @@ class ApplicationProfile(CandidateModel):
     notice_days: int | None = None
     bound_by_agreement: bool | None = None
     contact_employer: bool | None = None
+    sponsor_in: list[str] | None = None  # needs a sponsor in these countries; [] is where they live
 
     @property
     def confirmed(self) -> list[WorkAuthorization]:
-        """The owner's own answers. ``resume_default`` entries, which older versions suggested, are never used."""
+        """What an older version asked the owner. Its own guesses, ``resume_default``, are never used."""
         return [entry for entry in self.work_authorizations if entry.source == "human_confirmed"]
 
 

@@ -214,14 +214,14 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** Cards, counters, icons and status colours. A light theme next to the dark one.
 **Costs:** The typeface has old-style figures, so a 1 or 0 in a phone number takes a second look. Errors have no colour of their own, because red belongs to the line.
 
-## 28. Two questions before, two stops per job
+## 28. No questions during a run, two stops per job
 
 **What:** The page takes the key, the résumé, the contacts and two legal answers. Then nothing is asked until a job is ready: once to approve the documents, once to press Submit. What the app cannot answer stays empty and is listed at Submit.
 **Why:** Questions, pauses and lists of jobs set aside kept interrupting. The person is at the form anyway when it is time to submit, so that is where the rest belongs.
 **Rejected:** Asking at the end of each round, remembering answers between employers, and the terminal commands `load` and `auto`, which needed the same screens a second time.
 **Costs:** Current pay or notice period is typed on every form that asks. A job in a country without an answer is skipped. There is no list to bring a skipped job back.
 
-*Changed on 2026-12-23, later:* most required fields are now filled, and the page lists what a model decided.
+*Changed on 2026-12-23, later:* most required fields are now filled, and the page lists what a model decided. The two legal questions are gone, see decision 32.
 
 ## 29. One request for the fields code cannot fill
 
@@ -246,3 +246,10 @@ Code answers "No" when a form asks whether I worked at the company, and the rés
 **Why:** The same few questions stood empty on most forms, and the answer was nearly always the same.
 **Rejected:** Letting the model answer them, because two answers on one form could contradict each other. Rules that fit only me: the app now takes the country, the currency and the dates from the profile. I test every rule on four invented people: one in Canada, one in the US, one who needs a sponsor, and one with a notice period and a non-compete.
 **Costs:** The right to work is wrong for someone who lives in a country on a permit with limits and did not say so. City names without a country are known only for Canada and the US, and for the city you live in. Elsewhere a job is found when the board names the country.
+
+## 32. The page does not ask about the right to work
+
+**What:** The two questions about working in the country of residence are gone. The app assumes that a person may work where they live without a sponsor. The forms and the job filter use the same rule. A résumé that says "requires sponsorship" wins over it, and so does an answer an older version saved.
+**Why:** For most people the answer is the obvious one, and every question before the first search costs patience.
+**Rejected:** Keeping the question for safety. The assumed answer is already in the list before Submit.
+**Costs:** Someone on a permit with limits gets a wrong "Yes", and wrong "No" about a sponsor, on every form until they notice the list or say it in the résumé. This is a known gap, and a proper rule is planned. An answer saved by an older version cannot be changed on the page any more. The search covers only the country of residence and of citizenship.

@@ -11,7 +11,7 @@ This app speaks to employers in a real person's name. A mistake can become a fal
 | **A person approves the documents** | The search stops at each résumé and letter. The person uses both or skips the job. What was approved is what is uploaded. | `test_both_stops_round_trip`, `test_what_was_approved_is_what_is_uploaded` |
 | **A person clicks Submit** | No code clicks it, and the local page has no submit route. The app watches for a new confirmation. It never assumes one. | `test_there_is_no_other_command_and_no_submit_option`, `test_there_is_no_route_that_submits`, `test_a_human_click_is_seen_after_arming_and_never_without` |
 | **No model can submit** | No model has a tool. It returns text, and code types it into a field it chose. No code clicks a button that moves or sends a form. | `test_nothing_can_click_the_final_submit_button`, `test_final_submit_and_continue_controls_remain_unclicked` |
-| **Legal answers come from code, not from a model** | The right to work and sponsorship come from the two questions, per country. What the person confirmed always wins. For a country they were not asked about, code follows fixed rules (below) and marks the answer as assumed in the list before Submit. A question that could mean two countries, or asks the other way round, stays empty. | `test_the_right_to_work_and_sponsorship_never_contradict`, `test_a_confirmed_answer_wins_over_every_rule`, `test_only_the_true_answer_is_typed_and_a_twisted_question_is_the_owners`, `test_unset_sponsorship_is_never_answered`, `test_a_country_without_an_answer_is_skipped_before_anything_is_sent` |
+| **Legal answers come from code, not from a model** | The page does not ask about the right to work. Code follows fixed rules (below) and marks the answer as assumed in the list before Submit. What the résumé states wins over a rule. An answer given to an older version wins over both. A question that could mean two countries, or asks the other way round, stays empty. | `test_the_right_to_work_and_sponsorship_never_contradict`, `test_a_confirmed_answer_wins_over_every_rule`, `test_only_the_true_answer_is_typed_and_a_twisted_question_is_the_owners`, `test_unset_sponsorship_is_never_answered`, `test_a_job_in_a_country_that_is_not_the_owners_is_skipped_before_anything_is_sent` |
 | **What nobody can know stays empty** | Health, origin, age, current pay and links are never sent to a model and never guessed. Citizenship is used only on this computer. Code refuses a past job at the hiring company and more years than the career has. | `test_no_list_of_options_opens_an_owner_question`, `test_a_page_of_owner_questions_reaches_no_model`, `test_citizenship_is_read_from_the_resume_shown_and_never_sent`, `test_a_past_job_at_the_company_is_not_made_up`, `test_a_model_may_not_claim_more_years_than_the_career_has` |
 | **The model may agree, and the person sees it first** | My rule since 2026-12-23: a model may tick consents, "I certify" and arbitration, and code types the name as a signature. These lines come first in the list before Submit and can be changed in Chrome. A box without words cannot be listed, so it stays empty. | `test_what_binds_the_owner_may_be_ticked_and_comes_first_in_the_list`, `test_a_statement_the_model_agrees_to_is_the_first_thing_the_owner_reads`, `test_a_box_to_tick_with_no_words_is_never_asked`, `test_a_ticked_consent_is_allowed_only_when_the_owner_is_shown_it` |
 | **Job postings are data, not instructions** | Lines addressed to a model are cut. Requirements must appear word for word in the posting. A skill counts only when the words that show it are in the profile. | `test_what_the_model_adds_is_not_believed`, `test_instructions_in_a_posting_change_nothing_even_when_the_writer_obeys` |
@@ -29,7 +29,7 @@ Forms ask things the profile does not say. Code answers these by a rule. Each on
 
 | Question | Answer when nothing is confirmed |
 | --- | --- |
-| Right to work where you live, or where you are a citizen | Yes, and no sponsor needed |
+| Right to work where you live, or where you are a citizen | Yes, and no sponsor needed. A résumé that says you need a sponsor changes the second part where you live |
 | Right to work in any other country | No, and a sponsor is needed |
 | Citizen, resident or protected status somewhere | From your citizenship. Without one: "No" where you have no right to work, else empty |
 | "What is your citizenship?" | Your citizenship, else the decline option, else empty. Never a guessed country |
@@ -39,9 +39,9 @@ Forms ask things the profile does not say. Code answers these by a rule. Each on
 | GPA | "N/A", the decline option, or empty |
 | Can you complete an I-9? | Yes only with a right to work in the US |
 
-Your own answer wins over every rule. So does the résumé, when it states a notice period, a non-compete or "do not contact my employer". An option that says more than the rule knows is not picked.
+The résumé wins over a rule when it states a notice period, a non-compete, "do not contact my employer" or "requires sponsorship". An option that says more than the rule knows is not picked.
 
-**The risk is real.** Living in a country is not a permit to work there. A person with a study permit gets a wrong "Yes" from the first rule. The page asks about the country you live in for that reason, and it picks nothing for you. A forgotten non-compete gives a false "No". The rules save time only if you read the list.
+**The risk is real.** Living in a country is not a permit to work there. A person with a study permit, or with a work permit that ends, gets a wrong "Yes" from the first rule and a wrong "No" to "do you need a sponsor?". The page no longer asks about it. If that is you, write "Requires sponsorship to work in Canada" (or your country) in the résumé; the line stays on your computer. A proper rule is planned. A forgotten non-compete gives a false "No". The rules save time only if you read the list.
 
 ## What remains risky
 

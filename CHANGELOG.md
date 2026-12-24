@@ -2,6 +2,16 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: no question about the right to work
+
+- **The page no longer asks if I may work in my country, or if I need a sponsor.** The app assumes yes and no. The forms and the job filter use the same rule, and the answer is still marked as assumed before Submit. *Why:* for most people the answer is the obvious one. *Risk:* a person on a limited permit who does not say so gets a wrong answer. On copies of 300 forms that was 236 forms. See [decision 32](docs/decisions.md#32-the-page-does-not-ask-about-the-right-to-work).
+- **A résumé that says "requires sponsorship" is believed.** The line stays on this computer. Before, such a line could be sent.
+- **"How did you hear about us" is answered by code,** from where the app found the job. When no option is true, the field stays empty.
+- **A form that takes any profile link gets one I have.** The page says when the résumé has no LinkedIn link, because many forms ask for it.
+- **Some refusals were wrong and are gone:** consents about what the company does, an option with a link in it, and "Yes" to a question about the pay range.
+- **The model is told my time zone.** Before, it said that a person in Toronto is not in Eastern Time.
+- **The app has 6,216 lines of code.** It was 6,197.
+
 ## 2026-12-23: rules for what the profile does not say
 
 - **Code answers questions about legal status and terms by fixed rules.** Examples: no right to work in a country I did not confirm, no non-compete, a start at once. Each such answer is marked "assumed, not confirmed" in the list before Submit. No model sees these questions any more. *Why:* they stood empty on most forms. *Risk:* a rule can be wrong for a person who forgets to say something. See [the rules](docs/responsible-ai.md#answers-that-follow-from-a-rule) and [decision 31](docs/decisions.md#31-rules-answer-what-the-profile-does-not-say).

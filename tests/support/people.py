@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from job_automation.candidate.domain.facts import stated_terms
-from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Link, Location, WorkAuthorization
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Link, Location
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 STATED = "Notice period: 4 weeks\nBound by a non-compete until June\nPlease do not contact my current employer"
@@ -28,8 +26,10 @@ _TORONTO = Location(city="Toronto", region="ON", postal_code="M5V 0A0", country=
 _WITH_STREET = _TORONTO.model_copy(update={"street": "1 Sample Street"})
 CANADIAN = _person(_WITH_STREET, "Canada", linkedin=True)  # two have a LinkedIn link and a street, two have not
 AMERICAN = _person(Location(city="Austin", region="TX", postal_code="73301", country="United States"), "United States")
-SPONSORED = _person(_WITH_STREET, "India", ApplicationProfile(work_authorizations=[WorkAuthorization(
-    country_code="CA", authorized=True, requires_sponsorship=True, confirmed_at=datetime(2026, 1, 1, tzinfo=UTC),
-)]), linkedin=True)  # fmt: skip
+SPONSOR_LINE = "Requires sponsorship to work in Canada"
+SPONSORED = _person(
+    _WITH_STREET, "India", ApplicationProfile().model_copy(update=stated_terms(SPONSOR_LINE)), linkedin=True
+)
 BOUND = _person(_TORONTO, None, ApplicationProfile().model_copy(update=stated_terms(STATED)))
-PEOPLE = {"canadian": CANADIAN, "american": AMERICAN, "sponsored": SPONSORED, "bound": BOUND}
+SILENT = _person(_TORONTO, "India")  # needs a sponsor too, and says so nowhere: the app cannot know
+PEOPLE = {"canadian": CANADIAN, "american": AMERICAN, "sponsored": SPONSORED, "bound": BOUND, "silent": SILENT}

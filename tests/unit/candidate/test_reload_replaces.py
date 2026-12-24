@@ -69,7 +69,7 @@ def test_the_owner_checks_a_newer_resume_first_and_what_they_typed_stays(tmp_pat
     assert loaded.intake_status == "in_review"
     ready = build_intake_container(settings).service.confirm(PersonalInfo(
         first_name="Alex", last_name="Example", email="mine@example.test", location=Location(country="Canada"),
-    ), ApplicationProfile())  # fmt: skip
+    ))  # fmt: skip
     assert ready.intake_status == "ready"
 
     newer = resume_pdf(RESUME + "- Moved it to Rust.\n")
@@ -83,7 +83,7 @@ def test_a_profile_without_a_country_or_a_read_resume_cannot_be_used(tmp_path: P
     service = build_intake_container(AppSettings(app_data_root=tmp_path / "data")).service
     named = PersonalInfo(first_name="Alex", last_name="Example")
     with pytest.raises(CandidateNotReadyError):
-        service.confirm(named, ApplicationProfile())
+        service.confirm(named)
     read_resume(AppSettings(app_data_root=tmp_path / "data"), resume_pdf(), private=[])
     with pytest.raises(CandidateNotReadyError):
-        service.confirm(named, ApplicationProfile())
+        service.confirm(named)

@@ -12,13 +12,15 @@ from typing import Any
 import pytest
 
 from job_automation.candidate.domain.identity import candidate_identifiers
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate
 from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints.bootstrap import candidate_facts
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared import llm_retry
 from job_automation.shared.egress import mask
 from job_automation.shared.llm import LLMRequest, LLMResult, LLMUnavailable
+from tests.support.forms_rig import _authorization
 from tests.support.web_rig import (
     KEY,
     PDF_HEADERS,
@@ -61,13 +63,11 @@ def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: py
         assert page.load()["step"] == "check"
         shown = page.details()
         assert {row["key"]: row["value"] for row in shown["contacts"]}["email"] == "alex@example.test"
-        assert shown["work"] == [{"country": "", "authorized": "", "sponsorship": ""}]  # nothing is preselected
+        assert "work" not in shown and b"allowed to work" not in page.request("GET", "/app.js")[2]  # not asked
         assert "Built internal tools in Python." in _shown(shown["sent"])  # as a person reads it, without "- "
         assert "alex" not in " ".join(_shown(shown["sent"])).casefold()
         assert "alex@example.test" in " ".join(_shown(shown["kept"]))
 
-        for answers in ({"authorized": ""}, {"sponsorship": ""}, {"authorized": "maybe"}):
-            assert "Answer both questions" in _refused(page, page.form(**answers))
         assert "Which country" in _refused(page, page.form(country="Atlantis"))
         assert "full name" in _refused(page, page.form(name="Alex"))
         assert model.sent == [] and page.state()["run"]["status"] == "idle"
@@ -79,9 +79,9 @@ def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: py
 
     saved = _saved()
     assert saved.intake_status == "ready" and saved.personal_info.phone_number
-    (answer,) = saved.application_profile.work_authorizations
-    assert (answer.country_code, answer.authorized, answer.requires_sponsorship) == ("CA", True, False)
-    assert answer.source == "human_confirmed"
+    assert saved.application_profile.work_authorizations == []  # an assumption is never stored as an answer
+    (right,) = candidate_facts(saved).rights  # the same rule picks the jobs
+    assert (right.country_code, right.authorized, right.requires_sponsorship) == ("CA", True, False)
 
 
 def test_a_second_visit_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,29 +175,28 @@ def _stop(page: Page) -> None:
     page.server.run.join(10)
 
 
-def test_a_new_resume_keeps_the_other_countries_and_the_contacts_it_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_new_resume_keeps_the_contacts_and_the_answers_of_an_older_version(monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as page:
         began(page)
         _stop(page)
-        form = page.form(street="1 Sample Street")
-        form["work"].append({"country": "United States", "authorized": "no", "sponsorship": "yes"})
-        page.post("/api/details", form)
-        assert len(page.details()["work"]) == 2
+        page.post("/api/details", page.form(street="1 Sample Street"))
+        told = ApplicationProfile(work_authorizations=[_authorization("CA", False, True)])
+        older = _saved().model_copy(update={"application_profile": told})
+        bootstrap.build_intake_container(AppSettings()).repo.save(older)
 
         assert page.load(RESUME + "Extra line\n")["step"] == "check"
         contacts = {row["key"]: row["value"] for row in page.details()["contacts"]}
-        assert contacts["street"] == "1 Sample Street" and len(page.details()["work"]) == 1  # one country is asked
-        page.post("/api/begin", page.form(authorized="no", sponsorship="yes"))
+        assert contacts["street"] == "1 Sample Street"
+        page.post("/api/begin", page.form())
         page.decision("review")
-    answers = {a.country_code: a.authorized for a in _saved().application_profile.work_authorizations}
-    assert answers == {"CA": False, "US": False}
+    assert [right.authorized for right in candidate_facts(_saved()).rights] == [False]
 
 
-def test_a_place_without_an_answer_is_not_searched(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_a_country_of_residence_or_citizenship_is_searched(monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as page:
         began(page)
         _stop(page)
-        assert "if you can work there" in _refused(page, {"title": "", "location": "US"})
+        assert "where you live or are a citizen" in _refused(page, {"title": "", "location": "US"})
 
 
 class _Slow(SyntheticExtract):
@@ -270,6 +269,19 @@ def test_citizenship_is_read_from_the_resume_shown_and_never_sent(monkeypatch: p
         page.decision("review")
     assert model.sent and not any("brazil" in text.casefold() for text in model.sent)
     assert _saved().personal_info.citizenship == "Brazil" and _saved().application_profile.notice_days == 28
+
+
+def test_a_stated_need_for_a_sponsor_stays_here_and_reaches_the_job_filter(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = SyntheticExtract()
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        page.load(RESUME + "Requires sponsorship to work in Canada\n")
+        assert "Requires sponsorship to work in Canada" in _shown(page.details()["kept"])
+        page.post("/api/begin", page.form())
+        page.decision("review")
+    assert model.sent and not any("sponsorship" in text.casefold() for text in model.sent)
+    (right,) = candidate_facts(_saved()).rights
+    assert right.authorized and right.requires_sponsorship
 
 
 def test_citizenship_may_stay_empty_be_two_countries_or_be_refused(monkeypatch: pytest.MonkeyPatch) -> None:

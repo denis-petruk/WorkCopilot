@@ -27,7 +27,7 @@ def same_application(one: tuple[str, str], other: tuple[str, str]) -> bool:
 
 
 class AuthorizationFact(Protocol):
-    """Structural view of a confirmed candidate work-authorization fact."""
+    """The right to work in one country, as the profile has it."""
 
     @property
     def country_code(self) -> str: ...
@@ -38,7 +38,7 @@ class AuthorizationFact(Protocol):
 
 
 def legal_skip(model: JobModel, authorizations: Sequence[AuthorizationFact]) -> SkipReason | None:
-    """Country and sponsorship disqualifiers, from the confirmed authorizations only."""
+    """Country and sponsorship disqualifiers, from where the owner may work."""
     allowed = {country_code(fact.country_code) for fact in authorizations if fact.authorized}
     posted = {country_code(code) for code in model.countries}
     if posted and not posted & allowed:  # one authorized country among those listed is enough

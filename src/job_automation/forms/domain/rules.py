@@ -9,14 +9,15 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Literal
 
+from job_automation.candidate.domain.facts import citizenships, right_in, rights
 from job_automation.candidate.domain.models import Candidate, WorkAuthorization, home_country
 from job_automation.forms.domain.fill import AGREEMENT, CONTACT_EMPLOYER, EXAMPLE, is_legal_fact, without_employer
 from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
-from job_automation.shared.countries import country_code, country_codes, country_name
+from job_automation.shared.countries import country_codes, country_name
 
 Polarity = Literal["affirmative", "negative", "decline"]
 
@@ -67,21 +68,6 @@ def _only(options: Sequence[str]) -> str | None:
 
 def declined(options: Sequence[str]) -> str | None:
     return _only([option for option in options if option_polarity(option) == "decline"])
-
-
-def citizenships(candidate: Candidate) -> list[str]:
-    return [country_code(name) for name in (candidate.personal_info.citizenship or "").split(",") if name.strip()]
-
-
-def right_in(code: str, candidate: Candidate) -> WorkAuthorization:
-    """What the owner confirmed for this country, else what follows from living there or being its citizen."""
-    for entry in candidate.application_profile.confirmed:
-        if entry.country_code == code:
-            return entry
-    free = code in (home_country(candidate.personal_info), *citizenships(candidate))
-    return WorkAuthorization(
-        country_code=code, authorized=free, requires_sponsorship=not free, source="assumed", confirmed_at=datetime.min
-    )
 
 
 # --- which country a question means ------------------------------------------------------------------------------
@@ -150,19 +136,18 @@ def _legal(field: FormField, named: list[str], candidate: Candidate) -> Answer |
     text = " ".join(EXAMPLE.sub(" ", normalize_label(field.label)).split())
     mine = citizenships(candidate)
     if re.search(r"\b(?:what|which|in what) countr(?:y|ies)\b", text) and not field.options:
-        rights = [right_in(c, candidate) for c in dict.fromkeys((home_country(candidate.personal_info), *mine))]
-        rights += [r for r in candidate.application_profile.confirmed if r not in rights]
-        free = [country_name(r.country_code) for r in rights if r.authorized and r.requires_sponsorship is False]
-        return Answer(", ".join(free), any(r.source == "assumed" for r in rights)) if free else None
-    rights = [right_in(code, candidate) for code in named]
-    if not rights or _TWISTED.search(text) or text.count("?") > 1:
+        known = rights(candidate)
+        free = [country_name(r.country_code) for r in known if r.authorized and r.requires_sponsorship is False]
+        return Answer(", ".join(free), any(r.source == "assumed" for r in known)) if free else None
+    asked = [right_in(code, candidate) for code in named]
+    if not asked or _TWISTED.search(text) or text.count("?") > 1:
         return None
     fitting = [
         option for option in field.options or ("Yes", "No")
-        if all(_fits(text, option, right, right.country_code in mine) for right in rights)
+        if all(_fits(text, option, right, right.country_code in mine) for right in asked)
     ]
     chosen = _only(fitting)
-    return Answer(chosen, any(right.source == "assumed" for right in rights)) if chosen else None
+    return Answer(chosen, any(right.source == "assumed" for right in asked)) if chosen else None
 
 
 # --- citizenship and protected status ----------------------------------------------------------------------------

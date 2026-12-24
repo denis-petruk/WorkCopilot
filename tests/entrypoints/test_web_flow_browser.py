@@ -36,6 +36,8 @@ def _shoot(tab: Page, name: str, *, whole: bool = False) -> None:
     for width, height, scheme, label in sizes:
         tab.set_viewport_size({"width": width, "height": height})
         tab.emulate_media(color_scheme=scheme)
+        if whole:
+            tab.evaluate("scrollTo(0, 0)")  # a scrolled page is drawn with its header cut
         tab.screenshot(path=f"{_SHOTS}/{name}-{label}.png", full_page=whole)
     tab.set_viewport_size({"width": 1100, "height": 860})
 
@@ -93,21 +95,18 @@ def _key_and_resume(tab: Page, folder: Path, name: str = "Alex Example") -> None
 
 
 def _place(tab: Page) -> None:
-    """Where the owner lives is typed, never read off the résumé; the two questions follow the country."""
+    """Where the owner lives is typed, never read off the résumé."""
     tab.locator("#contacts").get_by_label("City").fill("Toronto")
     tab.locator("#contacts").get_by_label("Country").fill("Canada")
-    tab.locator("#contacts").get_by_label("Country").press("Tab")
 
 
 def _check(tab: Page) -> None:
-    """The one screen: contacts, the two questions, and what is sent, closed until it is opened."""
+    """The one screen: contacts, and what is sent, closed until it is opened."""
     tab.get_by_text("Did it get you right?").wait_for()
     assert _shown_steps(tab)[0] == "check-step"
     assert tab.locator("#contacts").get_by_label("Email").input_value() == "alex@example.test"
     _place(tab)
-    allowed = tab.get_by_label("Are you allowed to work in Canada?")
-    sponsorship = tab.get_by_label("Will you need sponsorship there?")
-    assert (allowed.input_value(), sponsorship.input_value()) == ("", "")  # nothing is preselected
+    assert not tab.get_by_text("allowed to work").count() and not tab.get_by_text("sponsorship").count()
     assert not tab.locator("#sent-lines").is_visible() and not tab.locator("#kept-lines").is_visible()
     _shoot(tab, "3-check", whole=True)
     tab.locator("#sent-count").click()
@@ -123,12 +122,7 @@ def _check(tab: Page) -> None:
     tab.get_by_label("Robotics club").check()
     _shoot(tab, "4-check-opened", whole=True)
 
-    find = tab.locator("#check-form").get_by_role("button", name="Find me jobs")
-    find.click()
-    tab.get_by_text("Answer both questions about working there.").wait_for()
-    allowed.select_option("yes")
-    sponsorship.select_option("no")
-    find.click()
+    tab.locator("#check-form").get_by_role("button", name="Find me jobs").click()
 
 
 def _heading(tab: Page, text: str) -> None:
@@ -185,9 +179,9 @@ def test_a_person_can_go_from_the_key_to_their_own_submit(monkeypatch: pytest.Mo
         _shoot(tab, "7-finished", whole=True)
 
         tab.get_by_role("button", name="Change my details").click()
-        saved = tab.get_by_label("Are you allowed to work in Canada?")
+        saved = tab.locator("#contacts").get_by_label("Country")
         saved.wait_for()
-        assert saved.input_value() == "yes"  # the answers are kept
+        assert saved.input_value() == "Canada"  # what was typed is kept
         _shoot(tab, "8-details", whole=True)
     assert run.answers == [True, True] and run.search == ("", "")
 
@@ -228,10 +222,7 @@ def test_a_corrected_name_shows_the_lines_again_and_keeps_what_was_typed(
         tab.locator("#sent-lines input").last.check()
         tab.locator("#contacts").get_by_label("Name", exact=True).fill("Zephyrine Quillfeather")
         _place(tab)
-        tab.get_by_label("Are you allowed to work in Canada?").select_option("yes")
-        tab.get_by_label("Will you need sponsorship there?").select_option("no")
         tab.locator("#check-form").get_by_role("button", name="Find me jobs").click()
         tab.get_by_text("You changed your name").wait_for()
         assert "Quillfeather" not in tab.locator("#sent-lines").inner_text()
-        assert tab.get_by_label("Are you allowed to work in Canada?").input_value() == "yes"
         assert tab.locator("#contacts").get_by_label("Name", exact=True).input_value() == "Zephyrine Quillfeather"

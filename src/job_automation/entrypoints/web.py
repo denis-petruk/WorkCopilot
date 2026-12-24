@@ -25,6 +25,7 @@ from job_automation.entrypoints._owner import (
     NotAllowed,
     Owner,
     chrome_found,
+    personal_info,
     plain_error,
     search_terms,
 )
@@ -91,7 +92,7 @@ class Server(ThreadingHTTPServer):
         owner = self.owner
         if owner.step not in ("check", "ready"):
             raise NotAllowed("It needs your key and your résumé first.")
-        details = owner.confirmed(data) if owner.step == "check" else None
+        details = personal_info(data["contacts"]) if owner.step == "check" else None
         if details is not None:
             owner.recheck(str(data["contacts"]["name"]))
         ticked = owner.ticked(data)
@@ -100,7 +101,7 @@ class Server(ThreadingHTTPServer):
         async def work(person: WebPerson, say: Callable[[RunEvent], None]) -> Ending:
             if details is not None:
                 say(RunEvent("note", "Reading your résumé."))
-                await owner.save(*details, ticked)
+                await owner.save(details, ticked)
             return await search_jobs(AppSettings(), person, say, title=title, location=location)
 
         self.run.start(work)

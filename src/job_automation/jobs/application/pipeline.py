@@ -32,7 +32,7 @@ def unhandled(
 
 @dataclass(frozen=True, slots=True)
 class CandidateFacts:
-    """What the owner has confirmed about where they may work. It decides in code and never reaches a model."""
+    """Where the owner may work. It decides in code and never reaches a model."""
 
     rights: tuple[AuthorizationFact, ...]
     cleared: bool  # a security clearance is on the profile
@@ -43,7 +43,7 @@ class CandidateFacts:
 
 
 def ruled_out(model: JobModel, facts: CandidateFacts) -> SkipReason | None:
-    """Why not to apply. Legal grounds come first and from confirmed answers only; the rest is the model's reading."""
+    """Why not to apply. Legal grounds come first and from the profile only; the rest is the model's reading."""
     if (legal := legal_skip(model, facts.rights)) is not None:
         return legal
     if model.clearance == "citizenship" or (model.clearance and not facts.cleared):

@@ -1,4 +1,4 @@
-"""What the owner gives the page: the NVIDIA key, the résumé, their contacts and the two legal answers.
+"""What the owner gives the page: the NVIDIA key, the résumé, and their contacts.
 
 Nothing here is sent before the owner presses the one button; until then the résumé is read by code only.
 """
@@ -9,7 +9,6 @@ import asyncio
 import os
 import shutil
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,15 +16,12 @@ import keyring
 
 from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.candidate.domain.contact_block import private_values
-from job_automation.candidate.domain.facts import stated_origin
+from job_automation.candidate.domain.facts import rights, stated_origin
 from job_automation.candidate.domain.identity import name_fields
 from job_automation.candidate.domain.models import (
-    ApplicationProfile,
     Candidate,
     Location,
     PersonalInfo,
-    WorkAuthorization,
-    home_country,
     plausible_person_name,
 )
 from job_automation.entrypoints.bootstrap import (
@@ -59,7 +55,6 @@ _FIELDS: Final = (
     ("city", "City"), ("region", "Region"), ("postal_code", "Postal code"), ("country", "Country"),
     ("citizenship", "Citizenship (optional)"),
 )  # fmt: skip
-_YES_NO: Final = {"yes": True, "no": False}
 
 
 class NotAllowed(Exception):
@@ -149,7 +144,7 @@ def _contacts(info: PersonalInfo) -> list[dict[str, str]]:
     return [{"key": key, "label": label, "value": str(values.get(key) or "")} for key, label in _FIELDS]
 
 
-def _personal_info(typed: dict[str, Any]) -> PersonalInfo:
+def personal_info(typed: dict[str, Any]) -> PersonalInfo:
     """The contacts as the owner left them on the page."""
     given = {key: " ".join(str(typed.get(key, "")).split())[:200] or None for key, _ in _FIELDS}
     words = tuple((given.pop("name") or "").split())
@@ -165,22 +160,6 @@ def _personal_info(typed: dict[str, Any]) -> PersonalInfo:
         })  # fmt: skip
     except (CandidateInvariantError, ValueError):
         raise NotAllowed("Take another look at your email and phone.") from None
-
-
-def _authorizations(rows: list[dict[str, str]]) -> list[WorkAuthorization]:
-    """The owner's answers, one pair per country. Nothing is assumed: an answer left open is refused."""
-    answers: dict[str, WorkAuthorization] = {}
-    for row in rows:
-        code = _country(row["country"])
-        if row["authorized"] not in _YES_NO or row["sponsorship"] not in _YES_NO:
-            break
-        answers[code] = WorkAuthorization(
-            country_code=code, authorized=_YES_NO[row["authorized"]],
-            requires_sponsorship=_YES_NO[row["sponsorship"]], confirmed_at=datetime.now(UTC),
-        )  # fmt: skip
-    if not rows or len(answers) < len({_country(row["country"]) for row in rows}):
-        raise NotAllowed("Answer both questions about working there. Only you can.")
-    return list(answers.values())
 
 
 def _service() -> CandidateIntakeService:
@@ -213,8 +192,7 @@ class Owner:
             return "check" if self.draft.name else "name"
         if self.candidate is None:
             return "resume"
-        ready = self.candidate.intake_status == "ready"
-        return "ready" if ready and self.candidate.application_profile.confirmed else "check"
+        return "ready" if self.candidate.intake_status == "ready" else "check"
 
     def upload(self, data: bytes) -> None:
         if self.key.where is None:
@@ -274,19 +252,8 @@ class Owner:
         """What the check screen and "my details" show."""
         candidate, draft = self.candidate, self.draft
         info = draft.info if draft else candidate.personal_info if candidate else PersonalInfo()
-        facts = candidate.application_profile.confirmed if candidate else []
-        spoken = {True: "yes", False: "no", None: ""}
-        rows = [
-            {"country": country_name(fact.country_code),
-             "authorized": spoken[fact.authorized], "sponsorship": spoken[fact.requires_sponsorship]}
-            for fact in facts
-        ]  # fmt: skip
-        country = (info.location.country if info.location else None) or ""
-        rows.sort(key=lambda row: row["country"].casefold() != country.casefold())  # where they live comes first
-        if not rows or rows[0]["country"].casefold() != country.casefold():
-            rows.insert(0, {"country": country, "authorized": "", "sponsorship": ""})
         return {
-            "contacts": _contacts(info), "work": rows if self.step == "ready" else rows[:1],
+            "contacts": _contacts(info),
             "sent": _rows(draft.sent, draft.sent) if draft else [],
             "kept": _rows(draft.kept, draft.releasable) if draft else [],
             "location": search_country(candidate) if candidate else "",
@@ -294,19 +261,6 @@ class Owner:
                 draft.kept if draft else [link.url for link in candidate.links] if candidate else ()
             )),
         }  # fmt: skip
-
-    def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
-        """The typed details, or ``NotAllowed``: checked before anything starts."""
-        old = self.candidate
-        info = _personal_info(form["contacts"])
-        before = old.application_profile.confirmed if old else []
-        work = _authorizations(form["work"])
-        codes = {entry.country_code for entry in work}
-        if home_country(info) not in codes:
-            raise NotAllowed("Answer both questions for the country you live in.")
-        if self.step != "ready":  # this screen asks about one country; the others stay as they were answered
-            work += [entry for entry in before if entry.country_code not in codes]
-        return info, work
 
     def ticked(self, form: dict[str, Any]) -> Ticked:
         private, released = (tuple(map(str, form.get(key, ()))) for key in ("private", "released"))
@@ -317,20 +271,18 @@ class Owner:
         return private, released
 
     def change(self, form: dict[str, Any]) -> None:
-        """Save changed contacts and answers of a profile that is already in use."""
+        """Save changed contacts of a profile that is already in use."""
         if self.step != "ready":
             raise NotAllowed("Finish the résumé step first.")
-        asyncio.run(self.save(*self.confirmed(form), ((), ())))
+        asyncio.run(self.save(personal_info(form["contacts"]), ((), ())))
 
-    async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
-        """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
+    async def save(self, info: PersonalInfo, ticked: Ticked) -> None:
+        """Read the uploaded résumé, if there is one, and store the owner's contacts with it."""
         draft, service = self.draft, _service()
         try:
             if draft is not None:  # Stop cancels it here, and the page still shows the check
                 await self._ingest(draft.data, draft.name, ticked)
-            found = service.active_candidate()
-            profile = found.application_profile if found is not None else ApplicationProfile()
-            service.confirm(info, profile.model_copy(update={"work_authorizations": work}))
+            service.confirm(info)
             self.draft = None
         finally:
             self.refresh()
@@ -345,7 +297,6 @@ def search_terms(title: str, location: str, candidate: Candidate | None) -> tupl
         parts = [part.strip() for part in location.split(",")]
         if len(parts) not in (1, 3) or parts[-1].upper() not in NAMES:
             raise NotAllowed("Use two letters for the country, like CA, or write Toronto, ON, CA.")
-        answered = candidate.application_profile.confirmed if candidate else []
-        if parts[-1].upper() not in {fact.country_code for fact in answered}:
-            raise NotAllowed("Say first if you can work there. It’s under “Change my details”.")
+        if parts[-1].upper() not in {right.country_code for right in (rights(candidate) if candidate else ())}:
+            raise NotAllowed("It only searches where you live or are a citizen. Both are under “Change my details”.")
     return title, location

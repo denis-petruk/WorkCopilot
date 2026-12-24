@@ -94,6 +94,8 @@ An earlier run on the same day, before the [rules for what the profile does not 
 | Export control, or which passport opens which visa | 4 |
 | Marks, degree field, pay | 3 |
 
+**The known gap, measured.** Two invented people live in Canada and need a sponsor. One says so in the résumé, the other does not. With code alone on all 300 forms, the first gets the right answer. The second gets 263 false answers on 236 forms, such as "No" to "will you need sponsorship?". They are marked as assumed. The page [does not ask](decisions.md#32-the-page-does-not-ask-about-the-right-to-work), so this person has to notice the list.
+
 **Answers that contradicted a person:**
 
 - **Legal answers: none.** Code gave them, and I read every different wording for all four people. The right to work and the sponsor question never contradicted each other.

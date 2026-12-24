@@ -11,9 +11,11 @@ from typing import Any
 import httpx
 import pytest
 
+from job_automation.candidate.domain.models import ApplicationProfile, Location
 from job_automation.forms.application.service import CAPTCHA
 from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
+from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
 
@@ -22,8 +24,6 @@ WROTE = "Why us? → I enjoy building reliable services."  # the model's answer,
 _SALARY = '<label for="pay">What is your current salary?</label><input id="pay" type="text" required>'
 _CERTIFY = '<label for="ok">I certify that this is true.</label><input id="ok" type="checkbox" required>'
 _HUMAN = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
-_US = {"country_code": "US", "authorized": True, "requires_sponsorship": False,
-       "confirmed_at": "2026-01-01T00:00:00+00:00"}
 
 
 def test_every_job_stops_twice_and_a_second_search_offers_none_again(
@@ -99,13 +99,18 @@ def test_a_form_nobody_can_reach_costs_only_that_job(
     assert rig.owner.handovers == [] and rig.pages[0].filled == [] and said in rig.said()
 
 
-def test_a_country_without_an_answer_is_skipped_before_anything_is_sent(
+def test_a_job_in_a_country_that_is_not_the_owners_is_skipped_before_anything_is_sent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rig = run_rig(monkeypatch, tmp_path, profile={"work_authorizations": [_US]})
+    rig = run_rig(monkeypatch, tmp_path)
+    repo = SQLiteCandidateRepository(rig.db)
+    assert (owner := repo.get_active_candidate()) is not None
+    abroad = owner.personal_info.model_copy(update={"location": Location(country="United States")})
+    none = ApplicationProfile()
+    repo.save(owner.model_copy(update={"personal_info": abroad, "application_profile": none}))
     assert rig.run().ok
     assert rig.wire.requests == [] and rig.owner.approvals == []
-    assert rig.latest() == [("skipped", "form:COUNTRY_NOT_ANSWERED")]
+    assert rig.latest() == [("skipped", "form:NOT_YOUR_COUNTRY")]
 
 
 def test_a_job_the_owner_skips_is_not_offered_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

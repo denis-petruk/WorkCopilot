@@ -83,7 +83,7 @@ I do both because I do not trust one filter. In a test with 163 invented lines m
 
 I ask one question about every field: who can know the answer?
 
-1. **Code** fills what your profile already says: name, contacts, address, and your name where a form asks for a signature. It also answers legal questions, from what you confirmed or by a [fixed rule](docs/responsible-ai.md#answers-that-follow-from-a-rule).
+1. **Code** fills what your profile already says: name, contacts, address, and your name where a form asks for a signature. It also answers legal questions, from what the résumé states or by a [fixed rule](docs/responsible-ai.md#answers-that-follow-from-a-rule).
 2. **A model** gets the other required questions in one request, with a list of facts from your profile. It picks from the options or writes. It also gives the pay: the top of the posted range for your country, or its own estimate.
 3. **The model also agrees for you:** privacy policies, "I certify that this is true", arbitration.
 4. **Code** checks each answer. It refuses an option that is not on the list, a past job you did not have, and more years than you have worked.

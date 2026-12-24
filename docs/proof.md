@@ -7,7 +7,7 @@ One recorded run on 2026-12-23, start to finish in **90 seconds**: the real app 
 | What should happen | What happened |
 | --- | --- |
 | Nothing is sent before the person sees it | 39 work lines were shown first; 10 personal lines stayed on the computer |
-| At most three questions, none during the run | Two: allowed to work in Canada, sponsorship needed |
+| At most three questions, none during the run | Two: allowed to work in Canada, sponsorship needed. The page no longer asks them |
 | Jobs that cannot fit are left out | The senior role and the US-only role never reached the model |
 | Two stops per job | Four jobs, eight stops: approve, Submit, four times over |
 | Legal answers only for the country the person answered for | Three Canadian forms filled. A Vancouver job with a form about the US was left empty for the person |

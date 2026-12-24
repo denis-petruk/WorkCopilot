@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
-from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, Position
-from job_automation.shared.countries import NAMES, country_codes, country_name
+from job_automation.candidate.domain.models import (
+    Candidate,
+    Location,
+    PersonalInfo,
+    Position,
+    WorkAuthorization,
+    home_country,
+)
+from job_automation.shared.countries import NAMES, country_code, country_codes, country_name
 
 _NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6}
 _COUNT = rf"(\d{{1,3}}|{'|'.join(_NUMBERS)})[ -](day|week|month)s?"
@@ -17,12 +24,17 @@ _BOUND = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _NO_CONTACT = re.compile(r"\b(?:not|n['’]t) contact (?:my )?(?:current |present )?(?:employer|manager)", re.IGNORECASE)
+_SPONSOR = re.compile(
+    r"\b(?:requir(?:e|es|ing)|needs?)\b(?: [\w-]+){0,3} sponsorship\b|\bsponsorship (?:is )?(?:required|needed)\b",
+    re.IGNORECASE,
+)
+_DENIED = re.compile(r"\b(?:no|not|never|without)\b|n['’]t\b", re.IGNORECASE)
 _CITIZEN = re.compile(r"\b(?:citizenship|nationality|citizen of)\b\W*([^\n|;•]+)|((?:[\w.]+ )?[\w.]+) citizen\b", re.I)
 
 
 def stated_terms(text: str) -> dict[str, object]:
-    """The notice period, a non-compete and "do not contact my employer", when the résumé states them."""
-    found: dict[str, object] = dict.fromkeys(("notice_days", "bound_by_agreement", "contact_employer"))
+    """What the résumé states: a notice period, a non-compete, "do not contact my employer", the need for a sponsor."""
+    found: dict[str, object] = dict.fromkeys(("notice_days", "bound_by_agreement", "contact_employer", "sponsor_in"))
     if notice := _NOTICE.search(text):
         count, unit = filter(None, notice.groups())
         found["notice_days"] = (int(count) if count.isdigit() else _NUMBERS[count.lower()]) * {
@@ -31,7 +43,35 @@ def stated_terms(text: str) -> dict[str, object]:
         found["bound_by_agreement"] = True
     if _NO_CONTACT.search(text):
         found["contact_employer"] = False
+    if lines := [n for n in text.splitlines() if _SPONSOR.search(n) and not _DENIED.search(n)]:
+        found["sponsor_in"] = country_codes("\n".join(lines))
     return found
+
+
+def citizenships(candidate: Candidate) -> list[str]:
+    return [country_code(name) for name in (candidate.personal_info.citizenship or "").split(",") if name.strip()]
+
+
+def right_in(code: str, candidate: Candidate) -> WorkAuthorization:
+    """What an older version was told, else a rule: who lives there or is a citizen may work there without a sponsor.
+
+    A résumé that says it needs one wins over living there, never over a citizenship."""
+    for entry in candidate.application_profile.confirmed:
+        if entry.country_code == code:
+            return entry
+    citizen, stated = code in citizenships(candidate), candidate.application_profile.sponsor_in
+    may = citizen or code == home_country(candidate.personal_info)
+    needs = not may or (not citizen and stated is not None and (not stated or code in stated))
+    return WorkAuthorization(
+        country_code=code, authorized=may, requires_sponsorship=needs, source="assumed", confirmed_at=datetime.min
+    )
+
+
+def rights(candidate: Candidate) -> list[WorkAuthorization]:
+    """The right to work in every country the profile says something about."""
+    told = (entry.country_code for entry in candidate.application_profile.confirmed)
+    codes = dict.fromkeys((home_country(candidate.personal_info), *citizenships(candidate), *told))
+    return [right_in(code, candidate) for code in codes if code]
 
 
 def _by_adjective(text: str) -> list[str]:

@@ -30,7 +30,7 @@ async def search(run: RunContext, state: RunState) -> dict[str, Any]:
 async def _score(run: RunContext, posting: ProviderPosting) -> Job | _Out:
     ports = run.ports
     if posting.country not in ports.facts.countries:
-        return "skipped", "form:COUNTRY_NOT_ANSWERED"  # its form asks what the owner has not said for that country
+        return "skipped", "form:NOT_YOUR_COUNTRY"  # neither lives there nor is a citizen
     try:
         jd = await ports.describe(posting)
         model = await ports.read(posting, jd)

@@ -186,11 +186,10 @@ class Page:
     def details(self) -> dict[str, Any]:
         return dict(json.loads(self.request("GET", "/api/details")[2]))
 
-    def form(self, authorized: str = "yes", sponsorship: str = "no", **typed: str) -> dict[str, Any]:
-        """What the check screen sends: the contacts as shown or ``typed`` over, and the two answers."""
+    def form(self, **typed: str) -> dict[str, Any]:
+        """What the check screen sends: the contacts as shown or ``typed`` over."""
         contacts = {row["key"]: row["value"] for row in self.details()["contacts"]} | {"country": "Canada"} | typed
-        work = [{"country": contacts["country"], "authorized": authorized, "sponsorship": sponsorship}]
-        return {"title": "", "location": "", "contacts": contacts, "work": work, "private": []}
+        return {"title": "", "location": "", "contacts": contacts, "private": []}
 
     def state(self) -> dict[str, Any]:
         return dict(json.loads(self.request("GET", "/api/state")[2]))

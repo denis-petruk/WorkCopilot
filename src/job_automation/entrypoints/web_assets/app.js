@@ -201,29 +201,6 @@ function renderDecision(decision) {
 // The key box is a masked text field: Chrome offers to save anything that was ever a password field.
 if (!CSS.supports("-webkit-text-security", "disc")) $("key").type = "password";
 
-// Two questions per country, and nothing picked for the owner.
-function workRow(row) {
-  const place = el("span", {}, row.country || "your country");
-  const question = (name, before, after) => {
-    const node = el("select", { name }, ...[["", "Pick one"], ["yes", "Yes"], ["no", "No"]].map(([value, text]) =>
-      el("option", { value }, text)));
-    node.value = row[name];
-    return el("label", {}, before, name === "authorized" ? place : "", after, node);
-  };
-  const box = el("div", {}, question("authorized", "Are you allowed to work in ", "?"),
-    question("sponsorship", "Will you need sponsorship there?", ""));
-  box.dataset.country = row.country;
-  return box;
-}
-
-// Another country is another question, so an answer given for the old one is taken back.
-function followCountry() {
-  const country = $("contacts").querySelector("[name=country]").value.trim();
-  const box = $("work").firstElementChild;
-  if (country === box.dataset.country) return;
-  box.replaceWith(workRow({ country, authorized: "", sponsorship: "" }));
-}
-
 const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((box) => box.value);
 
 function lineList(id, rows, hint) {
@@ -248,8 +225,6 @@ function showLines(data) {
 function showDetails(data) {
   $("contacts").replaceChildren(...data.contacts.map((field) =>
     el("label", {}, field.label, el("input", { name: field.key, value: field.value }))));
-  $("contacts").querySelector("[name=country]").addEventListener("change", followCountry);
-  $("work").replaceChildren(...data.work.map(workRow));
   for (const id of ["sent-lines", "kept-lines"]) $(id).replaceChildren();  // nothing is ticked for a new résumé
   showLines(data);
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
@@ -294,15 +269,14 @@ onSubmit("name-form", async () => render(await call("/api/name", { name: $("owne
 
 onSubmit("check-form", async () => {
   const contacts = values($("contacts"));
-  const work = [...$("work").children].map((row) => ({ country: row.dataset.country, ...values(row) }));
   if (editing) {
-    const saved = await call("/api/details", { contacts, work });
+    const saved = await call("/api/details", { contacts });
     editing = "";
     render(saved);
   } else {
     const lines = { private: ticked("sent-lines"), released: ticked("kept-lines") };
     try {
-      render(await begin({ contacts, work, ...lines, title: "", location: "" }));
+      render(await begin({ contacts, ...lines, title: "", location: "" }));
     } catch (error) {  // another name hides other words, so the lines may be new; what was typed stays
       showLines(await call("/api/details"));
       throw error;

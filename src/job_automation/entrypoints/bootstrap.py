@@ -10,7 +10,7 @@ from pathlib import Path
 from textwrap import shorten
 
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
-from job_automation.candidate.domain.facts import facts_for_matching
+from job_automation.candidate.domain.facts import facts_for_matching, rights
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate, home_country
 from job_automation.entrypoints.config import AppSettings
@@ -150,10 +150,9 @@ def build_tailoring_service(
 
 
 def candidate_facts(candidate: Candidate) -> CandidateFacts:
-    """Where the owner may work, from their own answers only. Decided in code: no model reads this."""
-    rights = tuple(candidate.application_profile.confirmed)
+    """Where the owner may work: the same answers and rules as in the forms. No model reads this."""
     return CandidateFacts(
-        rights,
+        tuple(rights(candidate)),
         cleared=any("clearance" in item.name.casefold() for item in candidate.credentials),
     )
 

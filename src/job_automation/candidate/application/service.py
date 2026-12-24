@@ -15,7 +15,7 @@ from job_automation.candidate.domain.identity import (
     restore_links,
     withhold_identity,
 )
-from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
+from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, Candidate, PersonalInfo
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
 from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
@@ -109,11 +109,11 @@ class CandidateIntakeService:
             update={"private_line_hashes": marked, "send_review_version": SEND_REVIEW_VERSION}
         ))
 
-    def confirm(self, info: PersonalInfo, profile: ApplicationProfile) -> Candidate:
-        """Store what the owner typed and answered; from then on the profile may be used."""
+    def confirm(self, info: PersonalInfo) -> Candidate:
+        """Store what the owner typed; from then on the profile may be used."""
         stored = self.active_candidate()
         if stored is None:
             raise CandidateNotReadyError("candidate:not_found")
-        return self._repository.save(stored.model_copy(
-            update={"personal_info": info, "application_profile": profile}
-        ).confirm_ready(self._clock()))
+        return self._repository.save(
+            stored.model_copy(update={"personal_info": info}).confirm_ready(self._clock())
+        )

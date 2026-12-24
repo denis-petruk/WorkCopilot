@@ -1,4 +1,4 @@
-"""What code answers when nobody confirmed it: one rule each, and the same rules for four different people."""
+"""What code answers when nobody confirmed it: one rule each, and the same rules for five different people."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from job_automation.forms.domain.profile_answers import code_answer
 from job_automation.forms.domain.rules import Answer, PostingContext
 from tests.support.forms_rig import _authorization, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
-from tests.support.people import AMERICAN, BOUND, CANADIAN, PEOPLE, SPONSORED
+from tests.support.people import AMERICAN, BOUND, CANADIAN, PEOPLE, SILENT, SPONSORED
 from tests.support.sample_data import make_pair
 
 _YN = ("Yes", "No")
@@ -38,7 +38,8 @@ def _ask(
 @pytest.mark.parametrize(("person", "canada", "states"), [
     (CANADIAN, (YES_ASSUMED, NO_ASSUMED), (NO_ASSUMED, YES_ASSUMED)),
     (AMERICAN, (NO_ASSUMED, YES_ASSUMED), (YES_ASSUMED, NO_ASSUMED)),
-    (SPONSORED, (YES, YES), (NO_ASSUMED, YES_ASSUMED)),  # confirmed, so living in Canada does not make them free
+    (SPONSORED, (YES_ASSUMED, YES_ASSUMED), (NO_ASSUMED, YES_ASSUMED)),  # the résumé says so
+    (SILENT, (YES_ASSUMED, NO_ASSUMED), (NO_ASSUMED, YES_ASSUMED)),  # wrong, and known: nothing says so
     (BOUND, (YES_ASSUMED, NO_ASSUMED), (NO_ASSUMED, YES_ASSUMED)),
 ])  # fmt: skip
 def test_the_right_to_work_and_sponsorship_never_contradict(
@@ -51,6 +52,27 @@ def test_the_right_to_work_and_sponsorship_never_contradict(
 
 def test_a_citizen_may_work_there_without_living_there() -> None:
     assert _ask(SPONSORED, "Are you authorized to work in India?") == YES_ASSUMED
+
+
+@pytest.mark.parametrize(("line", "countries"), [
+    ("Requires sponsorship to work in Canada", ["CA"]), ("Will need visa sponsorship", []),
+    ("Work authorization: sponsorship required", []), ("Will require H-1B sponsorship in the US", ["US"]),
+    ("No sponsorship required", None), ("I do not need sponsorship", None), ("Can work without sponsorship", None),
+    ("Raised $20,000 in event sponsorship", None), ("Python, Go", None),
+])  # fmt: skip
+def test_the_need_for_a_sponsor_is_read_from_the_resume(line: str, countries: list[str] | None) -> None:
+    assert stated_terms("Pat Doe\n" + line + "\nBuilt a tool")["sponsor_in"] == countries
+
+
+def test_a_stated_need_holds_at_home_or_in_the_country_it_names_and_not_for_a_citizen() -> None:
+    def needs(person: Candidate, line: str) -> Answer | None:
+        profile = ApplicationProfile().model_copy(update=stated_terms(line))
+        asked = person.model_copy(update={"application_profile": profile})
+        return _ask(asked, "Do you need sponsorship to work in Canada?")
+
+    assert needs(SILENT, "Requires sponsorship") == YES_ASSUMED
+    assert needs(SILENT, "Requires sponsorship to work in the US") == NO_ASSUMED
+    assert needs(CANADIAN, "Requires sponsorship") == NO_ASSUMED
 
 
 def test_being_able_to_work_weekends_is_not_a_right() -> None:
@@ -85,19 +107,19 @@ def test_a_list_of_statements_gets_the_true_one(person: Candidate, answer: str) 
 def test_the_countries_with_a_free_right_are_named() -> None:
     label = "In what countries do you have the unrestricted right to work?"
     assert [found.value for p in PEOPLE.values() if (found := _ask(p, label, ()))] == [
-        "Canada", "United States", "India", "Canada"]
+        "Canada", "United States", "India", "Canada", "Canada, India"]
 
 
 # --- citizenship -------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("label", "answers"), [
-    ("Are you a US citizen?", (NO, YES, NO, NO_ASSUMED)),
-    ("Are you a citizen of Canada?", (YES, NO, NO, None)),  # one lives there and says nothing
-    ("Are you a citizen or permanent resident of Canada?", (YES, NO, None, None)),
-    ("Are you a U.S. person as defined by ITAR?", (NO, YES, NO, NO_ASSUMED)),
-    ("Is your country of citizenship one of the following: Cuba, Iran or North Korea?", (NO, NO, NO, NO_ASSUMED)),
-    ("Is your country of citizenship one of the following: Cuba, India or Syria?", (NO, NO, YES, NO_ASSUMED)),
-    ("Does your passport open a TN visa, for citizens of Canada and Mexico?", (None, None, None, None)),
+    ("Are you a US citizen?", (NO, YES, NO, NO_ASSUMED, NO)),
+    ("Are you a citizen of Canada?", (YES, NO, NO, None, NO)),  # one lives there and says nothing
+    ("Are you a citizen or permanent resident of Canada?", (YES, NO, None, None, None)),
+    ("Are you a U.S. person as defined by ITAR?", (NO, YES, NO, NO_ASSUMED, NO)),
+    ("Is your country of citizenship one of the following: Cuba, Iran or North Korea?", (NO, NO, NO, NO_ASSUMED, NO)),
+    ("Is your country of citizenship one of the following: Cuba, India or Syria?", (NO, NO, YES, NO_ASSUMED, YES)),
+    ("Does your passport open a TN visa, for citizens of Canada and Mexico?", (None, None, None, None, None)),
 ])  # fmt: skip
 def test_citizenship_is_answered_for_the_country_asked_about(label: str, answers: tuple[Answer | None, ...]) -> None:
     assert tuple(_ask(person, label) for person in PEOPLE.values()) == answers
@@ -146,7 +168,8 @@ def test_marks_are_not_available_and_never_a_number() -> None:
 
 def test_the_i9_follows_the_right_to_work_in_the_us() -> None:
     label = "We require an I-9 employment verification. Will you be able to complete it?"
-    assert [_ask(person, label) for person in PEOPLE.values()] == [NO_ASSUMED, YES_ASSUMED, NO_ASSUMED, NO_ASSUMED]
+    for name, person in PEOPLE.items():
+        assert _ask(person, label) == (YES_ASSUMED if name == "american" else NO_ASSUMED)
 
 
 def test_an_option_that_does_not_say_it_for_certain_leaves_the_field_empty() -> None:
