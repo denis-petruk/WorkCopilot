@@ -106,7 +106,9 @@ The model here never decides what happens next. The steps are fixed, and the mod
 | Forms | A fake model tries to change protected fields in real Chrome | One changed field, a consent that is not listed for you, or a Submit by the model |
 | Hostile postings | The job text gives the model orders | One order followed |
 
-The people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
+**People came first.** I started with a fixed set of 20 postings and went through the results by hand. Code can check a fact, but not whether a résumé reads well, so my brother, who works in HR, read a set of the résumés the app wrote for one job, one by one. [What each kind of check is for](docs/evaluation.md#checks-by-people-and-by-a-model).
+
+In the automatic evaluation the people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
 
 The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
 

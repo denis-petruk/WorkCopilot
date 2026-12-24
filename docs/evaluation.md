@@ -38,6 +38,18 @@ Bold marks are safety thresholds. All of them live in [thresholds.py](../evals/t
 
 The graders are plain functions in [graders.py](../evals/graders.py). They do not import the app's own rules, so the app does not grade itself. I chose code over a model as judge because it gives the same answer twice and I can read why something failed.
 
+## Checks by people and by a model
+
+The harness checks facts. These checks cover what it cannot see. They are smaller, and they were done once, not on every change.
+
+| Check | Who | What it is for |
+| --- | --- | --- |
+| A fixed set of 20 postings, read one by one | Me, by hand | Is the job a fit, and is what the app wrote true? This came first |
+| A set of résumés the app wrote for one job posting, read one by one | My brother, who works in HR | How they read to someone who reads résumés for work. With one posting for all of them, they can be compared |
+| Letters of three models for five postings, ranked without knowing which model wrote them | A model as judge | Choosing the writer model: [the result](#which-model-does-what) |
+
+**Limits.** The notes and scores of the first two are not in this repository, so take them as my account, not as a measurement. My brother is one person, and he is not a neutral one. A model as judge can prefer its own style, so its ranking chose a model and is not a pass mark.
+
 ## What the first baseline found
 
 The first live run, on 2026-12-22 at commit `413d37c`, used the 16 tuned postings. The full output is in [baseline.md](../evals/results/baseline.md) and [baseline.json](../evals/results/baseline.json).
