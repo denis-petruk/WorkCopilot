@@ -48,6 +48,7 @@ def _opened(monkeypatch: pytest.MonkeyPatch, run: ScriptedRun) -> Iterator[Page]
     with serving(monkeypatch, run) as running, start_runtime() as runtime:
         browser = runtime.chromium.launch(channel="chrome", args=OFFLINE_ARGS)
         tab = browser.new_page(viewport={"width": 1100, "height": 860}, device_scale_factor=2)
+        tab.set_default_timeout(10_000)
         tab.on("pageerror", lambda error: problems.append(str(error)))
         tab.on("console", lambda message: problems.append(message.text) if "Content Security" in message.text else None)
         tab.goto(running.server.url)
@@ -61,7 +62,7 @@ def _shown_steps(tab: Page) -> list[str]:
     return list(shown)
 
 
-def _key_and_resume(tab: Page, folder: Path) -> None:
+def _key_and_resume(tab: Page, folder: Path, name: str = "Alex Example") -> None:
     assert "token" not in tab.url
     key_box = tab.get_by_label("NVIDIA key")  # masked, but not a password field Chrome offers to save
     assert key_box.evaluate("e => [e.type, getComputedStyle(e).webkitTextSecurity]") == ["text", "disc"]
@@ -84,12 +85,26 @@ def _key_and_resume(tab: Page, folder: Path) -> None:
     upload.set_input_files(str(file))
     tab.get_by_role("button", name="Open it").click()
 
+    tab.get_by_text("What’s your name?").wait_for()  # asked once: it has to come out before anything is sent
+    assert _shown_steps(tab)[0] == "name-step"
+    _shoot(tab, "2b-name")
+    tab.get_by_label("Your full name").fill(name)
+    tab.get_by_role("button", name="That’s me").click()
+
+
+def _place(tab: Page) -> None:
+    """Where the owner lives is typed, never read off the résumé; the two questions follow the country."""
+    tab.locator("#contacts").get_by_label("City").fill("Toronto")
+    tab.locator("#contacts").get_by_label("Country").fill("Canada")
+    tab.locator("#contacts").get_by_label("Country").press("Tab")
+
 
 def _check(tab: Page) -> None:
     """The one screen: contacts, the two questions, and what is sent, closed until it is opened."""
     tab.get_by_text("Did it get you right?").wait_for()
     assert _shown_steps(tab)[0] == "check-step"
     assert tab.locator("#contacts").get_by_label("Email").input_value() == "alex@example.test"
+    _place(tab)
     allowed = tab.get_by_label("Are you allowed to work in Canada?")
     sponsorship = tab.get_by_label("Will you need sponsorship there?")
     assert (allowed.input_value(), sponsorship.input_value()) == ("", "")  # nothing is preselected
@@ -190,13 +205,10 @@ def test_stop_ends_the_run_and_the_status_line_says_so(monkeypatch: pytest.Monke
     assert run.stopped and run.answers == []
 
 
-def test_a_name_that_is_not_certain_is_asked_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    unsure = _FORMATTED.replace("# Alex Example", "Python Developer\nAlex Example").replace("alex@", "hello@")
-    monkeypatch.setattr("tests.entrypoints.test_web_flow_browser._FORMATTED", unsure)
+def test_a_name_that_is_not_in_the_resume_is_asked_for_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     with _opened(monkeypatch, ScriptedRun(_TITLE)) as tab:
-        _key_and_resume(tab, tmp_path)
-        tab.get_by_label("Your full name").wait_for()
-        _shoot(tab, "2b-name")
+        _key_and_resume(tab, tmp_path, name="Someone Else")
+        tab.get_by_text("That name isn’t in your résumé.").wait_for()
         tab.get_by_label("Your full name").fill("Alex Example")
         tab.get_by_role("button", name="That’s me").click()
         tab.get_by_text("Did it get you right?").wait_for()
@@ -215,6 +227,7 @@ def test_a_corrected_name_shows_the_lines_again_and_keeps_what_was_typed(
         assert "Quillfeather" in tab.locator("#sent-lines").inner_text()
         tab.locator("#sent-lines input").last.check()
         tab.locator("#contacts").get_by_label("Name", exact=True).fill("Zephyrine Quillfeather")
+        _place(tab)
         tab.get_by_label("Are you allowed to work in Canada?").select_option("yes")
         tab.get_by_label("Will you need sponsorship there?").select_option("no")
         tab.locator("#check-form").get_by_role("button", name="Find me jobs").click()

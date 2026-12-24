@@ -107,7 +107,7 @@ def test_without_a_keychain_the_key_stays_in_this_session(page: Page, monkeypatc
     def unavailable(*_: object) -> None:
         raise RuntimeError("no keyring")
 
-    monkeypatch.setattr(MemoryKeys, "set", unavailable)
+    monkeypatch.setattr(MemoryKeys, "set_password", unavailable)
     assert page.request("POST", "/api/key", {"key": KEY})[0] == 200
     assert page.state()["key"] == "session"
 
