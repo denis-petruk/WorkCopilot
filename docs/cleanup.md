@@ -28,7 +28,7 @@ The second pass ended at 15,539 lines, and new form rules took the app back up t
 
 So I removed features, and let the model decide more. Now it is **7,955** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,998** after.
 
-Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app was at 6,216. The fixes after the first real run and the faster search brought it to **6,272**, over my limit of 6,000.
+Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app was at 6,216. The fixes after the first real run and the faster search brought it to **6,272**, over my first limit of 6,000. The limit is now 7,000.
 
 | Gone or smaller | What does it now |
 |---|---|
