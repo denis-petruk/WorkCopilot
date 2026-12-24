@@ -74,9 +74,10 @@ function edit(what) {
 // The typeface has old-style figures, where 0 and 1 look like letters, so small counts are words.
 const WORDS = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const inWords = (count) => WORDS[count] || String(count);
+const upper = (text) => text[0].toUpperCase() + text.slice(1);
 
 // One blade per job, drawn from the run's own events. A longer, wider blade got further: found, written, filled in.
-// The red line is Submit, so only a job the owner sent goes below it.
+// The red line is Submit, so only a job that was sent goes below it.
 const STAGE = { posting: 1, documents: 2, form: 3, submitted: 4 };
 const LINE = 0.58;
 let drawn = new Set();
@@ -109,7 +110,7 @@ function drawJobs(events) {
   }));
   drawn = next;
   const sent = [...jobs.values()].filter((stage) => stage === 4).length;
-  $("blades").setAttribute("aria-label", `${jobs.size} jobs worked on, ${sent} sent by you`);
+  $("blades").setAttribute("aria-label", `${jobs.size} jobs worked on, ${sent} sent`);
   $("promise").hidden = jobs.size > 0;
   $("tally").hidden = jobs.size === 0;
 }
@@ -122,7 +123,7 @@ function renderRun(run) {
   $("current").textContent = at ? `Right now: ${[at.title, at.company].filter(Boolean).join(" at ")}` : "";
   const { postings, submitted, skipped } = run.counts;
   $("tally").textContent = `It’s worked on ${inWords(postings)} ${postings === 1 ? "job" : "jobs"} so far. `
-    + (submitted ? `You’ve sent ${inWords(submitted)}` : "You haven’t sent any yet")
+    + (submitted ? `${upper(inWords(submitted))} went out` : "None went out yet")
     + (skipped ? `, and ${inWords(skipped)} got skipped.` : ".");
   const seen = JSON.stringify(run.events);
   if (seen === lastEvents) return;

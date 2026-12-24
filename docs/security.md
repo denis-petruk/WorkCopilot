@@ -44,8 +44,8 @@ When filling application forms, every visible field is routed into one of three 
 | --- | --- | --- | --- |
 | **Level 1: Hard PII and what only you know** | Age, religion, marital status, EEO demographics, health, current salary, DOB, SSN/SIN, tax and government IDs, clearance | **You** | `0` LLM calls. The question itself is not sent. EEO uses the form's decline option. The rest is left empty and listed. |
 | **Level 2: Legal status and terms** | Right to work, sponsorship, citizenship, non-compete, contact with the employer, start date, GPA, I-9 | **Code**, from what the résumé states, else by a [fixed rule](responsible-ai.md#answers-that-follow-from-a-rule) | `0` LLM calls. An answer from a rule is marked as assumed. An option that adds a reason such as "with a permit" is not picked. |
-| **Level 3: What binds you** | Privacy notices, consents, "I certify", arbitration, background-check agreements | `FormOpenWriter`; code types your name as a signature | Listed first before Submit, and you can change them in Chrome. A box without words stays empty. This is my rule since 2026-12-23; [decision 30](decisions.md#30-the-model-may-agree-the-owner-removes) says what it risks. |
-| **Level 4: Other required fields** | Open questions, choices and short facts, in English, on none of the lists above | `FormOpenWriter`, one `MODEL_WRITER` call per form | Uses the résumé without identifiers or the contact header, and facts from the profile. Code refuses an option that is not listed, a past job at the hiring company and more years than the career has. Every answer is shown to you before Submit. Optional questions are left empty. |
+| **Level 3: What binds you** | Privacy notices, consents, "I certify", arbitration, background-check agreements | `FormOpenWriter`; code types your name as a signature | Listed first before Submit, and you can change them in Chrome, unless auto submit is on. A box without words stays empty. This is my rule since 2026-12-23; [decision 30](decisions.md#30-the-model-may-agree-the-owner-removes) says what it risks. |
+| **Level 4: Other required fields** | Open questions, choices and short facts, in English, on none of the lists above | `FormOpenWriter`, one `MODEL_WRITER` call per form | Uses the résumé without identifiers or the contact header, and facts from the profile. Code refuses an option that is not listed, a past job at the hiring company and more years than the career has. Every answer is listed before Submit; with auto submit on, nobody reads that list. Optional questions are left empty. |
 | **Level 5: Everything else** | Person names, links, questions in another language and anything the model returned empty or code refused | **A confirmed fact by an exact rule, or you** | No model writes it. |
 
 **Nothing is asked during a run.** What stays empty is listed at the Submit stop, with the answers a model gave.
@@ -58,12 +58,11 @@ Across Levels 3 and 4, person-name fields (first, last, preferred, candidate or 
 
 ## 4. Human-Controlled Submission & CAPTCHA Handling
 
-- **The handover:** the app fills the form, then stops. The page lists the answers to check, and you press Submit in Chrome. This is not an offline mode: form fields and uploads can reach a site earlier.
-- **No submit control for models or code:** no code turns a page or clicks a button that sends. A form is one page, and its last button is yours.
+- **The handover:** the app fills the form in a Chrome without a window. When you are needed it opens the same form in a window, filled with the same answers. The page lists what to check, and you press Submit there. This is not an offline mode: form fields and uploads can reach a site earlier.
+- **Who presses Submit:** you do, unless you turn on auto submit on the page. It is off at every start and no setting changes that. A model never can.
+- **Auto submit:** one place in the code clicks, once. It does not click when a field is empty, an answer is only assumed or a human check shows, and it counts a form as sent only when the site confirms it. `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a control. With it on, nobody reads the answers and agreements before they are sent.
 - **What counts as submitted:** a confirmation URL, or a confirmation line that was not on the page before the click. A "thank you" already on the form does not count.
-- **No code clicks Submit:** neither the form service nor the page adapter has a submit step, and `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a control. A filled form is recorded as `SUBMIT_UNCONFIRMED` before it is handed to you, so a crash or a stop never retries it.
-- **Who clicks Submit.** The person does. No command or setting turns on a programmed click.
-- **Watching for the person's Submit.** The app remembers the filled page (`ChromePage.arm_confirmation`), then only reads it. The posting is recorded as `applied` when a new confirmation appears or the person says they submitted. A closed tab never counts. It is marked `SUBMIT_UNCONFIRMED` before the person can click, so a crash does not offer it twice.
+- **Watching for the person's Submit.** The app remembers the filled page (`ChromePage.arm_confirmation`), then only reads it. The posting is recorded as `applied` when a new confirmation appears or the person says they submitted. A closed tab never counts. It is marked `SUBMIT_UNCONFIRMED` before anyone can click, so a crash or a stop does not offer it twice.
 - **CAPTCHA:** it is never solved or bypassed. A check on a filled form is listed at the Submit stop, and you pass it before you submit. A check that hides the form costs that job, with the reason. No page is moved on while a check shows. An invisible reCAPTCHA badge alone is not treated as a check.
 
 ---
@@ -93,6 +92,6 @@ The page shows personal data, so `entrypoints/web.py` treats other web sites and
 - A strict Content Security Policy allows no external resource and no inline script; the script adds text with `textContent` only.
 - No request is logged and no personal data goes into a URL. Uploads are size-limited, and the file stays in memory.
 - The NVIDIA key goes to the OS keychain, or stays in memory; it is never sent back to the page or written to a file.
-- There is no submit route.
+- There is no route that submits a form. One turns auto submit on, and it needs the same cookie and `Origin` as every other change.
 
 Not covered: another program running as your own user can read your data with or without this page. The link handed to your browser is visible in the process list, so another user of the computer who uses it before your browser does would get in; your browser then says the link was already used.
