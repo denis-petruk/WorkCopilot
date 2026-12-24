@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from job_automation.infrastructure.search import greenhouse
+from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, shipped_boards
 from job_automation.jobs.domain.models import ProviderPosting
 from job_automation.jobs.domain.search_plan import SearchQuery, plan_from_titles
@@ -202,3 +203,14 @@ def test_only_a_board_name_and_a_number_become_an_address(stored: str) -> None:
 
     with pytest.raises(ValueError, match="^jd_not_found$"):
         asyncio.run(_adapter(refuse).describe(posting))
+
+
+@pytest.mark.parametrize("opening", ["Born from a university lab, we build robots.", "Born out of a hackathon."])
+def test_a_company_born_from_something_keeps_the_text_after_it(opening: str) -> None:
+    text = f"{opening}\nRequirements\n- 3 years of Python"
+    assert sanitize_description(text, max_bytes=10_000) == text
+
+
+def test_a_birth_date_in_a_posting_is_still_hidden() -> None:
+    shown = sanitize_description("Contact: J. Doe\nBorn 4 May 1990\nin Testville", max_bytes=10_000)
+    assert "1990" not in (shown or "")

@@ -49,7 +49,7 @@ _LABEL_END = rf"(?:(?![^\W_])|{_CAMEL_BOUNDARY})"
 _LABEL_SEP = rf"(?:[{_DASH_SEPARATORS}_. /\t]+|{_CAMEL_BOUNDARY})"
 _BIRTH_DATE_LABEL = (
     rf"(?:date{_LABEL_SEP}of{_LABEL_SEP}birth|year{_LABEL_SEP}of{_LABEL_SEP}birth|"
-    rf"birth(?:{_LABEL_SEP})?(?:date|year)|d[. \t]*o[. \t]*b\.?|born)"
+    rf"birth(?:{_LABEL_SEP})?(?:date|year)|d[. \t]*o[. \t]*b\.?|born(?![ \t]+(?:from|out[ \t]of)[ \t]+[^\W\d]))"
 )
 _GOVERNMENT_ID_LABEL = (
     rf"(?:passport(?!\.js)|(?:government(?:{_LABEL_SEP}issued)?|national|state){_LABEL_SEP}id|"
@@ -254,8 +254,7 @@ BULLET = re.compile(r"^\s*[•▪◦‣*\-–\x7f]\s+")
 SOFTWARE = re.compile(  # what software is, soon after the label; anything else after it may be about the person
     r"(?:['’]s)?(?:[ \t]+[a-z-]+){0,2}[ \t]+(?:APIs?|apps?|applications?|calculators?|check(?:er|s)?|dashboards?|"
     r"databases?|feeds?|forms?|formats?|generators?|integrations?|library|modules?|pages?|parsers?|pipelines?|platforms?|"
-    r"portals?|readers?|scanners?|search(?:es)?|schedul\w+|services?|software|systems?|tools?|validat\w+|waves?|workflows?)\b|"
-    r"(?<=born)[ \t]+(?:from|out[ \t]of)\b",
+    r"portals?|readers?|scanners?|search(?:es)?|schedul\w+|services?|software|systems?|tools?|validat\w+|waves?|workflows?)\b",
     re.IGNORECASE,
 )
 
