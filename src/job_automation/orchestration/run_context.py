@@ -45,6 +45,13 @@ class RunContext:
         sent = [key for key, seen in store.latest().items() if maybe_sent(seen)]
         return item.posting.identity in sent or any(same_application(this, names[key]) for key in sent if key in names)
 
+    def sent_to_company(self, item: Job) -> int:
+        """How many jobs of this company were applied to, for the owner to see before one more."""
+        store, company = self.ports.outcomes, item.posting.company
+        names = store.names()
+        sent = [key for key, seen in store.latest().items() if seen.outcome == "applied" and key in names]
+        return sum(same_application((company, ""), (names[key][0], "")) for key in sent)
+
     def persist(self, item: Job, status: OutcomeStatus, reason: str) -> None:
         posting = item.posting
         self.ports.outcomes.record(self.ports.run_id, item.posting.identity, OutcomeRecord(

@@ -85,10 +85,13 @@ class WebPerson:
                 task.cancel()
             await asyncio.gather(*watching, return_exceptions=True)
 
-    async def approve(self, job: Job, documents: Documents) -> bool:
+    async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
         pair = documents.pair
         # a document that fails a serious check never gets here: its job was skipped
         notes = [note for flag, note in _NOTES.items() if flag in pair.resume.flags]
+        if sent_here:
+            jobs = "a job" if sent_here == 1 else f"{sent_here} jobs"
+            notes.insert(0, f"You have already applied to {jobs} at {job.posting.company}.")
         data = {
             "kind": "review", "notes": notes, "files": sorted(documents.files),
             "resume": preview_lines(pair.resume.text), "letter": preview_lines(pair.letter.text),

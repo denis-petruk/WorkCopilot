@@ -85,14 +85,16 @@ class Owner:
     def __init__(self, page: Callable[[], ClickedPage]) -> None:
         self.page = page
         self.approvals: list[Documents] = []
+        self.sent_here: list[int] = []  # applications to the same company, as shown at each approval
         self.handovers: list[tuple[str, ...]] = []  # what was still empty at each one
         self.decisions: list[bool] = []  # the next answers; then always approve
         self.click = True
         self.says_sent = True
         self.at_submit: Callable[[], None] = lambda: None
 
-    async def approve(self, job: Job, documents: Documents) -> bool:
+    async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
         self.approvals.append(documents)
+        self.sent_here.append(sent_here)
         return self.decisions.pop(0) if self.decisions else True
 
     async def hand_over(

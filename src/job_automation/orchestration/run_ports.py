@@ -40,7 +40,9 @@ class Documents:
 class Person(Protocol):
     """The two stops of an application. Nothing else in a run waits for the owner."""
 
-    async def approve(self, job: Job, documents: Documents) -> bool: ...
+    async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
+        """Show the documents, and how many applications this company already got."""
+        ...
 
     async def hand_over(
         self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]

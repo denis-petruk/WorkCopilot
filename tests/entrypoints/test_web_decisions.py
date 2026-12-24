@@ -32,6 +32,19 @@ def _answer(page: Page, decision: dict[str, Any], answer: str) -> int:
     return page.request("POST", "/api/answer", {"id": decision["id"], "answer": answer})[0]
 
 
+@pytest.mark.parametrize(("sent", "said"), [(1, "a job"), (4, "4 jobs")])
+def test_a_company_that_already_got_an_application_is_named(
+    monkeypatch: pytest.MonkeyPatch, sent: int, said: str
+) -> None:
+    run = ScriptedRun()
+    run.sent_here = sent
+    with serving(monkeypatch, run) as page:
+        began(page)
+        review = page.decision("review")
+        assert review["notes"][0] == f"You have already applied to {said} at Example Robotics."
+        assert _answer(page, review, "skip") == 200
+
+
 def test_both_stops_round_trip(page: Page, run: ScriptedRun) -> None:
     review = page.decision("review")
     assert (review["company"], review["title"]) == ("Example Robotics", HOSTILE)

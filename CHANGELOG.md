@@ -2,6 +2,13 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-24: the first applications sent with the short version
+
+I sent three: one to Tailscale and two to Affirm. The app filled the forms and I pressed Submit each time. It noticed all three by the confirmation page.
+
+- **A line of skills that is begun is now filled up.** *Why:* the résumé for Tailscale listed only SQL as a language, although most of my work is in Python. The job asked for SQL, and Python came after the limit of 30 skills. I first sorted skills by how often my work names them, but that pushed the generative AI skills out of the résumé for Affirm.
+- **Before I approve, the page says how many jobs at this company I already applied to.** *Why:* four of my applications went to Affirm, and nothing told me. It is a note, not a block.
+
 ## 2026-12-24: what the first run of the short version showed
 
 I ran it on my own résumé. Three of 20 postings got documents, and only one fitted me. I sent none.

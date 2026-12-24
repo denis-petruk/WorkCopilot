@@ -111,6 +111,7 @@ class ScriptedRun:
         self.clicked = threading.Event()  # the owner pressed Submit in Chrome
         self.recheck: tuple[str, ...] = ("What salary do you expect?",)
         self.stopped = False
+        self.sent_here = 0  # applications this company already got
 
     def job(self) -> Job:
         found = build_job({"title": "x", "company": "Example Robotics", "description": "x", "terms": ["Python"]})
@@ -129,7 +130,7 @@ class ScriptedRun:
             return self.clicked.is_set()
 
         try:
-            self.answers.append(await person.approve(job, documents()))
+            self.answers.append(await person.approve(job, documents(), self.sent_here))
             if self.answers[-1]:
                 say(RunEvent("waiting", "The form is filled in. Check it and press Submit yourself.", **where))
                 self.answers.append(await person.hand_over(job, self.recheck, clicked))

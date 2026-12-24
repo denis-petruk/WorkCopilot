@@ -159,15 +159,15 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
 
 def _skill_lines(candidate: Candidate, wanted: frozenset[str], shown: str) -> tuple[str, ...]:
     """Asked skills first, then those the printed work names, under the profile's own categories, while there is room;
-    a long profile would otherwise fill the page with them."""
+    a long profile would otherwise fill the page with them. A category once begun takes all that the work names."""
     held = {s.name.casefold(): s for s in candidate.skills if len(s.name.split()) <= 4}
-    ranked = sorted(
-        held.values(),
-        key=lambda s: (not content_words([s.name]) <= wanted, s.name.casefold() not in shown.casefold()),
-    )
+    named = {name for name in held if name in shown.casefold()}
+    ranked = sorted(held.items(), key=lambda s: (not content_words([s[1].name]) <= wanted, s[0] not in named))
     lines: dict[str, str] = {}
-    for skill in ranked[:_MAX_SKILLS]:
+    for n, (name, skill) in enumerate(ranked):
         group = skill.source_category or "Other"
+        if n >= _MAX_SKILLS and not (group in lines and name in named):
+            continue
         longer = {**lines, group: f"{lines[group]}, {skill.name}" if group in lines else f"{group}: {skill.name}"}
         if sum(map(printed_lines, longer.values())) <= _SKILL_LINES:
             lines = longer

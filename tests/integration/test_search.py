@@ -272,7 +272,7 @@ def test_when_time_is_up_the_best_so_far_is_written_and_the_rest_is_read_later(
             slow.wait(10)
         return None
 
-    async def approve(job: Job, documents: Documents) -> bool:
+    async def approve(job: Job, documents: Documents, sent_here: int) -> bool:
         rig.owner.approvals.append(documents)
         slow.set()
         return False

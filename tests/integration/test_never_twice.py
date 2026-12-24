@@ -131,6 +131,14 @@ def test_a_repost_of_a_job_that_may_have_been_sent_is_skipped(
     assert rig.latest()[-1] == ("skipped", "REPEAT_APPLICATION") and "already applied" in rig.said()
 
 
+def test_each_approval_says_how_many_jobs_the_company_already_got(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = run_rig(monkeypatch, tmp_path, jobs=3)
+    assert rig.run().ok
+    assert rig.owner.sent_here == [0, 1, 2]
+
+
 def test_the_same_job_listed_twice_is_applied_to_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path, jobs=2)
     rig.rows[1].update(title=rig.rows[0]["title"], content=rig.rows[0]["content"])
