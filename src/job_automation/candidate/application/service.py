@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from job_automation.candidate.domain.extraction import checked_extraction, map_extracted_resume
+from job_automation.candidate.domain.facts import stated_terms
 from job_automation.candidate.domain.identity import (
     WithheldIdentity,
     name_fields,
@@ -47,13 +48,16 @@ def _hold_back(
     return held, (known - set(map(_line_hash, freed))) | set(map(_line_hash, marks))
 
 
-def replace_resume(stored: Candidate | None, read: Candidate, name: dict[str, str | None]) -> Candidate:
+def replace_resume(
+    stored: Candidate | None, read: Candidate, name: dict[str, str | None], text: str = ""
+) -> Candidate:
     """A newly read résumé replaces everything read from the old one. The owner's answers and contacts stay, with the
     name they typed, and the owner checks them all again before a run."""
     old = stored or read
     return read.model_copy(update={
         "candidate_id": old.candidate_id, "revision": old.revision, "intake_status": "in_review",
-        "application_profile": old.application_profile, "personal_info": old.personal_info.model_copy(update=name),
+        "application_profile": old.application_profile.model_copy(update=stated_terms(text)),
+        "personal_info": old.personal_info.model_copy(update=name),
     })  # fmt: skip
 
 
@@ -101,7 +105,7 @@ class CandidateIntakeService:
             extracted = restore_links(await self._extractor.extract(held.text), held)
         linked = "\n".join((held.approved, *held.links))  # the header links code itself read and added back
         read = map_extracted_resume(checked_extraction(extracted, source_text=linked))
-        return self._repository.save(replace_resume(stored, read, name_fields(words)).model_copy(
+        return self._repository.save(replace_resume(stored, read, name_fields(words), text).model_copy(
             update={"private_line_hashes": marked, "send_review_version": SEND_REVIEW_VERSION}
         ))
 

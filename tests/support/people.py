@@ -1,0 +1,27 @@
+"""Four invented people whose rights differ: every rule for forms has to hold for each of them."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from job_automation.candidate.domain.facts import stated_terms
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location, WorkAuthorization
+from tests.support.sample_data import build_candidate, sample_forms_candidate
+
+STATED = "Notice period: 4 weeks\nBound by a non-compete until June\nPlease do not contact my current employer"
+
+
+def _person(home: Location, citizenship: str | None, profile: ApplicationProfile | None = None) -> Candidate:
+    base = build_candidate(sample_forms_candidate())
+    info = base.personal_info.model_copy(update={"location": home, "citizenship": citizenship})
+    return base.model_copy(update={"personal_info": info, "application_profile": profile or ApplicationProfile()})
+
+
+_TORONTO = Location(city="Toronto", region="ON", postal_code="M5V 0A0", country="Canada")
+CANADIAN = _person(_TORONTO, "Canada")
+AMERICAN = _person(Location(city="Austin", region="TX", postal_code="73301", country="United States"), "United States")
+SPONSORED = _person(_TORONTO, "India", ApplicationProfile(work_authorizations=[WorkAuthorization(
+    country_code="CA", authorized=True, requires_sponsorship=True, confirmed_at=datetime(2026, 1, 1, tzinfo=UTC),
+)]))  # fmt: skip
+BOUND = _person(_TORONTO, None, ApplicationProfile().model_copy(update=stated_terms(STATED)))
+PEOPLE = {"canadian": CANADIAN, "american": AMERICAN, "sponsored": SPONSORED, "bound": BOUND}

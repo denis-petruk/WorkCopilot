@@ -10,9 +10,10 @@ from datetime import date
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import (
-    is_legal_fact,
+    as_questions,
     is_sensitive,
     may_ask,
+    option_of,
     question_text,
     still_empty,
     takes_several,
@@ -21,15 +22,12 @@ from job_automation.forms.domain.fill import (
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
 from job_automation.forms.domain.pay import is_pay_expectation, pay_amount
 from job_automation.forms.domain.profile_answers import (
-    PostingContext,
     candidate_facts,
-    confirmed_rights,
+    code_answer,
     contradicts_the_profile,
-    match_option,
-    option_polarity,
-    page_answers,
     too_many_years,
 )
+from job_automation.forms.domain.rules import PostingContext, match_option, option_polarity
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError
@@ -44,6 +42,7 @@ _ABOUT_PLACE = re.compile(  # the model is told the home city only when a questi
 )
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
+ASSUMED = " (assumed, not confirmed)"
 CAPTCHA = "The check that you are human"
 
 
@@ -70,20 +69,8 @@ class _Filling:
     left: set[str] = field(default_factory=set)  # this page: fields that refused their value
 
 
-def _option(button: FormField) -> str:
-    return button.label.rpartition(" — ")[2]
-
-
-def _questions(fields: list[FormField]) -> list[FormField]:
-    """The fields as questions: the buttons of a radio group become one, with their texts as its options."""
-    asked: dict[str, FormField] = {}
-    for item in fields:
-        if not item.group:
-            asked[item.id] = item
-        elif item.group not in asked:
-            offered = tuple(_option(f) for f in fields if f.group == item.group)
-            asked[item.group] = item.model_copy(update={"label": question_text(item), "options": offered})
-    return list(asked.values())
+def _fields_of(question: FormField, snap: PageSnapshot) -> list[FormField]:
+    return [f for f in snap.fields if f.id == question.id or (question.group and f.group == question.group)]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
@@ -125,19 +112,20 @@ class FormService:
             new = [f for f in snap.fields if f.kind != "file" and f.id not in run.wanted]
             if not new:
                 break
-            answers = page_answers(snap.fields, run.candidate, run.posting)
-            for item in new:
-                run.wanted[item.id] = answers[item.id]
-                await self._type(run, item, answers[item.id])
-                if (given := answers[item.id]) and item.id not in run.left and "signature" in item.label.casefold():
-                    run.told.append((question_text(item), given))
+            run.wanted |= dict.fromkeys((f.id for f in new), None)
+            asked = as_questions(snap.fields)
+            for number, question in enumerate(asked):
+                if not {f.id for f in new} & {f.id for f in _fields_of(question, snap)}:
+                    continue
+                if found := code_answer(question, asked[:number], run.candidate, run.posting):
+                    typed = await self._put(run, snap, question, [found.value])
+                    if typed and (found.assumed or is_sensitive(question.label)):
+                        run.told.append((question_text(question), found.value + (ASSUMED if found.assumed else "")))
             snap = await run.page.snapshot()
         ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
-        questions = [q for q in _questions([
+        questions = [q for q in as_questions([
             f for f in snap.fields if run.wanted.get(f.id) is None and f.id not in run.left and f.group not in ticked
-        ]) if may_ask(q) and (
-            not is_legal_fact(q.label) or confirmed_rights(q.label, run.candidate, run.posting, snap.fields)
-        )]
+        ]) if may_ask(q)]
         if questions and self.open_writer is not None and run.resume_text:
             await self._ask(run, self.open_writer, questions, snap)
             snap = await run.page.snapshot()
@@ -168,6 +156,17 @@ class FormService:
             if exc.code not in UNFILLABLE:
                 raise
             run.left.add(item.id)
+
+    async def _put(self, run: _Filling, snap: PageSnapshot, question: FormField, chosen: list[str]) -> bool:
+        """Type the answer, or tick the button or boxes that say it. False when the page did not take it."""
+        targets, value = [question], chosen[0]
+        if question.group:
+            targets = [f for f in _fields_of(question, snap) if option_of(f) in chosen]
+            value = "true"
+        for target in targets:
+            run.wanted[target.id] = value
+            await self._type(run, target, value)
+        return any(target.id not in run.left for target in targets)
 
     async def _ask(
         self, run: _Filling, writer: FormOpenWriterPort, questions: list[FormField], snap: PageSnapshot
@@ -207,16 +206,9 @@ class FormService:
                 text = pay_amount(text)
             if (
                 text_refused(text, run.candidate)
-                or contradicts_the_profile(question.label, text, run.candidate, run.posting, snap.fields)
+                or contradicts_the_profile(question.label, text, run.candidate, run.posting)
                 or too_many_years(question.label, text, run.candidate, run.posting.today)
             ):
                 continue
-            targets, value = [question], text
-            if question.group:  # one question: its button, or each box that applies, is ticked
-                targets = [f for f in snap.fields if f.group == question.group and _option(f) in chosen]
-                value = "true"
-            for target in targets:
-                run.wanted[target.id] = value
-                await self._type(run, target, value)
-            if any(target.id not in run.left for target in targets):
+            if await self._put(run, snap, question, chosen if question.group else [text]):
                 run.told.append((question_text(question), "ticked" if text == "true" else text))

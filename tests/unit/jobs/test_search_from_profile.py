@@ -41,6 +41,19 @@ def test_an_office_in_another_province_is_not_within_reach(raw: str, near: bool)
     assert open_to(raw, "CA", "Toronto", "ON") is near
 
 
+@pytest.mark.parametrize(("raw", "country", "city", "region", "near"), [
+    ("Austin", "US", "Austin", "TX", True), ("Austin, TX", "US", "Austin", "TX", True),
+    ("San Francisco", "US", "Austin", "TX", False), ("New York City", "US", None, None, True),
+    ("Toronto", "US", None, None, False), ("Remote - US", "US", "Austin", "TX", True),
+    ("Lisbon", "PT", "Lisbon", None, True), ("Porto, Portugal", "PT", "Lisbon", None, True),
+    ("London, ON", "GB", "London", None, False),
+])  # fmt: skip
+def test_the_same_holds_for_a_home_in_another_country(
+    raw: str, country: str, city: str | None, region: str | None, near: bool
+) -> None:
+    assert open_to(raw, country, city, region) is near
+
+
 def test_handled_postings_leave_before_the_page_is_cut() -> None:
     def board(request: httpx.Request) -> httpx.Response:
         rows = [

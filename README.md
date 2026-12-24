@@ -72,7 +72,7 @@ The model needs to know what I did. It does not need to know who I am. My résum
 | --- | --- |
 | Employers, job titles, dates, projects, skills, education | Name, email, phone, street address, postal code, profile links |
 | Job descriptions, and the form questions code cannot answer | Equal-opportunity answers |
-| With a form: whether you may work in a country and need a sponsor there | Citizenship and any other legal status |
+| With a form: facts such as years of work, last job and the day you can start | Citizenship, the right to work and any other legal status |
 | Your city, when a form question is about a place or about pay | Date of birth, ID numbers, current salary |
 
 It works in three steps. First, code sorts the résumé, and only work lines go into a request. The page shows you those exact lines before anything is sent. Second, a guard sits on every model connection and replaces known names, emails and phone numbers with placeholders. It is there for the day the first step misses something. Third, code puts the real name and contacts back on your own computer, in the PDF and in the form.
@@ -83,15 +83,15 @@ I do both because I do not trust one filter. In a test with 163 invented lines m
 
 I ask one question about every field: who can know the answer?
 
-1. **Code** fills what your profile already says: name, contacts, address, and your name where a form asks for a signature.
+1. **Code** fills what your profile already says: name, contacts, address, and your name where a form asks for a signature. It also answers legal questions, from what you confirmed or by a [fixed rule](docs/responsible-ai.md#answers-that-follow-from-a-rule).
 2. **A model** gets the other required questions in one request, with a list of facts from your profile. It picks from the options or writes. It also gives the pay: the top of the posted range for your country, or its own estimate.
 3. **The model also agrees for you:** privacy policies, "I certify that this is true", arbitration.
-4. **Code** checks each answer. It refuses an option that is not on the list, an answer about the right to work that differs from yours, a past job you did not have, and more years than you have worked.
-5. **You** get what the profile does not say: citizenship, work in a country you did not confirm, a non-compete, current pay, health.
+4. **Code** checks each answer. It refuses an option that is not on the list, a past job you did not have, and more years than you have worked.
+5. **You** get what the profile does not say: your age, current pay, health.
 
-Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. These are my rules, so if you use the app, check that they fit you too. One of them says that you can start at once, with no notice period.
+Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. These are my rules, so if you use the app, check that they fit you too. One says you may work where you live. Another says you can start at once. The list marks such answers as assumed.
 
-I filled copies of 300 real forms this way with an invented person, and nothing was sent. The model gave 1,602 answers. 102 forms had no required field left empty. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
+I filled copies of 300 real forms this way with an invented person, and nothing was sent. 177 forms had no required field left empty, and on 167 of them at least one answer was assumed. Three more invented people went through part of them. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
 
 ## How I evaluate the agent
 

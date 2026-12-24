@@ -2,6 +2,15 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: rules for what the profile does not say
+
+- **Code answers questions about legal status and terms by fixed rules.** Examples: no right to work in a country I did not confirm, no non-compete, a start at once. Each such answer is marked "assumed, not confirmed" in the list before Submit. No model sees these questions any more. *Why:* they stood empty on most forms. *Risk:* a rule can be wrong for a person who forgets to say something. See [the rules](docs/responsible-ai.md#answers-that-follow-from-a-rule) and [decision 31](docs/decisions.md#31-rules-answer-what-the-profile-does-not-say).
+- **The page asks for citizenship. It may stay empty.** Code reads it from the résumé only when it is stated. It stays on this computer.
+- **The app no longer assumes that everybody lives in Canada.** The search country, the currency, US cities and the notice period follow the profile. I test each rule on four invented people.
+- **Fixed on the way:** "Are you able to work two weekends a month?" was read as a question about the right to work. Missouri ("MO") was picked as Montana. Iran, Syria and North Korea were not recognised in lists of countries. Georgia the state was read as Georgia the country. A model gave a person in Texas the province of Ontario.
+- **On copies of 300 real forms, 177 now have no required field left empty.** It was 102. [The numbers](docs/evaluation.md#copies-of-300-real-forms).
+- **The app is over my limit again:** 6,197 lines of code instead of 5,998.
+
 ## 2026-12-23: the model answers from facts, and may agree for me
 
 - **The model gets a list of facts from my profile:** years of work, the right to work, school, last job. It answers from these. Code no longer keeps a list of legal question forms. The page now says that my right to work is sent with a form.

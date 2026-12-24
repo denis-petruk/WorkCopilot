@@ -4,9 +4,9 @@ I wanted a third of the code. The first pass kept every feature and saved almost
 
 | Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **7,965** |
-| Test lines | 19,728 | 14,953 | **8,825** |
-| App files | 145 | 145 | 87 |
+| App lines | 35,690 | 34,248 | **8,220** |
+| Test lines | 19,728 | 14,953 | **9,265** |
+| App files | 145 | 145 | 89 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
 | Worst function | 82 | 20 | 10 |
 | Functions longer than 60 lines | 47 | 0 | 1 |
@@ -27,6 +27,8 @@ Complexity counts the paths through a function. No line got longer to make these
 The second pass ended at 15,539 lines, and new form rules took the app back up to 16,474. First I removed only code that did nothing for the user. That gave 15,851 lines, and I wrote here that 6,000 was out of reach without removing features.
 
 So I removed features, and let the model decide more. Now it is **7,955** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,998** after.
+
+Later that day I added rules for what the profile does not say. They cost 199 lines, so the app is now at **6,197** and over my limit of 6,000.
 
 | Gone or smaller | What does it now |
 |---|---|

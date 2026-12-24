@@ -7,9 +7,8 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Final, Protocol
 
-import pycountry
-
 from job_automation.jobs.domain.models import JobModel, SkipReason
+from job_automation.shared.countries import country_code
 
 _NOT_THE_NAME = frozenset("inc llc ltd corp corporation co gmbh remote hybrid onsite".split())
 
@@ -36,14 +35,6 @@ class AuthorizationFact(Protocol):
     def authorized(self) -> bool: ...
     @property
     def requires_sponsorship(self) -> bool | None: ...
-
-
-def country_code(value: str) -> str:
-    """The two-letter code for a country however a model or profile spells it."""
-    try:
-        return str(pycountry.countries.lookup({"UK": "GB", "U.S.": "US"}.get(value.strip(), value.strip())).alpha_2)
-    except LookupError:
-        return value.strip().upper()
 
 
 def legal_skip(model: JobModel, authorizations: Sequence[AuthorizationFact]) -> SkipReason | None:

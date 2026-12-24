@@ -49,7 +49,6 @@ def test_invented_values_are_emptied_in_every_section() -> None:
         credentials=[{"name": "Harbor Safety Ticket", "issuer": "Red Cross", "date": "2022-05",
                       "description": "Top of class"}],
         languages=[{"name": "Japanese", "proficiency": "Native"}],
-        interests=["Skydiving"],
     )  # fmt: skip
     assert result["experience"] == [
         {"company": "Harbor Mills", "title": "Data Developer", "highlights": [], "skills": []}
@@ -57,7 +56,7 @@ def test_invented_values_are_emptied_in_every_section() -> None:
     assert result["projects"] == [{"name": "Dock Ledger", "skills": []}]
     assert result["education"] == [{"institution": "North Lake College", "coursework": []}]
     assert result["credentials"] == [{"name": "Harbor Safety Ticket"}]
-    assert not result["skills"] and not result["languages"] and not result["interests"]
+    assert not result["skills"] and not result["languages"]
 
 
 def test_a_stated_value_in_another_spelling_is_kept() -> None:

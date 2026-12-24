@@ -7,8 +7,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import unquote, unquote_plus
 
-import pycountry
-
 from job_automation.shared.egress import EMAIL as _EMAIL
 from job_automation.shared.egress import PHONE as _PHONE
 from job_automation.shared.egress import Identifiers, mask, strip_placeholders
@@ -111,19 +109,6 @@ def strip_control_glyphs(value: str) -> str:
 def match_text(value: str) -> str:
     """A name as a key: case, spaces and outer punctuation do not count."""
     return " ".join(strip_control_glyphs(value).casefold().split()).strip(" .,:;–—-")
-
-
-def recognize_country_name(value: str) -> str | None:
-    """Recognize a full country name or alpha-3 code, never a bare state code."""
-    candidate = value.strip()
-    if not 3 <= len(candidate) <= 64:
-        return None
-    try:
-        country = pycountry.countries.lookup(candidate)
-    except LookupError:
-        return None
-    name: object = getattr(country, "name", None)
-    return name if isinstance(name, str) else None
 
 
 _EXPLICIT_URL_DELIMITERS = {"<": ">", '"': '"', "'": "'"}

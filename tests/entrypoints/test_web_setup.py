@@ -257,3 +257,26 @@ def test_an_older_profile_needs_the_resume_again(monkeypatch: pytest.MonkeyPatch
         page.post("/api/key", {"key": KEY})
         assert page.state()["step"] == "resume" and page.state()["outdated"]
         assert page.request("POST", "/api/begin", {"title": "", "location": ""})[0] == 409
+
+
+def test_citizenship_is_read_from_the_resume_shown_and_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    model, stated = SyntheticExtract(), RESUME.replace("## ", "Citizenship: Brazil\nNotice period: 4 weeks\n\n## ", 1)
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        page.load(stated)
+        shown = {row["key"]: row["value"] for row in page.details()["contacts"]}
+        assert shown["citizenship"] == "Brazil" and "Citizenship: Brazil" in _shown(page.details()["kept"])
+        page.post("/api/begin", page.form())
+        page.decision("review")
+    assert model.sent and not any("brazil" in text.casefold() for text in model.sent)
+    assert _saved().personal_info.citizenship == "Brazil" and _saved().application_profile.notice_days == 28
+
+
+def test_citizenship_may_stay_empty_be_two_countries_or_be_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        began(page)
+        _stop(page)
+        assert _saved().personal_info.citizenship is None  # nothing in the résumé, nothing typed
+        page.post("/api/details", page.form(citizenship="usa, India"))
+        assert _saved().personal_info.citizenship == "United States, India"
+        assert "Which country" in str(page.request("POST", "/api/details", page.form(citizenship="Narnia"))[2])

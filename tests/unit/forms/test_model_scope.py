@@ -16,10 +16,10 @@ from job_automation.forms.domain.fill import (
     still_empty,
 )
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
+from job_automation.forms.domain.rules import PostingContext
 from job_automation.forms.ports import OpenResponseRequest
 from job_automation.shared.llm import LLMUnavailable
-from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync
+from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, confirmed_answer
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, make_pair, sample_forms_candidate
 
@@ -66,7 +66,6 @@ OWNER_ONLY = (
     "Tell us where you grew up and your first language",
     "Why did you move to this country from abroad?",
     # the same topics in the words of a chatty form
-    "Are you subject to a non-compete agreement?",
     "Which permit do you hold?",
     "Have you ever been charged with a crime?",
     "Have you ever been fired?",
@@ -82,14 +81,8 @@ OWNER_ONLY = (
     "Does $90,000 work for you?",
     "Type your initials",
     "Did you use AI to write this application?",
-    "May we contact your current employer?",
     # no fact in the profile, and a model once made an answer up
-    "Do you have a non-solicit or employment agreement with anyone?",
-    "In which month could you start?",
     "Start date month",
-    "Desired starting month",
-    "What is your GPA?",
-    "May we contact your current manager?",
     "Have you completed an I-9 before?",
     "Do you have other job offers?",
     "Which languages do you speak fluently?",
@@ -254,10 +247,10 @@ async def test_a_page_of_owner_questions_reaches_no_model(tmp_path: Path) -> Non
 @pytest.mark.parametrize("country", ["US", "DE"])
 @_sync
 async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str) -> None:
-    rig = _Rig(tmp_path)  # confirmed for Canada only
+    rig = _Rig(tmp_path)  # lives in Canada and confirmed it for Canada only
     rig.posted_in(country)
     page = HtmlPage([_form(_select("q", "Are you legally authorized to work?", ("Yes", "No"), blank=""), final=True)])
-    assert await rig.fill(page) == ("Are you legally authorized to work?",) and page.values == {}
+    assert await rig.fill(page) == () and page.values == {"q": "No"} and rig.writer.requests == []
 
 
 @pytest.mark.parametrize("question", [

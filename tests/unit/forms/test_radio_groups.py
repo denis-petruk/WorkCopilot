@@ -56,7 +56,7 @@ async def test_authorization_radios_take_the_answers_the_profile_confirms(tmp_pa
 
 @_sync
 async def test_radios_without_a_confirmed_answer_are_listed_once_each(tmp_path: Path) -> None:
-    rig, page = _Rig(tmp_path), _legal("Germany")
+    rig, page = _Rig(tmp_path), _legal("Europe")
     assert await rig.fill(page) == tuple(page.questions.values()) and page.values == {}
     page = _page(office=_QUESTION)
     assert await rig.fill(page) == (_QUESTION,) and page.values == {}  # the model's answer is no button of it

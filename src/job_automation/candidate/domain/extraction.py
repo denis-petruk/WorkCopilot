@@ -19,15 +19,15 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.candidate.domain.privacy import (
     match_text,
-    recognize_country_name,
     sanitize_redacted_values,
 )
+from job_automation.shared.countries import NAMES, country_code, country_name
 from job_automation.shared.egress import bare_link
 from job_automation.shared.errors import CandidateInvariantError
 
 _WORKPLACE = re.compile(r"\(\s*(?:hybrid|on-?site)\s*\)|\s*[|·/—–-]\s*(?:hybrid|on-?site)\b", re.IGNORECASE)
 _EXPECTED = re.compile(r"expected\b[\s:,-]*", re.IGNORECASE)
-_PROSE = {"description", "highlights", "coursework", "interests", "professional_summary"}
+_PROSE = {"description", "highlights", "coursework", "professional_summary"}
 _DATES = {"start_date", "end_date", "date"}
 _FREE = {"end_date_status", "type"}
 _ENTRIES = ("experience", "projects", "education", "credentials", "skills", "languages")
@@ -89,7 +89,8 @@ def position_location(raw: str | None) -> PositionLocation | None:
     if "remote" in re.split(r"\s*[,(|/)–—-]\s*", text.casefold()):
         return "remote"
     parts = [part.strip() for part in text.split(",") if part.strip()]
-    country = recognize_country_name(parts[-1]) if parts else None
+    code = country_code(parts[-1]) if parts and len(parts[-1]) > 2 else ""  # a bare code may be a state
+    country = country_name(code) if code in NAMES else None
     parts = parts[:-1] if country else parts
     region = parts.pop() if len(parts) == 2 else None
     return Location(city=", ".join(parts) or None, region=region, country=country) if parts or country else None
@@ -149,7 +150,6 @@ def map_extracted_resume(payload: ExtractedResume) -> Candidate:
             "skills": _skills(payload), "education": _education(payload),
             "credentials": [{**held.model_dump(), "date": iso_date(held.date)} for held in payload.credentials],
             "languages": [language.model_dump() for language in payload.languages],
-            "interests": [value.strip() for value in payload.interests if value.strip()],
             "links": [link.model_dump() for link in payload.links],
         })  # fmt: skip
     except ValidationError:

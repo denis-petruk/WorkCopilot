@@ -6,7 +6,7 @@ import re
 
 from job_automation.jobs.domain.policies import normalize_label
 
-_LEAST, _MOST = 20_000, 1_000_000  # a yearly wage, not a headcount or the size of a fund
+_LEAST, _MOST = 5_000, 50_000_000  # a yearly wage in any currency, not a headcount
 
 _PAY = re.compile(r"\b(?:salar(?:y|ies)|compensation|pay|wages?|remuneration|ctc)\b")
 _WANTED = re.compile(r"\b(?:expect\w*|desired?|target|requirements?|looking for|seeking|range|band)\b")
@@ -29,7 +29,7 @@ def pay_amount(text: str) -> str:
     amount = int(hits[0].replace(",", "")) * (1000 if len(hits[0]) < 4 else 1)
     named = re.search(r"\b[A-Z]{3}\b", text)
     code = named.group() if named else ""
-    if not _LEAST <= amount <= _MOST:
+    dollar = "$" if "$" in text or code in ("CAD", "USD") else ""
+    if not _LEAST <= amount <= (_MOST // 50 if dollar else _MOST):
         return ""
-    dollar = "$" if code in ("", "CAD", "USD") else ""
     return f"{dollar}{amount:,} {code}".strip()

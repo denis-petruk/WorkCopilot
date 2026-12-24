@@ -9,12 +9,10 @@ from datetime import date
 from pathlib import Path
 from textwrap import shorten
 
-import pycountry
-
 from job_automation.candidate.application.service import CandidateIntakeService, utc_now
 from job_automation.candidate.domain.facts import facts_for_matching
 from job_automation.candidate.domain.identity import candidate_identifiers
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import Candidate, home_country
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import CAPTCHA, FormService
 from job_automation.forms.ports import PageError, PagePort
@@ -162,11 +160,7 @@ def candidate_facts(candidate: Candidate) -> CandidateFacts:
 
 def search_country(candidate: Candidate) -> str:
     """Where to search when no location is given. A search scope only, never a claim of work authorization."""
-    location = candidate.personal_info.location
-    try:
-        return str(pycountry.countries.lookup(((location and location.country) or "CA").strip()).alpha_2)
-    except LookupError:
-        return "CA"
+    return home_country(candidate.personal_info)
 
 
 # --- the parts of one run ----------------------------------------------------------------------------------------

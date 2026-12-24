@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from job_automation.candidate.domain.dates import EducationEndStatus, PartialDateStr, in_order
+from job_automation.shared.countries import country_code
 from job_automation.shared.errors import CandidateInvariantError, CandidateNotReadyError
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -52,6 +53,7 @@ class PersonalInfo(CandidateModel):
     location: Location | None = None
     phone_number: str | None = None
     email: str | None = None
+    citizenship: str | None = None  # country names, comma-separated; for code only, never in a request
 
     @field_validator("email")
     @classmethod
@@ -61,16 +63,25 @@ class PersonalInfo(CandidateModel):
         return value
 
 
+def home_country(info: PersonalInfo) -> str:
+    """The code of the country they live in, or ""."""
+    return country_code((info.location and info.location.country) or "")
+
+
 class WorkAuthorization(CandidateModel):
     country_code: str
     authorized: bool
     requires_sponsorship: bool | None = None
-    source: Literal["human_confirmed", "resume_default"] = "human_confirmed"
+    source: Literal["human_confirmed", "resume_default", "assumed"] = "human_confirmed"
     confirmed_at: datetime
 
 
 class ApplicationProfile(CandidateModel):
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
+    # what the résumé states, read by code; None when it says nothing
+    notice_days: int | None = None
+    bound_by_agreement: bool | None = None
+    contact_employer: bool | None = None
 
     @property
     def confirmed(self) -> list[WorkAuthorization]:
@@ -179,7 +190,6 @@ class Candidate(CandidateModel):
     education: list[Education] = Field(default_factory=list)
     credentials: list[Credential] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
-    interests: list[str] = Field(default_factory=list)
     confirmed_at: datetime | None = None
 
     @property
@@ -187,7 +197,7 @@ class Candidate(CandidateModel):
         """A résumé was loaded by a version that could keep lines the owner never saw."""
         was_read = any((
             any(employer.positions for employer in self.employment), self.projects, self.education, self.credentials,
-            self.skills, self.interests, self.professional_summary,
+            self.skills, self.professional_summary,
         ))  # fmt: skip
         return was_read and self.send_review_version < SEND_REVIEW_VERSION
 

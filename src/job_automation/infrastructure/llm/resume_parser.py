@@ -37,7 +37,7 @@ Top-level skills come from the Skills section, one by one, with the category in 
 practice or protocol its stack line, bullets or coursework name. Never infer unstated skills.
 Keep institution, program and credential separate, and mark a completion stated as expected with
 end_date_status="expected". Give a credential's issuer separately from its name, and a date only when it was issued.
-languages holds only human languages with their proficiency, never Python or SQL. List stated interests.
+languages holds only human languages with their proficiency, never Python or SQL.
 """
 
 

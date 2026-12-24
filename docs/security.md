@@ -42,8 +42,8 @@ When filling application forms, every visible field is routed into one of three 
 
 | Level | Field Types | Who Answers | Safety Guarantee |
 | --- | --- | --- | --- |
-| **Level 1: Hard PII and what the profile does not say** | Citizenship, age, religion, marital status, EEO demographics, health, current salary, non-compete and other agreements, GPA, month to start, contact with the employer, DOB, SSN/SIN, tax and government IDs, clearance, the right to work in a country you did not confirm | **The confirmed profile, or you** | `0` LLM calls. The question itself is not sent. EEO uses the form's decline option. The rest is left empty and listed. |
-| **Level 2: The right to work, where you confirmed it** | Work authorization and visa sponsorship | `FormOpenWriter`, from your two answers | Asked only when every country the question may mean is confirmed. Code refuses an answer that differs from yours, an option that adds a reason such as "as a citizen", and a question asked the other way round. |
+| **Level 1: Hard PII and what only you know** | Age, religion, marital status, EEO demographics, health, current salary, DOB, SSN/SIN, tax and government IDs, clearance | **You** | `0` LLM calls. The question itself is not sent. EEO uses the form's decline option. The rest is left empty and listed. |
+| **Level 2: Legal status and terms** | Right to work, sponsorship, citizenship, non-compete, contact with the employer, start date, GPA, I-9 | **Code**, from your answers and résumé, else by a [fixed rule](responsible-ai.md#answers-that-follow-from-a-rule) | `0` LLM calls. An answer from a rule is marked as assumed. An option that adds a reason such as "with a permit" is not picked. |
 | **Level 3: What binds you** | Privacy notices, consents, "I certify", arbitration, background-check agreements | `FormOpenWriter`; code types your name as a signature | Listed first before Submit, and you can change them in Chrome. A box without words stays empty. This is my rule since 2026-12-23; [decision 30](decisions.md#30-the-model-may-agree-the-owner-removes) says what it risks. |
 | **Level 4: Other required fields** | Open questions, choices and short facts, in English, on none of the lists above | `FormOpenWriter`, one `MODEL_WRITER` call per form | Uses the résumé without identifiers or the contact header, and facts from the profile. Code refuses an option that is not listed, a past job at the hiring company and more years than the career has. Every answer is shown to you before Submit. Optional questions are left empty. |
 | **Level 5: Everything else** | Person names, links, questions in another language and anything the model returned empty or code refused | **A confirmed fact by an exact rule, or you** | No model writes it. |
@@ -52,7 +52,7 @@ When filling application forms, every visible field is routed into one of three 
 
 **The checklist on a handed-over form** names each required field the app could not fill, a required box left unticked and a required file the app does not have.
 
-Across Levels 2 and 3, person-name fields (first, last, preferred, candidate or applicant name) are filled from the confirmed profile only and refused to the model; name-pronunciation fields stay empty. Python refuses any URL (with or without a scheme), email or `@handle` that is not the candidate's own link or email, so a required link field with no profile link stays empty and is listed.
+Across Levels 3 and 4, person-name fields (first, last, preferred, candidate or applicant name) are filled from the confirmed profile only and refused to the model; name-pronunciation fields stay empty. Python refuses any URL (with or without a scheme), email or `@handle` that is not the candidate's own link or email, so a required link field with no profile link stays empty and is listed.
 
 ---
 

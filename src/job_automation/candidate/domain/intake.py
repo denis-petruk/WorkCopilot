@@ -77,7 +77,6 @@ class ExtractedResume(_Read):
     education: list[ExtractedEducation] = []
     credentials: list[ExtractedCredential] = []
     languages: list[ExtractedLanguage] = []
-    interests: list[str] = []
     links: list[ExtractedLink] = []
 
 

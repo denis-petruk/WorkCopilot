@@ -5,11 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 
-import pycountry
-
 from job_automation.candidate.domain.models import Candidate
 from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
+from job_automation.shared.countries import NAMES
 from job_automation.shared.egress import has_placeholder
 
 _HARD = re.compile(  # identifiers and vetting: never answered and never sent to a model
@@ -26,9 +25,11 @@ _EEO_OPTION = re.compile(
     r"\b(hispanic|latin[oax]|caucasian|african[- ]american|(?:south|east) asian|pacific islander|heterosexual|bisexual|"
     r"non-?binary|cisgender|protected veteran|disabilit\w*)\b"
 )
-_LEGAL = re.compile(
-    r"authori[sz]ed to|legally|lawfully|(?:right|eligible|eligibility|entitled|able|free) to (?:legally |lawfully )?"
-    r"work|work rights|work permit|(?:work|employment) (?:authori[sz]ation|eligibility)|authori[sz]ation to work|"
+_LEGAL = re.compile(  # "able to work in Canada", not "able to work weekends"
+    r"authori[sz]ed to|legally|lawfully|(?:right|eligible|eligibility|entitled) to (?:legally |lawfully )?work|"
+    rf"(?:able|free) to work (?:for any|in (?:th(?:e|is) )?(?:country|usa?|u\.s|uk|"
+    rf"{'|'.join(NAMES.values()).casefold()})\b)|"
+    r"work rights|work permit|(?:work|employment) (?:authori[sz]ation|eligibility)|authori[sz]ation to work|"
     r"sponsor|visa|immigration|without (?:any )?restriction"
 )
 # Statements the owner is bound by. A model may agree to them; they come first in the list to check.
@@ -40,14 +41,15 @@ _BINDS = re.compile(
 # The profile holds no answer to these, and told to leave them empty a model still made one up.
 _NO_FACT = re.compile(
     r"\b(?:"
-    # legal status beyond the right to work, promises to others, and what only the owner can tell an employer
+    # legal status beyond the right to work, and what only the owner can tell an employer
     r"i-?9|citizen(?:s|ship)?(?! developer)|nationalit\w*|(?:permanent )?residen(?:t|cy)|refugee|protected person|"
-    r"asylum|green card|itar|u\.?s\.? person|export controls?|controlled goods|opt|cpt|h-?1b|(?:current|legal) status|"
+    r"asylum|green card|itar|u\.?s\.? person|export controls?|controlled goods|opt(?![- ](?:in|out)\b)|cpt|"
+    r"h-?1b|(?:current|legal) status|"
     r"immigration status|parrainage|migratorio|(?:which|what)\b.*\b(?:status|visa|permit)|refused|denied|"
     r"(?:hold|have|need|require) an? (?:\w+ ){0,2}permit|(?:hold|have) an? (?:\w+ ){0,3}visa|"
-    r"non-?compete|non-?solicit\w*|post-employment|employment agreements?|covenants?|"
-    r"(?:job )?offers?|gpa|grade point average|initials|start(?:ing)? month|month\b.*\bstart|"
-    r"contact (?:your|my) (?:current |present |former )?(?:employer|manager|supervisor|references)|"
+    r"(?:active|other|competing|pending|outstanding) (?:job )?offers?|gpa|grade point average|initials|"
+    r"start(?:ing)? month|month\b.*\bstart|"
+    r"contact (?:your|my) (?:former employer|references)|"
     r"(?:current|last|previous|present|minimum) (?:base )?(?:salary|compensation|pay)(?! expect)|(?:hourly|day) rate|"
     # crime, dismissal and reasons for leaving
     r"crimes?|felony|arrest\w*|offen[cs]es?|police|charged with|bankrupt\w*|fired|dismissed|terminated|let go|laid off|"
@@ -57,11 +59,20 @@ _NO_FACT = re.compile(
     r"(?:maternity|paternity|parental) leave|gaps?|career break|time off|military|armed forces|navy|army|"
     # origin, age and beliefs
     r"indigen\w*|minorit\w*|origin|home country|grew up|first language|from abroad|of age|working age|how old|born|"
-    r"(?:over|under|least) \d+|\d+ (?:or older|years old)|age (?:group|range)|marital|religio\w*|politic\w*|"
+    r"(?:over|under|least) \d+(?! ?%| years (?:of (?!age)|over|full|prof))|"
+    r"\d+ (?:or older|years old)|age (?:group|range)|marital|religio\w*|politic\w*|"
     r"languages?\b.*\b(?:speak\w*|spoken|fluent\w*)|(?:speak\w*|spoken|fluent\w*)\b.*\blanguages?"
-    r")\b|\$ ?\d|^(?:start|end) date (?:month|year)\b|^age\b|your age\b"
+    r")\b|\$ ?\d(?!.*\bcomfortable)|^(?:start|end) date (?:month|year)\b|^age\b|your age\b"
 )
-_EXAMPLE = re.compile(r"\((?:e\.?g|i\.e|for example|such as|including)[^)]*\)")  # examples are not the question
+EXAMPLE = re.compile(  # not the question itself
+    r"\((?:e\.?g|i\.e|for example|such as|including)[^)]*\)|\(for (?:the )?purposes.*"
+)
+# Answered by a rule of ours, not by a model.
+AGREEMENT = re.compile(
+    r"\bnon-?compete|\bnon-?solicit|\bpost-employment|\bemployment agreements?\b|\brestrictive covenant"
+)
+CONTACT_EMPLOYER = re.compile(r"\bcontact (?:your|my) (?:(?:current|present) )?(?:employer|manager|supervisor)\b")
+_STATEMENT = re.compile(r"^(?:by \w+ing\b|i (?:certify|hereby|acknowledge|understand|confirm)\b)")
 # A check that a person is applying, and how this application was written: the owner alone can say.
 _ABOUT_THE_APPLICANT = re.compile(
     r"\bhuman being\b|\ba robot\b|\bown work\b|\buse ai\b[^?]*\bappl|"
@@ -85,8 +96,9 @@ MAX_ANSWER_CHARS = 2000
 
 
 def is_legal_fact(label: str) -> bool:
-    """The right to work or sponsorship: asked only where the profile holds the confirmed answer."""
-    return bool(_LEGAL.search(normalize_label(label)))
+    """The right to work or sponsorship. Code answers these; a notice that only mentions the law is not one."""
+    text = normalize_label(label)
+    return bool(_LEGAL.search(text)) and not (_STATEMENT.search(text) and not re.search(r"to work\b|sponsor", text))
 
 
 def is_eeo(field: FormField) -> bool:
@@ -98,7 +110,7 @@ def is_eeo(field: FormField) -> bool:
 def is_sensitive(label: str) -> bool:
     """What binds the owner or only the owner knows: listed first, and never taken from what a site filled in."""
     text = normalize_label(label)
-    return any(pattern.search(text) for pattern in (_HARD, _EEO, _LEGAL, _BINDS, _NO_FACT))
+    return any(p.search(text) for p in (_HARD, _EEO, _LEGAL, _BINDS, _NO_FACT, AGREEMENT, CONTACT_EMPLOYER))
 
 
 def may_send(field: FormField) -> bool:
@@ -106,8 +118,10 @@ def may_send(field: FormField) -> bool:
     text = normalize_label(field.label)
     return bool(re.search(r"\w", text)) and not (
         any(c.isalpha() and not c.isascii() for c in text.replace("é", "e"))
-        or is_eeo(field) or any(p.search(text) for p in (_HARD, _NOT_SHOWN, _ABOUT_THE_APPLICANT))
-        or _NO_FACT.search(_EXAMPLE.sub(" ", text))
+        or is_eeo(field) or is_legal_fact(field.label)
+        or any(p.search(text) for p in (_HARD, _ABOUT_THE_APPLICANT))
+        or (not field.options and _NOT_SHOWN.search(text))  # with options nothing can be made up
+        or any(p.search(EXAMPLE.sub(" ", text)) for p in (_NO_FACT, AGREEMENT, CONTACT_EMPLOYER))
         or any(_ABOUT_THE_APPLICANT.search(normalize_label(option)) for option in field.options)
     )
 
@@ -119,22 +133,25 @@ def without_employer(label: str, employer: str) -> str:
     return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
 
 
-_ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words
-
-
-def country_codes(label: str) -> list[str]:
-    """ISO codes of every country the question names, by name or an unambiguous alias."""
-    return [
-        c.alpha_2
-        for c in pycountry.countries
-        if re.search(rf"\b{re.escape(c.name)}\b", label, re.IGNORECASE)
-        or any(re.search(rf"(?<!\w){re.escape(a)}(?!\w)", label) for a in _ALIASES.get(c.alpha_2, ()))
-    ]
-
-
 def question_text(field: FormField) -> str:
     """The question as the form words it, without the option of a radio button and the required mark."""
     return (field.label.rpartition(" — ")[0] or field.label if field.group else field.label).rstrip(" *")
+
+
+def option_of(button: FormField) -> str:
+    return button.label.rpartition(" — ")[2]
+
+
+def as_questions(fields: Sequence[FormField]) -> list[FormField]:
+    """The fields as questions: the buttons of a radio group become one, with their texts as its options."""
+    asked: dict[str, FormField] = {}
+    for item in fields:
+        if not item.group:
+            asked[item.id] = item
+        elif item.group not in asked:
+            offered = tuple(option_of(f) for f in fields if f.group == item.group)
+            asked[item.group] = item.model_copy(update={"label": question_text(item), "options": offered})
+    return list(asked.values())
 
 
 def may_ask(field: FormField) -> bool:

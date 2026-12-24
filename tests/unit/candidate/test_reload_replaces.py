@@ -33,7 +33,7 @@ def _stored(info: PersonalInfo) -> Candidate:
     return Candidate(
         candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW,
         personal_info=info, application_profile=answers, professional_summary="Old summary",
-        projects=[Project(name="Old project")], interests=["Old interest"],
+        projects=[Project(name="Old project")],
     )
 
 
@@ -58,7 +58,7 @@ def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> 
     assert found.personal_info == stored.personal_info.model_copy(update={"last_name": "Example"})  # the typed name
     assert found.application_profile == stored.application_profile
     assert [p.name for p in found.projects] == ["New project"]
-    assert found.professional_summary is None and found.interests == []
+    assert found.professional_summary is None
     assert (found.candidate_id, found.revision) == ("cand-1", 7)
     assert (found.intake_status, found.confirmed_at) == ("in_review", None)  # confirmed again before a run
 

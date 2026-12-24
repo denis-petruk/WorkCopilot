@@ -15,7 +15,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
-from job_automation.forms.domain.profile_answers import match_option
+from job_automation.forms.domain.rules import match_option
 from job_automation.forms.ports import PageError, PageErrorCode, PageStep
 from job_automation.jobs.domain.policies import normalize_label
 

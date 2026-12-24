@@ -12,6 +12,12 @@ _CITIES: Final = {
     "brampton": "ON", "gta": "ON", "vancouver": "BC", "burnaby": "BC", "montreal": "QC", "montréal": "QC",
     "quebec city": "QC", "québec": "QC", "calgary": "AB", "edmonton": "AB", "winnipeg": "MB", "halifax": "NS",
 }  # fmt: skip
+_US_CITIES: Final = {
+    "new york city": "NY", "nyc": "NY", "san francisco": "CA", "bay area": "CA", "los angeles": "CA", "san diego": "CA",
+    "san jose": "CA", "palo alto": "CA", "mountain view": "CA", "seattle": "WA", "austin": "TX", "dallas": "TX",
+    "houston": "TX", "boston": "MA", "chicago": "IL", "denver": "CO", "atlanta": "GA", "miami": "FL",
+    "philadelphia": "PA", "portland": "OR", "salt lake city": "UT", "minneapolis": "MN", "detroit": "MI",
+}  # fmt: skip
 _Place = tuple[str, str | None]  # country, region
 _REGIONS: Final[dict[str, _Place]] = {
     label: (item.country_code, item.code[3:])
@@ -22,6 +28,7 @@ _NAMES: Final[dict[str, _Place]] = {
        for name in (item.name, getattr(item, "common_name", item.name))},
     **{name.casefold(): place for name, place in _REGIONS.items() if len(name) > 2},
     **{city: ("CA", region) for city, region in _CITIES.items()},
+    **{city: ("US", region) for city, region in _US_CITIES.items()},
     "england": ("GB", None), "scotland": ("GB", None), "south korea": ("KR", None), "vietnam": ("VN", None),
 }  # fmt: skip
 _CODES: Final[dict[str, _Place]] = {  # "NL" is mostly the Netherlands
@@ -49,6 +56,10 @@ def _places(raw: str) -> set[_Place]:
 def open_to(raw: str, country: str, city: str | None = None, region: str | None = None) -> bool:
     """Remote or an office in ``country``; with a home given, not an office that is only in other regions."""
     found, wide = _places(raw), _WIDE.search(raw.casefold()) is not None
+    if city and re.search(rf"(?<!\w){re.escape(city)}(?!\w)", raw, re.IGNORECASE) and (
+        not found or country in {named for named, _ in found}
+    ):
+        return True  # their own city, in any country
     regions = {where for named, where in found if named == country}
     if not regions:
         return wide and not found and not _ELSEWHERE.search(raw.casefold())

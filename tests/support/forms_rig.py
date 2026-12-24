@@ -11,6 +11,9 @@ from typing import Any
 
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.application.service import FormService
+from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.profile_answers import code_answer
+from job_automation.forms.domain.rules import PostingContext
 from job_automation.forms.ports import OpenResponseRequest, PagePort
 from job_automation.jobs.domain.models import Job
 from tests.support.html_page import HtmlPage
@@ -57,6 +60,14 @@ def _authorization(code: str, authorized: bool = True, sponsorship: bool | None 
 
 async def _values(page: HtmlPage) -> dict[str, str]:
     return {f.id: f.value for f in (await page.snapshot()).fields}
+
+
+def confirmed_answer(
+    field: FormField, candidate: Candidate, posting: PostingContext, above: Sequence[FormField] = ()
+) -> str | None:
+    """What code alone puts in the field."""
+    found = code_answer(field, above, candidate, posting)
+    return found.value if found else None
 
 
 class _Writer:

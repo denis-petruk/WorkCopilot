@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any, Final
 
 import keyring
-import pycountry
 
 from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.candidate.domain.contact_block import private_values
+from job_automation.candidate.domain.facts import stated_origin
 from job_automation.candidate.domain.identity import name_fields
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
@@ -25,6 +25,7 @@ from job_automation.candidate.domain.models import (
     Location,
     PersonalInfo,
     WorkAuthorization,
+    home_country,
     plausible_person_name,
 )
 from job_automation.entrypoints.bootstrap import (
@@ -35,6 +36,7 @@ from job_automation.entrypoints.bootstrap import (
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.orchestration.run_context import error_code
+from job_automation.shared.countries import NAMES, country_code, country_name
 from job_automation.shared.errors import (
     CandidateInvariantError,
     DomainError,
@@ -55,6 +57,7 @@ _CHROME_PATHS: Final = (
 _FIELDS: Final = (
     ("name", "Name"), ("email", "Email"), ("phone_number", "Phone"), ("street", "Street"), ("unit", "Unit"),
     ("city", "City"), ("region", "Region"), ("postal_code", "Postal code"), ("country", "Country"),
+    ("citizenship", "Citizenship (optional)"),
 )  # fmt: skip
 _YES_NO: Final = {"yes": True, "no": False}
 
@@ -131,11 +134,10 @@ def _rows(lines: tuple[str, ...], may_tick: tuple[str, ...]) -> list[dict[str, A
     return [{"line": line, "shown": _plain(line), "tick": line in may_tick} for line in lines if _plain(line)]
 
 
-def country_code(typed: str) -> str:
-    try:
-        return str(pycountry.countries.lookup(typed.strip()).alpha_2)
-    except LookupError:
-        raise NotAllowed("Which country is that? Write it out, like Canada.") from None
+def _country(typed: str) -> str:
+    if (code := country_code(typed)) not in NAMES:
+        raise NotAllowed("Which country is that? Write it out, like Canada.")
+    return code
 
 
 def _full_name(info: PersonalInfo) -> str:
@@ -154,11 +156,12 @@ def _personal_info(typed: dict[str, Any]) -> PersonalInfo:
     if len(words) < 2 or not all(map(plausible_person_name, words)):
         raise NotAllowed("Add your full name, the way your résumé has it.")
     place = {key: value for key, value in given.items() if key in Location.model_fields}
-    place["country"] = pycountry.countries.get(alpha_2=country_code(place["country"] or "")).name
+    place["country"] = country_name(_country(place["country"] or ""))
+    citizen = [country_name(_country(part)) for part in (given["citizenship"] or "").split(",") if part.strip()]
     try:
         return PersonalInfo.model_validate({
             **name_fields(words), "email": given["email"], "phone_number": given["phone_number"],
-            "location": Location(**place),
+            "citizenship": ", ".join(citizen) or None, "location": Location(**place),
         })  # fmt: skip
     except (CandidateInvariantError, ValueError):
         raise NotAllowed("Take another look at your email and phone.") from None
@@ -168,14 +171,14 @@ def _authorizations(rows: list[dict[str, str]]) -> list[WorkAuthorization]:
     """The owner's answers, one pair per country. Nothing is assumed: an answer left open is refused."""
     answers: dict[str, WorkAuthorization] = {}
     for row in rows:
-        code = country_code(row["country"])
+        code = _country(row["country"])
         if row["authorized"] not in _YES_NO or row["sponsorship"] not in _YES_NO:
             break
         answers[code] = WorkAuthorization(
             country_code=code, authorized=_YES_NO[row["authorized"]],
             requires_sponsorship=_YES_NO[row["sponsorship"]], confirmed_at=datetime.now(UTC),
         )  # fmt: skip
-    if not rows or len(answers) < len({country_code(row["country"]) for row in rows}):
+    if not rows or len(answers) < len({_country(row["country"]) for row in rows}):
         raise NotAllowed("Answer both questions about working there. Only you can.")
     return list(answers.values())
 
@@ -246,6 +249,7 @@ class Owner:
                 **name_fields(tuple(name.split())),
                 "email": next(iter(found.emails), old.email),
                 "phone_number": next(iter(found.phones), old.phone_number),
+                **stated_origin(review.withheld, old),
             })  # fmt: skip
             return Draft(draft.data, name, info, review.sent, review.withheld, review.releasable)
         except OwnerNameRequiredError:
@@ -273,7 +277,7 @@ class Owner:
         facts = candidate.application_profile.confirmed if candidate else []
         spoken = {True: "yes", False: "no", None: ""}
         rows = [
-            {"country": pycountry.countries.get(alpha_2=fact.country_code).name,
+            {"country": country_name(fact.country_code),
              "authorized": spoken[fact.authorized], "sponsorship": spoken[fact.requires_sponsorship]}
             for fact in facts
         ]  # fmt: skip
@@ -295,7 +299,7 @@ class Owner:
         before = old.application_profile.confirmed if old else []
         work = _authorizations(form["work"])
         codes = {entry.country_code for entry in work}
-        if country_code(info.location.country if info.location and info.location.country else "") not in codes:
+        if home_country(info) not in codes:
             raise NotAllowed("Answer both questions for the country you live in.")
         if self.step != "ready":  # this screen asks about one country; the others stay as they were answered
             work += [entry for entry in before if entry.country_code not in codes]
@@ -336,7 +340,7 @@ def search_terms(title: str, location: str, candidate: Candidate | None) -> tupl
         raise NotAllowed("That’s too long. A job title and a place are enough.")
     if location:
         parts = [part.strip() for part in location.split(",")]
-        if len(parts) not in (1, 3) or not pycountry.countries.get(alpha_2=parts[-1].upper()):
+        if len(parts) not in (1, 3) or parts[-1].upper() not in NAMES:
             raise NotAllowed("Use two letters for the country, like CA, or write Toronto, ON, CA.")
         answered = candidate.application_profile.confirmed if candidate else []
         if parts[-1].upper() not in {fact.country_code for fact in answered}:

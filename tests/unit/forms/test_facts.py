@@ -16,13 +16,13 @@ from job_automation.candidate.domain.models import (
 )
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import (
-    PostingContext,
     candidate_facts,
-    confirmed_answer,
     contradicts_the_profile,
     too_many_years,
 )
-from tests.support.forms_rig import _authorization
+from job_automation.forms.domain.rules import PostingContext
+from tests.support.forms_rig import _authorization, confirmed_answer
+from tests.support.people import AMERICAN, CANADIAN
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _TODAY = date(2026, 12, 23)
@@ -68,24 +68,16 @@ def test_the_facts_say_what_is_known_and_what_is_not() -> None:
     person = _person()
     facts = "\n".join(candidate_facts(person, _POSTING))
     for line in (
-        "Without internships: 2.0 years", "Right to work in Canada: yes; for any employer", "needs no visa sponsorship",
-        "any other country, and citizenship or residence status anywhere: not known",
+        "Work without internships: 2.0 years", "All work together: 4.0 years", "Can start on 2026-12-23",
         "Current job: Developer (Internship) at Second Co", "Has worked at Acme before: no",
-        "Diploma, Programming, Some College, finished 2026-06", "Holds no bachelor's", "Notice period: 0 days",
+        "Diploma, Programming, Some College, finished 2026-06", "Holds no bachelor's",
         "Today is 2026-12-23",
     ):  # fmt: skip
         assert line in facts
     info = person.personal_info
+    assert "work in Canada" not in facts  # code answers that
     for private in (info.last_name, info.email, info.phone_number):
         assert private and private not in facts
-
-
-@pytest.mark.parametrize(("authorized", "sponsorship", "said"), [
-    (True, True, "yes; needs visa sponsorship"), (False, None, "no; whether sponsorship is needed is not known"),
-])  # fmt: skip
-def test_a_right_with_conditions_is_never_called_free(authorized: bool, sponsorship: bool | None, said: str) -> None:
-    facts = "\n".join(candidate_facts(_person(_authorization("CA", authorized, sponsorship)), _POSTING))
-    assert f"Right to work in Canada: {said}" in facts and "without restriction" not in facts
 
 
 def test_a_past_job_at_the_company_is_not_made_up() -> None:
@@ -109,3 +101,15 @@ def test_a_past_job_at_the_company_is_not_made_up() -> None:
 ])  # fmt: skip
 def test_a_model_may_not_claim_more_years_than_the_career_has(label: str, answer: str, refused: bool) -> None:
     assert too_many_years(label, answer, _person(), _TODAY) is refused
+
+
+@pytest.mark.parametrize(("person", "options", "answer"), [
+    (AMERICAN, ("(US) Texas", "(CAN) Ontario"), "(US) Texas"),
+    (CANADIAN, ("(US) Texas", "(CAN) Ontario"), "(CAN) Ontario"),
+    (AMERICAN, ("Ontario", "Quebec", "Not in Canada"), None),
+])  # fmt: skip
+def test_the_home_state_comes_from_the_profile(person: Candidate, options: tuple[str, ...], answer: str | None) -> None:
+    # live: a model picked Ontario for a person in Texas
+    label = "Which state or province do you currently live in?"
+    field = FormField(id="q", label=label, kind="select", options=options, required=True)
+    assert confirmed_answer(field, person, _POSTING) == answer

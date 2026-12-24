@@ -2,10 +2,56 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import date
 
-from job_automation.candidate.domain.models import Candidate, Position
+from job_automation.candidate.domain.models import Candidate, Location, PersonalInfo, Position
+from job_automation.shared.countries import NAMES, country_codes, country_name
+
+_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6}
+_COUNT = rf"(\d{{1,3}}|{'|'.join(_NUMBERS)})[ -](day|week|month)s?"
+_NOTICE = re.compile(rf"\bnotice(?: period)?(?: is| of)?\W+{_COUNT}|\b{_COUNT}['’]? notice", re.IGNORECASE)
+_BOUND = re.compile(
+    r"^\W*non-?compete\b|\b(?:bound by|subject to|under|signed|have) an? (?:[\w-]+ ){0,3}non-?compete",
+    re.IGNORECASE | re.MULTILINE,
+)
+_NO_CONTACT = re.compile(r"\b(?:not|n['’]t) contact (?:my )?(?:current |present )?(?:employer|manager)", re.IGNORECASE)
+_CITIZEN = re.compile(r"\b(?:citizenship|nationality|citizen of)\b\W*([^\n|;•]+)|((?:[\w.]+ )?[\w.]+) citizen\b", re.I)
+
+
+def stated_terms(text: str) -> dict[str, object]:
+    """The notice period, a non-compete and "do not contact my employer", when the résumé states them."""
+    found: dict[str, object] = dict.fromkeys(("notice_days", "bound_by_agreement", "contact_employer"))
+    if notice := _NOTICE.search(text):
+        count, unit = filter(None, notice.groups())
+        found["notice_days"] = (int(count) if count.isdigit() else _NUMBERS[count.lower()]) * {
+            "day": 1, "week": 7, "month": 30}[unit.lower()]
+    if _BOUND.search(text):
+        found["bound_by_agreement"] = True
+    if _NO_CONTACT.search(text):
+        found["contact_employer"] = False
+    return found
+
+
+def _by_adjective(text: str) -> list[str]:
+    """"Canadian" is Canada when one country starts like that; "American" and "Dominican" say nothing for certain."""
+    stems = [re.sub(r"(?:ian|ean|an|ish|ese|n)$", "", word) for word in re.findall(r"[A-Z][a-z]{4,}", text)]
+    hits = [[c for c, name in NAMES.items() if name.startswith(stem)] for stem in stems if len(stem) > 3]
+    return [found[0] for found in hits if len(found) == 1 and " " not in country_name(found[0])]
+
+
+def stated_origin(lines: Sequence[str], old: PersonalInfo) -> dict[str, object]:
+    """The citizenship and country that the personal lines of a résumé state, for the owner to check."""
+    about = [named for line in lines for m in _CITIZEN.finditer(line) if (named := m[1] or m[2])]
+    citizen = [c for named in about for c in country_codes(named) or _by_adjective(named)]
+    home = {c for line in lines if not _CITIZEN.search(line) for c in country_codes(line)}
+    found: dict[str, object] = {}
+    if citizen:
+        found["citizenship"] = ", ".join(map(country_name, dict.fromkeys(citizen)))
+    if len(home) == 1:
+        found["location"] = (old.location or Location()).model_copy(update={"country": country_name(*home)})
+    return found
 
 
 def _month(raw: str | None) -> int | None:
@@ -33,9 +79,9 @@ def facts_for_matching(candidate: Candidate, today: date) -> list[str]:
     facts = []
     for position in (p for employer in candidate.employment for p in employer.positions):
         months = months_worked([position], today)
-        facts.append(f"Held: {position.title}" + (f", about {round(months / 12)} years" if months is not None else ""))
+        facts.append(f"Held: {position.title}" + (f", {months / 12:.1f} years" if months is not None else ""))
     total = months_worked([p for employer in candidate.employment for p in employer.positions], today)
-    facts += [f"All work together: about {round(total / 12)} years"] if total is not None else []
+    facts += [f"All work together: {total / 12:.1f} years"] if total is not None else []
     for school in candidate.education:
         name = ", ".join(dict.fromkeys(p for p in (school.credential, school.program) if p))
         facts.append(f"Education: {name}" + (" (not finished)" if school.end_date_status == "expected" else ""))

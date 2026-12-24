@@ -62,7 +62,7 @@ async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("question", [
-    "What is your current salary?", "What is your GPA?", "Are you bound by a non-compete?",
+    "What is your current salary?",
     "Are you a citizen?", "Have you ever been refused a visa?", "Do you hold a valid work permit?",
     "Social security number", "Personal website",
 ])  # fmt: skip

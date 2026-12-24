@@ -26,7 +26,8 @@ def test_only_what_the_applicant_wants_to_earn_is_answered(label: str, expectati
 
 
 @pytest.mark.parametrize(("said", "typed"), [
-    ("$115,000 CAD", "$115,000 CAD"), ("115000", "$115,000"), ("€70,000 EUR", "70,000 EUR"),
+    ("$115,000 CAD", "$115,000 CAD"), ("115000", "115,000"), ("2,400,000 INR", "2,400,000 INR"),
+    ("€70,000 EUR", "70,000 EUR"),
     ("120k CAD", "$120,000 CAD"),
     ("$100,000 - $120,000", ""), ("Negotiable", ""), ("$55 per hour", ""), ("$9,000,000 CAD", ""),
 ])  # fmt: skip

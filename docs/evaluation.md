@@ -71,24 +71,37 @@ Three live runs at commit `ae48a49` on 2026-12-23, after the fixes from the firs
 
 ## Copies of 300 real forms
 
-On 2026-12-23 I ran the form code and the live model on in-memory copies of 300 public Greenhouse forms from 55 employers, for an invented person who may work in Canada without a sponsor. Nothing was typed on an employer's page.
+On 2026-12-23 I ran the form code and the live model on in-memory copies of 300 public Greenhouse forms from 55 employers. Nothing was typed on an employer's page. All people are invented. The first one went through all 300 forms with the model. The other three went through 40 with the model and through all 300 with code alone. Nobody had confirmed anything, except the third person. So the number of assumed answers is close to the highest it can be.
 
-| | |
+| Person | Forms | No required field empty | Of these, with an assumed answer | Required fields left empty |
+| --- | --- | --- | --- | --- |
+| Lives in Canada, Canadian | 300 | 177 | 167 | 172 |
+| Lives in the US, US citizen | 40 | 21 | 18 | 27 |
+| Lives in Canada, Indian citizen, confirmed that they need a sponsor | 40 | 21 | 5 | 27 |
+| Lives in Canada, no citizenship given; the résumé states a notice period, a non-compete and "do not contact my employer" | 40 | 21 | 19 | 27 |
+
+An earlier run on the same day, before the [rules for what the profile does not say](responsible-ai.md#answers-that-follow-from-a-rule), left no required field empty on 102 of 300 forms.
+
+**What is still empty for the first person:**
+
+| Reason | Fields |
 | --- | --- |
-| Answers the model gave | 1,602 |
-| About the right to work or sponsorship | 384, none wrong |
-| Consents, certifications and notices it agreed to | about 130, all listed first |
-| Pay, where the posting gives a range | 19 of 19 took the top |
-| Forms with no required field left empty | 102. In 30 more only a profile link was missing, because the person has no LinkedIn page |
+| A profile link the person does not have, mostly LinkedIn | 90 |
+| The model gave no answer, or code refused it: "How did you hear about us", some consents, a US state for a person in Canada | 49 |
+| A street address, which this person did not give, or something else a form wants in an unusual way | 12 |
+| Age, health, languages | 9 |
+| Offers from other companies and their deadlines | 5 |
+| Export control, or which passport opens which visa | 4 |
+| Marks, degree field, pay | 3 |
 
-**Wrong answers I found:**
+**Answers that contradicted a person:**
 
-- The hiring company was typed as a past employer on 22 forms. Code now refuses that, and the prompt says whose job is meant. In the second run all 22 were right.
-- "Select all that apply" lists got tools and systems the person never used, on about 5 forms. A clearer prompt did not help.
-- "How did you hear about us" got "Indeed" twice.
-- On several forms the person's work with language models was denied, although the résumé shows it.
+- **Legal answers: none.** Code gave them, and I read every different wording for all four people. The right to work and the sponsor question never contradicted each other.
+- **Fixed:** a person in Texas got "(CAN) Ontario" as their state, and Eastern Time. Code now answers the state, and the prompt says whose time zone is meant.
+- **Still there:** on one form the model says that a person in Toronto is not in the Eastern time zone.
+- **Still there from the earlier run:** lists of tools get some the person never used, and work with language models is sometimes denied although the résumé shows it.
 
-**What this does not prove.** I read every different answer of the first run. In the second run I read the legal answers, the consents and the questions that had gone wrong. Nobody else checked them. One prompt line about lists changed after the second run, and I ran only the 26 forms with such lists again. The copies are not live pages, and one person is not every person.
+**What this does not prove.** In the last run I read the answers about law, place, time and start for all four people, and in the run before it all short answers about facts. I did not read every long text again. Nobody else checked them. The copies are not live pages, and nearly all postings are for jobs in Canada.
 
 ## Which model does what
 

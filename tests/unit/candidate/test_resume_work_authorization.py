@@ -9,7 +9,8 @@ import pytest
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
 from job_automation.forms.domain.page import FormField
-from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
+from job_automation.forms.domain.rules import PostingContext
+from tests.support.forms_rig import confirmed_answer
 from tests.support.intake_fakes import MemoryRepo, load_resume
 from tests.support.sample_data import build_candidate, sample_forms_candidate
 
@@ -41,10 +42,11 @@ def test_loading_a_resume_records_no_answer_and_never_changes_one(override: dict
 
 
 def test_a_suggestion_an_older_version_stored_is_used_by_nothing() -> None:
+    guess = _auth("resume_default").model_copy(update={"country_code": "US"})
     candidate = build_candidate(sample_forms_candidate()).model_copy(
-        update={"application_profile": ApplicationProfile(work_authorizations=[_auth("resume_default")])}
+        update={"application_profile": ApplicationProfile(work_authorizations=[guess])}
     )
-    field = FormField(id="f", label="Are you legally authorized to work in Canada?", kind="select",
+    field = FormField(id="f", label="Are you legally authorized to work in the US?", kind="select",
                       options=("Yes", "No"), required=True)  # fmt: skip
     assert candidate.application_profile.confirmed == []
-    assert confirmed_answer(field, candidate, PostingContext("X", "CA")) is None
+    assert confirmed_answer(field, candidate, PostingContext("X", "US")) == "No"  # they live in Canada
