@@ -1,12 +1,12 @@
 # The cleanup, measured
 
-I wanted a third of the code. The first pass kept every feature and saved almost nothing: there was little copy-paste, because most of the app was rules. So on the second pass I decided what the app does *not* need to do. That got it to 44%. On the third pass I let the model decide more, and it is now 22%.
+I wanted a third of the code. The first pass kept every feature and saved almost nothing: there was little copy-paste, because most of the app was rules. So on the second pass I decided what the app does *not* need to do. That got it to 44%. On the third pass I let the model decide more, and it is now 24%.
 
-| Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
+| Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-24 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **8,342** |
-| Test lines | 19,728 | 14,953 | **9,539** |
-| App files | 145 | 145 | 89 |
+| App lines | 35,690 | 34,248 | **8,673** |
+| Test lines | 19,728 | 14,953 | **9,962** |
+| App files | 145 | 145 | 90 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
 | Worst function | 82 | 20 | 10 |
 | Functions longer than 60 lines | 47 | 0 | 1 |
@@ -18,7 +18,7 @@ Complexity counts the paths through a function. No line got longer to make these
 ## What went
 
 - **Features v1 does not need:** Ollama, Groq, mail codes, site sign-in, the terminal menu and its commands, merging a new résumé into the old one, upgrades of old profiles.
-- **Old code that could click Submit.** Nothing called it any more. It should not have been there.
+- **Old code that could click Submit.** Nothing called it any more. The auto submit of today is new code, in one place and behind a switch.
 - **Questions during a run,** and everything that parked a job and picked it up after an answer.
 - **Fallbacks.** A step that fails skips the job and says why.
 
@@ -28,7 +28,7 @@ The second pass ended at 15,539 lines, and new form rules took the app back up t
 
 So I removed features, and let the model decide more. Now it is **7,955** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,998** after.
 
-Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app was at 6,216. The fixes after the first real run and the faster search brought it to **6,288**, over my first limit of 6,000. The limit is now 7,000.
+Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app was at 6,216. The fixes after the first real run and the faster search brought it to **6,288**, over my first limit of 6,000. Reading Word files, the two switches, the hidden Chrome and more fixes from real forms brought it to **6,552**. The limit is now 7,000.
 
 | Gone or smaller | What does it now |
 |---|---|
@@ -39,7 +39,7 @@ Later that day I added rules for what the profile does not say. They cost 199 li
 | Forms with several pages | A Greenhouse form has one |
 | The "write it again" buttons, stored documents, the run diary, `reset` | Nothing. I did not need them |
 
-What still holds: masking and the guard on every request, the list of lines shown before anything is sent, the truth check, no guessed legal answers, no programmed Submit, private files. Masking gives the same output as before the cut on 4,129 texts. The truth check is less than half as long, and both versions refused all 538 false claims I made by changing a number, a tool, a verb, an employer or the ending of a true line.
+What still holds: masking and the guard on every request, the list of lines shown before anything is sent, the truth check, no model that can submit, private files. Two things changed later: rules answer some legal questions and mark them as assumed, and code can press Submit when I turn auto submit on. Masking gives the same output as before the cut on 4,129 texts. The truth check is less than half as long, and both versions refused all 538 false claims I made by changing a number, a tool, a verb, an employer or the ending of a true line.
 
 ## What it costs
 
@@ -54,7 +54,7 @@ What still holds: masking and the guard on every request, the list of lines show
 ## How I know it still works
 
 - **1,592 tests pass** on my Mac.
-- **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
+- **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass. Since then I have sent 16 real applications.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
 

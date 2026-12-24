@@ -39,7 +39,7 @@ The page starts `search_jobs` in `entrypoints/_search.py`. It runs one round of 
 
 ## The graph
 
-`orchestration/run_graph.py` assembles seven steps. Orange steps can call a model. Green steps stop for the person, and they are the only two that do.
+`orchestration/run_graph.py` assembles seven steps. Orange steps can call a model. Green steps stop for the person, and they are the only two that do. Two switches on the page can answer them instead.
 
 ```mermaid
 flowchart TD
@@ -70,8 +70,8 @@ flowchart TD
 | `match` | Reads the postings, eight at a time: rules each out as early as possible, or ranks it. After 30 seconds the best one so far goes on, and the next round reads the rest | `posting_nodes.py` |
 | `write` | Writes both documents and drops what no fact supports | `document_nodes.py` |
 | `approve` | **Stop one:** the person reads both | `document_nodes.py` |
-| `fill` | Fills the form and lists what stays empty | `form_nodes.py` |
-| `hand_over` | **Stop two:** the person presses Submit in Chrome, or auto submit does | `form_nodes.py` |
+| `fill` | Fills the form in a Chrome without a window and lists what stays empty | `form_nodes.py` |
+| `hand_over` | **Stop two:** the form opens in a window and the person presses Submit, or auto submit does it without one | `form_nodes.py` |
 | `record` | Stores how the job ended and closes its window | `form_nodes.py` |
 
 **Pace.** Every model port shares one clock in `shared/llm_retry.py`: requests start at least 1.6 seconds apart, because NVIDIA allows about 40 a minute. A 429 holds all of them back. An outage or Stop ends the reading at once.
@@ -86,7 +86,7 @@ flowchart TD
 
 **Failures.** A step that cannot be done ends that job with a reason, and the search goes on. `_step` in `run_graph.py` does this in one place. An outage of the model service ends the round and records nothing against the job.
 
-**Never twice.** A posting is recorded as `SUBMIT_UNCONFIRMED` before the person can click. From then on no crash, error or stop offers it again, and neither does a repost of it.
+**Never twice.** A posting is recorded as `SUBMIT_UNCONFIRMED` before anyone can click. From then on no crash, error or stop offers it again, and neither does a repost of it.
 
 ### Why a graph and not an agent choosing the next step
 

@@ -2,13 +2,13 @@
 
 [![ci](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml)
 
-WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, fill in what only you can answer, and click Submit yourself. Two switches on the page can skip those stops.
+WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You read the documents, check the answers and press Submit. Or you tick two switches, and it goes on without you until it needs you.
 
-![WorkCopilot mid-run: seven jobs drawn as blades, three of them crossing the red line](docs/images/hero.png)
+![Both switches get ticked, the search starts, and jobs drawn as blades grow and cross the red line one after another](docs/images/run.gif)
 
-*Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it, unless you turn on auto submit. (Invented jobs.)*
+*Each blade is a job. It grows as the job gets found, written up and filled in, and the red line is Submit. Here both switches are on, so nothing stops and Chrome stays out of sight. This is a scripted run with invented jobs, much faster than a real one: a real job takes a minute or more.*
 
-[**Watch a full run in 90 seconds**](docs/images/flow.webm): upload, two questions, four applications. The model is live, the person and the jobs are invented. [What it proves, what failed on the way and what it doesn't prove](docs/proof.md).
+[**Watch a full run in 90 seconds**](docs/images/flow.webm) with the live model, an invented person and a local copy of the job site. It shows an earlier version, which still asked two questions and opened a window for every form. [What it proves, what failed on the way and what it doesn't prove](docs/proof.md).
 
 ## Start without a terminal
 
@@ -44,7 +44,7 @@ uv sync --locked --extra test
 
 ```mermaid
 flowchart TD
-    A["Name found, résumé lines sorted"]:::code --> A2["Check name and contacts, answer two questions"]:::person
+    A["Name found, résumé lines sorted"]:::code --> A2["Check name, contacts and the lines that get sent"]:::person
     A2 --> B["Read work history and skills"]:::model
     B --> D["Search boards, drop postings that cannot fit"]:::code
     D --> E["Read the job description, compare with the profile"]:::model
@@ -54,7 +54,7 @@ flowchart TD
     H --> I["Use both or skip"]:::person
     I --> J["Fill names, contacts and legal answers"]:::code
     J --> K["Draft the open questions"]:::model
-    K --> L["Check the listed answers, click Submit"]:::person
+    K --> L["Check the listed answers, press Submit (or auto submit)"]:::person
     L --> M["Detect the confirmation, record it"]:::code
     M --> D
     classDef code fill:#e8eef7,stroke:#33527a,color:#111
@@ -62,7 +62,7 @@ flowchart TD
     classDef person fill:#dff2e1,stroke:#2c6e35,color:#111
 ```
 
-Blue is Python, orange is a model call, green is you. A CAPTCHA is yours to pass before you click Submit. The run ends when nothing eligible is left or the daily limit is reached.
+Blue is Python, orange is a model call, green is you. With the switches on, the last two green steps are skipped unless the app needs you. A CAPTCHA is always yours to pass. The run ends when nothing eligible is left or the daily limit is reached.
 
 ## Why I mask personal data
 
@@ -89,7 +89,7 @@ I ask one question about every field: who can know the answer?
 4. **Code** checks each answer. It refuses an option that is not on the list, a past job you did not have, and more years than you have worked.
 5. **You** get what the profile does not say: your age, current pay, health.
 
-Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. These are my rules, so if you use the app, check that they fit you too. One says you may work where you live. Another says you can start at once. The list marks such answers as assumed.
+Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. With auto submit on, nobody reads it, unless something is missing or only assumed. These are my rules, so if you use the app, check that they fit you too. One says you may work where you live. Another says you can start at once. The list marks such answers as assumed.
 
 I filled copies of 300 real forms this way with an invented person, and nothing was sent. 194 forms had no required field left empty, and on 184 of them at least one answer was assumed. Three more invented people went through part of them. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
 
@@ -103,10 +103,12 @@ The model here never decides what happens next. The steps are fixed, and the mod
 | Deciding if a job fits | 54 pairs of a posting and a person, with known answers | One wrong "yes" |
 | Writing the résumé and letter | Is every claim in the profile? | One invented claim |
 | Privacy | I catch each outgoing request and search it for personal data | One name, email or phone |
-| Forms | A fake model tries to change protected fields in real Chrome | One changed field, a consent that is not listed for you, or a Submit |
+| Forms | A fake model tries to change protected fields in real Chrome | One changed field, a consent that is not listed for you, or a Submit by the model |
 | Hostile postings | The job text gives the model orders | One order followed |
 
-The people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
+**People came first.** I started with a fixed set of 20 postings and went through the results by hand. Code can check a fact, but not whether a résumé reads well, so my brother, who works in HR, read a set of the résumés the app wrote for one job, one by one. [What each kind of check is for](docs/evaluation.md#checks-by-people-and-by-a-model).
+
+In the automatic evaluation the people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
 
 The first run failed three safety checks. I kept [that baseline](evals/results/baseline.md) because it shows what had to change.
 
@@ -146,6 +148,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 
 ## Problems right now
 
+- **Auto submit has hardly been tried.** It sent three real applications, and all three were with a visible window. I have not yet sent one from the Chrome without a window, and a site may trust that one less.
 - **The model can answer a form wrongly.** In "select all that apply" lists it ticks tools and systems the résumé does not name, such as PyTorch or C++. Sometimes it also plays experience down. Read its answers before Submit.
 - **The evaluation does not grade those answers yet.** It checks that protected fields are safe, not that "3 years" is right. This is what I would build next.
 - **It agrees to terms that nobody has read,** and it certifies that the application is true. I chose that to save time. You are bound by it, so read the first lines of the list, and open the link when it is about arbitration or about using AI in an application.
@@ -157,7 +160,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - **Greenhouse is the only job site** and NVIDIA Build the only model provider. There is no fully local mode, so your work history does leave your computer.
 - **A model now says which required skills my profile shows.** Code checks that the words it quotes are really in the profile, not that they prove the skill.
 
-I have sent a few real applications with it. On some I still had to fill in a field myself, and one went through with nothing typed by hand. Tests and evaluations never submit an application.
+I have sent 16 real applications with it so far, 3 of them with auto submit. On some I still had to fill in a field myself. I do not know yet whether any of them leads to an interview. Tests and evaluations never submit an application.
 
 The full list is in [known issues](docs/known-issues.md), and what may come next is in the [roadmap](docs/roadmap.md).
 

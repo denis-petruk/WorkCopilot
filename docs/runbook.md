@@ -19,10 +19,17 @@ Later starts ask nothing: press **Find me jobs**. **Change my details**, **Use a
 
 It searches the job titles on your résumé, in your country and remote. **Look for something else** takes a title or a place instead. `CA` means the whole country; `Toronto, ON, CA` means that city.
 
-Each job stops twice, and never for anything else:
+Each job stops twice, and never for anything else. The form is filled in a Chrome without a window, so nothing comes to the front until stop two.
 
 1. **Happy with these?** Read the résumé and the letter. Use both, or skip the job for good.
-2. **Over to you.** The form is filled in. Check the answers the page lists, complete any it left for you, pass a human check if there is one, read every field and press Submit in Chrome. The page notices the confirmation. If it does not, press **I sent it, but nothing happened here**.
+2. **Over to you.** Chrome opens with the form filled in. Check the answers the page lists, complete any it left for you, pass a human check if there is one, read every field and press Submit in Chrome. The page notices the confirmation. If it does not, press **I sent it, but nothing happened here**.
+
+**What it does without you** has two switches. You can change them during a search, and both are off at every start.
+
+- **Use the résumé and letter without showing me** leaves out stop one.
+- **Press Submit for me** leaves out stop two. It presses once and waits up to 20 seconds for the site to confirm. It stops for you when a field is empty, an answer is only assumed, the site checks for humans or did not confirm. In the last case the form may already be sent, so look for the employer's email before you press Submit again.
+
+**Save what you want to keep.** The résumés and letters are deleted when the search ends, also when you stop it. Use **Open the PDF** at stop one.
 
 **A form can send what is typed, and your files, to the employer before you press Submit.** Only search where you mean to apply.
 
@@ -34,7 +41,7 @@ The page says why in a sentence. A skipped job is recorded, so you see it once.
 
 | Why | What happens |
 | --- | --- |
-| You have not answered the two questions for its country | Skipped before anything is sent. It can come back once you answer |
+| It is in a country where you may not work | Skipped before anything is sent |
 | The documents failed their check twice, or do not fit the page | Skipped |
 | The site wants an account, or a human check before it shows the form | Skipped. The app never solves or avoids a check |
 | It was at Submit and nobody knows whether it went | Never offered again, and neither is a repost of it. Look for the employer's email |

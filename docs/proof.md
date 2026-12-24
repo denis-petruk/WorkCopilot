@@ -2,7 +2,7 @@
 
 One recorded run on 2026-12-23, start to finish in **90 seconds**: the real app driven in real Chrome, with the live NVIDIA model. The person, the résumé, the companies and the jobs are invented. The job site was a local copy, and a proxy blocked everything else, so no employer received anything. A script played the person: it approved the documents and clicked Submit.
 
-[**Watch the video**](images/flow.webm) (real speed). Pictures, from a scripted run with invented data: [key](images/1-key.png) · [check](images/2-check.png) · [approve](images/3-approve.png) · [submit](images/4-submit.png) · [on a phone](images/4-submit-phone.png) · [done](images/5-done.png).
+[**Watch the video**](images/flow.webm) (real speed). It shows the version of that day. Since then the page no longer asks the two questions, forms are filled in a Chrome without a window, and two switches can skip the stops. The pictures are of today's page, from a scripted run with invented data: [key](images/1-key.png) · [check](images/2-check.png) · [approve](images/3-approve.png) · [submit](images/4-submit.png) · [on a phone](images/4-submit-phone.png) · [done](images/5-done.png).
 
 | What should happen | What happened |
 | --- | --- |
