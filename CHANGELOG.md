@@ -12,6 +12,8 @@ I ran it on my own résumé. Three of 20 postings got documents, and only one fi
 - **Years in machine learning, security, mobile or DevOps count only jobs with that in the title.** Code adds them up. The model counted every job.
 - **A résumé is filled up to one page.** Before, every job was cut to the same number of lines, which left one line each. Now the longest entry gives up a line first.
 - **A line of place and dates is no job title and no city.** An activity without a role is shown under projects and adds no years of work.
+- **On copies of 300 forms, 194 had no required field left empty.** It was 177. That run was before the fixes above. [The numbers](docs/evaluation.md#copies-of-300-real-forms).
+- **"First-generation professional" is declined, not guessed.** The model had made up a "No".
 
 ## 2026-12-23: no question about the right to work
 

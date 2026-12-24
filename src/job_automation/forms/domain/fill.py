@@ -19,7 +19,7 @@ _HARD = re.compile(  # identifiers and vetting: never answered and never sent to
 )
 _EEO = re.compile(  # declined, never answered; a question may hide the topic that its options name
     r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation|transgender|(?:2s)?lgbt\w*|"
-    r"(?:person|people) of colou?r|pronouns?)\b|\bdo you identify\W*$"
+    r"(?:person|people) of colou?r|pronouns?|first[- ]gen\w*)\b|\bdo you identify\W*$"
 )
 _EEO_OPTION = re.compile(
     r"\b(hispanic|latin[oax]|caucasian|african[- ]american|(?:south|east) asian|pacific islander|heterosexual|bisexual|"

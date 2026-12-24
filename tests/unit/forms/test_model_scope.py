@@ -434,3 +434,8 @@ async def test_a_yes_or_no_question_about_pay_takes_yes(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, answers={"s": "Yes"})
     page = HtmlPage([_form(*_KNOWN, _field("s", label), final=True)])
     assert await rig.fill(page) == () and page.values["s"] == "Yes"
+
+
+def test_being_the_first_of_a_family_to_study_is_never_guessed() -> None:
+    label, options = "I identify as a first-generation professional (please select one):", ("Yes", "No")
+    assert not may_ask(_text(label, "select", (*options, "I don't wish to answer")))

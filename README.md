@@ -91,7 +91,7 @@ I ask one question about every field: who can know the answer?
 
 Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. These are my rules, so if you use the app, check that they fit you too. One says you may work where you live. Another says you can start at once. The list marks such answers as assumed.
 
-I filled copies of 300 real forms this way with an invented person, and nothing was sent. 177 forms had no required field left empty, and on 167 of them at least one answer was assumed. Three more invented people went through part of them. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
+I filled copies of 300 real forms this way with an invented person, and nothing was sent. 194 forms had no required field left empty, and on 184 of them at least one answer was assumed. Three more invented people went through part of them. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
 
 ## How I evaluate the agent
 

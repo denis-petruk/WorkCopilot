@@ -94,13 +94,26 @@ An earlier run on the same day, before the [rules for what the profile does not 
 | Export control, or which passport opens which visa | 4 |
 | Marks, degree field, pay | 3 |
 
+**A second run, after more fixes.** The first person went through all 300 forms again: **194** had no required field left empty, and 137 fields stayed empty. This person has no LinkedIn link and no street address. Forms ask for these 91 times, and code types both when the profile has them. That gain would come from the profile, not from better code.
+
+After that run I changed two sentences in the prompt. NVIDIA's request limit then stopped the last run, so I compared only the forms that got an answer both times:
+
+| Person | Forms compared | Complete before | Complete after | Complete if the link and address were there |
+| --- | --- | --- | --- | --- |
+| Lives in Canada, Canadian | 213 | 128 | 137 | 183 |
+| Lives in the US, US citizen | 33 | 17 | 17 | 26 |
+| Lives in Canada, states a notice period and a non-compete | 38 | 19 | 20 | 30 |
+
+The last column is counted, not run. The person who needs a sponsor was checked with code alone. The fixes of 2026-12-24 and the page without the question about the right to work are not in any of these runs.
+
 **The known gap, measured.** Two invented people live in Canada and need a sponsor. One says so in the résumé, the other does not. With code alone on all 300 forms, the first gets the right answer. The second gets 263 false answers on 236 forms, such as "No" to "will you need sponsorship?". They are marked as assumed. The page [does not ask](decisions.md#32-the-page-does-not-ask-about-the-right-to-work), so this person has to notice the list.
 
 **Answers that contradicted a person:**
 
 - **Legal answers: none.** Code gave them, and I read every different wording for all four people. The right to work and the sponsor question never contradicted each other.
 - **Fixed:** a person in Texas got "(CAN) Ontario" as their state, and Eastern Time. Code now answers the state, and the prompt says whose time zone is meant.
-- **Still there:** on one form the model says that a person in Toronto is not in the Eastern time zone.
+- **Fixed in the second run:** a person in Toronto is now in the Eastern time zone. "First-generation professional" got a made-up "No"; it is now declined, like the other questions about origin.
+- **Still there in the second run:** "I use both on large behavioral datasets" for a person whose résumé shows no such data. "Willing to relocate" to Toronto for a person who lives there. "None yet" about work with language models. The same question can get another answer on the next run.
 - **Still there from the earlier run:** lists of tools get some the person never used, and work with language models is sometimes denied although the résumé shows it.
 
 **What this does not prove.** In the last run I read the answers about law, place, time and start for all four people, and in the run before it all short answers about facts. I did not read every long text again. Nobody else checked them. The copies are not live pages, and nearly all postings are for jobs in Canada.

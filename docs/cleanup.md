@@ -4,8 +4,8 @@ I wanted a third of the code. The first pass kept every feature and saved almost
 
 | Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **8,251** |
-| Test lines | 19,728 | 14,953 | **9,394** |
+| App lines | 35,690 | 34,248 | **8,312** |
+| Test lines | 19,728 | 14,953 | **9,478** |
 | App files | 145 | 145 | 89 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
 | Worst function | 82 | 20 | 10 |
@@ -28,7 +28,7 @@ The second pass ended at 15,539 lines, and new form rules took the app back up t
 
 So I removed features, and let the model decide more. Now it is **7,955** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,998** after.
 
-Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app is now at **6,216** and over my limit of 6,000.
+Later that day I added rules for what the profile does not say. They cost 199 lines. With a few fixes after that, and without the question about the right to work, the app was at 6,216. The fixes after the first real run brought it to **6,264**, over my limit of 6,000.
 
 | Gone or smaller | What does it now |
 |---|---|
@@ -53,7 +53,7 @@ What still holds: masking and the guard on every request, the list of lines show
 
 ## How I know it still works
 
-- **1,510 tests pass** on my Mac.
+- **1,532 tests pass** on my Mac.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
