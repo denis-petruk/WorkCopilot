@@ -130,7 +130,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Why:** It is the one step that cannot be undone, and it carries their name.
 **Rejected:** An automatic mode, even as an option. It would save one click and remove the last check.
 **Costs:** Somebody has to be there. The app cannot apply overnight.
-*Changed on 2026-12-24:* there are two switches now, one to skip reading the documents and one for auto submit. Auto submit is what I had rejected here. It is off at every start, clicks once, and stops for me when an answer is missing or only assumed, when a CAPTCHA shows, or when the site does not confirm. A second job at a company I already applied to is always shown first. *What it costs:* with it on, nobody reads the model's answers before they are sent, and agreements in the form are accepted in my name.
+*Changed on 2026-12-24:* there are two switches now, one to skip reading the documents and one for auto submit. Auto submit is what I had rejected here. It is off at every start, clicks once, and stops for me when an answer is missing or only assumed, when a CAPTCHA shows, or when the site does not confirm. *What it costs:* with it on, nobody reads the model's answers before they are sent, several applications can go to one company, and agreements in the form are accepted in my name.
 
 ## 17. The person approves each résumé and letter
 

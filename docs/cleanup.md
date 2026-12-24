@@ -53,7 +53,7 @@ What still holds: masking and the guard on every request, the list of lines show
 
 ## How I know it still works
 
-- **1,594 tests pass** on my Mac.
+- **1,593 tests pass** on my Mac.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.

@@ -26,9 +26,9 @@ _NOTES: Final = {
 
 @dataclass
 class Switches:
-    """Which stops a run makes. Kept in memory only, so every start of the app has both again."""
+    """Which stops a run leaves out. Kept in memory only, so both are off at every start of the app."""
 
-    review: bool = True
+    skip_review: bool = False
     auto_submit: bool = False
 
 
@@ -96,7 +96,7 @@ class WebPerson:
             await asyncio.gather(*watching, return_exceptions=True)
 
     async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
-        if not self._switches.review and not sent_here:  # a second job at one company is always shown
+        if self._switches.skip_review:
             return True
         pair = documents.pair
         # a document that fails a serious check never gets here: its job was skipped

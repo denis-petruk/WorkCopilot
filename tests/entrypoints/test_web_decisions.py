@@ -93,34 +93,28 @@ def test_stop_works_at_both_stops_and_the_page_says_so(page: Page, run: Scripted
 def _switched(page: Page, **on: bool) -> None:
     page.server.run.stop()
     page.server.run.join(10)
-    page.post("/api/switches", {"review": True, "auto_submit": False} | on)
+    page.post("/api/switches", {"skip_review": False, "auto_submit": False} | on)
     page.post("/api/begin", {"title": "", "location": ""})
 
 
-def test_both_switches_start_safe_and_take_only_yes_or_no(page: Page) -> None:
-    safe = {"review": True, "auto_submit": False}
-    assert page.state()["switches"] == safe
-    assert page.request("POST", "/api/switches", {"review": "no", "auto_submit": True})[0] == 400
+def test_both_switches_start_off_and_take_only_yes_or_no(page: Page) -> None:
+    off = {"skip_review": False, "auto_submit": False}
+    assert page.state()["switches"] == off
+    assert page.request("POST", "/api/switches", {"skip_review": "no", "auto_submit": True})[0] == 400
     assert page.request("POST", "/api/switches", {"auto_submit": True})[0] == 400
-    assert page.state()["switches"] == safe
+    assert page.state()["switches"] == off
 
 
 def test_without_the_review_the_form_is_the_first_stop(page: Page, run: ScriptedRun) -> None:
-    _switched(page, review=False)
+    _switched(page, skip_review=True)
     page.decision("handoff")
     assert run.answers == [True] and run.auto_clicks == 0
 
 
-def test_a_second_job_at_one_company_is_shown_even_without_the_review(page: Page, run: ScriptedRun) -> None:
-    run.sent_here = 1
-    _switched(page, review=False, auto_submit=True)
-    page.decision("review")
-    assert run.auto_clicks == 0
-
-
 def test_with_both_switched_a_job_goes_out_without_a_stop(page: Page, run: ScriptedRun) -> None:
+    run.sent_here = 2  # also at a company that got one before
     run.recheck = ("Notice period → Two weeks",)  # an answer of the model does not stop it
-    _switched(page, review=False, auto_submit=True)
+    _switched(page, skip_review=True, auto_submit=True)
     page.server.run.join(10)
     assert run.answers == [True, True] and run.auto_clicks == 1
 
@@ -133,7 +127,7 @@ def test_auto_submit_hands_over_what_it_must_not_decide(
     page: Page, run: ScriptedRun, item: str, confirms: bool, clicks: int
 ) -> None:
     run.recheck, run.confirms = (item,), confirms
-    _switched(page, review=False, auto_submit=True)
+    _switched(page, skip_review=True, auto_submit=True)
     assert page.decision("handoff")["why"].startswith("Not sent for you")
     assert run.auto_clicks == clicks
 

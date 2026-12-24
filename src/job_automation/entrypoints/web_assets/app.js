@@ -48,7 +48,7 @@ function render(now) {
   if (running || state.step !== "ready") editing = editing === "key" && !running ? "key" : "";
   showStep(running ? "" : { key: "key", resume: "resume", details: "check" }[editing] || state.step);
   $("switches").hidden = !running && !["check", "ready"].includes(state.step);
-  $("review").checked = state.switches.review;
+  $("skip-review").checked = state.switches.skip_review;
   $("auto-submit").checked = state.switches.auto_submit;
   $("promise").textContent = state.switches.auto_submit
     ? "It does the work above this line. Auto submit is on, so it also sends forms across it."
@@ -298,9 +298,9 @@ $("change-resume").addEventListener("click", () => edit("resume"));
 $("change-key").addEventListener("click", () => edit("key"));
 $("check-close").addEventListener("click", () => edit(""));
 
-for (const id of ["review", "auto-submit"]) {
+for (const id of ["skip-review", "auto-submit"]) {
   $(id).addEventListener("change", () => act(async () => render(await call("/api/switches",
-    { review: $("review").checked, auto_submit: $("auto-submit").checked }))));
+    { skip_review: $("skip-review").checked, auto_submit: $("auto-submit").checked }))));
 }
 
 $("stop").addEventListener("click", () => act(async () => render(await call("/api/stop", {}))));

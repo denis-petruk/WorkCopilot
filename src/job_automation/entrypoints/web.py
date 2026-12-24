@@ -257,10 +257,10 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             server.run.stop()
         elif path == "/api/switches":  # also during a search: it counts from the next stop
-            review, auto_submit = data["review"], data["auto_submit"]
-            if not isinstance(review, bool) or not isinstance(auto_submit, bool):
+            skip_review, auto_submit = data["skip_review"], data["auto_submit"]
+            if not isinstance(skip_review, bool) or not isinstance(auto_submit, bool):
                 raise ValueError("switch")
-            server.run.switches.review, server.run.switches.auto_submit = review, auto_submit
+            server.run.switches.skip_review, server.run.switches.auto_submit = skip_review, auto_submit
         elif path == "/api/answer":
             server.run.person.answer(str(data["id"]), str(data["answer"]))
         else:
