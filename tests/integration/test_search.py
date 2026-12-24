@@ -16,6 +16,9 @@ from job_automation.forms.application.service import CAPTCHA
 from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
+from job_automation.jobs.domain.models import Job
+from job_automation.orchestration import posting_nodes
+from job_automation.orchestration.run_ports import Documents
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
 
@@ -232,9 +235,9 @@ def test_every_model_call_is_traced_under_its_step_and_run(monkeypatch: pytest.M
     assert len({row["run_id"] for row in models}) == 1 and all("Example Corp" not in str(row) for row in models)
 
 
-def test_postings_are_read_six_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_postings_are_read_eight_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path, jobs=9)
-    lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(6)
+    lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(8)
 
     def together(schema: str, text: str) -> httpx.Response | None:
         if schema != "JobModel":
@@ -242,9 +245,9 @@ def test_postings_are_read_six_at_a_time_and_kept_in_order(monkeypatch: pytest.M
         with lock:
             now[0] += 1
             most[0] = max(most[0], now[0])
-            first = len([r for r in rig.wire.requests if "JobModel" in r]) <= 6
+            first = len([r for r in rig.wire.requests if "JobModel" in r]) <= 8
         if first:
-            turn.wait(10)  # goes on only when six are on their way
+            turn.wait(10)  # goes on only when eight are on their way
         with lock:
             now[0] -= 1
         # a job that asks for what the owner lacks is ruled out, whichever answer comes first
@@ -253,18 +256,50 @@ def test_postings_are_read_six_at_a_time_and_kept_in_order(monkeypatch: pytest.M
     rig.wire.fault = together
     rig.owner.decisions = [False] * 9
     assert rig.run().ok
-    assert most[0] == 6
+    assert most[0] == 8
     asked = [e.title for e in rig.events if e.kind == "posting"]
     assert asked == [f"Software Engineer {n}" for n in (1, 3, 4, 5, 6, 7, 8, 9)]
 
 
+def test_when_time_is_up_the_best_so_far_is_written_and_the_rest_is_read_later(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(posting_nodes, "READING_S", 0.0)
+    rig, slow = run_rig(monkeypatch, tmp_path, jobs=3), threading.Event()
+
+    def second_is_slow(schema: str, text: str) -> httpx.Response | None:
+        if schema == "JobModel" and "Team 2." in text and not rig.owner.approvals:
+            slow.wait(10)
+        return None
+
+    async def approve(job: Job, documents: Documents) -> bool:
+        rig.owner.approvals.append(documents)
+        slow.set()
+        return False
+
+    rig.wire.fault = second_is_slow
+    monkeypatch.setattr(rig.owner, "approve", approve)
+    assert rig.run().ok
+    asked = [e.title for e in rig.events if e.kind == "posting"]
+    assert asked[0] != "Software Engineer 2" and sorted(asked) == [f"Software Engineer {n}" for n in (1, 2, 3)]
+
+
+def test_time_never_ends_a_reading_that_found_nothing_yet(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(posting_nodes, "READING_S", 0.0)
+    rig = run_rig(monkeypatch, tmp_path, jobs=10)
+    lacks = reply({"content": json.dumps({"required_skills": [{"name": "Team"}]})})
+    rig.wire.fault = lambda schema, text: lacks if schema == "JobModel" and "Team 10." not in text else None
+    assert rig.run().ok
+    assert [e.title for e in rig.events if e.kind == "posting"] == ["Software Engineer 10"]
+
+
 def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = run_rig(monkeypatch, tmp_path, jobs=12)
-    six, answered = threading.Event(), threading.Event()
+    rig = run_rig(monkeypatch, tmp_path, jobs=16)
+    eight, answered = threading.Event(), threading.Event()
 
     def slow(schema: str, text: str) -> httpx.Response | None:
-        if len(rig.wire.requests) >= 6:
-            six.set()
+        if len(rig.wire.requests) >= 8:
+            eight.set()
         answered.wait(20)
         return None
 
@@ -272,7 +307,7 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
 
     async def stopped() -> None:
         task = asyncio.create_task(rig.search())
-        while not six.is_set():
+        while not eight.is_set():
             await asyncio.sleep(0.01)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -281,14 +316,14 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
 
     try:
         asyncio.run(stopped())
-        assert len(rig.wire.requests) == 6
+        assert len(rig.wire.requests) == 8
     finally:
         answered.set()
     rig.wire.requests.clear()
     rig.wire.fault = lambda schema, text: httpx.Response(503, json={})
     assert not rig.run().ok
-    # two rounds of six postings, each tried once more: the other six are never sent into the outage
-    assert len(rig.wire.requests) <= 24 and rig.outcomes() == []
+    # two rounds of eight postings, each tried once more: the other eight are never sent into the outage
+    assert len(rig.wire.requests) <= 32 and rig.outcomes() == []
 
 
 def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
