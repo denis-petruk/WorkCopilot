@@ -17,7 +17,7 @@ import keyring
 from job_automation.candidate.application.service import CandidateIntakeService
 from job_automation.candidate.domain.contact_block import private_values
 from job_automation.candidate.domain.facts import rights, stated_origin
-from job_automation.candidate.domain.identity import name_fields
+from job_automation.candidate.domain.identity import likely_name, name_fields
 from job_automation.candidate.domain.models import (
     Candidate,
     Location,
@@ -114,6 +114,7 @@ class Draft:
     sent: tuple[str, ...] = ()  # exactly the lines the model would get
     kept: tuple[str, ...] = ()
     releasable: tuple[str, ...] = ()  # the kept lines the owner may send all the same
+    suggested: str = ""  # what looks like the name, for the owner to confirm
 
 
 Ticked = tuple[tuple[str, ...], tuple[str, ...]]  # work lines that stay here, and kept lines that may go
@@ -198,13 +199,13 @@ class Owner:
         if self.key.where is None:
             raise NotAllowed("Add your NVIDIA key first.")
         try:
-            resume_decoder(AppSettings()).decode(data)
+            text = resume_decoder(AppSettings()).decode(data)
         except (DomainError, ValueError) as exc:
             if "unsupported_format" in str(exc):
                 raise NotAllowed("Pick a PDF, a Word file (.docx) or a text file (.txt or .md).") from None
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
         old = self.candidate.personal_info if self.candidate else PersonalInfo()
-        draft = Draft(data, "", old)
+        draft = Draft(data, "", old, suggested=likely_name(text))
         try:  # the name of the last résumé, when this one has it too
             self.draft = self._named(draft, _full_name(old))
         except NotAllowed:

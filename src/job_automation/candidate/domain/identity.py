@@ -16,6 +16,7 @@ from job_automation.candidate.domain.models import Candidate, Link, PersonalInfo
 from job_automation.candidate.domain.privacy import (
     PLACEHOLDER_HARD_PII,
     redact_hard_pii,
+    resume_heading,
     split_private_blocks,
     trim_url_punctuation,
     url_spans,
@@ -28,6 +29,12 @@ _SITE = re.compile(r"(?:[\w-]+\.)+(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech
 _PROFILE = re.compile(r"(?:linkedin\.com/in|github\.com|gitlab\.com)/[^/?#]+$", re.IGNORECASE)
 _PROFILE_HOST = re.compile(r"(?:^|\.)(?:linkedin|github|gitlab)\.com(?:/|$)", re.IGNORECASE)
 _PARTICLES = frozenset({"van", "von", "de", "del", "da", "der", "den", "la", "le", "bin", "al"})
+_NAME_LABEL = re.compile(r"(?:cv|curriculum vitae|r[eé]sum[eé]|(?:full )?name)\b\W*", re.IGNORECASE)
+_ROLE = re.compile(
+    r"\b(?:developer|engineer|manager|designer|analyst|architect|consultant|specialist|scientist|director|lead|"
+    r"accountant|assistant|administrator|coordinator|intern|student|teacher|nurse|marketer|stack|software|data)\b",
+    re.IGNORECASE,
+)
 _LABEL = re.compile(r"^[^\W\d][\w ]{0,20}:\s*")
 _STREET_END = re.compile(r",|\b(?:unit|apt|suite|кв)\b|#", re.IGNORECASE)
 
@@ -64,6 +71,23 @@ def owner_words(source_text: str, owner_name: str) -> tuple[str, ...]:
     if words and all(map(plausible_person_name, words)) and _folded(words[-1]) in _folded(source_text):
         return _titled(words)
     raise OwnerNameRequiredError
+
+
+def likely_name(source_text: str) -> str:
+    """A name to suggest in the field where the owner confirms it, or nothing. Never used without them."""
+    found: list[str] = []
+    for line in [text for text in source_text.splitlines() if text.strip()][:8]:
+        if resume_heading(line):
+            break
+        plain = _NAME_LABEL.sub("", line.strip(" #*•\t"), count=1)
+        words = re.split(r"[|,(\t·•]| [-–—] ", plain)[0].strip(" *").split()
+        written = all(plausible_person_name(w) and (w[0].isupper() or w in _PARTICLES) for w in words)
+        if written and 2 <= len(words) <= 4:
+            name = " ".join(words)
+            found.append(name.title() if name.isupper() else name)
+    addresses = _folded(" ".join(word for word in source_text.split() if "@" in word or "/" in word))
+    named = [name for name in found if _folded(name.split()[-1]) in addresses]  # the email or a profile link agrees
+    return next(iter(named or [name for name in found if not _ROLE.search(name)]), "")
 
 
 def name_fields(words: tuple[str, ...]) -> dict[str, str | None]:

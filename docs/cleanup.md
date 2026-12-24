@@ -53,7 +53,7 @@ What still holds: masking and the guard on every request, the list of lines show
 
 ## How I know it still works
 
-- **1,569 tests pass** on my Mac.
+- **1,578 tests pass** on my Mac.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
@@ -63,7 +63,7 @@ What still holds: masking and the guard on every request, the list of lines show
 Reviewers who had not done the cutting attacked the result, and found things the tests had missed:
 
 - The smaller privacy filter let through short street forms, such as "Dr" and "Ln", that the old one caught.
-- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now code does not guess a name at all.
+- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now code only suggests a name, and the owner confirms it.
 - The first small truth check let through 181 of 821 false claims. A later version let through 34; the old, larger one let through 217. I have not repeated this set on the third pass.
 
 ## Not checked

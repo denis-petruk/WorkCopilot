@@ -109,7 +109,8 @@ def test_the_name_is_asked_once_and_taken_out(monkeypatch: pytest.MonkeyPatch) -
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
-        assert page.post("/api/resume", resume_pdf(_TITLE_FIRST))["step"] == "name"
+        asked = page.post("/api/resume", resume_pdf(_TITLE_FIRST))
+        assert asked["step"] == "name" and asked["suggested_name"] == "Zephyrine Quillfeather"
         assert page.request("POST", "/api/begin", page.form())[0] == 409
         assert page.request("POST", "/api/name", {"name": "Somebody Else"})[0] == 409  # not in this résumé
         assert model.sent == []
