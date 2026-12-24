@@ -201,7 +201,7 @@ class Owner:
             resume_decoder(AppSettings()).decode(data)
         except (DomainError, ValueError) as exc:
             if "unsupported_format" in str(exc):
-                raise NotAllowed("Pick a PDF, a Word file (.docx) or a text file (.txt).") from None
+                raise NotAllowed("Pick a PDF, a Word file (.docx) or a text file (.txt or .md).") from None
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
         old = self.candidate.personal_info if self.candidate else PersonalInfo()
         draft = Draft(data, "", old)
